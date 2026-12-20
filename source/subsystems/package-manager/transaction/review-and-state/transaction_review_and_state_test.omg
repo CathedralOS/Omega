@@ -1208,3 +1208,161 @@ public machine test_review_and_journal_output_atomicity()
         }
     }
 }
+
+public machine test_recovery_kind_validation_semantic_precedence_and_path_safety()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap {
+    // 1. Invalid resolution_kind fails closed with ERR_INVALID_INPUT even when candidate matches.
+    let bad_zero_reuse: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
+        candidate_matches_resolution: true,
+        candidate_matches_navigation: true,
+        resolution_kind: 0u64,
+        local_cache_hit: true,
+        has_git_edge: true,
+        recovered_matches_expected: true
+    });
+    assert_eq_u64(bad_zero_reuse.status, |trs|::ERR_INVALID_INPUT);
+    assert_eq_u64(bad_zero_reuse.source_path, 0u64);
+
+    let bad_high_miss: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
+        candidate_matches_resolution: false,
+        candidate_matches_navigation: false,
+        resolution_kind: 99u64,
+        local_cache_hit: false,
+        has_git_edge: false,
+        recovered_matches_expected: false
+    });
+    assert_eq_u64(bad_high_miss.status, |trs|::ERR_INVALID_INPUT);
+    assert_eq_u64(bad_high_miss.source_path, 0u64);
+
+    // Valid RES_OTHER reuses matching candidate and reports ERR_BASELINE_UNAVAILABLE when unmatched.
+    let other_reuse: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
+        candidate_matches_resolution: true,
+        candidate_matches_navigation: true,
+        resolution_kind: |trs|::RES_OTHER,
+        local_cache_hit: false,
+        has_git_edge: false,
+        recovered_matches_expected: false
+    });
+    assert_eq_u64(other_reuse.status, |trs|::STATUS_OK);
+    assert_eq_u64(other_reuse.source_path, |trs|::RECOVERY_REUSE_CANDIDATE);
+
+    let other_miss: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
+        candidate_matches_resolution: false,
+        candidate_matches_navigation: false,
+        resolution_kind: |trs|::RES_OTHER,
+        local_cache_hit: true,
+        has_git_edge: true,
+        recovered_matches_expected: true
+    });
+    assert_eq_u64(other_miss.status, |trs|::ERR_BASELINE_UNAVAILABLE);
+
+    // 2. Semantic error precedence over undersized report_out (both banner and multi-target).
+    let pool: @[u8] = "linux_x86_64macos_arm64bad doc../escape";
+    let audits: [|cdr|::AuditPackageEntry; 0] = [];
+    let missing_first: [|cdr|::ChangeDecisionTargetRow; 1] = [|cdr|::ChangeDecisionTargetRow { target_name_offset: 0u64, target_name_length: 12u64, rendered_bytes: 100u64, disk_present: false, disk_bytes: 0u64, recovery_outcome: |cdr|::CD_RECOVER_ALL_ACCEPTED, parse_error_offset: 0u64, parse_error_length: 0u64, source_package_count: 1u64, audit_start: 0u64, audit_count: 0u64 }];
+    mutable tiny_report: [u8; 4];
+    tiny_report[0u64] = 0x5Au8;
+    mutable err_buf: [u8; 256];
+    let missing_over_tiny_rep: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+        @missing_first[..],
+        @audits[..],
+        pool,
+        true,
+        true,
+        1000u64,
+        @mutable tiny_report[..],
+        @mutable err_buf[..]
+    );
+    assert_eq_u64(missing_over_tiny_rep.status, |cdr|::CD_ERR_MISSING_DOC);
+    assert_eq_u64(missing_over_tiny_rep.report_written, 0u64);
+    assert_eq_bool(tiny_report[0u64] == 0x5Au8, true);
+    assert_eq_bool(
+        bytes_eq(
+            @err_buf[0u64..missing_over_tiny_rep.error_written],
+            "missing review document review-linux_x86_64.txt; discard the proposal and regenerate findings"
+        ),
+        true
+    );
+
+    let corrupt_second: [|cdr|::ChangeDecisionTargetRow; 2] = [
+        |cdr|::ChangeDecisionTargetRow {
+            target_name_offset: 0u64,
+            target_name_length: 12u64,
+            rendered_bytes: 100u64,
+            disk_present: true,
+            disk_bytes: 100u64,
+            recovery_outcome: |cdr|::CD_RECOVER_ALL_ACCEPTED,
+            parse_error_offset: 0u64,
+            parse_error_length: 0u64,
+            source_package_count: 2u64,
+            audit_start: 0u64,
+            audit_count: 0u64
+        },
+        |cdr|::ChangeDecisionTargetRow {
+            target_name_offset: 12u64,
+            target_name_length: 11u64,
+            rendered_bytes: 100u64,
+            disk_present: true,
+            disk_bytes: 100u64,
+            recovery_outcome: |cdr|::CD_RECOVER_PARSE_ERROR,
+            parse_error_offset: 23u64,
+            parse_error_length: 7u64,
+            source_package_count: 1u64,
+            audit_start: 0u64,
+            audit_count: 0u64
+        }
+    ];
+    let corrupt_over_tiny_rep: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+        @corrupt_second[..],
+        @audits[..],
+        pool,
+        true,
+        false,
+        1000u64,
+        @mutable tiny_report[..],
+        @mutable err_buf[..]
+    );
+    assert_eq_u64(corrupt_over_tiny_rep.status, |cdr|::CD_ERR_CORRUPT_DOC);
+    assert_eq_u64(corrupt_over_tiny_rep.report_written, 0u64);
+    assert_eq_bool(tiny_report[0u64] == 0x5Au8, true);
+    assert_eq_bool(
+        bytes_eq(@err_buf[0u64..corrupt_over_tiny_rep.error_written], "cannot resume review-macos_arm64.txt: bad doc; accepted project files are unchanged"),
+        true
+    );
+
+    // 3. Path traversal, separators, dot components, and NUL bytes fail closed without mutating output.
+    mutable path_buf: [u8; 128];
+    path_buf[0u64] = 0xA5u8;
+    assert_eq_bool(|cdr|::format_review_document_name("../escape", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_review_document_name("a/b", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_review_document_name("a\\b", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_review_document_name(".", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_review_document_name("..", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_state_document_path("/proj", "../escape", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_state_document_path("/proj", "sub/review.txt", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_state_document_path("/proj", "sub\\review.txt", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_state_document_path("/proj", ".", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_state_document_path("/proj", "..", @mutable path_buf[..]).ok, false);
+    let nul_name: [u8; 3] = [97u8, 0u8, 98u8];
+    let nul_root: [u8; 3] = [47u8, 0u8, 97u8];
+    assert_eq_bool(|cdr|::format_review_document_name(@nul_name[..], @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_state_document_path("/proj", @nul_name[..], @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_state_document_path(@nul_root[..], "source-diff.txt", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(path_buf[0u64] == 0xA5u8, true);
+
+    // Unsafe target_name in ChangeDecisionTargetRow fails closed with CD_ERR_INVALID_INPUT.
+    let bad_target_name: [|cdr|::ChangeDecisionTargetRow; 1] = [|cdr|::ChangeDecisionTargetRow { target_name_offset: 30u64, target_name_length: 9u64, rendered_bytes: 100u64, disk_present: true, disk_bytes: 100u64, recovery_outcome: |cdr|::CD_RECOVER_ALL_ACCEPTED, parse_error_offset: 0u64, parse_error_length: 0u64, source_package_count: 1u64, audit_start: 0u64, audit_count: 0u64 }];
+    let bad_name_out: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+        @bad_target_name[..],
+        @audits[..],
+        pool,
+        true,
+        false,
+        1000u64,
+        @mutable path_buf[..],
+        @mutable err_buf[..]
+    );
+    assert_eq_u64(bad_name_out.status, |cdr|::CD_ERR_INVALID_INPUT);
+    assert_eq_bool(path_buf[0u64] == 0xA5u8, true);
+}

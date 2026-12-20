@@ -209,14 +209,64 @@ machine consume_budget(
     }
 }
 
+machine bytes_contain_nul_loop(
+    bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= bytes.length
+    terminates by bytes.length - byte_index {
+    transition byte_index < bytes.length {
+        false -> false,
+        true ->
+            match bytes[byte_index] == 0u8 {
+                true -> true,
+                false -> bytes_contain_nul_loop(bytes, byte_index + 1u64)
+            }
+    }
+}
+
+machine component_bytes_valid_loop(
+    name: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= name.length
+    terminates by name.length - byte_index {
+    transition byte_index < name.length {
+        false -> true,
+        true -> {
+            let byte_value: u8 = name[byte_index];
+            match byte_value == 0u8 || byte_value == 47u8 || byte_value == 92u8 {
+                true -> false,
+                false -> component_bytes_valid_loop(name, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine is_safe_path_component(
+    name: @[u8]
+) -> bool {
+    transition name.length == 0u64 {
+        true -> false,
+        false -> {
+            let is_dot: bool = name.length == 1u64 && name[0u64] == 46u8;
+            let is_dot_dot: bool = name.length == 2u64 && name[0u64] == 46u8 && name[1u64] == 46u8;
+            transition is_dot || is_dot_dot {
+                true -> false,
+                false -> component_bytes_valid_loop(name, 0u64)
+            }
+        }
+    }
+}
+
 // Mirrors `state.rs::review_name`: `"review-{target_name}.txt"`.
-// Leaves `output` untouched when capacity is insufficient.
+// Leaves `output` untouched when input is invalid or capacity is insufficient.
 public machine format_review_document_name(
     target_name: @[u8],
     output: @mutable [u8]
 ) -> FormatPathOutcome
     ensures result.written <= output.length {
-    transition target_name.length == 0u64 {
+    transition !is_safe_path_component(target_name) {
         true -> FormatPathOutcome { ok: false, written: 0u64 },
         false -> {
             let b1: BudgetStep = consume_budget(output.length, "review-".length);
@@ -259,14 +309,14 @@ public machine format_review_document_name(
 }
 
 // Mirrors `state.rs::state_document_path`: `"{project_root}/build/package-manager/{document_name}"`.
-// Leaves `output` untouched when capacity is insufficient.
+// Leaves `output` untouched when input is invalid or capacity is insufficient.
 public machine format_state_document_path(
     project_root: @[u8],
     document_name: @[u8],
     output: @mutable [u8]
 ) -> FormatPathOutcome
     ensures result.written <= output.length {
-    transition document_name.length == 0u64 {
+    transition !is_safe_path_component(document_name) || bytes_contain_nul_loop(project_root, 0u64) {
         true -> FormatPathOutcome { ok: false, written: 0u64 },
         false -> {
             transition project_root.length == 0u64 {
@@ -363,7 +413,7 @@ machine audits_valid_loop(
 
 machine targets_valid_loop(
     targets: @[ChangeDecisionTargetRow],
-    pool_len: u64,
+    text_pool: @[u8],
     audits_len: u64,
     target_index: u64
 ) -> bool
@@ -373,13 +423,20 @@ machine targets_valid_loop(
         false -> true,
         true -> {
             let row: ChangeDecisionTargetRow = targets[target_index];
+            let pool_len: u64 = text_pool.length;
             let outcome_ok: bool = row.recovery_outcome <= CD_RECOVER_PARSE_ERROR;
-            let name_ok: bool = row.target_name_length > 0u64 && span_in_bounds(row.target_name_offset, row.target_name_length, pool_len);
+            let name_span_ok: bool = row.target_name_offset <= pool_len && row.target_name_length <= pool_len - row.target_name_offset;
             let err_ok: bool = span_in_bounds(row.parse_error_offset, row.parse_error_length, pool_len);
             let audit_ok: bool = span_in_bounds(row.audit_start, row.audit_count, audits_len);
-            transition outcome_ok && name_ok && err_ok && audit_ok {
+            transition outcome_ok && name_span_ok && err_ok && audit_ok {
                 false -> false,
-                true -> targets_valid_loop(targets, pool_len, audits_len, target_index + 1u64)
+                true -> {
+                    let name_slice: @[u8] = slice_text_span(text_pool, row.target_name_offset, row.target_name_length);
+                    transition is_safe_path_component(name_slice) {
+                        false -> false,
+                        true -> targets_valid_loop(targets, text_pool, audits_len, target_index + 1u64)
+                    }
+                }
             }
         }
     }
@@ -969,6 +1026,7 @@ machine preflight_targets_loop(
     blocked: bool,
     resolutions: u64,
     reads: u64,
+    report_fits: bool,
     report_remaining: u64
 ) -> PreflightDecisionsOutcome
     requires target_index <= targets.length
@@ -979,13 +1037,25 @@ machine preflight_targets_loop(
     ensures result.error_target_index <= targets.length {
     transition target_index < targets.length {
         false ->
-            PreflightDecisionsOutcome {
-                kind: CD_OK,
-                blocked: blocked,
-                total_bytes: total_bytes,
-                resolutions_count: resolutions,
-                reads_count: reads,
-                error_target_index: 0u64
+            match report_fits {
+                true ->
+                    PreflightDecisionsOutcome {
+                        kind: CD_OK,
+                        blocked: blocked,
+                        total_bytes: total_bytes,
+                        resolutions_count: resolutions,
+                        reads_count: reads,
+                        error_target_index: 0u64
+                    },
+                false ->
+                    PreflightDecisionsOutcome {
+                        kind: CD_ERR_CAPACITY,
+                        blocked: false,
+                        total_bytes: 0u64,
+                        resolutions_count: 0u64,
+                        reads_count: 0u64,
+                        error_target_index: 0u64
+                    }
             },
         true -> {
             let row: ChangeDecisionTargetRow = targets[target_index];
@@ -1073,40 +1143,33 @@ machine preflight_targets_loop(
                                                                 true -> resolutions,
                                                                 false -> resolutions + 1u64
                                                             };
-                                                            let fit_step: BudgetStep = measure_target_report_lines(
-                                                                report_remaining,
-                                                                name_len,
-                                                                is_rejected,
-                                                                row.source_package_count,
-                                                                audits,
-                                                                audit_start,
-                                                                audit_count
-                                                            );
-                                                            transition fit_step.fits {
-                                                                false ->
-                                                                    PreflightDecisionsOutcome {
-                                                                        kind: CD_ERR_CAPACITY,
-                                                                        blocked: false,
-                                                                        total_bytes: 0u64,
-                                                                        resolutions_count: 0u64,
-                                                                        reads_count: 0u64,
-                                                                        error_target_index: 0u64
-                                                                    },
+                                                            let fit_step: BudgetStep = match report_fits {
+                                                                false -> BudgetStep { fits: false, remaining: 0u64 },
                                                                 true ->
-                                                                    preflight_targets_loop(
-                                                                        targets,
+                                                                    measure_target_report_lines(
+                                                                        report_remaining,
+                                                                        name_len,
+                                                                        is_rejected,
+                                                                        row.source_package_count,
                                                                         audits,
-                                                                        text_pool_len,
-                                                                        target_index + 1u64,
-                                                                        resume,
-                                                                        byte_limit,
-                                                                        next_bytes,
-                                                                        blocked || is_unresolved || is_rejected,
-                                                                        next_resolutions,
-                                                                        reads + 1u64,
-                                                                        fit_step.remaining
+                                                                        audit_start,
+                                                                        audit_count
                                                                     )
-                                                            }
+                                                            };
+                                                            preflight_targets_loop(
+                                                                targets,
+                                                                audits,
+                                                                text_pool_len,
+                                                                target_index + 1u64,
+                                                                resume,
+                                                                byte_limit,
+                                                                next_bytes,
+                                                                blocked || is_unresolved || is_rejected,
+                                                                next_resolutions,
+                                                                reads + 1u64,
+                                                                report_fits && fit_step.fits,
+                                                                fit_step.remaining
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -1138,7 +1201,7 @@ public machine assemble_change_decisions_report(
 ) -> ChangeDecisionsReportOutcome
     ensures result.report_written <= report_out.length
     ensures result.error_written <= error_out.length {
-    let valid_inputs: bool = audits_valid_loop(audits, text_pool.length, 0u64) && targets_valid_loop(targets, text_pool.length, audits.length, 0u64);
+    let valid_inputs: bool = audits_valid_loop(audits, text_pool.length, 0u64) && targets_valid_loop(targets, text_pool, audits.length, 0u64);
     transition valid_inputs {
         false -> invalid_input_outcome(),
         true -> {
@@ -1147,117 +1210,113 @@ public machine assemble_change_decisions_report(
                 true -> consume_budget(report_out.length, baseline_banner.length),
                 false -> BudgetStep { fits: true, remaining: report_out.length }
             };
-            transition start_budget.fits {
-                false -> capacity_outcome(),
-                true -> {
-                    let preflight: PreflightDecisionsOutcome = preflight_targets_loop(
-                        targets,
-                        audits,
-                        text_pool.length,
-                        0u64,
-                        resume,
-                        byte_limit,
-                        0u64,
-                        false,
-                        0u64,
-                        0u64,
-                        start_budget.remaining
-                    );
-                    transition {
-                        preflight.kind == CD_ERR_INVALID_INPUT -> invalid_input_outcome(),
-                        preflight.kind == CD_ERR_CAPACITY -> capacity_outcome(),
-                        preflight.kind == CD_ERR_BYTE_LIMIT ->
-                            fail_with_error(
-                                CD_ERR_BYTE_LIMIT,
-                                preflight.blocked,
-                                preflight.total_bytes,
-                                preflight.resolutions_count,
-                                preflight.reads_count,
-                                error_out,
-                                "combined package review documents exceed the byte limit"
-                            ),
-                        preflight.kind == CD_ERR_MISSING_DOC -> {
-                            transition preflight.error_target_index < targets.length {
+            let preflight: PreflightDecisionsOutcome = preflight_targets_loop(
+                targets,
+                audits,
+                text_pool.length,
+                0u64,
+                resume,
+                byte_limit,
+                0u64,
+                false,
+                0u64,
+                0u64,
+                start_budget.fits,
+                start_budget.remaining
+            );
+            transition {
+                preflight.kind == CD_ERR_INVALID_INPUT -> invalid_input_outcome(),
+                preflight.kind == CD_ERR_CAPACITY -> capacity_outcome(),
+                preflight.kind == CD_ERR_BYTE_LIMIT ->
+                    fail_with_error(
+                        CD_ERR_BYTE_LIMIT,
+                        preflight.blocked,
+                        preflight.total_bytes,
+                        preflight.resolutions_count,
+                        preflight.reads_count,
+                        error_out,
+                        "combined package review documents exceed the byte limit"
+                    ),
+                preflight.kind == CD_ERR_MISSING_DOC -> {
+                    transition preflight.error_target_index < targets.length {
+                        false -> invalid_input_outcome(),
+                        true -> {
+                            let row: ChangeDecisionTargetRow = targets[preflight.error_target_index];
+                            let name_off: u64 = row.target_name_offset;
+                            let name_len: u64 = row.target_name_length;
+                            transition name_off <= text_pool.length {
                                 false -> invalid_input_outcome(),
                                 true -> {
-                                    let row: ChangeDecisionTargetRow = targets[preflight.error_target_index];
-                                    let name_off: u64 = row.target_name_offset;
-                                    let name_len: u64 = row.target_name_length;
-                                    transition name_off <= text_pool.length {
+                                    transition name_len <= text_pool.length - name_off {
                                         false -> invalid_input_outcome(),
-                                        true -> {
-                                            transition name_len <= text_pool.length - name_off {
-                                                false -> invalid_input_outcome(),
-                                                true ->
-                                                    fail_missing_doc(
-                                                        preflight.blocked,
-                                                        preflight.total_bytes,
-                                                        preflight.resolutions_count,
-                                                        preflight.reads_count,
-                                                        slice_text_span(text_pool, name_off, name_len),
-                                                        error_out
-                                                    )
-                                            }
-                                        }
+                                        true ->
+                                            fail_missing_doc(
+                                                preflight.blocked,
+                                                preflight.total_bytes,
+                                                preflight.resolutions_count,
+                                                preflight.reads_count,
+                                                slice_text_span(text_pool, name_off, name_len),
+                                                error_out
+                                            )
                                     }
                                 }
-                            }
-                        },
-                        preflight.kind == CD_ERR_CORRUPT_DOC -> {
-                            transition preflight.error_target_index < targets.length {
-                                false -> invalid_input_outcome(),
-                                true -> {
-                                    let row: ChangeDecisionTargetRow = targets[preflight.error_target_index];
-                                    let name_off: u64 = row.target_name_offset;
-                                    let name_len: u64 = row.target_name_length;
-                                    let err_off: u64 = row.parse_error_offset;
-                                    let err_len: u64 = row.parse_error_length;
-                                    transition name_off <= text_pool.length && err_off <= text_pool.length {
-                                        false -> invalid_input_outcome(),
-                                        true -> {
-                                            transition name_len <= text_pool.length - name_off && err_len <= text_pool.length - err_off {
-                                                false -> invalid_input_outcome(),
-                                                true ->
-                                                    fail_corrupt_doc(
-                                                        preflight.blocked,
-                                                        preflight.total_bytes,
-                                                        preflight.resolutions_count,
-                                                        preflight.reads_count,
-                                                        slice_text_span(text_pool, name_off, name_len),
-                                                        slice_text_span(text_pool, err_off, err_len),
-                                                        error_out
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        _ -> {
-                            let start_step: WriteStep = match missing_baseline {
-                                true -> append_bytes(report_out, 0u64, baseline_banner),
-                                false -> WriteStep { ok: true, written: 0u64 }
-                            };
-                            transition start_step.ok {
-                                false -> capacity_outcome(),
-                                true ->
-                                    assemble_targets_loop(
-                                        targets,
-                                        audits,
-                                        text_pool,
-                                        0u64,
-                                        resume,
-                                        byte_limit,
-                                        0u64,
-                                        false,
-                                        0u64,
-                                        0u64,
-                                        report_out,
-                                        start_step.written,
-                                        error_out
-                                    )
                             }
                         }
+                    }
+                },
+                preflight.kind == CD_ERR_CORRUPT_DOC -> {
+                    transition preflight.error_target_index < targets.length {
+                        false -> invalid_input_outcome(),
+                        true -> {
+                            let row: ChangeDecisionTargetRow = targets[preflight.error_target_index];
+                            let name_off: u64 = row.target_name_offset;
+                            let name_len: u64 = row.target_name_length;
+                            let err_off: u64 = row.parse_error_offset;
+                            let err_len: u64 = row.parse_error_length;
+                            transition name_off <= text_pool.length && err_off <= text_pool.length {
+                                false -> invalid_input_outcome(),
+                                true -> {
+                                    transition name_len <= text_pool.length - name_off && err_len <= text_pool.length - err_off {
+                                        false -> invalid_input_outcome(),
+                                        true ->
+                                            fail_corrupt_doc(
+                                                preflight.blocked,
+                                                preflight.total_bytes,
+                                                preflight.resolutions_count,
+                                                preflight.reads_count,
+                                                slice_text_span(text_pool, name_off, name_len),
+                                                slice_text_span(text_pool, err_off, err_len),
+                                                error_out
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let start_step: WriteStep = match missing_baseline {
+                        true -> append_bytes(report_out, 0u64, baseline_banner),
+                        false -> WriteStep { ok: true, written: 0u64 }
+                    };
+                    transition start_step.ok {
+                        false -> capacity_outcome(),
+                        true ->
+                            assemble_targets_loop(
+                                targets,
+                                audits,
+                                text_pool,
+                                0u64,
+                                resume,
+                                byte_limit,
+                                0u64,
+                                false,
+                                0u64,
+                                0u64,
+                                report_out,
+                                start_step.written,
+                                error_out
+                            )
                     }
                 }
             }
