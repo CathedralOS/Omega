@@ -567,7 +567,9 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
             blocks?
             reaches |authority|::NetworkSend
         {
-            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::send_raw(sock, bytes, 0);
+            // Only streams may stage a prefix. A connected datagram uses the entire slice.
+            let count: u64 = clamp_u64(bytes.length, 16384);
+            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::send_raw(sock, @bytes[0..count], 0);
             transition n >= 0 {
                 true -> |net|::TransferOutcome::Ok { count: n as u64 },
                 false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(n) }
@@ -769,7 +771,7 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
             reaches |authority|::NetworkSend
         {
             let n: i32 = blocks? |raw_net|::WindowsNetworkHost::send_raw(sock, bytes, 0);
-            transition n >= 0 {
+            transition n >= 0 && (n as u64) == bytes.length {
                 true -> |net|::TransferOutcome::Ok { count: n as u64 },
                 false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(n) }
             }

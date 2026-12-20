@@ -1,11 +1,12 @@
-// Linux native tests exercising `NetworkService` name resolution, UDP/TCP
+// Hosted native tests exercising `NetworkService` name resolution, UDP/TCP
 // loopback, refused connections, authority ceilings, and `Run`-backed receive
 // buffers over POSIX socket syscalls.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 
 #[path = "../../support/project.rs"]
 mod project;
 
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 const NET_BUILD: &str = r#"use main.omg as app;
@@ -37,6 +38,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
+#[cfg(target_os = "linux")]
 const NET_MAIN: &str = r#"use {omega}/language/core/authority/network_authority.omg as net_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
@@ -222,6 +224,7 @@ reaches |proc_auth|::StandardOutput
 }
 "#;
 
+#[cfg(target_os = "linux")]
 #[test]
 fn linux_native_network_loopback_tcp_udp_and_refused() {
     let dir = project::stage(
@@ -274,6 +277,7 @@ fn linux_native_network_loopback_tcp_udp_and_refused() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn linux_native_network_requires_authority_ceiling() {
     let dir = project::stage(
@@ -332,6 +336,7 @@ reaches |proc_exit|::ProcessExit + |net_auth|::NetworkInitiateContact {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn linux_native_network_receive_alongside_access_policy_run() {
     let dir = project::stage(
@@ -526,4 +531,44 @@ crashes? Abort {
         String::from_utf8_lossy(&ran.stdout),
         String::from_utf8_lossy(&ran.stderr)
     );
+}
+
+#[test]
+fn connected_datagrams_reject_invalid_sends_and_preserve_message_boundaries() {
+    let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    peer.set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+    let main = include_str!("../../fixtures/network/native/connected/main.omg")
+        .replace("43210", &peer.local_addr().unwrap().port().to_string());
+    let directory = project::stage(
+        "connected-datagram",
+        &[("build.omg", NET_BUILD), ("main.omg", &main)],
+    );
+    let result = project::build_and_run(directory.path(), &["build.omg"]);
+    assert!(result.status.success(), "{result:?}");
+    let mut received = vec![0; 65536];
+    let count = peer.recv(&mut received).unwrap();
+    assert_eq!(count, 16385);
+    assert_eq!(received[0], 17);
+    assert_eq!(received[16384], 91);
+    assert!(received[1..16384].iter().all(|byte| *byte == 0));
+    #[cfg(target_os = "linux")]
+    for target in ["windows_x86_64", "windows_arm64"] {
+        let output = project::omega(
+            directory.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                target,
+                "build.omg",
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

@@ -90,7 +90,7 @@ boundary trait WindowsNetworkIo {
 
     machine send(
         sock: u64,
-        buf: @[u8; 16384],
+        buf: @[u8; 65536],
         len: i32,
         flags: i32
     ) -> i32
@@ -235,45 +235,6 @@ machine copy_from_28(
         n: u64
     )
         requires n <= dst.length && n <= 28 && i < n
-        reaches none
-        terminates by n - i
-    {
-        dst[i] = src[i];
-        walk(src, dst, i + 1, n)
-    }
-}
-
-machine copy_to_16k(
-    src: @[u8],
-    dst: @mutable [u8; 16384],
-    n: u64
-)
-    requires n <= src.length && n <= 16384
-    reaches none
-{
-    walk(src, dst, 0, n)
-    machine walk(
-        src: @[u8],
-        dst: @mutable [u8; 16384],
-        i: u64,
-        n: u64
-    )
-        requires n <= src.length && n <= 16384 && i <= n
-        reaches none
-        terminates by n - i
-    {
-        transition i < n {
-            true -> step(src, dst, i, n),
-            false -> {}
-        }
-    }
-    machine step(
-        src: @[u8],
-        dst: @mutable [u8; 16384],
-        i: u64,
-        n: u64
-    )
-        requires n <= src.length && n <= 16384 && i < n
         reaches none
         terminates by n - i
     {
@@ -540,13 +501,27 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
         reaches |authority|::NetworkSend
         blocks?
     {
-        let n: u64 = clamp_u64(bytes.length, 16384);
-        mutable buf: [u8; 16384];
-        copy_to_16k(bytes, @mutable buf, n);
-        let rc: i32 = blocks? WindowsNetworkIo::send(sock, @buf, n as i32, flags);
-        transition rc >= 0 {
-            true -> rc,
-            false -> neg_wsa_error()
+        transition bytes.length <= 65536 {
+            true -> blocks? send_buffer(sock, bytes, flags),
+            false -> (0 - |raw_net|::WSA_EMSGSIZE)
+        }
+
+        machine send_buffer(
+            sock: u64,
+            bytes: @[u8],
+            flags: i32
+        ) -> i32
+            requires bytes.length <= 65536
+            reaches |authority|::NetworkSend
+            blocks?
+        {
+            mutable buffer: [u8; 65536];
+            copy_to_64k(bytes, @mutable buffer, bytes.length);
+            let sent: i32 = blocks? WindowsNetworkIo::send(sock, @buffer, bytes.length as i32, flags);
+            transition sent >= 0 {
+                true -> sent,
+                false -> neg_wsa_error()
+            }
         }
     }
 
