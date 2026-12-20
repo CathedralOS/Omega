@@ -1,3 +1,4 @@
+use {application_test_groups}/results.omg as outcomes;
 // Both Build modes share discovery and publication. Ordinary builds run
 // each scheduled engine. Explicit comparison requires both observations.
 // The interpreter-only run command lives in test_groups/entries.omg.
@@ -25,7 +26,6 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
@@ -34,12 +34,12 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {system}/console/stderr.omg as err;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public machine run_page_groups(
+    report: @mutable |outcomes|::Report,
     compare: bool,
     session: @|installed|::Session,
     selected: @[bool],
@@ -63,11 +63,12 @@ public machine run_page_groups(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm_state: @mutable |storage|::InterpreterState
 ) -> |test_entries|::GroupRunResult
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
+    report.count = 0;
     mutable rows: [|policy|::AdmittedTestGroupRow; 512];
     mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     let route: |preflight|::Route = match compare {
@@ -103,6 +104,7 @@ public machine run_page_groups(
                 true -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 false ->
                     blocks? allocate_and_run(
+                        report,
                         compare,
                         session,
                         selected,
@@ -136,6 +138,7 @@ data StreamBuffers {
 }
 
 machine allocate_and_run(
+    report: @mutable |outcomes|::Report,
     compare: bool,
     session: @|installed|::Session,
     selected: @[bool],
@@ -154,7 +157,7 @@ machine allocate_and_run(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm_state: @mutable |storage|::InterpreterState
 ) -> |test_entries|::GroupRunResult
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 512
     terminates?
@@ -171,6 +174,7 @@ machine allocate_and_run(
                     mutable storage: |run|::Run<StreamBuffers in StreamBuffers::Storage, StreamBuffers> in |run|::Run::Live<StreamBuffers in StreamBuffers::Storage, StreamBuffers> = |run|::Run::initialize_zeroed::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move extent);
                     let slots: @mutable [StreamBuffers] = |run|::Run::as_mut_slice::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(@mutable storage);
                     let result: |test_entries|::GroupRunResult = blocks? run_roster(
+                        report,
                         compare,
                         session,
                         selected,
@@ -201,6 +205,7 @@ machine allocate_and_run(
 }
 
 machine run_roster(
+    report: @mutable |outcomes|::Report,
     compare: bool,
     session: @|installed|::Session,
     selected: @[bool],
@@ -221,7 +226,7 @@ machine run_roster(
     slots: @mutable [StreamBuffers],
     cursor: |roster|::Cursor
 ) -> |test_entries|::GroupRunResult
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -248,7 +253,7 @@ machine run_roster(
                             },
                         false -> |engine_plan|::available(@session.groups.rows[group_index], target, |hosted|::HostTarget::profile())
                     };
-                    let failure: |diagnostic|::Failure = blocks? run_single_entry(
+                    let verdict: |outcomes|::Verdict = blocks? run_single_entry(
                         compare,
                         plan,
                         @session.groups.streams,
@@ -272,27 +277,32 @@ machine run_roster(
                         @mutable slots[0].native_stdout[..],
                         @mutable slots[0].native_stderr[..]
                     );
-                    blocks? run_roster(
-                        compare,
-                        session,
-                        selected,
-                        rows,
-                        source,
-                        product,
-                        binding,
-                        discovered,
-                        directory,
-                        target,
-                        emission,
-                        work_budget,
-                        identities,
-                        declarations,
-                        metadata,
-                        tables,
-                        vm_state,
-                        slots,
-                        |roster|::record(after, symbol, failure)
-                    )
+                    transition |outcomes|::append(report, after.registration, symbol, verdict) {
+                        false -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                        true ->
+                            blocks? run_roster(
+                                report,
+                                compare,
+                                session,
+                                selected,
+                                rows,
+                                source,
+                                product,
+                                binding,
+                                discovered,
+                                directory,
+                                target,
+                                emission,
+                                work_budget,
+                                identities,
+                                declarations,
+                                metadata,
+                                tables,
+                                vm_state,
+                                slots,
+                                |roster|::record(after, symbol, |outcomes|::failure(verdict))
+                            )
+                    }
                 }
             }
         }
@@ -322,8 +332,9 @@ machine run_single_entry(
     psi_stderr: @mutable [u8],
     native_stdout: @mutable [u8],
     native_stderr: @mutable [u8]
-) -> |diagnostic|::Failure
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+) -> |
+    outcomes|::Verdict
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -339,7 +350,7 @@ machine run_single_entry(
         @mutable emission.artifact[..]
     );
     transition !published.ok || published.written == 0 || published.written > emission.artifact.length || published.entry_machine_id == 0 {
-        true -> |diagnostic|::Failure::PsiFailed,
+        true -> |outcomes|::Verdict::Failed { reason: |diagnostic|::Failure::PsiFailed },
         false -> {
             let host: u8 = |hosted|::HostTarget::profile();
             let psi: |results|::Psi = match plan.psi {
@@ -398,27 +409,7 @@ machine run_single_entry(
                 native_stdout,
                 native_stderr
             );
-            match failure in |diagnostic|::Failure::None {
-                true -> |err|::ErrorConsole::write_line(passed_on(plan, compare, native)),
-                false -> {}
-            };
-            failure
+            |outcomes|::for_build(failure, plan, compare, native)
         }
-    }
-}
-
-machine passed_on(
-    plan: |engine_plan|::Plan,
-    compare: bool,
-    native: |results|::Native
-) -> @[u8] {
-    transition {
-        compare -> "passed on Psi interpreter, native; native/Psi comparison agrees",
-        !plan.psi -> "passed on native, Psi interpreter explicitly disabled",
-        native in |results|::Native::Observed -> "passed on Psi interpreter, native",
-        native in |results|::Native::Disabled -> "passed on Psi interpreter, native explicitly disabled",
-        native in |results|::Native::Unsupported -> "passed on Psi interpreter, native unavailable (unsupported test services or termination)",
-        native in |results|::Native::SpawnFailed -> "passed on Psi interpreter, native unavailable (could not start executable)",
-        _ -> "passed on Psi interpreter, native unavailable (cross target)"
     }
 }

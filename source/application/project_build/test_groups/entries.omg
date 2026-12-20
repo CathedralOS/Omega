@@ -1,3 +1,4 @@
+use results.omg as outcomes;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use stream_expectations.omg;
 use comparison_diagnostic.omg as diagnostic;
@@ -351,6 +352,7 @@ public machine admit_and_discover(
 // every concrete direct test satisfying each enabled group requirement, and
 // execute each test in the Psi interpreter in registration order.
 public machine execute_page_groups(
+    report: @mutable |outcomes|::Report,
     session: @|installed|::Session,
     selected: @[bool],
     build_pool: @[u8],
@@ -377,6 +379,7 @@ public machine execute_page_groups(
 ) -> GroupRunResult
     terminates?
     crashes? Trap {
+    report.count = 0;
     mutable rows: [|policy|::AdmittedTestGroupRow; 512];
     mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     transition admit_and_discover(
@@ -408,6 +411,7 @@ public machine execute_page_groups(
                 true -> GroupRunResult::DiscoveryFailed,
                 false ->
                     run_roster(
+                        report,
                         session,
                         selected,
                         @rows[..admitted_count],
@@ -434,6 +438,7 @@ public machine execute_page_groups(
 }
 
 machine run_roster(
+    report: @mutable |outcomes|::Report,
     session: @|installed|::Session,
     selected: @[bool],
     rows: @[|policy|::AdmittedTestGroupRow],
@@ -495,27 +500,33 @@ machine run_roster(
                     |stream_expectations|::psi(@session.groups.streams, after.registration, captured, stdout, stderr)
                 }
             };
-            run_roster(
-                session,
-                selected,
-                rows,
-                source,
-                product,
-                binding,
-                discovered,
-                target,
-                publication,
-                output,
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                stdout,
-                stderr,
-                vm,
-                |roster|::record(after, symbol, failure)
-            )
+            let verdict: |outcomes|::Verdict = |outcomes|::for_psi(failure);
+            transition |outcomes|::append(report, after.registration, symbol, verdict) {
+                false -> GroupRunResult::DiscoveryFailed,
+                true ->
+                    run_roster(
+                        report,
+                        session,
+                        selected,
+                        rows,
+                        source,
+                        product,
+                        binding,
+                        discovered,
+                        target,
+                        publication,
+                        output,
+                        work_budget,
+                        identities,
+                        declarations,
+                        metadata,
+                        tables,
+                        stdout,
+                        stderr,
+                        vm,
+                        |roster|::record(after, symbol, failure)
+                    )
+            }
         }
     }
 }
