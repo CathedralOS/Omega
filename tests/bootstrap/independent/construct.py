@@ -1247,7 +1247,7 @@ CLI_DEPENDENCIES = {
     'lowered_program_call_closure_and_providers': (),
     'lowered_program_contracts_and_math': (),
     'lowered_program_width_inventory': (),
-    'prepared_source': ('symbol_table',),
+    'prepared_source': ('compiler_foundation', 'symbol_table'),
     'bundled_declarations': ('compiler_foundation', 'wire',),
     'source_declarations': ('compiler_foundation', 'omega_source_text', 'source_admission',),
     'symbol_resolved_trees_lookup_and_source_queries': (),
