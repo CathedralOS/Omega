@@ -1643,3 +1643,36 @@ pub(super) fn publish(
     module.identities = identities.build();
     Ok(())
 }
+
+#[test]
+fn activation_boolean_argument_identity_preserves_both_width_words() {
+    use prepared_source::side_table::PreparedSideTable;
+    use source_text::SourceId;
+    use symbol_resolved_trees::side_table::ResolvedSideTable;
+    use syntax_trees::SyntaxTrees;
+    use typed_trees::side_table::{TypeId, TypedSideTable, TypedSideTableCounts};
+
+    let syntax = SyntaxTrees::new(SourceId(1));
+    let dense = syntax.dense_index();
+    let resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let byte = typed.type_pool.intern_boolean(8).unwrap();
+    let wide = typed.type_pool.intern_boolean((1 << 32) + 8).unwrap();
+    let prepared = PreparedSideTable::new();
+    let context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let mut module = TerminalModule::declarations();
+    let mut identities = TerminalIdentityTableBuilder::default();
+    let mut identity = |ty: TypeId| {
+        identity_from_type_arg(&context, &mut module, &mut identities, ty.raw()).unwrap()
+    };
+    let truth = identity(TypeId::BOOL);
+    let narrow = identity(byte);
+    let full = identity(wide);
+    assert_eq!(truth, compiler_type_identity("bool"));
+    assert_eq!(narrow, compiler_type_identity("bool8"));
+    assert_eq!(full, compiler_type_identity("bool4294967304"));
+    let (_, declared, issued) = publication_types("Sender", &narrow, 0);
+    let (_, wide_declared, wide_issued) = publication_types("Sender", &full, 0);
+    assert_ne!(declared, wide_declared);
+    assert_ne!(issued, wide_issued);
+}
