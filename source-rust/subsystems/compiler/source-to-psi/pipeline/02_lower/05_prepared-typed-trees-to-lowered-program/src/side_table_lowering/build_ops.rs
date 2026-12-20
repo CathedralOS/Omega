@@ -802,7 +802,10 @@ fn lower_typed_id_to_build_type(
     let row = lowerer.context.typed.type_pool.row(ty)?;
     match row.kind {
         TypeKind::Unit => Some(LoweredBuildType::Unit),
-        TypeKind::Bool => Some(LoweredBuildType::Named("bool".to_owned(), span)),
+        TypeKind::Bool => Some(LoweredBuildType::Named(
+            lowerer.context.typed.type_pool.scalar_name(ty)?,
+            span,
+        )),
         TypeKind::Data => {
             let item = lowerer.context.item_for_symbol(row.data_first)?;
             let syntax_trees::item::Item::Data(data) = lowerer.context.syntax.items.item(item)

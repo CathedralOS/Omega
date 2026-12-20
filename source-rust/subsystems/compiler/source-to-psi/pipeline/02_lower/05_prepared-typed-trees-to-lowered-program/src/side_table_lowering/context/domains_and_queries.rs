@@ -77,7 +77,7 @@ impl<'a> SideTableContext<'a> {
                     TypeKind::Int => {
                         return self.integer_type(ty).map(|integer| format!("{integer:?}"));
                     }
-                    TypeKind::Bool => return Some("bool".to_owned()),
+                    TypeKind::Bool => return self.typed.type_pool.scalar_name(ty),
                     _ => return None,
                 }
             }

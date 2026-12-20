@@ -1191,6 +1191,28 @@ impl<'input> SideTableTyper<'input> {
                 }
                 interned
             }
+            // Stage 02 binds an unsuffixed literal application to the decimal
+            // builtin. Recover its width from the original, immutable syntax.
+            TypeReferenceNode::Generic {
+                base_name,
+                lifetime_arguments,
+                arguments,
+            } if base_name.as_str(self.ast) == "bool"
+                && lifetime_arguments.is_empty()
+                && self
+                    .resolved
+                    .type_symbol(self.dense_index, handle)
+                    .is_some()
+                && let [arg] = self.ast.type_references.type_reference_handles(*arguments)
+                && let TypeReferenceNode::ConstExpression(expr) =
+                    self.ast.type_references.type_reference(*arg)
+                && let ExpressionNode::Integer(literal) =
+                    self.ast.expressions.expression(*expr)
+                && literal.landing().is_none()
+                && let Some(width) = literal.value_u64().filter(|&width| width != 0) =>
+            {
+                self.typed.type_pool.intern_boolean(width)
+            }
             TypeReferenceNode::Generic {
                 base_name,
                 lifetime_arguments,

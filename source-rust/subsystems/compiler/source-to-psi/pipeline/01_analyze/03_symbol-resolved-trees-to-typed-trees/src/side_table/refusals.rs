@@ -113,7 +113,7 @@ impl SideTableTyper<'_> {
                 row.data_second
             ),
             TypeKind::Float => format!("f{}", row.data_first),
-            TypeKind::Bool => "bool".into(),
+            TypeKind::Bool => pool.scalar_name(carrier)?,
             TypeKind::Unit => "()".into(),
             TypeKind::Str => "str".into(),
             TypeKind::UntypedInt => "anonymous integer".into(),
