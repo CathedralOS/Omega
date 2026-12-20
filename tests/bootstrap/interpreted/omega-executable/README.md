@@ -36,9 +36,15 @@ A parameterless requirement may use a forwarding adapter. Mutable fixture
 parameters require an adapter. The adapter and its callback alias may live
 in other files of the same package. D resolves each parameter in its own
 file and checks arity, type identity and effects. Two records with the
-same name in different files remain distinct.
-D checks these declarations even in files
-imported only by the Build. Ordinary publication does not run tests. Test
+same name in different files remain distinct. D checks these declarations
+even in files imported only by the Build.
+
+An open static callback can receive a requirement with `reaches none`.
+A callback with that ceiling needs a service-free requirement, and an
+adapter with that ceiling needs a service-free callback. The service
+analysis checks each selected Product implementation against its ceiling,
+including authored services and calls through helpers.
+Ordinary publication does not run tests. Test
 providers and private filesystem inputs remain outside this profile.
 The smoke program
 returns [42](../../conformance/omega/expected.txt).

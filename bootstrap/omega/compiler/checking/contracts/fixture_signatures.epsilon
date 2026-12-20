@@ -77,6 +77,14 @@ machine OmegaScalarCompiler::static_callable_header(@mutable self, row: OmegaMac
     }
 }
 
+// Bits 1 and 2 permit crashes and nontermination. Bit 4 restricts reach
+// to the empty set. An open static binder accepts a service-free selection,
+// but a caller with an empty ceiling cannot call through an open binder.
+machine omega_callback_fits(actual: i32, allowed: i32) -> i32 {
+    let permissions: i32 = actual & 3;
+    return ((allowed & permissions) == permissions) && ((allowed & 4) <= (actual & 4));
+}
+
 machine OmegaScalarCompiler::check_static_body(@mutable self, source: @[u8], owner: i32,
     row: OmegaMachineStateSyntax, param: OmegaStaticParameterSyntax) -> i32 {
     let item: OmegaMachineSyntax = self.parser.machine_items[owner];
@@ -133,8 +141,8 @@ machine OmegaScalarCompiler::check_static_body(@mutable self, source: @[u8], own
         }
     }
     machine ceiling(signature: i32, allowed: i32, actual: i32) {
-        transition (actual & allowed) == actual {
-            true -> statements(signature, 0)
+        transition omega_callback_fits(actual, allowed) {
+            1 -> statements(signature, 0)
             _ -> invalid(param.name.start)
         }
     }
@@ -314,14 +322,15 @@ machine OmegaScalarCompiler::registration_fixture(@mutable self, source: @[u8], 
     machine callback(item: OmegaMachineSyntax, actual: OmegaCallableSignatureSyntax) {
         transition (actual.has_return_type == 0) && (required.parameter_count == actual.parameter_count) &&
             (self.concrete_signature(source, actual, 1, 1) == 1) {
-            true -> effects(actual, self.signature_effects(source, required.first_clause, required.clause_count, 1),
-                self.signature_effects(source, actual.first_clause, actual.clause_count, 1),
-                self.signature_effects(source, item.first_clause, item.clause_count, 1))
+            true -> effects(actual, self.requirement_effects(source, required.first_clause, required.clause_count),
+                self.requirement_effects(source, actual.first_clause, actual.clause_count),
+                self.requirement_effects(source, item.first_clause, item.clause_count))
             _ -> 0
         }
     }
     machine effects(actual: OmegaCallableSignatureSyntax, wanted: i32, supplied: i32, allowed: i32) {
-        transition (wanted == supplied) && (allowed >= 0) && ((supplied & allowed) == supplied) {
+        transition (allowed >= 0) && ((wanted & 3) == (supplied & 3)) &&
+            (omega_callback_fits(wanted, supplied) == 1) && (omega_callback_fits(supplied, allowed) == 1) {
             true -> parameters(actual.first_parameter, 0)
             _ -> 0
         }

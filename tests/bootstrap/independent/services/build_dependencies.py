@@ -290,14 +290,18 @@ def deployments():
     limited = checked_trait.replace(b'();', b'() reaches none;')
     implementation = (b'use checks.omg; machine test() satisfies |checks|::Checks::exercise {} '
                       b'public machine one()->u8 {test(); 42}')
-    for name, declaration, caller, supported in [
-        ('unused', limited, b'use checks.omg; public machine one()->u8 {42}', True),
-        ('plain', checked_trait, implementation, True),
-        ('ceiling', limited, implementation, False),
+    service = b' public boundary trait Audit {} machine record() reaches Audit {}'
+    for name, declaration, caller, failure in [
+        ('unused', limited, b'use checks.omg; public machine one()->u8 {42}', None),
+        ('plain', checked_trait, implementation, None),
+        ('ceiling', limited, implementation, None),
+        ('explicit-empty', limited, implementation.replace(b'exercise {}', b'exercise reaches none {}'), None),
+        ('authored-service', limited, implementation.replace(b'exercise {}', b'exercise reaches Audit {}') + service, b'test()'),
+        ('inferred-service', limited, implementation.replace(b'exercise {}', b'exercise {record();}') + service, b'record();'),
     ]:
         wire, roots, rows = with_extra([(1, declaration)], ['checks.omg'], left_source=caller,
                                       left_build_uses=b'use checks.omg;', left_build_body=register_group)
-        expected = 42 if supported else b'\0' + struct.pack('<II', 2, rows[3][1] + declaration.index(b'trait'))
+        expected = 42 if failure is None else b'\0' + struct.pack('<II', 1, rows[1][1] + caller.index(failure))
         yield 'test-group-supplier-product-' + name, wire, roots, expected
 
     unsupported_dep = b'public proposition unused_fact(port: u16, byte: u8);'
