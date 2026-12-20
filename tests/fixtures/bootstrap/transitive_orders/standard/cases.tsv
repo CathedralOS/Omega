@@ -1792,3 +1792,11 @@ pr223_nested_field_eq_const_wrong_bad	refuse	2	0	ensures src.len != 0u64 || resu
 pr223_result_field_sum_missing_zero_guard_bad	refuse	2	0	ensures result.arena_len == arena_len + src.len {
 pr223_result_field_sum_wrong_field_bad	refuse	2	0	ensures result.arena_len == arena_len + src.len {
 pr223_wrapper_forwards_swapped_args_bad	refuse	2	0	ensures result.span.len == want.len {
+pr223_i128_u64_mixed_cmp_ok	exit	42
+pr223_offset_order_mid_strict_ok	exit	42
+pr223_offset_order_le_outer_bad	refuse	2	0	seen[seen_count] = 42u32;
+pr223_offset_order_no_guard_bad	refuse	2	0	seen[seen_count] = 42u32;
+pr223_offset_order_shift_two_bad	refuse	2	0	seen[seen_count] = 42u32;
+pr223_offset_order_mutated_index_bad	refuse	2	0	seen[idx] = 42u32;
+pr223_i128_i64_mixed_cmp_bad	refuse	2	0	machine bad_cmp
+pr223_u128_u64_mixed_cmp_bad	refuse	2	0	machine bad_cmp

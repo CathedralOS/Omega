@@ -1,0 +1,55 @@
+machine check_fwd(a: i128, b: u64) -> u8 {
+    let lt: u8 = match a < b { true -> 1u8, _ -> 0u8 };
+    let le: u8 = match a <= b { true -> 2u8, _ -> 0u8 };
+    let gt: u8 = match a > b { true -> 4u8, _ -> 0u8 };
+    let ge: u8 = match a >= b { true -> 8u8, _ -> 0u8 };
+    let eq: u8 = match a == b { true -> 16u8, _ -> 0u8 };
+    let ne: u8 = match a != b { true -> 32u8, _ -> 0u8 };
+    lt + le + gt + ge + eq + ne
+}
+
+machine check_rev(b: u64, a: i128) -> u8 {
+    let lt: u8 = match b < a { true -> 1u8, _ -> 0u8 };
+    let le: u8 = match b <= a { true -> 2u8, _ -> 0u8 };
+    let gt: u8 = match b > a { true -> 4u8, _ -> 0u8 };
+    let ge: u8 = match b >= a { true -> 8u8, _ -> 0u8 };
+    let eq: u8 = match b == a { true -> 16u8, _ -> 0u8 };
+    let ne: u8 = match b != a { true -> 32u8, _ -> 0u8 };
+    lt + le + gt + ge + eq + ne
+}
+
+machine check_u8_fwd(a: i128, b: u8) -> bool {
+    a > b
+}
+
+machine check_u8_rev(b: u8, a: i128) -> bool {
+    b < a
+}
+
+public machine main() -> u8 {
+    let max_u64: u64 = 18446744073709551615u64;
+    let max_u64_128: i128 = max_u64 as i128;
+    let above_u64: i128 = max_u64_128 + 1i128;
+    let neg_above: i128 = 0i128 - above_u64;
+    let neg1: i128 = -1i128;
+    let zero128: i128 = 0i128;
+    match check_fwd(neg_above, 0u64) == 35u8
+        && check_fwd(neg1, 0u64) == 35u8
+        && check_fwd(zero128, 0u64) == 26u8
+        && check_fwd(zero128, max_u64) == 35u8
+        && check_fwd(max_u64_128, max_u64) == 26u8
+        && check_fwd(above_u64, max_u64) == 44u8
+        && check_rev(0u64, neg_above) == 44u8
+        && check_rev(0u64, neg1) == 44u8
+        && check_rev(0u64, zero128) == 26u8
+        && check_rev(max_u64, zero128) == 44u8
+        && check_rev(max_u64, max_u64_128) == 26u8
+        && check_rev(max_u64, above_u64) == 35u8
+        && check_u8_fwd(above_u64, 255u8)
+        && !check_u8_fwd(neg1, 0u8)
+        && check_u8_rev(255u8, above_u64)
+        && !check_u8_rev(0u8, neg1) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

@@ -472,13 +472,66 @@ machine OmegaScalarCompiler::emit_wide128_comparison(@mutable self, expression: 
     let lkind: i32 = self.cell_types[98304 + row.left];
     let rkind: i32 = self.cell_types[98304 + row.right];
     let signed_order: i32 = (lkind == 129) || (rkind == 129);
-    transition (self.emit_value(row.left) == 1) &&
-        (self.emit_value_store(98304 + row.left) == 1) &&
-        (self.emit_value(row.right) == 1) &&
-        (self.tape.emit_rr(2, 2, 0) == 1) &&
-        (self.emit_cell_address(0, self.cell_address(98304 + row.left)) == 1) {
-        true -> call_cmp(row.operator, signed_order)
-        _ -> 0
+    transition (lkind == 129) && (rkind != 129) {
+        true -> emit_i128_u64(row)
+        _ -> check_rev(row, lkind, rkind, signed_order)
+    }
+    machine check_rev(brow: OmegaBinaryExpressionSyntax, lk: i32, rk: i32, is_signed: i32) {
+        transition (lk != 129) && (rk == 129) {
+            true -> emit_u64_i128(brow)
+            _ -> emit_both128(brow, is_signed)
+        }
+    }
+    machine emit_i128_u64(brow: OmegaBinaryExpressionSyntax) {
+        transition (self.emit_value(brow.left) == 1) &&
+            (self.emit_value_store(98304 + brow.left) == 1) &&
+            (self.emit_value(brow.right) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_cell_address(0, self.cell_address(98304 + brow.left)) == 1) &&
+            (self.emit_wide128_helper(9) == 1) {
+            true -> result(brow.operator)
+            _ -> 0
+        }
+    }
+    machine emit_u64_i128(brow: OmegaBinaryExpressionSyntax) {
+        transition (self.emit_value(brow.left) == 1) &&
+            (self.emit_value_store(98304 + brow.left) == 1) &&
+            (self.emit_value(brow.right) == 1) &&
+            (self.emit_cell_address(2, self.cell_address(98304 + brow.left)) == 1) {
+            true -> load_unsigned_r2(brow, self.cell_sizes[98304 + brow.left])
+            _ -> 0
+        }
+    }
+    machine load_unsigned_r2(brow: OmegaBinaryExpressionSyntax, size: i32) {
+        transition size {
+            1 -> finish_u64_i128(brow, self.tape.emit_rr(8, 2, 2))
+            _ -> finish_u64_i128(brow, self.tape.emit_rr(10, 2, 2))
+        }
+    }
+    machine finish_u64_i128(brow: OmegaBinaryExpressionSyntax, loaded: i32) {
+        transition (loaded == 1) && (self.emit_wide128_helper(9) == 1) {
+            true -> result_flipped(brow.operator)
+            _ -> 0
+        }
+    }
+    machine result_flipped(op: OmegaBinaryOperatorKind) {
+        transition op {
+            OmegaBinaryOperatorKind::Less -> result(OmegaBinaryOperatorKind::Greater)
+            OmegaBinaryOperatorKind::LessEqual -> result(OmegaBinaryOperatorKind::GreaterEqual)
+            OmegaBinaryOperatorKind::Greater -> result(OmegaBinaryOperatorKind::Less)
+            OmegaBinaryOperatorKind::GreaterEqual -> result(OmegaBinaryOperatorKind::LessEqual)
+            _ -> result(op)
+        }
+    }
+    machine emit_both128(brow: OmegaBinaryExpressionSyntax, is_signed: i32) {
+        transition (self.emit_value(brow.left) == 1) &&
+            (self.emit_value_store(98304 + brow.left) == 1) &&
+            (self.emit_value(brow.right) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_cell_address(0, self.cell_address(98304 + brow.left)) == 1) {
+            true -> call_cmp(brow.operator, is_signed)
+            _ -> 0
+        }
     }
     machine call_cmp(op: OmegaBinaryOperatorKind, is_signed: i32) {
         transition self.emit_wide128_helper(6 + is_signed) {
@@ -514,7 +567,7 @@ machine OmegaScalarCompiler::emit_wide128_helper(@mutable self, slot: i32) -> i3
 machine OmegaScalarCompiler::emit_wide128_helpers(@mutable self) -> i32 {
     transition true { true -> next(0) }
     machine next(slot: i32) {
-        transition slot < 9 { true -> label(slot, self.wide128_helper_labels[slot]) _ -> 1 }
+        transition slot < 10 { true -> label(slot, self.wide128_helper_labels[slot]) _ -> 1 }
     }
     machine label(slot: i32, entry: i32) {
         transition entry >= 0 { true -> emit(slot, entry) _ -> next(slot + 1) }
@@ -530,6 +583,7 @@ machine OmegaScalarCompiler::emit_wide128_helpers(@mutable self) -> i32 {
             6 -> emitted(slot, self.emit_rt_cmp128(entry, 0))
             7 -> emitted(slot, self.emit_rt_cmp128(entry, 1))
             8 -> emitted(slot, self.emit_rt_sdivrem128(entry, 1))
+            9 -> emitted(slot, self.emit_rt_cmp128_i128_u64(entry))
             _ -> next(slot + 1)
         }
     }
@@ -1030,4 +1084,37 @@ machine OmegaScalarCompiler::emit_rt_cmp128(@mutable self, entry: i32, signed_or
             (self.tape.emit_imm(0, 0, 0) == 1) &&
             (self.tape.emit_ret() == 1);
     }
+}
+
+// Inputs: r0 = &a (signed i128), r2 = b (unsigned <= 64-bit, zero-extended).
+// Output: r0 = -1 if a < b, 0 if a == b, 1 if a > b.
+machine OmegaScalarCompiler::emit_rt_cmp128_i128_u64(@mutable self, entry: i32) -> i32 {
+    let check_lo: i32 = self.tape.new_label();
+    let lt: i32 = self.tape.new_label();
+    let eq: i32 = self.tape.new_label();
+    return (check_lo >= 0) && (lt >= 0) && (eq >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_imm(215, 8, 0) == 1) &&
+        (self.tape.emit_rr(10, 210, 0) == 1) &&
+        (self.tape.emit_rr(3, 0, 215) == 1) &&
+        (self.tape.emit_rr(10, 211, 0) == 1) &&
+        (self.tape.emit_imm(213, 0, 0) == 1) &&
+        (self.tape.emit_imm(218, 0, -2147483648) == 1) &&
+        (self.tape.emit_rrx_label(16, 211, 213, check_lo) == 1) &&
+        (self.tape.emit_rrx_label(15, 211, 213, lt) == 1) &&
+        (self.tape.emit_imm(0, 1, 0) == 1) &&
+        (self.tape.emit_ret() == 1) &&
+        (self.tape.define_label(check_lo) == 1) &&
+        (self.tape.emit_rrx_label(16, 210, 2, eq) == 1) &&
+        (self.tape.emit_rr(3, 210, 218) == 1) &&
+        (self.tape.emit_rr(3, 2, 218) == 1) &&
+        (self.tape.emit_rrx_label(15, 210, 2, lt) == 1) &&
+        (self.tape.emit_imm(0, 1, 0) == 1) &&
+        (self.tape.emit_ret() == 1) &&
+        (self.tape.define_label(lt) == 1) &&
+        (self.tape.emit_imm(0, -1, -1) == 1) &&
+        (self.tape.emit_ret() == 1) &&
+        (self.tape.define_label(eq) == 1) &&
+        (self.tape.emit_imm(0, 0, 0) == 1) &&
+        (self.tape.emit_ret() == 1);
 }
