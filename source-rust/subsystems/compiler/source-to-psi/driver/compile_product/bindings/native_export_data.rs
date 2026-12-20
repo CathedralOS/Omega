@@ -710,25 +710,6 @@ pub fn materialize_exported_data_objects_from_side_tables(
     }
 }
 
-fn machine_declares_trap_crash(
-    syntax: &SyntaxTrees,
-    machine: &syntax_trees::item::Machine,
-) -> bool {
-    syntax
-        .items
-        .capability_contracts(machine.contracts)
-        .iter()
-        .any(|contract| {
-            matches!(
-                contract.kind,
-                syntax_trees::item::CapabilityContractKind::Crashes {
-                    cause: syntax_trees::item::CrashCause::Trap,
-                    ..
-                }
-            )
-        })
-}
-
 fn resolve_private_slot_from_provider(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     providers: &[super::super::providers::provider_declarations::SideTableProviderSelection],
@@ -777,41 +758,34 @@ fn resolve_private_slot_from_provider(
     }) else {
         return Ok(None);
     };
-    let Some((member_index, member_machine)) =
-        syntax
-            .root_item_handles()
-            .iter()
-            .copied()
-            .find_map(|handle| {
-                if resolved.item_symbol(dense_index, handle) != Some(selection.provider.symbol) {
-                    return None;
-                }
-                let Item::Conformance(conformance) = syntax.root_item(handle) else {
-                    return None;
-                };
-                syntax
-                    .items
-                    .conformance_members(conformance.members)
-                    .iter()
-                    .enumerate()
-                    .find_map(|(idx, member)| match member {
-                        syntax_trees::item::ConformanceMember::Machine(machine)
-                            if machine.name.as_str(syntax) == required_method_name =>
-                        {
-                            Some((idx, machine))
-                        }
-                        _ => None,
-                    })
-            })
+    let Some(member_index) = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .find_map(|handle| {
+            if resolved.item_symbol(dense_index, handle) != Some(selection.provider.symbol) {
+                return None;
+            }
+            let Item::Conformance(conformance) = syntax.root_item(handle) else {
+                return None;
+            };
+            syntax
+                .items
+                .conformance_members(conformance.members)
+                .iter()
+                .enumerate()
+                .find_map(|(idx, member)| match member {
+                    syntax_trees::item::ConformanceMember::Machine(machine)
+                        if machine.name.as_str(syntax) == required_method_name =>
+                    {
+                        Some(idx)
+                    }
+                    _ => None,
+                })
+        })
     else {
         return Ok(None);
     };
-    if machine_declares_trap_crash(syntax, member_machine) {
-        return Err(format!(
-            "private callback `{}::{}` bound for exported data `{export_path}` may unwind `Trap` across foreign frames; declare `crashes none` or abort-only boundary handling",
-            selection.provider.path, required_method_name
-        ));
-    }
     let Some(member_symbol) =
         resolved.conformance_member_symbol(selection.provider.symbol.raw(), member_index)
     else {
