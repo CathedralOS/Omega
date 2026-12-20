@@ -701,3 +701,58 @@ public machine evaluate_callable_binder(
         _ -> VERDICT_UNSERVED_TERMINATION_PROOF
     }
 }
+
+// --- #24021 Generic callable family arity and polymorphic callable redirection ---
+
+public data ConstCallableArityInput [copy] {
+    expected_static_param_count: u64;
+    supplied_static_arg_count: u64;
+    callback_static_param_count: u64;
+    expected_runtime_param_count: u64;
+    callback_runtime_param_count: u64;
+}
+
+public data PolymorphicCallableRedirect [copy] {
+    redirected: bool;
+    target_machine_symbol: u64;
+    preserves_conformance_owner: bool;
+}
+
+// Mirrors `#24021` `calls.rs`: verify static argument arity, callback static
+// parameter counts, and runtime arity for `const` callable binders.
+public machine validate_const_callable_binder_arity(
+    input: ConstCallableArityInput
+) -> u8 {
+    match {
+        input.supplied_static_arg_count != input.expected_static_param_count -> VERDICT_REJECT_STATIC_PARAMETERS,
+        input.callback_static_param_count != input.expected_static_param_count -> VERDICT_REJECT_STATIC_PARAMETERS,
+        input.callback_runtime_param_count != input.expected_runtime_param_count -> VERDICT_REJECT_RUNTIME_ARITY,
+        _ -> VERDICT_OK
+    }
+}
+
+// Mirrors `#24021` Stage 04 polymorphic callable parameter redirection and
+// `conformance_owner` threading for nested trait-default helpers.
+public machine plan_polymorphic_callable_redirect(
+    callee_is_callable_param: bool,
+    bound_machine_valid: bool,
+    bound_machine_symbol: u64,
+    in_trait_default_helper: bool,
+    has_conformance_owner: bool
+) -> PolymorphicCallableRedirect {
+    let can_redirect: bool = callee_is_callable_param && bound_machine_valid && bound_machine_symbol != 0u64;
+    match can_redirect {
+        false ->
+            PolymorphicCallableRedirect {
+                redirected: false,
+                target_machine_symbol: 0u64,
+                preserves_conformance_owner: in_trait_default_helper && has_conformance_owner
+            },
+        true ->
+            PolymorphicCallableRedirect {
+                redirected: true,
+                target_machine_symbol: bound_machine_symbol,
+                preserves_conformance_owner: in_trait_default_helper && has_conformance_owner
+            }
+    }
+}

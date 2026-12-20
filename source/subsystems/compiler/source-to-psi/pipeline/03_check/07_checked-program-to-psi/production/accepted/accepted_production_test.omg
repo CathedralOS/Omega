@@ -322,3 +322,22 @@ public machine test_sparse_strictly_ordered_unsafe_services_twins()
     mutable tiny_kind: [u64; 4];
     assert_true(|accepted|::map_sparse_unsafe_services(@sparse_services[..], 3u64, @canonical[..], 2u64, @mutable tiny_has[..], @mutable tiny_kind[..]).status_code == |accepted|::SPARSE_SERVICES_ERR_CAPACITY);
 }
+
+// #23894: Applied `LoweredBuildOperand` publication on `Description` preserves `operand_span`.
+public machine test_published_description_operand_plan_twins()
+    satisfies Stage07AcceptedProductionTests::run
+    crashes? Trap {
+    // Positive twin 1: applied operand preserves `operand_span` and application ID.
+    let applied: |accepted|::DescriptionOperandPlan = |accepted|::plan_published_description_operand(true, true, 777u64, 12u64, 48u64);
+    assert_true(applied.kind == |accepted|::DESC_OPERAND_APPLIED && applied.preserved_span_start == 12u64 && applied.preserved_span_end == 48u64
+        && applied.application_id == 777u64);
+
+    // Positive twin 2: absent lowered operand falls back to plain path with application_id 0.
+    let plain: |accepted|::DescriptionOperandPlan = |accepted|::plan_published_description_operand(false, false, 777u64, 12u64, 48u64);
+    assert_true(plain.kind == |accepted|::DESC_OPERAND_PLAIN_PATH && plain.preserved_span_start == 12u64 && plain.preserved_span_end == 48u64
+        && plain.application_id == 0u64);
+
+    // Negative twin: invalid lowered operand fails closed with publish error.
+    let failed: |accepted|::DescriptionOperandPlan = |accepted|::plan_published_description_operand(true, false, 777u64, 12u64, 48u64);
+    assert_true(failed.kind == |accepted|::DESC_OPERAND_ERR_PUBLISH && failed.application_id == 0u64);
+}
