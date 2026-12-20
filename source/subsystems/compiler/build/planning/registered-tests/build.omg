@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use file_observations_test.omg as test;
+use wasm_memory_test.omg as memory;
 
 machine build(
     builder: @mutable BuildPlan
@@ -8,5 +9,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: ".." }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi-to-code/targets/target" }));
+    _ = builder.tests.group::<|memory|::WasmMemoryTests::run>();
     _ = builder.tests.group::<|test|::FileObservationsTests::run>();
 }

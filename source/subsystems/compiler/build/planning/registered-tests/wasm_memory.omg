@@ -1,0 +1,400 @@
+// Scan for shared memory when choosing Wasmtime features.
+// Mirrors registered_tests/wasm.rs. The reader never crosses a section's
+// payload. A component may contain core modules or nested component bytes.
+const MAX_COMPONENT_DEPTH: u64 = 32;
+
+data Input [copy] {
+    case Header;
+    case CoreSections;
+    case ComponentSections;
+}
+
+public machine uses_shared_memory(
+    bytes: @[u8]
+) -> bool {
+    mutable limits: [u64; MAX_COMPONENT_DEPTH];
+    scan(bytes, 0, bytes.length, Input::Header, @mutable limits[..], 0, bytes.length)
+}
+
+// Only components can contain other binaries. Remember their ends so that
+// finishing a child resumes at its next sibling, without recursive host calls.
+// One step per byte suffices. A header consumes eight bytes. Each section
+// consumes at least two, covering both entry and return for a nested binary.
+machine scan(
+    bytes: @[u8],
+    offset: u64,
+    limit: u64,
+    input: Input,
+    parents: @mutable [u64],
+    depth: u64,
+    steps: u64
+) -> bool
+    requires offset <= limit && limit <= bytes.length
+    requires depth <= parents.length
+    terminates by steps
+{
+    transition steps == 0 {
+        true -> false,
+        false -> {
+            let step: Step = read_step(bytes, offset, limit, input);
+            transition step {
+                Step::Shared -> true,
+                Step::Done -> {
+                    transition depth == 0 {
+                        true -> false,
+                        false -> {
+                            let outer: u64 = parents[depth - 1];
+                            transition limit <= outer && outer <= bytes.length {
+                                true -> scan(bytes, limit, outer, Input::ComponentSections, parents, depth - 1, steps - 1),
+                                false -> false
+                            }
+                        }
+                    }
+                },
+                Step::Continue { next, mode } -> {
+                    transition offset < next && next <= limit {
+                        true -> scan(bytes, next, limit, mode, parents, depth, steps - 1),
+                        false -> false
+                    }
+                },
+                Step::Child { start, end } -> {
+                    transition {
+                        offset >= start || start > end || end > limit -> false,
+                        depth >= parents.length -> scan(bytes, end, limit, Input::ComponentSections, parents, depth, steps - 1),
+                        _ -> {
+                            parents[depth] = limit;
+                            scan(bytes, start, end, Input::Header, parents, depth + 1, steps - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Step [copy] {
+    case Done;
+    case Shared;
+    case Child(start: u64, end: u64);
+    case Continue(next: u64, mode: Input);
+}
+
+machine read_step(
+    bytes: @[u8],
+    offset: u64,
+    limit: u64,
+    input: Input
+) -> Step
+    requires offset <= limit && limit <= bytes.length
+{
+    transition {
+        offset == limit -> Step::Done,
+        input in Input::Header -> {
+            transition limit - offset < 8 {
+                true -> Step::Done,
+                false -> header(@bytes[offset..limit], advance_wasm_offset(offset, 8, limit))
+            }
+        },
+        // Core sections are ordered. Imports and memories never follow section 5.
+        input in Input::CoreSections && bytes[offset] > 5 -> Step::Done,
+        _ -> {
+            let id: u8 = bytes[offset];
+            let size: LebDecodeResult = read_leb_u32(bytes, offset + 1, limit);
+            let start: u64 = size.next_offset;
+            transition {
+                !size.valid || size.decoded_value > limit - start -> Step::Done,
+                _ -> {
+                    let end: u64 = advance_wasm_offset(start, size.decoded_value, limit);
+                    transition {
+                        input in Input::ComponentSections && id == 1 -> Step::Child { start: start, end: end },
+                        input in Input::CoreSections && core_section(id, @bytes[start..end]) -> Step::Shared,
+                        _ -> Step::Continue { next: end, mode: input }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine header(
+    bytes: @[u8],
+    next: u64
+) -> Step {
+    transition {
+        bytes.length < 8 -> Step::Done,
+        bytes[0] != 0 || bytes[1] != 97 || bytes[2] != 115 || bytes[3] != 109 || bytes[5] != 0 || bytes[7] != 0 -> Step::Done,
+        bytes[4] == 1 && bytes[6] == 0 -> Step::Continue { next: next, mode: Input::CoreSections },
+        bytes[4] == 13 && bytes[6] == 1 -> Step::Continue { next: next, mode: Input::ComponentSections },
+        _ -> Step::Done
+    }
+}
+
+machine core_section(
+    id: u8,
+    payload: @[u8]
+) -> bool {
+    transition {
+        id != 2 && id != 5 -> false,
+        _ -> {
+            let count: LebDecodeResult = read_leb_u32(payload, 0, payload.length);
+            transition {
+                !count.valid -> false,
+                id == 2 -> scan_imports(payload, count.next_offset, count.decoded_value),
+                _ -> scan_memory_section_loop(payload, count.next_offset, payload.length, count.decoded_value)
+            }
+        }
+    }
+}
+
+public data LebDecodeResult [copy] {
+    valid: bool;
+    decoded_value: u64;
+    next_offset: u64;
+}
+
+data LimitsSkipResult [copy] {
+    valid: bool;
+    flags: u8;
+    next_offset: u64;
+}
+
+data ImportDescriptorStep [copy] {
+    valid: bool;
+    found_shared_memory: bool;
+    next_offset: u64;
+}
+
+machine read_leb_u64_loop(
+    bytes: @[u8],
+    current_offset: u64,
+    end_offset: u64,
+    accumulated: u64,
+    shift_bits: u64
+) -> LebDecodeResult
+    requires current_offset <= end_offset
+    requires end_offset <= bytes.length
+    requires shift_bits <= 63u64
+    ensures result.next_offset <= end_offset
+    ensures result.next_offset >= current_offset
+    terminates by end_offset - current_offset
+{
+    transition {
+        current_offset == end_offset -> LebDecodeResult { next_offset: current_offset, .. },
+        _ -> {
+            let encoded: u8 = bytes[current_offset];
+            let payload: u64 = (encoded & 127u8) as u64;
+            let next: u64 = current_offset + 1;
+            // Nine seven-bit payloads leave one bit for the tenth byte.
+            transition {
+                shift_bits > 56 && (shift_bits != 63 || payload > 1) -> LebDecodeResult { next_offset: current_offset, .. },
+                _ -> {
+                    let shifted: u64 = match shift_bits <= 56 {
+                        true -> payload << shift_bits,
+                        false -> (payload & 1u64) << 63u64
+                    };
+                    let value: u64 = accumulated | shifted;
+                    transition {
+                        (encoded & 128u8) == 0 -> LebDecodeResult { valid: true, decoded_value: value, next_offset: next },
+                        shift_bits > 56 -> LebDecodeResult { next_offset: next, .. },
+                        _ -> read_leb_u64_loop(bytes, next, end_offset, value, shift_bits + 7)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read_leb_u64(
+    bytes: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> LebDecodeResult
+    requires start_offset <= end_offset
+    requires end_offset <= bytes.length
+    ensures result.next_offset <= end_offset
+    ensures result.next_offset >= start_offset
+{
+    read_leb_u64_loop(bytes, start_offset, end_offset, 0u64, 0u64)
+}
+
+machine read_leb_u32(
+    bytes: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> LebDecodeResult
+    requires start_offset <= end_offset
+    requires end_offset <= bytes.length
+    ensures result.next_offset <= end_offset
+    ensures result.next_offset >= start_offset
+{
+    let decoded: LebDecodeResult = read_leb_u64(bytes, start_offset, end_offset);
+    match decoded.valid && decoded.decoded_value <= 4294967295u64 {
+        true -> decoded,
+        false -> LebDecodeResult {
+                valid: false,
+                decoded_value: 0u64,
+                next_offset: decoded.next_offset
+            }
+    }
+}
+
+machine skip_wasm_limits(
+    bytes: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> LimitsSkipResult
+    requires start_offset <= end_offset
+    requires end_offset <= bytes.length
+    ensures result.next_offset <= end_offset
+    ensures result.next_offset >= start_offset
+{
+    match start_offset < end_offset {
+        false -> LimitsSkipResult { valid: false, flags: 0u8, next_offset: start_offset },
+        true -> {
+            let flags: u8 = bytes[start_offset];
+            let min_result: LebDecodeResult = read_leb_u64(bytes, start_offset + 1u64, end_offset);
+            match !min_result.valid {
+                true -> LimitsSkipResult { valid: false, flags: 0u8, next_offset: start_offset },
+                false ->
+                    match (flags & 1u8) != 0u8 {
+                        true -> {
+                            let max_result: LebDecodeResult = read_leb_u64(bytes, min_result.next_offset, end_offset);
+                            match max_result.valid {
+                                true -> LimitsSkipResult {
+                                        valid: true,
+                                        flags: flags,
+                                        next_offset: max_result.next_offset
+                                    },
+                                false -> LimitsSkipResult { valid: false, flags: 0u8, next_offset: start_offset }
+                            }
+                        },
+                        false -> LimitsSkipResult {
+                                valid: true,
+                                flags: flags,
+                                next_offset: min_result.next_offset
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_memory_section_loop(
+    bytes: @[u8],
+    current_offset: u64,
+    end_offset: u64,
+    remaining_memories: u64
+) -> bool
+    requires current_offset <= end_offset
+    requires end_offset <= bytes.length
+    terminates by remaining_memories
+{
+    match remaining_memories == 0u64 {
+        true -> false,
+        false -> {
+            let limits: LimitsSkipResult = skip_wasm_limits(bytes, current_offset, end_offset);
+            match !limits.valid {
+                true -> false,
+                false ->
+                    match (limits.flags & 2u8) != 0u8 {
+                        true -> true,
+                        false -> scan_memory_section_loop(bytes, limits.next_offset, end_offset, remaining_memories - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine advance_wasm_offset(
+    base_offset: u64,
+    delta: u64,
+    end_offset: u64
+) -> u64
+    requires base_offset <= end_offset
+    requires delta <= end_offset - base_offset
+    ensures result <= end_offset
+    ensures result >= base_offset
+{
+    base_offset + delta
+}
+
+// After the module and field names the descriptor determines the next
+// import boundary. A table has limits too, but cannot signal shared memory.
+machine scan_import_descriptor(
+    bytes: @[u8],
+    offset: u64
+) -> ImportDescriptorStep
+    requires offset < bytes.length
+    ensures result.next_offset <= bytes.length
+{
+    let kind: u8 = bytes[offset];
+    let start: u64 = offset + 1;
+    transition {
+        kind == 0 -> {
+            let index: LebDecodeResult = read_leb_u32(bytes, start, bytes.length);
+            ImportDescriptorStep { valid: index.valid, next_offset: index.next_offset, .. }
+        },
+        kind == 1 && start < bytes.length -> {
+            let table: LimitsSkipResult = skip_wasm_limits(bytes, start + 1, bytes.length);
+            ImportDescriptorStep { valid: table.valid, next_offset: table.next_offset, .. }
+        },
+        kind == 2 -> {
+            let memory: LimitsSkipResult = skip_wasm_limits(bytes, start, bytes.length);
+            ImportDescriptorStep {
+                valid: memory.valid,
+                found_shared_memory: memory.valid && (memory.flags & 2u8) != 0,
+                next_offset: memory.next_offset
+            }
+        },
+        kind == 3 && bytes.length - start >= 2 -> ImportDescriptorStep {
+                valid: true,
+                next_offset: advance_wasm_offset(start, 2, bytes.length),
+                ..
+            },
+        _ -> ImportDescriptorStep { .. }
+    }
+}
+
+machine scan_imports(
+    bytes: @[u8],
+    offset: u64,
+    remaining: u64
+) -> bool
+    requires offset <= bytes.length
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> false,
+        false -> {
+            let module: u64 = skip_name(bytes, offset);
+            let field: u64 = skip_name(bytes, module);
+            transition field < bytes.length {
+                false -> false,
+                true -> {
+                    let step: ImportDescriptorStep = scan_import_descriptor(bytes, field);
+                    transition {
+                        !step.valid -> false,
+                        step.found_shared_memory -> true,
+                        _ -> scan_imports(bytes, step.next_offset, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Every name must be followed by at least one byte (another name or kind).
+// The end of the payload therefore also represents an incomplete name.
+machine skip_name(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= bytes.length
+    ensures result <= bytes.length
+{
+    let size: LebDecodeResult = read_leb_u32(bytes, offset, bytes.length);
+    transition {
+        !size.valid || size.decoded_value > bytes.length - size.next_offset -> bytes.length,
+        _ -> advance_wasm_offset(size.next_offset, size.decoded_value, bytes.length)
+    }
+}
