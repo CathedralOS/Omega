@@ -126,15 +126,14 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
             compile_time_requests,
         )?;
     }
-    let const_result =
-        crate::compile_time_invocations::prepare_constants_from_side_tables_with_providers(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            &typed.typed,
-            prepared,
-            provider_inputs,
-        );
+    let const_result = crate::compile_time_invocations::prepare_constants_from_side_tables(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+        prepared,
+        provider_inputs,
+    );
     for (refusal, detail) in deferred_non_const.into_iter().zip(deferred_details) {
         if refusal.related_symbol_id == 0
             || prepared

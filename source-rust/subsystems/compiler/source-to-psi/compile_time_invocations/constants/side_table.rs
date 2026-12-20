@@ -1,38 +1,24 @@
 // Evaluates, settles, and validates `Item::Const` declarations and fixed-array extents from Stage 02–04 side-tables.
 
 use diagnostics::{CheckingRefusalKind, Diagnostic, DriverRefusalKind, RefusalKind};
-use prepared_source::side_table::PreparedPayload;
 use prepared_source::side_table::{PreparedConstValue, PreparedSideTable};
+use std::collections::BTreeSet;
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
-use crate::compile_time_invocations::BuildTimeValue;
 use crate::compile_time_invocations::side_table::{
     SideTableContext, SideTableExecutionRequest, settle_side_table_demands,
 };
 
-/// One compile-time constant evaluated directly from additive side-tables.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SideTableEvaluatedConstant {
-    pub symbol_id: u32,
-    pub name: String,
-    pub value: PreparedConstValue,
-    pub build_time_value: Option<BuildTimeValue>, // `None` for receipts or deferred layouts that have no build-time value projection.
-    pub canonical_encoding: Option<String>, // `None` for `EvaluatedRef` entries without a stored receipt encoding.
-}
-
-/// Evaluates and validates all `Item::Const` declarations directly from additive
-/// side-tables without reading `TypedTrees`.
-///
-/// Fails closed if `prepared` contains constant refusals, if any constant has a
-/// reference type, or if any resolved constant has no folded value.
-pub fn evaluate_constants_from_side_tables(
+// Validate values in the prepared table itself. Provider constants are
+// callable records selected during provider resolution, not folded data.
+fn validate_constants(
     context: &SideTableContext<'_>,
-) -> Result<Vec<SideTableEvaluatedConstant>, Vec<Diagnostic>> {
+    boundary_traits: &BTreeSet<u32>,
+) -> Result<(), Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
-    let mut results = Vec::new();
 
     for &item_handle in &context.syntax.roots.items {
         let Item::Const(constant) = context.syntax.items.item(item_handle) else {
@@ -41,13 +27,7 @@ pub fn evaluate_constants_from_side_tables(
         if let Some(const_type_sym) = context
             .resolved
             .type_symbol(context.dense_index, constant.declaration.type_reference)
-            && context.syntax.root_item_handles().iter().any(|&h| {
-                context.resolved.item_symbol(context.dense_index, h) == Some(const_type_sym)
-                    && matches!(
-                        context.syntax.root_item(h),
-                        Item::Trait(trait_def) if trait_def.is_boundary
-                    )
-            })
+            && boundary_traits.contains(&const_type_sym.raw())
         {
             continue;
         }
@@ -58,7 +38,7 @@ pub fn evaluate_constants_from_side_tables(
             continue;
         };
         let symbol_id = symbol.raw();
-        let name = constant.name.as_str(context.syntax).to_owned();
+        let name = constant.name.as_str(context.syntax);
 
         // Reject reference-typed constants (constants must carry unrestricted values).
         if let Some(item_slot) = context.dense_index.item_slot(item_handle)
@@ -74,7 +54,7 @@ pub fn evaluate_constants_from_side_tables(
             continue;
         }
 
-        let Some(value) = context.prepared.symbol_const_value(symbol_id) else {
+        if context.prepared.symbol_const_value(symbol_id).is_none() {
             if constant.value().is_valid()
                 && matches!(
                     context.syntax.expressions.expression(constant.value()),
@@ -89,31 +69,15 @@ pub fn evaluate_constants_from_side_tables(
                 ))
                 .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
             );
-            continue;
-        };
-
-        let build_time_value = prepared_const_to_build_time_value(context.prepared, value);
-        let canonical_encoding = canonical_const_encoding(context.prepared, value);
-        results.push(SideTableEvaluatedConstant {
-            symbol_id,
-            name,
-            value,
-            build_time_value,
-            canonical_encoding,
-        });
+        }
     }
-
-    if !diagnostics.is_empty() {
-        return Err(diagnostics);
+    if diagnostics.is_empty() {
+        Ok(())
+    } else {
+        Err(diagnostics)
     }
-    results.sort_unstable_by_key(|entry| entry.symbol_id);
-    Ok(results)
 }
 
-/// Settles unevaluated `Item::Const` declarations whose initializers contain
-/// calls to prepared pure compile-time helper machines, installs
-/// their evaluated results into `prepared`, and
-/// returns the complete validated [`SideTableEvaluatedConstant`] roster.
 /// Target and provider selections available while settling provider-dependent
 /// `const` initializers directly from additive side-tables.
 #[derive(Debug, Clone, Copy, Default)]
@@ -121,23 +85,6 @@ pub struct ConstantProviderInputs<'a> {
     pub targets: &'a [&'a str],
     pub explicit: &'a [crate::compile_product::provider_declarations::SideTableProviderSelection],
     pub defaults: &'a [crate::compile_product::provider_declarations::SideTableProviderSelection],
-}
-
-pub fn prepare_constants_from_side_tables(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    prepared: &mut PreparedSideTable,
-) -> Result<Vec<SideTableEvaluatedConstant>, Vec<Diagnostic>> {
-    prepare_constants_from_side_tables_with_providers(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        prepared,
-        ConstantProviderInputs::default(),
-    )
 }
 
 enum CompileTimeDemandKind {
@@ -725,15 +672,22 @@ fn order_and_check_demand_cycles(
     Ok(order)
 }
 
-pub fn prepare_constants_from_side_tables_with_providers(
+/// Settle pending initializers and validate the shared prepared values.
+pub fn prepare_constants_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
     prepared: &mut PreparedSideTable,
     provider_inputs: ConstantProviderInputs<'_>,
-) -> Result<Vec<SideTableEvaluatedConstant>, Vec<Diagnostic>> {
+) -> Result<(), Vec<Diagnostic>> {
     validate_constant_domain_issuance(syntax, dense_index, resolved)?;
+
+    let boundary_traits: BTreeSet<u32> = syntax.root_item_handles().iter()
+        .copied()
+        .filter(|&item| matches!(syntax.root_item(item), Item::Trait(trait_def) if trait_def.is_boundary))
+        .filter_map(|item| resolved.item_symbol(dense_index, item).map(|symbol| symbol.raw()))
+        .collect();
 
     let mut demands = discover_type_arg_call_demands(syntax, dense_index, resolved, prepared);
     for &item_handle in &syntax.roots.items {
@@ -844,13 +798,7 @@ pub fn prepare_constants_from_side_tables_with_providers(
                 // during provider selection rather than scalar/data `PreparedConstValue`s.
                 if let Some(const_type_sym) =
                     resolved.type_symbol(dense_index, constant.declaration.type_reference)
-                    && syntax.root_item_handles().iter().any(|&h| {
-                        resolved.item_symbol(dense_index, h) == Some(const_type_sym)
-                            && matches!(
-                                syntax.root_item(h),
-                                Item::Trait(trait_def) if trait_def.is_boundary
-                            )
-                    })
+                    && boundary_traits.contains(&const_type_sym.raw())
                 {
                     continue;
                 }
@@ -987,7 +935,7 @@ pub fn prepare_constants_from_side_tables_with_providers(
         typed,
         prepared,
     };
-    evaluate_constants_from_side_tables(&context)
+    validate_constants(&context, &boundary_traits)
 }
 
 /// Resolves the concrete element count of a fixed-size array [`TypeId`] using
@@ -1016,86 +964,6 @@ pub fn resolve_array_extent_from_side_tables(
             }
         }
         FixedArrayExtent::Missing => None,
-    }
-}
-
-/// Converts a compact [`PreparedConstValue`] into a [`BuildTimeValue`] when
-/// representable as a scalar or text value.
-pub fn prepared_const_to_build_time_value(
-    prepared: &PreparedSideTable,
-    value: PreparedConstValue,
-) -> Option<BuildTimeValue> {
-    match value {
-        // `BuildTimeValue::Int` is an untyped 64-bit bit-carrier across the
-        // build boundary, so `Uint` and `FloatBits` preserve their raw bits here.
-        PreparedConstValue::Uint(unsigned_value) => {
-            Some(BuildTimeValue::Int(unsigned_value as i64))
-        }
-        PreparedConstValue::Int(signed_value) => Some(BuildTimeValue::Int(signed_value)),
-        PreparedConstValue::Bool(flag) => Some(BuildTimeValue::Bool(flag)),
-        PreparedConstValue::FloatBits(bits) => Some(BuildTimeValue::Int(bits as i64)),
-        PreparedConstValue::NullaryCase { symbol_id } => Some(BuildTimeValue::Case {
-            variant: format!("symbol:{symbol_id}"),
-            payload: Vec::new(),
-        }),
-        PreparedConstValue::EvaluatedRef { index } => {
-            let project = |value| prepared_const_to_build_time_value(prepared, value);
-            let fields = |entries: &[(String, PreparedConstValue)]| {
-                entries
-                    .iter()
-                    .map(|(name, value)| Some((name.clone(), project(*value)?)))
-                    .collect::<Option<Vec<_>>>()
-            };
-            match prepared.payload(index)? {
-                PreparedPayload::Bytes(bytes) => Some(BuildTimeValue::Text(bytes.to_vec())),
-                PreparedPayload::Record {
-                    name,
-                    fields: entries,
-                    ..
-                } => Some(BuildTimeValue::Struct {
-                    type_name: name.clone(),
-                    fields: fields(entries)?,
-                }),
-                PreparedPayload::Case {
-                    variant,
-                    fields: entries,
-                } => Some(BuildTimeValue::Case {
-                    variant: variant.clone(),
-                    payload: fields(entries)?,
-                }),
-                PreparedPayload::Array(elements) => Some(BuildTimeValue::Array(
-                    elements
-                        .iter()
-                        .copied()
-                        .map(project)
-                        .collect::<Option<_>>()?,
-                )),
-                PreparedPayload::Word(word) => Some(BuildTimeValue::Int(*word)),
-                PreparedPayload::Signed(number) => {
-                    Some(BuildTimeValue::Int(i64::try_from(*number).ok()?))
-                }
-                PreparedPayload::Unsigned(number) => {
-                    Some(BuildTimeValue::Int(i64::try_from(*number).ok()?))
-                }
-                PreparedPayload::Receipt | PreparedPayload::DeferredLayout { .. } => None,
-            }
-        }
-    }
-}
-
-fn canonical_const_encoding(
-    prepared: &PreparedSideTable,
-    value: PreparedConstValue,
-) -> Option<String> {
-    match value {
-        PreparedConstValue::Uint(unsigned_value) => Some(format!("uint:{unsigned_value}")),
-        PreparedConstValue::Int(signed_value) => Some(format!("int:{signed_value}")),
-        PreparedConstValue::Bool(flag) => Some(format!("bool:{flag}")),
-        PreparedConstValue::FloatBits(bits) => Some(format!("float_bits:{bits:016x}")),
-        PreparedConstValue::NullaryCase { symbol_id } => Some(format!("case:{symbol_id}")),
-        PreparedConstValue::EvaluatedRef { index } => prepared
-            .receipt(index)
-            .and_then(|evaluated| evaluated.encoding().map(str::to_owned)),
     }
 }
 

@@ -22,7 +22,6 @@ pub use super::calls::side_table::execute_side_table_invocation as execute_invoc
 pub use super::calls::side_table::lower_side_table_invocation as lower_invocation_from_side_tables;
 pub use super::constants::side_table::{
     ConstantProviderInputs, prepare_constants_from_side_tables,
-    prepare_constants_from_side_tables_with_providers,
 };
 pub use super::domain_access_plans::side_table::decode_returned_access_plan_from_side_tables as decode_access_plan_from_side_tables;
 pub use super::domain_access_plans::side_table::prepare_domain_access_plans_from_side_tables;
@@ -380,7 +379,6 @@ mod tests {
 
     use super::*;
     use crate::compile_time_invocations::BuildTimeValue;
-    use crate::compile_time_invocations::constants::side_table::evaluate_constants_from_side_tables;
     use crate::compile_time_invocations::domain_access_plans::side_table::discover_domain_access_plans_from_side_tables;
     use crate::compile_time_invocations::domain_access_plans::side_table::{
         SideTableIssuanceRule, decode_returned_access_plan_from_side_tables,
@@ -552,8 +550,21 @@ mod tests {
             TypeId::U64,
         );
 
-        let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
+        let mut prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
         assert!(prepared.is_ok());
+        prepare_constants_from_side_tables(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &typed,
+            &mut prepared,
+            ConstantProviderInputs::default(),
+        )
+        .expect("validate the folded COUNT initializer");
+        assert_eq!(
+            prepared.symbol_const_value(sym_const.raw()),
+            Some(PreparedConstValue::Uint(12))
+        );
 
         let context = SideTableContext {
             syntax: &syntax,
@@ -562,12 +573,6 @@ mod tests {
             typed: &typed,
             prepared: &prepared,
         };
-
-        let constants = evaluate_constants_from_side_tables(&context).unwrap();
-        assert_eq!(constants.len(), 1);
-        assert_eq!(constants[0].name, "COUNT");
-        assert_eq!(constants[0].value, PreparedConstValue::Uint(12));
-        assert_eq!(constants[0].build_time_value, Some(BuildTimeValue::Int(12)));
 
         // Reflect just the requested declaration using its resolved handle.
         let Item::Data(packet) = syntax.items.item(data_item) else {
@@ -696,6 +701,24 @@ mod tests {
         );
         assert_eq!(validated_layout.byte_size, 16);
         assert_eq!(decoded_plan.domain_symbol_id, sym_domain.raw());
+
+        // An already folded initializer still has to pass carrier validation.
+        let slice = typed.type_pool.intern_slice(TypeId::U64);
+        assert!(typed.bind_item_type(dense_index.item_slot(const_item).unwrap(), slice));
+        let diagnostics = prepare_constants_from_side_tables(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &typed,
+            &mut prepared,
+            ConstantProviderInputs::default(),
+        )
+        .unwrap_err();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].message,
+            "constant `COUNT` must have an unrestricted value type"
+        );
     }
 
     #[test]
@@ -1036,18 +1059,22 @@ machine compute_extent() -> i64 {
             Some(PreparedConstValue::Int(19))
         );
         assert_eq!(prepared.const_record_field(record, "other"), None);
-        assert_eq!(
-            super::super::constants::side_table::prepared_const_to_build_time_value(
-                &prepared,
-                prepared.const_value(record).unwrap()
-            ),
-            Some(compound)
-        );
+        let Some(PreparedConstValue::EvaluatedRef { index }) =
+            prepared.const_record_field(record, "first")
+        else {
+            panic!("expected a retained byte payload")
+        };
+        assert!(matches!(prepared.payload(index),
+            Some(PreparedPayload::Bytes(bytes)) if &bytes[..] == b"embedded,other=i:7}\xff"));
 
-        // Exercise prepare_constants_from_side_tables on an empty-const unit (clean Ok([])).
-        let constants =
-            prepare_constants_from_side_tables(&syntax, &dense, &resolved, &typed, &mut prepared)
-                .expect("prepare_constants_from_side_tables should succeed");
-        assert!(constants.is_empty());
+        prepare_constants_from_side_tables(
+            &syntax,
+            &dense,
+            &resolved,
+            &typed,
+            &mut prepared,
+            ConstantProviderInputs::default(),
+        )
+        .expect("a unit without constants still validates");
     }
 }
