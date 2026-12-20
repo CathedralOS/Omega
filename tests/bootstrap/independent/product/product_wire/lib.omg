@@ -1,0 +1,675 @@
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {compiler_cases}/sources.omg as source_lib;
+use {compiler_cases}/wire.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Wire packet construction, declaration extraction, and v2 Build ownership
+// packets matching `tests/bootstrap/independent/product/product_wire.py`.
+
+public machine push_declaration_slice(
+    source_bytes: @[u8],
+    signature: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::bytes_find_from(source_bytes, signature, 0u64) {
+        |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |byte_buffer|::FindOutcome::Found { offset as start_offset } ->
+            match start_offset <= source_bytes.length {
+                false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                true ->
+                    match |byte_buffer|::bytes_find_from(source_bytes, "\n}", start_offset) {
+                        |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                        |byte_buffer|::FindOutcome::Found { offset as close_offset } -> {
+                            let end_offset: u64 = close_offset +| 2u64;
+                            match end_offset <= source_bytes.length && start_offset <= end_offset {
+                                false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                                true -> |byte_buffer|::buffer_push_slice(move output, @source_bytes[start_offset..end_offset])
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine push_declarations_joined(
+    source_bytes: @[u8],
+    signatures: @[@[u8]],
+    separator: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    append_loop(source_bytes, signatures, separator, 0u64, move output)
+
+    machine append_loop(
+        source_bytes: @[u8],
+        signatures: @[@[u8]],
+        separator: @[u8],
+        index: u64,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires index <= signatures.length
+        terminates by signatures.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index < signatures.length {
+            false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
+            true ->
+                match index > 0u64 {
+                    true ->
+                        match |byte_buffer|::buffer_push_slice(move output, separator) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_sep } ->
+                                append_one_then_continue(source_bytes, signatures, separator, index, move after_sep)
+                        },
+                    false -> append_one_then_continue(source_bytes, signatures, separator, index, move output)
+                }
+        }
+    }
+
+    machine append_one_then_continue(
+        source_bytes: @[u8],
+        signatures: @[@[u8]],
+        separator: @[u8],
+        index: u64,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires index < signatures.length
+        terminates by signatures.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition push_declaration_slice(source_bytes, signatures[index], move output) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_decl } -> append_loop(source_bytes, signatures, separator, index + 1u64, move after_decl)
+        }
+    }
+}
+
+public machine push_wire_caller_source(
+    repo_root: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_open(4096u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as word_init } ->
+            match blocks? |source_lib|::read_repo_file(repo_root, "tests/bootstrap/conformance/omega/wire_word.omg", move word_init) {
+                |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |source_lib|::ReadFileOutcome::Ok { buffer as word_buffer } -> {
+                    let word_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@word_buffer.run);
+                    match word_buffer.length <= word_raw.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move word_buffer);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        true -> {
+                            let step: |byte_buffer|::BufferGrowOutcome = combine_prefix_and_word_cases(@word_raw[0..word_buffer.length], move output);
+                            |byte_buffer|::buffer_close(move word_buffer);
+                            step
+                        }
+                    }
+                }
+            }
+    }
+
+    machine combine_prefix_and_word_cases(
+        word_cases: @[u8],
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_push_slice(move output, "use {wire}/codec.omg;\n") {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_use } ->
+                |byte_buffer|::buffer_replace_all(word_cases, "u32_from_le_bytes(", "|codec|::u32_from_le_bytes(", move after_use)
+        }
+    }
+}
+
+public machine build_byte_writer_packet(
+    repo_root: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_open(4096u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as codec_init } ->
+            match blocks? |source_lib|::read_repo_file(repo_root, "source/foundation/wire/codec_bytes.omg", move codec_init) {
+                |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |source_lib|::ReadFileOutcome::Ok { buffer as codec_buffer } ->
+                    match |byte_buffer|::buffer_open(4096u64) {
+                        |byte_buffer|::BufferOpenOutcome::Failed -> {
+                            |byte_buffer|::buffer_close(move codec_buffer);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |byte_buffer|::BufferOpenOutcome::Ok { buffer as writer_init } -> {
+                            let codec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@codec_buffer.run);
+                            match codec_buffer.length <= codec_raw.length {
+                                false -> {
+                                    |byte_buffer|::buffer_close(move writer_init);
+                                    |byte_buffer|::buffer_close(move codec_buffer);
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                },
+                                true -> {
+                                    let signatures: [@[u8]; 2] = ["public data WriteResult ", "public machine write_byte("];
+                                    let decl_res: |byte_buffer|::BufferGrowOutcome = push_declarations_joined(
+                                        @codec_raw[0..codec_buffer.length],
+                                        @signatures[..],
+                                        "\n\n",
+                                        move writer_init
+                                    );
+                                    |byte_buffer|::buffer_close(move codec_buffer);
+                                    blocks? load_cases_and_encode(repo_root, decl_res, move output)
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine load_cases_and_encode(
+        repo_root: @[u8],
+        writer_outcome: |byte_buffer|::BufferGrowOutcome,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition writer_outcome {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                |byte_buffer|::buffer_close(move kept_buffer);
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as writer_buffer } ->
+                match |byte_buffer|::buffer_open(4096u64) {
+                    |byte_buffer|::BufferOpenOutcome::Failed -> {
+                        |byte_buffer|::buffer_close(move writer_buffer);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as cases_init } ->
+                        match blocks? |source_lib|::read_repo_file(repo_root, "tests/bootstrap/independent/fixtures/wire/byte_writer.omg", move cases_init) {
+                            |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                                |byte_buffer|::buffer_close(move kept_buffer);
+                                |byte_buffer|::buffer_close(move writer_buffer);
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                            },
+                            |source_lib|::ReadFileOutcome::Ok { buffer as cases_buffer } -> {
+                                let step: |byte_buffer|::BufferGrowOutcome = encode_two_units(@cases_buffer, @writer_buffer, move output);
+                                |byte_buffer|::buffer_close(move cases_buffer);
+                                |byte_buffer|::buffer_close(move writer_buffer);
+                                step
+                            }
+                        }
+                }
+        }
+    }
+
+    machine encode_two_units(
+        cases_buffer: @|byte_buffer|::ByteBuffer,
+        writer_buffer: @|byte_buffer|::ByteBuffer,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let cases_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@cases_buffer.run);
+        let writer_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@writer_buffer.run);
+        transition cases_buffer.length <= cases_raw.length && writer_buffer.length <= writer_raw.length {
+            false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+            true -> encode_single_pkg_two_units(@cases_raw[0..cases_buffer.length], @writer_raw[0..writer_buffer.length], move output)
+        }
+    }
+}
+
+machine encode_single_pkg_two_units(
+    first_source: @[u8],
+    second_source: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |wire|::encoder_open() {
+        |wire|::EncoderOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |wire|::EncoderOpenOutcome::Ok { encoder as init_encoder } ->
+            match |wire|::encoder_add_package(move init_encoder, "app", 0u32) {
+                |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                    |wire|::encoder_close(move failed);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |wire|::AddRowOutcome::Ok { encoder as after_pkg, index as _ } ->
+                    match |wire|::encoder_add_unit(move after_pkg, 0u32, first_source, "main.omg") {
+                        |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                            |wire|::encoder_close(move failed);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |wire|::AddRowOutcome::Ok { encoder as after_first, index as _ } ->
+                            match |wire|::encoder_add_unit(move after_first, 0u32, second_source, "codec_bytes.omg") {
+                                |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                                    |wire|::encoder_close(move failed);
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                },
+                                |wire|::AddRowOutcome::Ok { encoder as after_second, index as _ } ->
+                                    finish_encoder(|wire|::encoder_encode(move after_second, 0u32, "main"), move output)
+                            }
+                    }
+            }
+    }
+}
+
+public machine finish_encoder(
+    encode_outcome: |wire|::EncodeOutcome,
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition encode_outcome {
+        |wire|::EncodeOutcome::Failed { encoder as failed } -> {
+            |wire|::encoder_close(move failed);
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+        },
+        |wire|::EncodeOutcome::Ok { encoder as ready } -> {
+            let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.packet.run);
+            match ready.packet.length <= pkt_raw.length {
+                false -> {
+                    |wire|::encoder_close(move ready);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                true -> {
+                    let copied: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @pkt_raw[0..ready.packet.length]);
+                    |wire|::encoder_close(move ready);
+                    copied
+                }
+            }
+        }
+    }
+}
+
+public machine build_signed_mask_packet(
+    repo_root: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |wire|::encoder_open() {
+        |wire|::EncoderOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |wire|::EncoderOpenOutcome::Ok { encoder as init_encoder } ->
+            match |wire|::encoder_add_package(move init_encoder, "app", 0u32) {
+                |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                    |wire|::encoder_close(move failed);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |wire|::AddRowOutcome::Ok { encoder as after_pkg, index as _ } ->
+                    match blocks? add_fixture_unit(repo_root, move after_pkg, "tests/bootstrap/independent/fixtures/interval/signed_mask.omg", "main.omg") {
+                        |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                            |wire|::encoder_close(move failed);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |wire|::AddRowOutcome::Ok { encoder as step1, index as _ } ->
+                            match blocks? add_fixture_unit(repo_root, move step1, "tests/bootstrap/independent/fixtures/interval/integers.omg", "integers.omg") {
+                                |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                                    |wire|::encoder_close(move failed);
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                },
+                                |wire|::AddRowOutcome::Ok { encoder as step2, index as _ } ->
+                                    match blocks? add_fixture_unit(repo_root, move step2, "tests/bootstrap/independent/fixtures/interval/zone.omg", "zone.omg") {
+                                        |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                                            |wire|::encoder_close(move failed);
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                        },
+                                        |wire|::AddRowOutcome::Ok { encoder as step3, index as _ } ->
+                                            match blocks? add_fixture_unit(
+                                                    repo_root,
+                                                    move step3,
+                                                    "tests/bootstrap/independent/fixtures/interval/evaluation.omg",
+                                                    "evaluation.omg"
+                                                ) {
+                                                |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                                                    |wire|::encoder_close(move failed);
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                                },
+                                                |wire|::AddRowOutcome::Ok { encoder as step4, index as _ } ->
+                                                    finish_encoder(|wire|::encoder_encode(move step4, 0u32, "main"), move output)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine add_fixture_unit(
+        repo_root: @[u8],
+        encoder: |wire|::PacketEncoder,
+        repo_rel: @[u8],
+        unit_path: @[u8]
+    ) -> |wire|::AddRowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> |wire|::AddRowOutcome::Failed { encoder: move encoder },
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as file_init } ->
+                match blocks? |source_lib|::read_repo_file(repo_root, repo_rel, move file_init) {
+                    |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        |wire|::AddRowOutcome::Failed { encoder: move encoder }
+                    },
+                    |source_lib|::ReadFileOutcome::Ok { buffer as file_buffer } -> {
+                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@file_buffer.run);
+                        match file_buffer.length <= raw.length {
+                            false -> {
+                                |byte_buffer|::buffer_close(move file_buffer);
+                                |wire|::AddRowOutcome::Failed { encoder: move encoder }
+                            },
+                            true -> {
+                                let outcome: |wire|::AddRowOutcome = |wire|::encoder_add_unit(move encoder, 0u32, @raw[0..file_buffer.length], unit_path);
+                                |byte_buffer|::buffer_close(move file_buffer);
+                                outcome
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine build_core_low_bytes_packet(
+    repo_root: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_open(4096u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as core_init } ->
+            match blocks? |source_lib|::read_repo_file(repo_root, "source/library/core/numeric/numeric_conversion.omg", move core_init) {
+                |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |source_lib|::ReadFileOutcome::Ok { buffer as core_buffer } ->
+                    match |byte_buffer|::buffer_open(4096u64) {
+                        |byte_buffer|::BufferOpenOutcome::Failed -> {
+                            |byte_buffer|::buffer_close(move core_buffer);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |byte_buffer|::BufferOpenOutcome::Ok { buffer as source_init } -> {
+                            let core_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@core_buffer.run);
+                            match core_buffer.length <= core_raw.length {
+                                false -> {
+                                    |byte_buffer|::buffer_close(move source_init);
+                                    |byte_buffer|::buffer_close(move core_buffer);
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                },
+                                true -> {
+                                    let signatures: [@[u8]; 3] = [
+                                        "public machine narrow_u64_to_u8_wrapping(",
+                                        "public machine narrow_u64_to_u16_wrapping(",
+                                        "public machine narrow_u64_to_u32_wrapping("
+                                    ];
+                                    let decls_res: |byte_buffer|::BufferGrowOutcome = push_declarations_joined(
+                                        @core_raw[0..core_buffer.length],
+                                        @signatures[..],
+                                        "\n",
+                                        move source_init
+                                    );
+                                    |byte_buffer|::buffer_close(move core_buffer);
+                                    blocks? append_low_bytes_fixture(repo_root, decls_res, move output)
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine append_low_bytes_fixture(
+        repo_root: @[u8],
+        decls_outcome: |byte_buffer|::BufferGrowOutcome,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition decls_outcome {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                |byte_buffer|::buffer_close(move kept_buffer);
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as decls_buffer } ->
+                match |byte_buffer|::buffer_push_byte(move decls_buffer, 10u8) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as with_newline } ->
+                        match blocks? |source_lib|::read_repo_file(repo_root, "tests/bootstrap/independent/fixtures/interval/low_bytes.omg", move with_newline) {
+                            |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                                |byte_buffer|::buffer_close(move kept_buffer);
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                            },
+                            |source_lib|::ReadFileOutcome::Ok { buffer as combined_buffer } -> {
+                                let step: |byte_buffer|::BufferGrowOutcome = encode_single_buffer(@combined_buffer, move output);
+                                |byte_buffer|::buffer_close(move combined_buffer);
+                                step
+                            }
+                        }
+                }
+        }
+    }
+
+    machine encode_single_buffer(
+        source_buffer: @|byte_buffer|::ByteBuffer,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_buffer.run);
+        transition source_buffer.length <= raw.length {
+            false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+            true ->
+                match |wire|::encoder_open() {
+                    |wire|::EncoderOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                    |wire|::EncoderOpenOutcome::Ok { encoder as init_encoder } ->
+                        finish_encoder(|wire|::encode_single_application(move init_encoder, @raw[0..source_buffer.length], 0u32), move output)
+                }
+        }
+    }
+}
+
+public machine build_v2_ownership_base_wire(
+    default_build_bytes: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    // Matches `product_wire.py:check_build_source_ownership` v2 packet layout verbatim.
+    // Packages: ("app", 0), ("core", 1), ("library", 0)
+    // Units: (0, "machine main() -> u8 {42}", "main.omg")
+    // Entries: (0, 0), (1, 1), (2, 1)
+    // Builds: (0, "machine build(builder: @mutable BuildPlan) {}", "build.omg"),
+    //         (1, default_build_bytes, "defaults/build.omg")
+    transition |byte_buffer|::buffer_open(default_build_bytes.length +| 256u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as arena_init } -> build_with_arena(move arena_init, default_build_bytes, move output)
+    }
+
+    machine build_with_arena(
+        arena_init: |byte_buffer|::ByteBuffer,
+        default_build_bytes: @[u8],
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let def_build_path: @[u8] = "defaults/build.omg";
+        transition |byte_buffer|::buffer_push_slice(
+                move arena_init,
+                "appcorelibrarymainmachine main() -> u8 {42}main.omgmachine build(builder: @mutable BuildPlan) {}build.omg"
+            ) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                |byte_buffer|::buffer_close(move kept_buffer);
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as arena_partial } ->
+                match arena_partial.length == 105u64 {
+                    false -> {
+                        |byte_buffer|::buffer_close(move arena_partial);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    true ->
+                        match |byte_buffer|::buffer_push_slice(move arena_partial, default_build_bytes) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                |byte_buffer|::buffer_close(move kept_buffer);
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_def_src } ->
+                                match |byte_buffer|::buffer_push_slice(move after_def_src, def_build_path) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                        |byte_buffer|::buffer_close(move kept_buffer);
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                    },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as arena_buffer } -> {
+                                        let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@arena_buffer.run);
+                                        let def_src_start: u64 = 105u64;
+                                        let def_src_end: u64 = def_src_start +| default_build_bytes.length;
+                                        let def_path_end: u64 = def_src_end +| def_build_path.length;
+                                        match arena_buffer.length == def_path_end && arena_buffer.length <= arena_raw.length && def_src_end <= 4294967295u64
+                                                && def_path_end <= 4294967295u64 && arena_buffer.length <= 4294967295u64 {
+                                            false -> {
+                                                |byte_buffer|::buffer_close(move arena_buffer);
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                            },
+                                            true -> {
+                                                let step: |byte_buffer|::BufferGrowOutcome = emit_v2_header_and_arena(
+                                                    move output,
+                                                    @arena_raw[0..arena_buffer.length],
+                                                    def_src_end as u32,
+                                                    def_path_end as u32
+                                                );
+                                                |byte_buffer|::buffer_close(move arena_buffer);
+                                                step
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine emit_v2_header_and_arena(
+        output: |byte_buffer|::ByteBuffer,
+        arena_slice: @[u8],
+        def_src_end: u32,
+        def_path_end: u32
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires arena_slice.length <= 4294967295u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let words: [u32; 40] = [
+            0u32,
+            2u32,
+            3u32,
+            0u32,
+            1u32,
+            0u32,
+            14u32,
+            18u32,
+            arena_slice.length as u32,
+            2u32,
+            0u32,
+            3u32,
+            0u32,
+            3u32,
+            7u32,
+            1u32,
+            7u32,
+            14u32,
+            0u32,
+            0u32,
+            18u32,
+            43u32,
+            43u32,
+            51u32,
+            0u32,
+            0u32,
+            1u32,
+            1u32,
+            2u32,
+            1u32,
+            0u32,
+            51u32,
+            96u32,
+            96u32,
+            105u32,
+            1u32,
+            105u32,
+            def_src_end,
+            def_src_end,
+            def_path_end
+        ];
+        append_words_and_arena(move output, @words[..], arena_slice, 0u64)
+    }
+
+    machine append_words_and_arena(
+        output: |byte_buffer|::ByteBuffer,
+        words: @[u32],
+        arena_slice: @[u8],
+        word_index: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires word_index <= words.length
+        terminates by words.length - word_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition word_index < words.length {
+            false -> |byte_buffer|::buffer_push_slice(move output, arena_slice),
+            true ->
+                match |byte_buffer|::buffer_push_u32_le(move output, words[word_index]) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } ->
+                        append_words_and_arena(move next_output, words, arena_slice, word_index + 1u64)
+                }
+        }
+    }
+}

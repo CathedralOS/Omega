@@ -76,6 +76,6 @@ precedes the Epsilon observation and contributes no offset.
 | Epsilon programs | [Compiler tests](epsilon/README.md) |
 | Omega language rules | [Case runner](cases/compiler_cases.py), [Omega case library](cases/compiler_cases/), suite runners (`cases/<suite>/`), and [source cases](../../fixtures/bootstrap/compiler_cases/) |
 | Service grants and effects | [Process domain](services/process_domain.py) and [service reach](services/service_reach.py) |
-| Product and regression inputs | [Wire decoder](product/product_wire.py), [request clearing](product/request_clear.py) and [streaming parser](product/streaming_parse.py) |
+| Product and regression inputs | [Wire decoder](product/product_wire.py), [request clearing](product/request_clear/) and [streaming parser](product/streaming_parse/) |
 
 [Fixtures](fixtures/) supply isolated inputs for these runs.

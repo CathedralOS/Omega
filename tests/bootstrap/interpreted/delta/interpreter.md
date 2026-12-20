@@ -10,10 +10,12 @@ From the repository root, with xtask built and the Gamma host matrix output
 saved under `/tmp/gamma-hosts`, use a fresh output directory for each run.
 
 ```sh
-python3 tests/bootstrap/interpreted/delta/interpreter.py /tmp/delta-gamma --host gamma
-python3 tests/bootstrap/interpreted/delta/interpreter.py /tmp/delta-alpha --host alpha \
+omega build tests/bootstrap/interpreted/delta/interpreter/cli/build.omg
+# Then run the built binary (e.g. build/omega-program):
+omega-program /tmp/delta-gamma --host gamma
+omega-program /tmp/delta-alpha --host alpha \
   --runner /tmp/gamma-hosts/linux-to-alpha-compiler.bin
-python3 tests/bootstrap/interpreted/delta/interpreter.py /tmp/delta-linux --host linux \
+omega-program /tmp/delta-linux --host linux \
   --runner /tmp/gamma-hosts/linux-to-linux-compiler.bin --epsilon
 ```
 
@@ -75,8 +77,9 @@ program as guest stdin. Use a new directory for the execution artifacts.
 ```sh
 python3 tests/bootstrap/independent/epsilon/composition.py program \
   < "$work/module.out" > "$work/omega.delta"
+omega build tests/bootstrap/interpreted/delta/interpreter/cli/build.omg -- --profile construction ...
 python3 tests/bootstrap/independent/product/product_wire.py "$work/wire"
-python3 tests/bootstrap/interpreted/delta/interpreter.py "$work/direct-wire" \
+# or run the Omega product_wire and delta/interpreter binaries:
   --host linux --runner "$work/compiled/gamma-compiler" --profile construction \
   --source "$work/omega.delta" --stdin "$work/wire/linked.stdin"
 ```
@@ -102,6 +105,8 @@ the seed-built Linux Gamma compiler produced by the [offline launcher](../../ind
 ```sh
 python3 tests/bootstrap/independent/whole_request.py "$work/hosted" \
   --deployment-revision 7c42a180560cf3a11cd16b5101b646e8be4a6917
+# With the built delta/interpreter executable (`tests/bootstrap/interpreted/delta/interpreter/cli/build.omg`):
+# delta-interpreter "$work/hosted-controls" \
 python3 tests/bootstrap/interpreted/delta/interpreter.py "$work/hosted-controls" \
   --host linux --runner "$work/compiled/gamma-compiler" --profile epsilon-deployment \
   --deployment-controls "$work/hosted"

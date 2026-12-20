@@ -1,0 +1,142 @@
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {compiler_cases}/wire.omg;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public trait RequestClearTests {
+    machine run()
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+public machine push_clear_program_prefix(
+    request_product: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let caller: @[u8] = "machine main() -> u8 {\n    mutable request: Request;\n    request.length = 1;\n    request.observed = 7;\n    request.bytes[65535] = 42;\n    clear(@mutable request);\n    let canary: u8 = request.bytes[65535];\n    let ok: bool = request.length == 0 && request.observed == 0 && remember(@mutable request, canary);\n    let result: u8 = request.bytes[0];\n    result\n}\nmachine remember(request: @mutable Request, canary: u8) -> bool {\n    request.bytes[0] = canary;\n    true\n}\n";
+    transition |byte_buffer|::bytes_find_from(request_product, "public machine clear(", 0u64) {
+        |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |byte_buffer|::FindOutcome::Found { offset as clear_start } ->
+            match clear_start <= request_product.length {
+                false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                true ->
+                    match |byte_buffer|::bytes_find_from(request_product, "\n}", clear_start) {
+                        |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                        |byte_buffer|::FindOutcome::Found { offset as close_offset } -> {
+                            match request_product.length >= 2u64 && close_offset <= request_product.length - 2u64 {
+                                false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                                true -> {
+                                    let clear_end: u64 = close_offset + 2u64;
+                                    match |byte_buffer|::buffer_push_slice(move output, @request_product[0..clear_end]) {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_clear } ->
+                                            match |byte_buffer|::buffer_push_byte(move after_clear, 10u8) {
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_newline } ->
+                                                    |byte_buffer|::buffer_push_slice(move after_newline, caller)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine test_staging_packet_encoding()
+    satisfies RequestClearTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let fake_product: @[u8] = "public data Request { length: u32; }\npublic machine clear(request: @mutable Request) {\n    request.length = 0;\n}\n";
+    match |byte_buffer|::buffer_open(512u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as initial_buffer } ->
+            match push_clear_program_prefix(fake_product, move initial_buffer) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_buffer } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_buffer.run);
+                    let ok: bool = full_buffer.length <= raw.length && |byte_buffer|::bytes_starts_with(@raw[0..full_buffer.length], fake_product);
+                    |byte_buffer|::buffer_close(move full_buffer);
+                    match ok {
+                        true -> {},
+                        false -> {
+                            crash Trap;
+                        }
+                    }
+                }
+            }
+    };
+    match |wire|::encoder_open() {
+        |wire|::EncoderOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |wire|::EncoderOpenOutcome::Ok { encoder as init_encoder } ->
+            match |wire|::encoder_add_package(move init_encoder, "compiler_request", 0u32) {
+                |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                    |wire|::encoder_close(move failed);
+                    crash Trap;
+                },
+                |wire|::AddRowOutcome::Ok { encoder as step1, index as _ } ->
+                    match |wire|::encoder_add_unit(move step1, 0u32, "caller", "main.omg") {
+                        |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                            |wire|::encoder_close(move failed);
+                            crash Trap;
+                        },
+                        |wire|::AddRowOutcome::Ok { encoder as step2, index as _ } ->
+                            match |wire|::encoder_add_unit(move step2, 0u32, "prod", "request.omg") {
+                                |wire|::AddRowOutcome::Failed { encoder as failed } -> {
+                                    |wire|::encoder_close(move failed);
+                                    crash Trap;
+                                },
+                                |wire|::AddRowOutcome::Ok { encoder as step3, index as _ } -> {
+                                    let caller_span: |wire|::UnitDataSpan = |wire|::encoder_unit_data_span(@step3, 0u64);
+                                    let product_span: |wire|::UnitDataSpan = |wire|::encoder_unit_data_span(@step3, 1u64);
+                                    let spans_ok: bool = caller_span.ok && caller_span.start == 16u64 && caller_span.len == 6u64 && product_span.ok
+                                        && product_span.start == 30u64 && product_span.len == 4u64;
+                                    match spans_ok {
+                                        false -> {
+                                            |wire|::encoder_close(move step3);
+                                            crash Trap;
+                                        },
+                                        true ->
+                                            match |wire|::encoder_encode(move step3, 0u32, "main") {
+                                                |wire|::EncodeOutcome::Failed { encoder as failed } -> {
+                                                    |wire|::encoder_close(move failed);
+                                                    crash Trap;
+                                                },
+                                                |wire|::EncodeOutcome::Ok { encoder as done_encoder } -> {
+                                                    let packet_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@done_encoder.packet.run);
+                                                    let header_ok: bool = done_encoder.packet.length >= 36u64 && done_encoder.packet.length <= packet_raw.length
+                                                        && |byte_buffer|::read_u32_le(@packet_raw[0..done_encoder.packet.length], 0u64) == 0u32
+                                                        && |byte_buffer|::read_u32_le(@packet_raw[0..done_encoder.packet.length], 4u64) == 1u32
+                                                        && |byte_buffer|::read_u32_le(@packet_raw[0..done_encoder.packet.length], 8u64) == 1u32
+                                                        && |byte_buffer|::read_u32_le(@packet_raw[0..done_encoder.packet.length], 16u64) == 2u32;
+                                                    |wire|::encoder_close(move done_encoder);
+                                                    match header_ok {
+                                                        true -> {},
+                                                        false -> {
+                                                            crash Trap;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}

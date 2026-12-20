@@ -2576,7 +2576,7 @@ into a false pooled `PathMembers` overflow. The parser also accepts `blocks?`
 on machine and nested-machine headers and call-site `blocks?` / `suspends?`
 acknowledgements (including `blocks? |alias|::member(...)`).
 
-`python3 tests/bootstrap/independent/product/streaming_parse.py EVALUATOR` verifies
+`omega build tests/bootstrap/independent/product/streaming_parse/cli/build.omg` (running the built binary with `EVALUATOR`) verifies
 streaming parsing on bundled product files (`never.omg`, `codec.omg`), the
 preserved single-unit `PathMembers` 16,384/16,385 boundary, and per-file
 multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /

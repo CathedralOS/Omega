@@ -1,0 +1,117 @@
+use lib.omg as char_lib;
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {omega}/language/core/memory/run.omg as run_mod;
+
+public trait CharacterLiteralsTests {
+    machine run()
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_character_programs()
+    satisfies CharacterLiteralsTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    match |char_lib|::character_programs() {
+        |char_lib|::CharacterProgramsOutcome::Failed -> {
+            crash Trap;
+        },
+        |char_lib|::CharacterProgramsOutcome::Ok { quoted_program, decimal_program, expected_bytes } -> {
+            let quoted_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@quoted_program.run);
+            let decimal_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decimal_program.run);
+            let expected_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@expected_bytes.run);
+            let lengths_ok: bool = quoted_program.length <= quoted_raw.length && decimal_program.length <= decimal_raw.length && expected_bytes.length == |char_lib|::EXPECTED_CHAR_BYTES_LEN
+                && expected_bytes.length <= expected_raw.length;
+            transition lengths_ok {
+                false -> {
+                    |byte_buffer|::buffer_close(move quoted_program);
+                    |byte_buffer|::buffer_close(move decimal_program);
+                    |byte_buffer|::buffer_close(move expected_bytes);
+                    crash Trap;
+                },
+                true -> {
+                    let quoted_slice: @[u8] = @quoted_raw[0..quoted_program.length];
+                    let decimal_slice: @[u8] = @decimal_raw[0..decimal_program.length];
+                    let expected_slice: @[u8] = @expected_raw[0..|char_lib|::EXPECTED_CHAR_BYTES_LEN];
+
+                    require_true(|byte_buffer|::bytes_starts_with(quoted_slice, "(def main ((s Bytes)) Bytes (bytes_concat "));
+                    require_true(|byte_buffer|::bytes_ends_with(quoted_slice, ")\n"));
+                    require_true(|byte_buffer|::bytes_starts_with(decimal_slice, "(def main ((s Bytes)) Bytes (bytes_concat "));
+                    require_true(|byte_buffer|::bytes_ends_with(decimal_slice, ")\n"));
+                    require_true(expected_slice[0] == 32u8 && expected_slice[94] == 126u8 && expected_slice[95] == 9u8 && expected_slice[96] == 10u8
+                        && expected_slice[97] == 13u8);
+                    require_true(|byte_buffer|::bytes_count(quoted_slice, "(bytes_single ") == |char_lib|::EXPECTED_CHAR_BYTES_LEN);
+                    require_true(|byte_buffer|::bytes_count(decimal_slice, "(bytes_single ") == |char_lib|::EXPECTED_CHAR_BYTES_LEN);
+
+                    |byte_buffer|::buffer_close(move quoted_program);
+                    |byte_buffer|::buffer_close(move decimal_program);
+                    |byte_buffer|::buffer_close(move expected_bytes);
+                }
+            }
+        }
+    }
+}
+
+public machine test_invalid_characters()
+    satisfies CharacterLiteralsTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    check_invalid_loop(0u64)
+
+    machine check_invalid_loop(
+        index: u64
+    )
+        requires index <= |char_lib|::INVALID_CHARACTER_CASE_COUNT
+        terminates by |char_lib|::INVALID_CHARACTER_CASE_COUNT - index
+        crashes? Trap
+        crashes? Abort {
+        transition index < |char_lib|::INVALID_CHARACTER_CASE_COUNT {
+            false -> {},
+            true -> {
+                match |char_lib|::invalid_character_case(index) {
+                    |char_lib|::InvalidCharacterOutcome::Failed -> {
+                        crash Trap;
+                    },
+                    |char_lib|::InvalidCharacterOutcome::Ok { source, code, offset } -> {
+                        let source_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source.run);
+                        transition source.length <= source_raw.length && offset < source.length {
+                            false -> {
+                                |byte_buffer|::buffer_close(move source);
+                                crash Trap;
+                            },
+                            true -> {
+                                let source_slice: @[u8] = @source_raw[0..source.length];
+                                match index < 11u64 {
+                                    true -> require_true(code == 4u64 && offset == 42u64),
+                                    false ->
+                                        match index == 15u64 {
+                                            true -> require_true(code == 3u64 && source_slice[offset] == 255u8),
+                                            false -> require_true(source_slice[offset] == 39u8)
+                                        }
+                                };
+                                |byte_buffer|::buffer_close(move source);
+                            }
+                        }
+                    }
+                };
+                check_invalid_loop(index + 1u64)
+            }
+        }
+    }
+}

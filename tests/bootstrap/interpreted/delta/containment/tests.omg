@@ -1,0 +1,65 @@
+use lib.omg as generators;
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {omega}/language/core/memory/run.omg as run_mod;
+
+public trait ContainmentTests {
+    machine run()
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+public machine test_balanced_add_tree_and_lets()
+    satisfies ContainmentTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    mutable deep_off: [u64; 1] = [0u64];
+    match |byte_buffer|::buffer_open(256u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as lets_init } ->
+            match |generators|::build_nested_lets_source(2u64, @mutable deep_off, move lets_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as lets_buffer } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lets_buffer.run);
+                    let expected: @[u8] = "(def main ((s Bytes)) Bytes (let v0 Int 0 (let v1 Int 0 s)))\n";
+                    let ok: bool = lets_buffer.length <= raw.length && |byte_buffer|::bytes_equal(@raw[0..lets_buffer.length], expected) && deep_off[0] == 54u64;
+                    |byte_buffer|::buffer_close(move lets_buffer);
+                    match ok {
+                        true -> {},
+                        false -> {
+                            crash Trap;
+                        }
+                    }
+                }
+            }
+    };
+    match |byte_buffer|::buffer_open(256u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as tree_init } ->
+            match |generators|::push_balanced_add_tree(3u64, move tree_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as tree_buffer } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree_buffer.run);
+                    let ok: bool = tree_buffer.length <= raw.length && |byte_buffer|::bytes_equal(@raw[0..tree_buffer.length], "(+ (+ 1 1) (+ 1 1))");
+                    |byte_buffer|::buffer_close(move tree_buffer);
+                    match ok {
+                        true -> {},
+                        false -> {
+                            crash Trap;
+                        }
+                    }
+                }
+            }
+    }
+}

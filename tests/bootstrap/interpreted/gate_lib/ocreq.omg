@@ -1,0 +1,1232 @@
+use frames.omg as wire_frames;
+use process.omg as proc_lib;
+use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {compiler_cases}/sources.omg as source_lib;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/cryptography/blake3.omg as blake3_hash;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as fs_paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Shared OCREQ V1 framing, Alpha tape execution, Gamma target compilation, and
+// shared Omega customer driver helpers for bootstrap product and gate packages.
+
+public const OCREQ_SUBJECT_LIMIT: u64 = 201326592u64;
+public const OCREQ_INVOCATION_LIMIT: u64 = 1048576u64;
+
+public data GammaProgramOutcome {
+    ok: bool;
+    runner_path: |byte_buffer|::ByteBuffer;
+    prefix_bytes: |byte_buffer|::ByteBuffer;
+}
+
+public data RunProcessCaptureOutcome {
+    ok: bool;
+    exited: bool;
+    exit_code: u32;
+    signaled: bool;
+    signal_number: u32;
+    stdout_bytes: |byte_buffer|::ByteBuffer;
+    stderr_bytes: |byte_buffer|::ByteBuffer;
+}
+
+public machine push_length_prefixed_field(
+    buffer: |byte_buffer|::ByteBuffer,
+    field_bytes: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition field_bytes.length > 4294967295u64 {
+        true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
+        false ->
+            match |byte_buffer|::buffer_push_u32_le(move buffer, field_bytes.length as u32) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_length } -> |byte_buffer|::buffer_push_slice(move after_length, field_bytes)
+            }
+    }
+}
+
+public machine push_repeated_byte(
+    buffer: |byte_buffer|::ByteBuffer,
+    byte_value: u8,
+    count: u64
+) -> |byte_buffer|::BufferGrowOutcome
+    terminates by count
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition count == 0u64 {
+        true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+        false ->
+            match |byte_buffer|::buffer_push_byte(move buffer, byte_value) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> push_repeated_byte(move next_buffer, byte_value, count - 1u64)
+            }
+    }
+}
+
+public machine push_owner_header(
+    buffer: |byte_buffer|::ByteBuffer,
+    owner_kind: u32,
+    build_mode: u32,
+    core_digest: @[u8],
+    default_digest: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    requires core_digest.length == 32u64 && default_digest.length == 32u64
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_push_u32_le(move buffer, owner_kind) {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_kind } ->
+            match |byte_buffer|::buffer_push_u32_le(move after_kind, build_mode) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_build } ->
+                    match |byte_buffer|::buffer_push_slice(move after_build, core_digest) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_core } ->
+                            match build_mode == 2u32 {
+                                false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move after_core },
+                                true -> |byte_buffer|::buffer_push_slice(move after_core, default_digest)
+                            }
+                    }
+            }
+    }
+}
+
+public machine push_alpha_invocation(
+    buffer: |byte_buffer|::ByteBuffer,
+    subject_bytes: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition subject_bytes.length > OCREQ_SUBJECT_LIMIT {
+        true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
+        false -> {
+            mutable hasher: |blake3_hash|::Hasher = |blake3_hash|::init();
+            |blake3_hash|::update_slice(@mutable hasher, "omega.ocreq.subject.blake3.v1\x00");
+            |blake3_hash|::update_slice(@mutable hasher, subject_bytes);
+            let commitment: [u8; 32] = |blake3_hash|::finalize(@hasher);
+            match |byte_buffer|::buffer_push_u32_le(move buffer, 4u32) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_product } ->
+                    match push_length_prefixed_field(move after_product, "alpha_bootstrap") {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_target } ->
+                            match |byte_buffer|::buffer_push_u32_le(move after_target, 0u32) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_reserved } ->
+                                    |byte_buffer|::buffer_push_slice(move after_reserved, @commitment[..])
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine wrap_ocreq_subject(
+    output: |byte_buffer|::ByteBuffer,
+    subject_bytes: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition subject_bytes.length > OCREQ_SUBJECT_LIMIT {
+        true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        false ->
+            match |byte_buffer|::buffer_open(128u64) {
+                |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                |byte_buffer|::BufferOpenOutcome::Ok { buffer as inv_init } ->
+                    match push_alpha_invocation(move inv_init, subject_bytes) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |byte_buffer|::buffer_close(move kept_buffer);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as invocation_buffer } -> {
+                            let inv_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@invocation_buffer.run);
+                            match invocation_buffer.length <= inv_raw.length && invocation_buffer.length <= OCREQ_INVOCATION_LIMIT {
+                                false -> {
+                                    |byte_buffer|::buffer_close(move invocation_buffer);
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                },
+                                true -> {
+                                    let step: |byte_buffer|::BufferGrowOutcome = assemble_ocreq_frame(
+                                        move output,
+                                        subject_bytes,
+                                        @inv_raw[0..invocation_buffer.length]
+                                    );
+                                    |byte_buffer|::buffer_close(move invocation_buffer);
+                                    step
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine assemble_ocreq_frame(
+        output: |byte_buffer|::ByteBuffer,
+        subject_bytes: @[u8],
+        invocation_slice: @[u8]
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires subject_bytes.length <= 4294967295u64 && invocation_slice.length <= 4294967295u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_push_slice(move output, "OCREQ\x01\x00\x00") {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_magic } ->
+                match |byte_buffer|::buffer_push_u32_le(move after_magic, subject_bytes.length as u32) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_subj_len } ->
+                        match |byte_buffer|::buffer_push_u32_le(move after_subj_len, invocation_slice.length as u32) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_inv_len } ->
+                                match |byte_buffer|::buffer_push_slice(move after_inv_len, subject_bytes) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_subject } ->
+                                        |byte_buffer|::buffer_push_slice(move after_subject, invocation_slice)
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine push_ocreq_request(
+    output: |byte_buffer|::ByteBuffer,
+    source_bytes: @[u8],
+    snapshot_path: @[u8]
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let workspace_digest: [u8; 32] = |blake3_hash|::hash_slice("OCREQ test workspace");
+    transition |byte_buffer|::buffer_open(4096u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as lineage_init } ->
+            match build_lineage_field(move lineage_init, @workspace_digest[..]) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as lineage_buffer } ->
+                    match |byte_buffer|::buffer_open(source_bytes.length +| 1024u64) {
+                        |byte_buffer|::BufferOpenOutcome::Failed -> {
+                            |byte_buffer|::buffer_close(move lineage_buffer);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |byte_buffer|::BufferOpenOutcome::Ok { buffer as subj_init } -> {
+                            let lineage_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lineage_buffer.run);
+                            match lineage_buffer.length <= lineage_raw.length {
+                                false -> {
+                                    |byte_buffer|::buffer_close(move subj_init);
+                                    |byte_buffer|::buffer_close(move lineage_buffer);
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                },
+                                true -> {
+                                    let subj_outcome: |byte_buffer|::BufferGrowOutcome = build_single_subject(
+                                        move subj_init,
+                                        @lineage_raw[0..lineage_buffer.length],
+                                        source_bytes,
+                                        snapshot_path
+                                    );
+                                    |byte_buffer|::buffer_close(move lineage_buffer);
+                                    match subj_outcome {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                            |byte_buffer|::buffer_close(move kept_buffer);
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                        },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as subject_buffer } -> {
+                                            let subj_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@subject_buffer.run);
+                                            match subject_buffer.length <= subj_raw.length {
+                                                false -> {
+                                                    |byte_buffer|::buffer_close(move subject_buffer);
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                                },
+                                                true -> {
+                                                    let final_step: |byte_buffer|::BufferGrowOutcome = wrap_ocreq_subject(
+                                                        move output,
+                                                        @subj_raw[0..subject_buffer.length]
+                                                    );
+                                                    |byte_buffer|::buffer_close(move subject_buffer);
+                                                    final_step
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine build_lineage_field(
+        buffer: |byte_buffer|::ByteBuffer,
+        workspace_digest: @[u8]
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires workspace_digest.length == 32u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_open(128u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as payload_init } ->
+                match |byte_buffer|::buffer_push_byte(move payload_init, 3u8) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_tag } ->
+                        match |byte_buffer|::buffer_push_slice(move after_tag, workspace_digest) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                |byte_buffer|::buffer_close(move kept_buffer);
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_ws } ->
+                                match push_length_prefixed_field(move after_ws, "program") {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                        |byte_buffer|::buffer_close(move kept_buffer);
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
+                                    },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as payload_buffer } -> {
+                                        let pay_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@payload_buffer.run);
+                                        match payload_buffer.length <= pay_raw.length {
+                                            false -> {
+                                                |byte_buffer|::buffer_close(move payload_buffer);
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
+                                            },
+                                            true -> {
+                                                let wrapped: |byte_buffer|::BufferGrowOutcome = push_length_prefixed_field(
+                                                    move buffer,
+                                                    @pay_raw[0..payload_buffer.length]
+                                                );
+                                                |byte_buffer|::buffer_close(move payload_buffer);
+                                                wrapped
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine build_single_subject(
+        buffer: |byte_buffer|::ByteBuffer,
+        lineage_field: @[u8],
+        source_bytes: @[u8],
+        snapshot_path: @[u8]
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_open(128u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as fill_init } ->
+                match fill_core_and_default(move buffer, move fill_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_owner } ->
+                        append_package_rest(move after_owner, lineage_field, source_bytes, snapshot_path)
+                }
+        }
+    }
+
+    machine fill_core_and_default(
+        buffer: |byte_buffer|::ByteBuffer,
+        scratch: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition push_repeated_byte(move scratch, 67u8, 32u64) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                |byte_buffer|::buffer_close(move kept_buffer);
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
+            },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_core } ->
+                match push_repeated_byte(move after_core, 68u8, 32u64) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as filled } -> {
+                        let fill_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@filled.run);
+                        match filled.length == 64u64 && filled.length <= fill_raw.length {
+                            false -> {
+                                |byte_buffer|::buffer_close(move filled);
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
+                            },
+                            true -> {
+                                let step: |byte_buffer|::BufferGrowOutcome = build_owner_prefix(move buffer, @fill_raw[0..32], @fill_raw[32..64]);
+                                |byte_buffer|::buffer_close(move filled);
+                                step
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine build_owner_prefix(
+        buffer: |byte_buffer|::ByteBuffer,
+        core_bytes: @[u8],
+        default_bytes: @[u8]
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires core_bytes.length == 32u64 && default_bytes.length == 32u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_push_u32_le(move buffer, 1u32) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_count } -> push_owner_header(move after_count, 1u32, 2u32, core_bytes, default_bytes)
+        }
+    }
+
+    machine append_package_rest(
+        buffer: |byte_buffer|::ByteBuffer,
+        lineage_field: @[u8],
+        source_bytes: @[u8],
+        snapshot_path: @[u8]
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition push_length_prefixed_field(move buffer, "program") {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_name } ->
+                match |byte_buffer|::buffer_push_slice(move after_name, lineage_field) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_lineage } ->
+                        match push_four_empty_fields(move after_lineage) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_empty } ->
+                                append_snapshot_and_tail(move after_empty, source_bytes, snapshot_path)
+                        }
+                }
+        }
+    }
+
+    machine push_four_empty_fields(
+        buffer: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition push_length_prefixed_field(move buffer, "") {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+                match push_length_prefixed_field(move step1, "") {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } ->
+                        match push_length_prefixed_field(move step2, "") {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } -> push_length_prefixed_field(move step3, "")
+                        }
+                }
+        }
+    }
+
+    machine append_snapshot_and_tail(
+        buffer: |byte_buffer|::ByteBuffer,
+        source_bytes: @[u8],
+        snapshot_path: @[u8]
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_push_u32_le(move buffer, 2u32) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_role } ->
+                match |byte_buffer|::buffer_push_u32_le(move after_role, 1u32) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_snap_count } ->
+                        match |byte_buffer|::buffer_push_u32_le(move after_snap_count, 2u32) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_file_kind } ->
+                                match push_length_prefixed_field(move after_file_kind, snapshot_path) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_path } ->
+                                        match |byte_buffer|::buffer_push_u32_le(move after_path, 0u32) {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_exec } ->
+                                                match push_length_prefixed_field(move after_exec, source_bytes) {
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_src } -> push_subject_footer(move after_src)
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine push_subject_footer(
+        buffer: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_push_u32_le(move buffer, 0u32) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_edges } ->
+                match |byte_buffer|::buffer_push_u32_le(move after_edges, 0u32) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_root } -> |byte_buffer|::buffer_push_u32_le(move after_root, 2u32)
+                }
+        }
+    }
+}
+
+public machine exit_status_matches(
+    expected_exit: i32,
+    ok: bool,
+    exited: bool,
+    exit_code: u32,
+    signaled: bool,
+    signal_number: u32,
+    empty_streams: bool
+) -> bool
+    reaches none {
+    transition ok && empty_streams {
+        false -> false,
+        true ->
+            match expected_exit < 0i32 {
+                false -> exited && !signaled && exit_code == (expected_exit as u32),
+                true -> match_negative_exit(expected_exit, exited, exit_code, signaled, signal_number)
+            }
+    }
+
+    machine match_negative_exit(
+        expected_exit: i32,
+        exited: bool,
+        exit_code: u32,
+        signaled: bool,
+        signal_number: u32
+    ) -> bool
+        requires expected_exit < 0i32
+        reaches none {
+        let signal_expect: u32 = (0i64 - (expected_exit as i64)) as u32;
+        transition signaled {
+            true -> signal_number == signal_expect,
+            false ->
+                match exited {
+                    false -> false,
+                    true ->
+                        match expected_exit == -4i32 {
+                            true -> exit_code == 3221225501u32,
+                            false -> false
+                        }
+                }
+        }
+    }
+}
+
+public machine run_alpha_tape(
+    repo_root: @[u8],
+    tape_bytes: @[u8],
+    program_path: @[u8],
+    expected_exit: i32,
+    timeout_seconds: u64
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let cache_open: |stamp|::SeedCacheOutcome = |stamp|::seed_cache_open();
+    transition cache_open {
+        |stamp|::SeedCacheOutcome::Failed -> blocks? return_false_blocking(),
+        |stamp|::SeedCacheOutcome::Ok { cache as init_cache } ->
+            match blocks? |stamp|::stamp_seed(repo_root, move init_cache, tape_bytes, program_path) {
+                |stamp|::StampOutcome::Failed { cache as kept_cache } -> {
+                    |stamp|::seed_cache_close(move kept_cache);
+                    blocks? return_false_blocking()
+                },
+                |stamp|::StampOutcome::Ok { cache as ready_cache } -> {
+                    |stamp|::seed_cache_close(move ready_cache);
+                    let no_args: [@[u8]; 0] = [];
+                    let no_env: [@[u8]; 0] = [];
+                    let outcome: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                        program_path,
+                        @no_args[..],
+                        "",
+                        @no_env[..],
+                        "",
+                        timeout_seconds
+                    );
+                    let empty_streams: bool = streams_both_empty(outcome.stdout_buffer.length, outcome.stderr_buffer.length);
+                    let matched: bool = exit_status_matches(
+                        expected_exit,
+                        outcome.ok,
+                        outcome.exited,
+                        outcome.exit_code,
+                        outcome.signaled,
+                        outcome.signal_num,
+                        empty_streams
+                    );
+                    |byte_buffer|::buffer_close(move outcome.stdout_buffer);
+                    |byte_buffer|::buffer_close(move outcome.stderr_buffer);
+                    matched
+                }
+            }
+    }
+
+    machine streams_both_empty(
+        stdout_len: u64,
+        stderr_len: u64
+    ) -> bool
+        reaches none {
+        transition stdout_len == 0u64 {
+            false -> false,
+            true -> stderr_len == 0u64
+        }
+    }
+
+    machine return_false_blocking(
+    ) -> bool
+        blocks?
+        reaches none {
+        false
+    }
+}
+
+public machine push_gamma_backend_source(
+    repo_root: @[u8],
+    target_name: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let backend_kind: u8 = classify_backend_target(target_name);
+    blocks? append_selected_gamma(repo_root, backend_kind, move output)
+
+    machine fail_blocking(
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        reaches none {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+    }
+
+    machine classify_backend_target(
+        target_name: @[u8]
+    ) -> u8
+        reaches none {
+        transition |byte_buffer|::bytes_equal(target_name, "alpha") {
+            true -> 1u8,
+            false ->
+                match |byte_buffer|::bytes_equal(target_name, "linux") {
+                    true -> 2u8,
+                    false ->
+                        match |byte_buffer|::bytes_equal(target_name, "macos") {
+                            true -> 3u8,
+                            false ->
+                                match |byte_buffer|::bytes_equal(target_name, "macos-x64") {
+                                    true -> 4u8,
+                                    false ->
+                                        match |byte_buffer|::bytes_equal(target_name, "windows") {
+                                            true -> 5u8,
+                                            false -> 0u8
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_selected_gamma(
+        repo_root: @[u8],
+        backend_kind: u8,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match backend_kind == 1u8 {
+            true ->
+                blocks? append_gamma_file(
+                    repo_root,
+                    "bootstrap/gamma/compiler/compiler.gamma",
+                    move output,
+                    "bootstrap/gamma/compiler/alpha/alpha_backend.gamma",
+                    ""
+                ),
+            false ->
+                match backend_kind == 2u8 {
+                    true ->
+                        blocks? append_gamma_file(
+                            repo_root,
+                            "bootstrap/gamma/compiler/compiler.gamma",
+                            move output,
+                            "bootstrap/gamma/compiler/linux_x86_64/native.gamma",
+                            "bootstrap/gamma/compiler/linux_x86_64/pairs/cumulative.gamma"
+                        ),
+                    false ->
+                        match backend_kind == 3u8 {
+                            true ->
+                                blocks? append_gamma_file(
+                                    repo_root,
+                                    "bootstrap/gamma/compiler/compiler.gamma",
+                                    move output,
+                                    "bootstrap/gamma/compiler/macos_arm64/native.gamma",
+                                    "bootstrap/gamma/compiler/linux_x86_64/pairs/cumulative.gamma"
+                                ),
+                            false ->
+                                match backend_kind == 4u8 {
+                                    true ->
+                                        blocks? append_gamma_file(
+                                            repo_root,
+                                            "bootstrap/gamma/compiler/compiler.gamma",
+                                            move output,
+                                            "bootstrap/gamma/compiler/macos_x86_64/native.gamma",
+                                            "bootstrap/gamma/compiler/linux_x86_64/pairs/cumulative.gamma"
+                                        ),
+                                    false ->
+                                        match backend_kind == 5u8 {
+                                            true ->
+                                                blocks? append_gamma_file(
+                                                    repo_root,
+                                                    "bootstrap/gamma/compiler/compiler.gamma",
+                                                    move output,
+                                                    "bootstrap/gamma/compiler/windows_x86_64/native.gamma",
+                                                    ""
+                                                ),
+                                            false -> blocks? fail_blocking(move output)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_with_newline(
+        repo_root: @[u8],
+        rel_path: @[u8],
+        buffer: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |source_lib|::read_repo_file(repo_root, rel_path, move buffer) {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |source_lib|::ReadFileOutcome::Ok { buffer as after_file } -> |byte_buffer|::buffer_push_byte(move after_file, 10u8)
+        }
+    }
+
+    machine append_gamma_file(
+        repo_root: @[u8],
+        first_rel: @[u8],
+        output: |byte_buffer|::ByteBuffer,
+        backend_rel: @[u8],
+        policy_rel: @[u8]
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? append_with_newline(repo_root, first_rel, move output) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+                match blocks? append_with_newline(repo_root, "bootstrap/gamma/compiler/frontend.gamma", move step1) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } ->
+                        match blocks? |source_lib|::read_repo_file(repo_root, backend_rel, move step2) {
+                            |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |source_lib|::ReadFileOutcome::Ok { buffer as step3 } -> blocks? append_optional_policy(repo_root, policy_rel, move step3)
+                        }
+                }
+        }
+    }
+
+    machine append_optional_policy(
+        repo_root: @[u8],
+        policy_rel: @[u8],
+        buffer: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition policy_rel.length == 0u64 {
+            true -> blocks? keep_buffer_blocking(move buffer),
+            false ->
+                match |byte_buffer|::buffer_push_byte(move buffer, 10u8) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? fail_buffer_blocking(move kept_buffer),
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step4 } ->
+                        match blocks? |source_lib|::read_repo_file(repo_root, policy_rel, move step4) {
+                            |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |source_lib|::ReadFileOutcome::Ok { buffer as full_source } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move full_source }
+                        }
+                }
+        }
+    }
+
+    machine keep_buffer_blocking(
+        buffer: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        reaches none {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer }
+    }
+
+    machine fail_buffer_blocking(
+        buffer: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        reaches none {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
+    }
+}
+
+public machine prepare_gamma_program(
+    repo_root: @[u8],
+    target_host: @[u8],
+    host_runner: @[u8],
+    source_bytes: @[u8],
+    artifact_path: @[u8],
+    timeout_seconds: u64
+) -> GammaProgramOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::bytes_equal(target_host, "gamma") {
+        true -> blocks? prepare_gamma_host_direct(host_runner, source_bytes),
+        false -> blocks? compile_and_prepare_native(repo_root, target_host, host_runner, source_bytes, artifact_path, timeout_seconds)
+    }
+
+    machine prepare_gamma_host_direct(
+        host_runner: @[u8],
+        source_bytes: @[u8]
+    ) -> GammaProgramOutcome
+        blocks?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_open(host_runner.length +| 64u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> open_failed(),
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as run_init } ->
+                match |byte_buffer|::buffer_push_slice(move run_init, host_runner) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        open_failed()
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as runner_buffer } ->
+                        match |byte_buffer|::buffer_open(source_bytes.length +| 16u64) {
+                            |byte_buffer|::BufferOpenOutcome::Failed -> {
+                                |byte_buffer|::buffer_close(move runner_buffer);
+                                open_failed()
+                            },
+                            |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
+                                match |wire_frames|::push_gamma_request(move req_init, source_bytes, "") {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                        |byte_buffer|::buffer_close(move kept_buffer);
+                                        |byte_buffer|::buffer_close(move runner_buffer);
+                                        open_failed()
+                                    },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as request_buffer } ->
+                                        GammaProgramOutcome {
+                                            ok: true,
+                                            runner_path: move runner_buffer,
+                                            prefix_bytes: move request_buffer
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine open_zero_buffer(
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_open(16u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> {
+                crash Trap;
+            },
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer
+        }
+    }
+
+    machine open_failed(
+    ) -> GammaProgramOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let empty_runner: |byte_buffer|::ByteBuffer = open_zero_buffer();
+        let empty_prefix: |byte_buffer|::ByteBuffer = open_zero_buffer();
+        GammaProgramOutcome {
+            ok: false,
+            runner_path: move empty_runner,
+            prefix_bytes: move empty_prefix
+        }
+    }
+
+    machine compile_and_prepare_native(
+        repo_root: @[u8],
+        target_host: @[u8],
+        host_runner: @[u8],
+        source_bytes: @[u8],
+        artifact_path: @[u8],
+        timeout_seconds: u64
+    ) -> GammaProgramOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_open(source_bytes.length +| 16u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_gamma_blocking(),
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
+                match |wire_frames|::push_gamma_request(move req_init, source_bytes, "") {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        blocks? fail_gamma_blocking()
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as compile_req } ->
+                        blocks? run_and_finish_native(repo_root, target_host, host_runner, artifact_path, timeout_seconds, move compile_req)
+                }
+        }
+    }
+
+    machine fail_gamma_blocking(
+    ) -> GammaProgramOutcome
+        blocks?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        open_failed()
+    }
+
+    machine run_and_finish_native(
+        repo_root: @[u8],
+        target_host: @[u8],
+        host_runner: @[u8],
+        artifact_path: @[u8],
+        timeout_seconds: u64,
+        compile_req: |byte_buffer|::ByteBuffer
+    ) -> GammaProgramOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@compile_req.run);
+        transition compile_req.length <= req_raw.length {
+            false -> {
+                |byte_buffer|::buffer_close(move compile_req);
+                blocks? fail_gamma_blocking()
+            },
+            true -> {
+                let no_args: [@[u8]; 0] = [];
+                let no_env: [@[u8]; 0] = [];
+                let proc_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                    host_runner,
+                    @no_args[..],
+                    "",
+                    @no_env[..],
+                    @req_raw[0..compile_req.length],
+                    timeout_seconds
+                );
+                |byte_buffer|::buffer_close(move compile_req);
+                |byte_buffer|::buffer_close(move proc_res.stderr_buffer);
+                let compile_ok: bool = check_compile_success(proc_res.ok, proc_res.exited, proc_res.exit_code, proc_res.stdout_buffer.length);
+                blocks? finish_produced_artifact(repo_root, target_host, artifact_path, compile_ok, move proc_res.stdout_buffer)
+            }
+        }
+    }
+
+    machine check_compile_success(
+        run_ok: bool,
+        exited: bool,
+        exit_code: u32,
+        stdout_len: u64
+    ) -> bool
+        reaches none {
+        transition run_ok {
+            false -> false,
+            true ->
+                match exited {
+                    false -> false,
+                    true ->
+                        match exit_code == 0u32 {
+                            false -> false,
+                            true -> stdout_len > 0u64
+                        }
+                }
+        }
+    }
+
+    machine finish_produced_artifact(
+        repo_root: @[u8],
+        target_host: @[u8],
+        artifact_path: @[u8],
+        compile_ok: bool,
+        artifact_bytes: |byte_buffer|::ByteBuffer
+    ) -> GammaProgramOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition compile_ok {
+            false -> {
+                |byte_buffer|::buffer_close(move artifact_bytes);
+                blocks? fail_gamma_blocking()
+            },
+            true -> {
+                let art_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@artifact_bytes.run);
+                match artifact_bytes.length <= art_raw.length {
+                    false -> {
+                        |byte_buffer|::buffer_close(move artifact_bytes);
+                        blocks? fail_gamma_blocking()
+                    },
+                    true -> {
+                        let art_slice: @[u8] = @art_raw[0..artifact_bytes.length];
+                        let wrote_ok: bool = blocks? |source_lib|::write_host_file(artifact_path, art_slice);
+                        match wrote_ok {
+                            false -> {
+                                |byte_buffer|::buffer_close(move artifact_bytes);
+                                blocks? fail_gamma_blocking()
+                            },
+                            true ->
+                                match |byte_buffer|::bytes_equal(target_host, "alpha") {
+                                    true -> blocks? finish_alpha_program(repo_root, artifact_path, move artifact_bytes),
+                                    false -> {
+                                        |byte_buffer|::buffer_close(move artifact_bytes);
+                                        blocks? finish_native_program(target_host, artifact_path)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_alpha_program(
+        repo_root: @[u8],
+        artifact_path: @[u8],
+        artifact_bytes: |byte_buffer|::ByteBuffer
+    ) -> GammaProgramOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        transition |byte_buffer|::buffer_open(artifact_path.length +| 16u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> {
+                |byte_buffer|::buffer_close(move artifact_bytes);
+                blocks? fail_gamma_blocking()
+            },
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
+                match is_windows {
+                    true -> blocks? push_vm_and_stamp(repo_root, artifact_path, move artifact_bytes, move path_init, ".vm.exe"),
+                    false -> blocks? push_vm_and_stamp(repo_root, artifact_path, move artifact_bytes, move path_init, ".vm")
+                }
+        }
+    }
+
+    machine push_vm_and_stamp(
+        repo_root: @[u8],
+        artifact_path: @[u8],
+        artifact_bytes: |byte_buffer|::ByteBuffer,
+        path_init: |byte_buffer|::ByteBuffer,
+        suffix: @[u8]
+    ) -> GammaProgramOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_push_two(move path_init, artifact_path, suffix) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                |byte_buffer|::buffer_close(move kept_buffer);
+                |byte_buffer|::buffer_close(move artifact_bytes);
+                blocks? fail_gamma_blocking()
+            },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as vm_path_buffer } -> {
+                let vm_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@vm_path_buffer.run);
+                let art_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@artifact_bytes.run);
+                match vm_path_buffer.length <= vm_raw.length {
+                    false -> {
+                        |byte_buffer|::buffer_close(move vm_path_buffer);
+                        |byte_buffer|::buffer_close(move artifact_bytes);
+                        blocks? fail_gamma_blocking()
+                    },
+                    true ->
+                        match artifact_bytes.length <= art_raw.length {
+                            false -> {
+                                |byte_buffer|::buffer_close(move vm_path_buffer);
+                                |byte_buffer|::buffer_close(move artifact_bytes);
+                                blocks? fail_gamma_blocking()
+                            },
+                            true -> {
+                                let stamped: bool = blocks? stamp_alpha_program(
+                                    repo_root,
+                                    @art_raw[0..artifact_bytes.length],
+                                    @vm_raw[0..vm_path_buffer.length]
+                                );
+                                |byte_buffer|::buffer_close(move artifact_bytes);
+                                match stamped {
+                                    false -> {
+                                        |byte_buffer|::buffer_close(move vm_path_buffer);
+                                        open_failed()
+                                    },
+                                    true -> {
+                                        let empty_prefix: |byte_buffer|::ByteBuffer = open_zero_buffer();
+                                        GammaProgramOutcome {
+                                            ok: true,
+                                            runner_path: move vm_path_buffer,
+                                            prefix_bytes: move empty_prefix
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine stamp_alpha_program(
+        repo_root: @[u8],
+        tape_slice: @[u8],
+        vm_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |stamp|::seed_cache_open() {
+            |stamp|::SeedCacheOutcome::Failed -> blocks? fail_stamp_blocking(),
+            |stamp|::SeedCacheOutcome::Ok { cache as init_cache } ->
+                match blocks? |stamp|::stamp_seed(repo_root, move init_cache, tape_slice, vm_path) {
+                    |stamp|::StampOutcome::Failed { cache as kept_cache } -> {
+                        |stamp|::seed_cache_close(move kept_cache);
+                        false
+                    },
+                    |stamp|::StampOutcome::Ok { cache as ready_cache } -> {
+                        |stamp|::seed_cache_close(move ready_cache);
+                        true
+                    }
+                }
+        }
+    }
+
+    machine fail_stamp_blocking(
+    ) -> bool
+        blocks?
+        reaches none {
+        false
+    }
+
+    machine finish_native_program(
+        target_host: @[u8],
+        artifact_path: @[u8]
+    ) -> GammaProgramOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_open(artifact_path.length +| 16u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_gamma_blocking(),
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
+                match |byte_buffer|::buffer_push_slice(move path_init, artifact_path) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |byte_buffer|::buffer_close(move kept_buffer);
+                        blocks? fail_gamma_blocking()
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as runner_buffer } -> {
+                        let need_chmod: bool = |byte_buffer|::bytes_equal(target_host, "linux") || |byte_buffer|::bytes_equal(target_host, "macos")
+                            || |byte_buffer|::bytes_equal(target_host, "macos-x64");
+                        let perms_ok: bool = match need_chmod {
+                            false -> blocks? skip_posix_exec(),
+                            true -> blocks? apply_posix_exec(artifact_path)
+                        };
+                        match perms_ok {
+                            false -> {
+                                |byte_buffer|::buffer_close(move runner_buffer);
+                                blocks? fail_gamma_blocking()
+                            },
+                            true -> blocks? ok_gamma_blocking(move runner_buffer)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine ok_gamma_blocking(
+        runner_buffer: |byte_buffer|::ByteBuffer
+    ) -> GammaProgramOutcome
+        blocks?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let empty_prefix: |byte_buffer|::ByteBuffer = open_zero_buffer();
+        GammaProgramOutcome {
+            ok: true,
+            runner_path: move runner_buffer,
+            prefix_bytes: move empty_prefix
+        }
+    }
+
+    machine skip_posix_exec(
+    ) -> bool
+        blocks?
+        reaches none {
+        true
+    }
+
+    machine apply_posix_exec(
+        artifact_path: @[u8]
+    ) -> bool
+        blocks?
+        reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation {
+        transition |byte_obs|::no_nul(artifact_path) {
+            false -> false,
+            true ->
+                match blocks? |filesystem|::Filesystem::set_permissions(artifact_path as + |fs_paths|::Path, |filesystem|::Permissions::Posix { mode: 448u32 }) {
+                    |filesystem|::UnitResult::Ok -> true,
+                    |filesystem|::UnitResult::Error { .. } -> false
+                }
+        }
+    }
+}

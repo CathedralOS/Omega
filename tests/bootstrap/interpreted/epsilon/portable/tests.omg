@@ -1,0 +1,68 @@
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {gate_lib}/epsilon_vectors.omg as eps_vec;
+
+public trait PortableTests {
+    machine run()
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+public machine select_profile_code(
+    name: @[u8]
+) -> u8
+    reaches none {
+    transition |byte_buffer|::bytes_equal(name, "language") {
+        true -> 1u8,
+        false ->
+            match |byte_buffer|::bytes_equal(name, "envelope") {
+                true -> 2u8,
+                false ->
+                    match |byte_buffer|::bytes_equal(name, "syntax-controls") {
+                        true -> 3u8,
+                        false ->
+                            match |byte_buffer|::bytes_equal(name, "historical-at") {
+                                true -> 4u8,
+                                false -> 0u8
+                            }
+                    }
+            }
+    }
+}
+
+public machine test_profile_selection_and_historical_at()
+    satisfies PortableTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let invalid: u8 = select_profile_code("unknown");
+    let valid: u8 = select_profile_code("historical-at");
+    match invalid == 0u8 && valid == 4u8 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    match |eps_vec|::observation_list_open() {
+        |eps_vec|::ObservationListOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |eps_vec|::ObservationListOpenOutcome::Ok { list as init_list } ->
+            match |eps_vec|::append_epsilon_historical_at_observations(move init_list, "closure") {
+                |eps_vec|::ObservationListStepOutcome::Failed { list as kept_list } -> {
+                    |eps_vec|::observation_list_close(move kept_list);
+                    crash Trap;
+                },
+                |eps_vec|::ObservationListStepOutcome::Ok { list as hist_list } -> {
+                    let count: u64 = |eps_vec|::observation_list_count(@hist_list);
+                    |eps_vec|::observation_list_close(move hist_list);
+                    match count == 5u64 {
+                        true -> {},
+                        false -> {
+                            crash Trap;
+                        }
+                    }
+                }
+            }
+    }
+}

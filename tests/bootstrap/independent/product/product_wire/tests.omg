@@ -1,0 +1,87 @@
+use lib.omg as wire_inputs;
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {omega}/language/core/memory/run.omg as run_mod;
+
+public trait ProductWireTests {
+    machine run()
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_extract_declarations_and_v2_header()
+    satisfies ProductWireTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let sample_source: @[u8] = "pub data Alpha {\n    field: u8;\n}\n\npublic machine beta() -> u8 {\n    42u8\n}\n";
+    let sigs: [@[u8]; 1] = ["public machine beta("];
+    match |byte_buffer|::buffer_open(128u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as decl_init } ->
+            match |wire_inputs|::push_declarations_joined(sample_source, @sigs[..], "\n", move decl_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as decl_buffer } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decl_buffer.run);
+                    match decl_buffer.length <= raw.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move decl_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            require_true(|byte_buffer|::bytes_equal(@raw[0..decl_buffer.length], "public machine beta() -> u8 {\n    42u8\n}"));
+                            |byte_buffer|::buffer_close(move decl_buffer);
+                        }
+                    }
+                }
+            }
+    };
+
+    match |byte_buffer|::buffer_open(512u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as v2_init } ->
+            match |wire_inputs|::build_v2_ownership_base_wire("default_body", move v2_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_buffer|::buffer_close(move kept_buffer);
+                    crash Trap;
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as v2_buffer } -> {
+                    let v2_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@v2_buffer.run);
+                    match v2_buffer.length == 160u64 + 135u64 && v2_buffer.length <= v2_raw.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move v2_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            let view: @[u8] = @v2_raw[0..v2_buffer.length];
+                            require_true(|byte_buffer|::read_u32_le(view, 4u64) == 2u32);
+                            require_true(|byte_buffer|::read_u32_le(view, 36u64) == 2u32);
+                            require_true(|byte_buffer|::read_u32_le(view, 132u64) == 96u32);
+                            require_true(|byte_buffer|::read_u32_le(view, 136u64) == 105u32);
+                            |byte_buffer|::buffer_close(move v2_buffer);
+                        }
+                    }
+                }
+            }
+    }
+}

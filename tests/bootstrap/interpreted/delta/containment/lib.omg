@@ -1,0 +1,741 @@
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Delta resource-boundary and composition program generators matching
+// `tests/bootstrap/interpreted/delta/containment.py`.
+
+public const PROFILE1_SOURCE_LIMIT: u64 = 4194304u64;
+public const PROFILE2_SOURCE_LIMIT: u64 = 67108864u64;
+public const PROFILE1_SYNTAX_LIMIT: u64 = 114294752u64;
+public const PROFILE1_PAYLOAD_LIMIT: u64 = 16777212u64;
+public const PARSE_DEPTH_LIMIT: u64 = 1024u64;
+public const TYPE_ROWS_LIMIT: u64 = 65536u64;
+public const CTOR_ROWS_LIMIT: u64 = 65536u64;
+public const FUNC_ROWS_LIMIT: u64 = 32768u64;
+public const ACTIVE_ENV_LIMIT: u64 = 65536u64;
+
+public machine identity_main_source(
+) -> @[u8]
+    reaches none {
+    "(def main ((s Bytes)) Bytes s)\n"
+}
+
+public machine push_padded_decimal(
+    buffer: |byte_buffer|::ByteBuffer,
+    value: u64,
+    width: u64
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let digits: u64 = count_digits(value, 1u64);
+    let pad_count: u64 = match width > digits {
+        true -> width - digits,
+        false -> 0u64
+    };
+    transition |byte_buffer|::buffer_push_repeat(move buffer, 48u8, pad_count) {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_pad } -> |byte_buffer|::buffer_push_u64_decimal(move after_pad, value)
+    }
+
+    machine count_digits(
+        remaining: u64,
+        acc: u64
+    ) -> u64
+        terminates by remaining
+        reaches none {
+        transition remaining < 10u64 {
+            true -> acc,
+            false -> count_digits(remaining / 10u64, acc +| 1u64)
+        }
+    }
+}
+
+public machine push_repeated_separated(
+    buffer: |byte_buffer|::ByteBuffer,
+    token: @[u8],
+    count: u64
+) -> |byte_buffer|::BufferGrowOutcome
+    terminates by count
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition count == 0u64 {
+        true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+        false ->
+            match |byte_buffer|::buffer_push_slice(move buffer, token) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_token } ->
+                    match count > 1u64 {
+                        true ->
+                            match |byte_buffer|::buffer_push_byte(move after_token, 32u8) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_space } -> push_repeated_separated(move after_space, token, count - 1u64)
+                            },
+                        false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move after_token }
+                    }
+            }
+    }
+}
+
+public machine push_repeated_slice(
+    buffer: |byte_buffer|::ByteBuffer,
+    chunk: @[u8],
+    count: u64
+) -> |byte_buffer|::BufferGrowOutcome
+    terminates by count
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition count == 0u64 {
+        true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+        false ->
+            match |byte_buffer|::buffer_push_slice(move buffer, chunk) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> push_repeated_slice(move next_buffer, chunk, count - 1u64)
+            }
+    }
+}
+
+public machine build_nested_lets_source(
+    lets_count: u64,
+    first_deep_offset_out: @mutable [u64; 1],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let prefix: @[u8] = "(def main ((s Bytes)) Bytes ";
+    transition |byte_buffer|::buffer_push_slice(move output, prefix) {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_prefix } ->
+            match push_let_opens(move after_prefix, 0u64, lets_count) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_opens } -> {
+                    first_deep_offset_out[0] = match after_opens.length >= 2u64 {
+                        true -> after_opens.length - 2u64,
+                        false -> 0u64
+                    };
+                    match |byte_buffer|::buffer_push_byte(move after_opens, 115u8) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_body } ->
+                            match |byte_buffer|::buffer_push_repeat(move after_body, 41u8, lets_count) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_closes } -> |byte_buffer|::buffer_push_slice(move after_closes, ")\n")
+                            }
+                    }
+                }
+            }
+    }
+
+    machine push_let_opens(
+        buffer: |byte_buffer|::ByteBuffer,
+        index: u64,
+        lets_count: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires index <= lets_count
+        terminates by lets_count - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index < lets_count {
+            false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+            true ->
+                match |byte_buffer|::buffer_push_slice(move buffer, "(let v") {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } ->
+                        match |byte_buffer|::buffer_push_u64_decimal(move after_head, index) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_index } ->
+                                match |byte_buffer|::buffer_push_slice(move after_index, " Int 0 ") {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> push_let_opens(move next_buffer, index + 1u64, lets_count)
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine push_balanced_add_tree(
+    nodes: u64,
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_open(4096u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as stack_init } ->
+            match push_frame(move stack_init, 0u8, nodes) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_stack } -> {
+                    |byte_buffer|::buffer_close(move kept_stack);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as stack_ready } -> step_tree(move output, move stack_ready)
+            }
+    }
+
+    machine push_frame(
+        stack: |byte_buffer|::ByteBuffer,
+        kind: u8,
+        node_count: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let entry: [u8; 9] = [
+            kind,
+            (node_count & 255u64) as u8,
+            ((node_count >> 8u64) & 255u64) as u8,
+            ((node_count >> 16u64) & 255u64) as u8,
+            ((node_count >> 24u64) & 255u64) as u8,
+            ((node_count >> 32u64) & 255u64) as u8,
+            ((node_count >> 40u64) & 255u64) as u8,
+            ((node_count >> 48u64) & 255u64) as u8,
+            ((node_count >> 56u64) & 255u64) as u8
+        ];
+        |byte_buffer|::buffer_push_slice(move stack, @entry[..])
+    }
+
+    machine read_frame_count(
+        bytes: @[u8],
+        offset: u64
+    ) -> u64
+        requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+        reaches none {
+        (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
+    }
+
+    machine push_four_frames(
+        stack: |byte_buffer|::ByteBuffer,
+        left: u64,
+        right: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match push_frame(move stack, 2u8, 0u64) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_stack } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_stack },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
+                match push_frame(move s1, 0u8, right) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_stack } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_stack },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as s2 } ->
+                        match push_frame(move s2, 1u8, 0u64) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_stack } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_stack },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as s3 } -> push_frame(move s3, 0u8, left)
+                        }
+                }
+        }
+    }
+
+    machine step_tree(
+        output: |byte_buffer|::ByteBuffer,
+        stack: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition stack.length < 9u64 {
+            true -> {
+                |byte_buffer|::buffer_close(move stack);
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output }
+            },
+            false -> {
+                let stack_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stack.run);
+                let top_offset: u64 = stack.length - 9u64;
+                match stack_raw.length >= 9u64 && top_offset <= stack_raw.length - 9u64 {
+                    false -> {
+                        |byte_buffer|::buffer_close(move stack);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    true -> {
+                        let kind: u8 = stack_raw[top_offset];
+                        let node_count: u64 = read_frame_count(stack_raw, top_offset + 1u64);
+                        mutable popped_stack: |byte_buffer|::ByteBuffer = move stack;
+                        popped_stack.length = top_offset;
+                        match kind == 1u8 {
+                            true ->
+                                match |byte_buffer|::buffer_push_byte(move output, 32u8) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                        |byte_buffer|::buffer_close(move popped_stack);
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer }
+                                    },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } -> step_tree(move next_output, move popped_stack)
+                                },
+                            false ->
+                                match kind == 2u8 {
+                                    true ->
+                                        match |byte_buffer|::buffer_push_byte(move output, 41u8) {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                |byte_buffer|::buffer_close(move popped_stack);
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer }
+                                            },
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } -> step_tree(move next_output, move popped_stack)
+                                        },
+                                    false ->
+                                        match node_count == 0u64 {
+                                            true ->
+                                                match |byte_buffer|::buffer_push_byte(move output, 49u8) {
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                        |byte_buffer|::buffer_close(move popped_stack);
+                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer }
+                                                    },
+                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } ->
+                                                        step_tree(move next_output, move popped_stack)
+                                                },
+                                            false -> {
+                                                let left: u64 = node_count / 2u64;
+                                                let right: u64 = (node_count - 1u64) -| left;
+                                                match push_four_frames(move popped_stack, left, right) {
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_stack } -> {
+                                                        |byte_buffer|::buffer_close(move kept_stack);
+                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                                    },
+                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_stack } ->
+                                                        match |byte_buffer|::buffer_push_slice(move output, "(+ ") {
+                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                                |byte_buffer|::buffer_close(move next_stack);
+                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer }
+                                                            },
+                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } ->
+                                                                step_tree(move next_output, move next_stack)
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_retired_arena_corner_source(
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_push_slice(move output, "(def ") {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+            match |byte_buffer|::buffer_push_repeat(move step1, 97u8, 3420227u64) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } ->
+                    match |byte_buffer|::buffer_push_slice(move step2, " () Int 0)\n(def main ((s Bytes)) Bytes (if (eq ") {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } ->
+                            match push_balanced_add_tree(129000u64, move step3) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as step4 } -> |byte_buffer|::buffer_push_slice(move step4, " 0) s s))\n")
+                            }
+                    }
+            }
+    }
+}
+
+public machine build_literal_and_capture_composition_source(
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let width: u64 = 600u64;
+    transition |byte_buffer|::buffer_push_slice(move output, "(data W (W ") {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+            match push_repeated_separated(move step1, "Int", width) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } ->
+                    match |byte_buffer|::buffer_push_slice(move step2, "))\n(data S (S ") {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } ->
+                            match push_repeated_separated(move step3, "Int", 256u64) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as step4 } ->
+                                    match |byte_buffer|::buffer_push_slice(move step4, "))\n(def keep ((s S)) Int 0)\n(def use_w ((w W)) Int (match w ((W ") {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as step5 } -> append_binders_and_chain(move step5, width)
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine push_binders(
+        buffer: |byte_buffer|::ByteBuffer,
+        index: u64,
+        limit: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires index <= limit
+        terminates by limit - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index < limit {
+            false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+            true ->
+                match index > 0u64 {
+                    true ->
+                        match |byte_buffer|::buffer_push_two(move buffer, " ", "f") {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_f } -> continue_binder(move after_f, index, limit)
+                        },
+                    false ->
+                        match |byte_buffer|::buffer_push_byte(move buffer, 102u8) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_f } -> continue_binder(move after_f, index, limit)
+                        }
+                }
+        }
+    }
+
+    machine continue_binder(
+        buffer: |byte_buffer|::ByteBuffer,
+        index: u64,
+        limit: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires index < limit
+        terminates by limit - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition push_padded_decimal(move buffer, index, 3u64) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> push_binders(move next_buffer, index + 1u64, limit)
+        }
+    }
+
+    machine push_chain_opens(
+        buffer: |byte_buffer|::ByteBuffer,
+        remaining_cuts: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        terminates by remaining_cuts
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition remaining_cuts == 0u64 {
+            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+            false ->
+                match |byte_buffer|::buffer_push_slice(move buffer, "(keep (S ") {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+                        match push_repeated_separated(move step1, "0", 247u64) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } ->
+                                match |byte_buffer|::buffer_push_byte(move step2, 32u8) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } ->
+                                        match push_repeated_separated(move step3, "(+ 1 f599)", 8u64) {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step4 } ->
+                                                match |byte_buffer|::buffer_push_byte(move step4, 32u8) {
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step5 } ->
+                                                        push_chain_opens(move step5, remaining_cuts - 1u64)
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_binders_and_chain(
+        buffer: |byte_buffer|::ByteBuffer,
+        width: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition push_binders(move buffer, 0u64, width) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+                match |byte_buffer|::buffer_push_slice(move step1, ") ") {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } ->
+                        match push_chain_opens(move step2, 3u64) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } ->
+                                match |byte_buffer|::buffer_push_slice(move step3, "(+ f000 (+ f299 f599))") {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step4 } ->
+                                        match push_repeated_slice(move step4, "))", 3u64) {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step5 } -> append_main_and_literal(move step5, width)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_main_and_literal(
+        buffer: |byte_buffer|::ByteBuffer,
+        width: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_push_slice(move buffer, ")))\n(def main ((s Bytes)) Bytes (if (eq (use_w (W ") {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+                match push_repeated_separated(move step1, "1", width) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } ->
+                        match |byte_buffer|::buffer_push_slice(move step2, ")) 0) \"") {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } ->
+                                match |byte_buffer|::buffer_push_repeat(move step3, 65u8, 100000u64) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step4 } -> |byte_buffer|::buffer_push_slice(move step4, "\" s))\n")
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine build_heavy_capture_merge_source(
+    width: u64,
+    cuts: u64,
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    requires width >= 1u64
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_push_slice(move output, "(data W (W ") {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+            match push_repeated_separated(move step1, "Int", width) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } ->
+                    match |byte_buffer|::buffer_push_slice(move step2, "))\n(data S (S ") {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } ->
+                            match push_repeated_separated(move step3, "Int", 256u64) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as step4 } ->
+                                    match |byte_buffer|::buffer_push_slice(
+                                            move step4,
+                                            "))\n(def sink ((w W)) Int 0)\n(def sink_s ((s S)) Int 0)\n(def stress ((w W)) Int (match w ((W "
+                                        ) {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as step5 } -> append_stress_body(move step5, width, cuts)
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine push_four_digit_binders(
+        buffer: |byte_buffer|::ByteBuffer,
+        index: u64,
+        limit: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires index <= limit
+        terminates by limit - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index < limit {
+            false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+            true ->
+                match index > 0u64 {
+                    true ->
+                        match |byte_buffer|::buffer_push_two(move buffer, " ", "f") {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_f } -> continue_four(move after_f, index, limit)
+                        },
+                    false ->
+                        match |byte_buffer|::buffer_push_byte(move buffer, 102u8) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_f } -> continue_four(move after_f, index, limit)
+                        }
+                }
+        }
+    }
+
+    machine continue_four(
+        buffer: |byte_buffer|::ByteBuffer,
+        index: u64,
+        limit: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires index < limit
+        terminates by limit - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition push_padded_decimal(move buffer, index, 4u64) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> push_four_digit_binders(move next_buffer, index + 1u64, limit)
+        }
+    }
+
+    machine push_sibling_expr(
+        buffer: |byte_buffer|::ByteBuffer,
+        last_index: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_push_slice(move buffer, "(+ 1 f") {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+                match push_padded_decimal(move step1, last_index, 4u64) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } -> |byte_buffer|::buffer_push_byte(move step2, 41u8)
+                }
+        }
+    }
+
+    machine push_fifteen_siblings(
+        buffer: |byte_buffer|::ByteBuffer,
+        last_index: u64,
+        count: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        terminates by count
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition count == 0u64 {
+            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+            false ->
+                match push_sibling_expr(move buffer, last_index) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_one } ->
+                        match count > 1u64 {
+                            true ->
+                                match |byte_buffer|::buffer_push_byte(move after_one, 32u8) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_space } ->
+                                        push_fifteen_siblings(move after_space, last_index, count - 1u64)
+                                },
+                            false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move after_one }
+                        }
+                }
+        }
+    }
+
+    machine push_sink_cuts(
+        buffer: |byte_buffer|::ByteBuffer,
+        last_index: u64,
+        remaining_cuts: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        terminates by remaining_cuts
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition remaining_cuts == 0u64 {
+            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+            false ->
+                match |byte_buffer|::buffer_push_slice(move buffer, "(sink_s (S ") {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+                        match push_repeated_separated(move step1, "0", 240u64) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } ->
+                                match |byte_buffer|::buffer_push_byte(move step2, 32u8) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } ->
+                                        match push_fifteen_siblings(move step3, last_index, 15u64) {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step4 } ->
+                                                match |byte_buffer|::buffer_push_byte(move step4, 32u8) {
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step5 } ->
+                                                        push_sink_cuts(move step5, last_index, remaining_cuts - 1u64)
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_stress_body(
+        buffer: |byte_buffer|::ByteBuffer,
+        width: u64,
+        cuts: u64
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires width >= 1u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let last_index: u64 = width - 1u64;
+        transition push_four_digit_binders(move buffer, 0u64, width) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
+                match |byte_buffer|::buffer_push_slice(move step1, ") ") {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step2 } ->
+                        match push_sink_cuts(move step2, last_index, cuts) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } ->
+                                match |byte_buffer|::buffer_push_slice(move step3, "(sink (W ") {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step4 } ->
+                                        match push_four_digit_binders(move step4, 0u64, width) {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step5 } ->
+                                                match |byte_buffer|::buffer_push_slice(move step5, "))") {
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as step6 } ->
+                                                        match push_repeated_slice(move step6, "))", cuts) {
+                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as step7 } ->
+                                                                |byte_buffer|::buffer_push_slice(move step7, ")))\n(def main ((s Bytes)) Bytes s)\n")
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}

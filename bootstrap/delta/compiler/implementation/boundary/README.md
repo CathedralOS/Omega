@@ -284,7 +284,7 @@ combines `B_syn = 2,857,368`, source-byte disjointness
 (`12*N_names + 70*N_lit <= 70*N`), Heavy-Light decomposition (`H <= 1,251`
 heavy edges with Jensen's inequality), and per-construct single-spend
 accounting, verified by
-[`tests/bootstrap/interpreted/delta/containment.py`](../../../../../tests/bootstrap/interpreted/delta/containment.py).
+[`tests/bootstrap/interpreted/delta/containment/`](../../../../../tests/bootstrap/interpreted/delta/containment/).
 Under the retired 40,265,318-pair arena, the
 [measured whole-producer study](execution_storage.md#whole-producer-pair-study-measured)
 combined arithmetic nodes (240 pairs each) with identifier bytes (3 pairs each)
@@ -338,7 +338,7 @@ resource 7 (coordinates 735,359 and 76,595), and full-width reconstruction hits
 resource 12. Profile-1 post-frontend pair allocation is bounded universally by
 the [execution-storage audit](execution_storage.md#cumulative-pair-containment)
 (`<= 3,092,641,319 < 3,422,447,206` pairs) and tested by
-[`tests/bootstrap/interpreted/delta/containment.py`](../../../../../tests/bootstrap/interpreted/delta/containment.py);
+[`tests/bootstrap/interpreted/delta/containment/`](../../../../../tests/bootstrap/interpreted/delta/containment/);
 stressing post-frontend allocation would require a profile-2 family outside
 that bound.
 
