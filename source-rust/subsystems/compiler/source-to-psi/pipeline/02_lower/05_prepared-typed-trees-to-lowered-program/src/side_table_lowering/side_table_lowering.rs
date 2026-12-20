@@ -1687,11 +1687,16 @@ pub struct SideTableLoweredConformanceMember {
 }
 
 pub struct PreparedProviderSelection {
-    pub target_name: String,   // Target profile name when `selected` is true.
-    pub schema_name: String,   // Boundary service schema identity.
-    pub trait_symbol_id: u32,  // Stage 02 symbol ID of the boundary trait.
-    pub provider_name: String, // Display identity of the provider conformance.
-    pub conformance_symbol_id: u32, // Stage 02 symbol ID of the provider conformance.
+    pub target_name: String, // Target profile name when `selected` is true.
+    pub schema_name: String, // Boundary service schema identity.
+    pub schema_application: Option<String>, // Canonical applied service identity when parameterized.
+    pub trait_symbol_id: u32,               // Stage 02 symbol ID of the boundary trait.
+    pub provider_name: String,              // Display identity of the provider conformance.
+    pub provider_application: Option<String>, // Canonical applied provider identity when parameterized.
+    pub conformance_symbol_id: u32,           // Stage 02 symbol ID of the provider conformance.
+    pub subject_type_args: Vec<u32>, // Resolved Stage 03 TypeIds for applied generic boundary trait arguments.
+    pub provider_type_args: Vec<u32>, // Resolved Stage 03 TypeIds for applied generic conformance arguments.
+    pub provider_type_arg_refs: Vec<syntax_trees::types::TypeReferenceHandle>, // Domain-bearing alias targets for provider type arguments.
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>, // Owning package identity, or `None` for toolchain/local items.
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Custody attached to the published provider selection.
     pub selected: bool, // True for Build-selected providers; false for unselected conformances checked statically.
@@ -1719,9 +1724,11 @@ pub struct SideTableProviderMethodInput<'a> {
 pub struct SideTableProviderSelectionInput<'a> {
     pub target_name: &'a str, // Target profile name; required non-empty when `selected` is true.
     pub schema_name: &'a str, // Boundary schema identity; empty entries are skipped.
+    pub schema_application: Option<&'a str>, // Canonical applied schema identity, if parameterized.
     pub trait_symbol_id: u32, // Stage 02 symbol ID of the boundary trait.
     pub provider_name: &'a str, // Provider conformance identity; empty entries are skipped.
-    pub conformance_symbol_id: u32, // Stage 02 symbol ID of the provider conformance.
+    pub provider_application: Option<&'a str>, // Canonical applied provider identity, if parameterized.
+    pub conformance_symbol_id: u32,            // Stage 02 symbol ID of the provider conformance.
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>, // Owning package identity, if any.
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Provider declaration custody.
     pub calling_policy: Option<MachineId>, // Specialized calling-policy machine for this schema, when selected.
@@ -1749,6 +1756,20 @@ fn attach_prepared_providers(
                 .collect()
         })
         .collect();
+    let boundary_identity_strings: Vec<(semantic_vocabulary::BoundaryMachineId, String)> =
+        elaboration
+            .module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .filter_map(|row| {
+                elaboration
+                    .module
+                    .identities
+                    .text(row.identity)
+                    .map(|text| (row.id, text.to_owned()))
+            })
+            .collect();
     let method_inputs: Vec<Vec<SideTableProviderMethodInput<'_>>> = prepared_provider_selections
         .iter()
         .zip(param_slices.iter())
@@ -1757,10 +1778,32 @@ fn attach_prepared_providers(
                 .iter()
                 .zip(sel_params.iter())
                 .flat_map(|(method, params)| {
-                    let boundary = lowered_requirements
-                        .iter()
-                        .find(|row| row.requirement == method.requirement)
-                        .map(|row| row.boundary);
+                    let applied_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> =
+                        if !sel.subject_type_args.is_empty() {
+                            roots
+                                .specialized_boundary_methods
+                                .iter()
+                                .filter(|entry| {
+                                    (entry.requirement == method.requirement
+                                        || entry.requirement.signature
+                                            == method.requirement.signature)
+                                        && entry.type_args.len() >= sel.subject_type_args.len()
+                                        && entry.type_args[..sel.subject_type_args.len()]
+                                            == sel.subject_type_args[..]
+                                })
+                                .map(|entry| entry.boundary_id)
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                    let boundary = if !sel.subject_type_args.is_empty() {
+                        applied_boundaries.first().copied()
+                    } else {
+                        lowered_requirements
+                            .iter()
+                            .find(|row| row.requirement == method.requirement)
+                            .map(|row| row.boundary)
+                    };
                     let has_specialized_boundary_members =
                         conformance_members.iter().any(|member| {
                             member.conformance_symbol_id == sel.conformance_symbol_id
@@ -1770,6 +1813,7 @@ fn attach_prepared_providers(
                                 })
                                 && member.boundary_id.is_some()
                         });
+                    let boundary_identity_strings = &boundary_identity_strings;
                     conformance_members
                         .iter()
                         .filter(move |member| {
@@ -1780,15 +1824,32 @@ fn attach_prepared_providers(
                                 })
                                 && (!has_specialized_boundary_members
                                     || member.boundary_id.is_some())
+                                && (sel.subject_type_args.is_empty()
+                                    || member
+                                        .boundary_id
+                                        .is_none_or(|bid| applied_boundaries.contains(&bid)))
                         })
-                        .map(move |member| SideTableProviderMethodInput {
-                            method_name: method.method_name.as_str(),
-                            requirement_owner: method.requirement_owner.as_str(),
-                            requirement_name: method.requirement_name.as_str(),
-                            candidate_machine: member.machine_id,
-                            boundary_id: member.boundary_id.or(boundary),
-                            parameter_types: params.as_slice(),
-                            result_type: method.result_type.as_deref(),
+                        .map(move |member| {
+                            let resolved_boundary = member.boundary_id.or(boundary);
+                            let requirement_name = if !sel.subject_type_args.is_empty()
+                                && let Some(bid) = resolved_boundary
+                                && let Some((_, id_text)) = boundary_identity_strings
+                                    .iter()
+                                    .find(|(candidate, _)| *candidate == bid)
+                            {
+                                id_text.as_str()
+                            } else {
+                                method.requirement_name.as_str()
+                            };
+                            SideTableProviderMethodInput {
+                                method_name: method.method_name.as_str(),
+                                requirement_owner: method.requirement_owner.as_str(),
+                                requirement_name,
+                                candidate_machine: member.machine_id,
+                                boundary_id: resolved_boundary,
+                                parameter_types: params.as_slice(),
+                                result_type: method.result_type.as_deref(),
+                            }
                         })
                 })
                 .collect()
@@ -1801,8 +1862,10 @@ fn attach_prepared_providers(
         .map(|(sel, methods)| SideTableProviderSelectionInput {
             target_name: sel.target_name.as_str(),
             schema_name: sel.schema_name.as_str(),
+            schema_application: sel.schema_application.as_deref(),
             trait_symbol_id: sel.trait_symbol_id,
             provider_name: sel.provider_name.as_str(),
+            provider_application: sel.provider_application.as_deref(),
             conformance_symbol_id: sel.conformance_symbol_id,
             package: sel.package,
             custody: sel.custody,
@@ -2453,8 +2516,29 @@ fn attach_provider_contracts(
         if selection.selected && selection.target_name.is_empty() {
             continue;
         }
+        let owning_service_text = selection.schema_application.and_then(|_| {
+            selection.methods.iter().find_map(|method| {
+                let bid = method.boundary_id?;
+                let owning_service = elaboration
+                    .module
+                    .interfaces
+                    .boundary_machines
+                    .iter()
+                    .find(|row| row.id == bid)
+                    .and_then(|row| row.owning_service)?;
+                elaboration
+                    .module
+                    .service(owning_service)
+                    .and_then(|service| identities.text(service.identity))
+                    .map(str::to_owned)
+            })
+        });
+        let schema_application_text = owning_service_text
+            .as_deref()
+            .or(selection.schema_application)
+            .unwrap_or(selection.schema_name);
         let schema_declaration = identities.intern(selection.schema_name);
-        let schema_application = identities.intern(selection.schema_name);
+        let schema_application = identities.intern(schema_application_text);
         if (selection.selected || selection.exported)
             && !elaboration
                 .module
@@ -2605,7 +2689,10 @@ fn attach_provider_contracts(
                     ..Default::default()
                 });
             }
-            let surface = native_services::complete_receiver(surface)?;
+            let mut surface = native_services::complete_receiver(surface)?;
+            if let Some(root_app) = surface.receiver_applications.first_mut() {
+                root_app.application = surface.identities.intern(schema_application_text);
+            }
             elaboration.module.interfaces.service_schemas.push(
                 terminal_psi::TerminalServiceSchema {
                     declaration: schema_declaration,
@@ -2641,7 +2728,9 @@ fn attach_provider_contracts(
                     schema_application,
                     provider_declaration,
                     provider_identity,
-                    provider_application: None,
+                    provider_application: selection
+                        .provider_application
+                        .map(|app| identities.intern(app)),
                     provider_package: selection.package,
                     provider_custody: selection.custody,
                 },
@@ -2925,7 +3014,11 @@ fn attach_provider_contracts(
                 terminal_check_tables::contracts::StaticConformanceQuestion {
                     declaration: declaration_handle,
                     requirement: requirement_handle,
-                    application: method.requirement_owner.to_owned(),
+                    application: if method.requirement_owner == selection.schema_name {
+                        schema_application_text.to_owned()
+                    } else {
+                        method.requirement_owner.to_owned()
+                    },
                     implementation: terminal_check_tables::contracts::StaticImplementation::Machine(
                         method.candidate_machine,
                     ),
@@ -3143,6 +3236,7 @@ pub struct SideTableLoweredRoots {
         Vec<(semantic_vocabulary::CallingOperandKind, String)>,
     )>, // Concrete calling-ABI operands for specialized boundary methods.
     native_callbacks: Vec<context::LoweredNativeCallback>, // Direct native callbacks bound at specialized registrar boundary methods.
+    specialized_boundary_methods: Vec<context::SpecializedBoundaryMethod>, // Lowered specialized generic boundary method instances.
 }
 
 /// A private helper with erased indexed arguments is internal to the checked
@@ -3840,6 +3934,7 @@ fn lower_from_side_tables_internal(
         input.prepared,
     );
     context.defaults = &defaults;
+    context.prepared_provider_selections = prepared_provider_selections;
     context.target = target;
     context.bind_contract_sources(sources);
 
@@ -6708,6 +6803,7 @@ fn lower_from_side_tables_internal(
         boundary_sources,
         specialized_boundary_operands,
         native_callbacks,
+        specialized_boundary_methods: context.specialized_boundary_methods.clone(),
     };
     attach_prepared_providers(
         entry,

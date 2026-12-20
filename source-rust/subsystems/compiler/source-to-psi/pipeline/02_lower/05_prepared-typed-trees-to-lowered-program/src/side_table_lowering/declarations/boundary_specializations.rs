@@ -1086,8 +1086,22 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     signature.crashes = CrashCeiling::DeclaredNone;
                 }
                 let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
-                let view_lifecycle_carriers = if matches!(intrinsic, Some(Intrinsic::AccessView))
-                    && type_args.len() == 2
+                let lifecycle_op = match intrinsic {
+                    Some(Intrinsic::AccessView) => {
+                        Some(terminal_psi::TerminalAccessLifecycleOperation::View)
+                    }
+                    Some(Intrinsic::AccessInitialize) => {
+                        Some(terminal_psi::TerminalAccessLifecycleOperation::Initialize)
+                    }
+                    Some(Intrinsic::AccessMoveOut) => {
+                        Some(terminal_psi::TerminalAccessLifecycleOperation::MoveOut)
+                    }
+                    Some(Intrinsic::AccessRelocate) => {
+                        Some(terminal_psi::TerminalAccessLifecycleOperation::Relocate)
+                    }
+                    _ => None,
+                };
+                let lifecycle_carriers = if let Some(operation) = lifecycle_op
                     && let Some(crate::body::ValueType::Record(extent_carrier, ..)) =
                         signature.parameters.first().copied()
                     && let Some(crate::body::ValueType::Record(profile_carrier, ..)) =
@@ -1107,11 +1121,38 @@ pub(super) fn register_specialized_generic_boundary_machines(
                             }
                             _ => profile_carrier,
                         };
-                    if let Some(view_ty_id) = typed_trees::side_table::TypeId::new(type_args[0])
-                        && let Some(crate::body::ValueType::Record(view_carrier, ..)) =
-                            context.lower_type(bootstrap_machine, view_ty_id, &[])?
+                    let view_ref = type_arg_refs.first().copied().unwrap_or_default();
+                    if operation == terminal_psi::TerminalAccessLifecycleOperation::View
+                        && type_args.len() == 2
+                        && let Some(view_ty_id) = typed_trees::side_table::TypeId::new(type_args[0])
+                        && let Some(crate::body::ValueType::Record(view_carrier, ..)) = context
+                            .lower_type_for_reference(
+                                bootstrap_machine,
+                                view_ref,
+                                view_ty_id,
+                                &[],
+                            )?
                     {
-                        Some((extent_carrier, profile_carrier, view_carrier, type_args[1]))
+                        Some((
+                            operation,
+                            extent_carrier,
+                            profile_carrier,
+                            view_carrier,
+                            type_args[1],
+                        ))
+                    } else if type_args.len() == 4
+                        && let Some(schema_ty_id) =
+                            typed_trees::side_table::TypeId::new(type_args[1])
+                        && let Some(crate::body::ValueType::Record(schema, ..)) =
+                            context.lower_type(bootstrap_machine, schema_ty_id, &[])?
+                    {
+                        Some((
+                            operation,
+                            extent_carrier,
+                            profile_carrier,
+                            schema,
+                            type_args[3],
+                        ))
                     } else {
                         None
                     }
@@ -1125,8 +1166,9 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         machine_decl.name.source_span(),
                     ),
                 );
-                if let Some((extent_carrier, profile_carrier, view_carrier, role_type)) =
-                    view_lifecycle_carriers
+                let has_lifecycle_plan = lifecycle_carriers.is_some();
+                if let Some((operation, extent_carrier, profile_carrier, schema, role_type)) =
+                    lifecycle_carriers
                     && !context
                         .access_lifecycles
                         .iter()
@@ -1135,10 +1177,10 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     context.access_lifecycles.push(
                         crate::read::access_views::ReadAccessLifecycle {
                             boundary: boundary_id,
-                            operation: terminal_psi::TerminalAccessLifecycleOperation::View,
+                            operation,
                             extent_carrier,
                             profile_carrier,
-                            schema: view_carrier,
+                            schema,
                             role_type,
                         },
                     );
@@ -1157,6 +1199,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 if let Some(intrinsic_kind) = intrinsic
                     && let Some(execution) =
                         checked_boundary_execution_from_intrinsic(intrinsic_kind, zeroed_element)
+                    && (has_lifecycle_plan || execution.placement_operation().is_none())
                     && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
                 {
                     boundary.execution = Some(execution);

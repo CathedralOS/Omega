@@ -1498,10 +1498,12 @@ impl<'a> SideTableContext<'a> {
                                 Unserved::Type("unit payload field in sum variant"),
                             )
                         })?;
+                    let effective_field_type =
+                        self.substitute_generic_field_type(field_type_id, type_args);
                     let value_type = self.stored_field_type(
                         machine_id,
                         field.type_reference,
-                        field_type_id,
+                        effective_field_type,
                         lowered_value,
                     )?;
                     let field_id = self.allocate_field_id();
@@ -1578,10 +1580,12 @@ impl<'a> SideTableContext<'a> {
                             Unserved::Type("unit field in data record"),
                         )
                     })?;
+                let effective_field_type =
+                    self.substitute_generic_field_type(field_type_id, type_args);
                 let value_type = self.stored_field_type(
                     machine_id,
                     field.type_reference,
-                    field_type_id,
+                    effective_field_type,
                     lowered_value,
                 )?;
                 let field_id = self.allocate_field_id();
@@ -1602,6 +1606,39 @@ impl<'a> SideTableContext<'a> {
                 CaseFieldNames::new(),
             ))
         }
+    }
+
+    pub(super) fn substitute_generic_field_type(
+        &self,
+        field_type_id: TypeId,
+        type_args: &[u32],
+    ) -> TypeId {
+        let spec_type_args = self
+            .outer_spec_type_args
+            .spans
+            .last()
+            .map(|&span| self.outer_spec_type_args.slice(span))
+            .unwrap_or(&[]);
+        let mut current = field_type_id;
+        if let Some(row) = self.typed.type_pool.row(current)
+            && row.kind == TypeKind::GenericParam
+            && let Some(substituted) = type_args
+                .get(row.data_second as usize)
+                .copied()
+                .and_then(TypeId::new)
+        {
+            current = substituted;
+        }
+        if let Some(row) = self.typed.type_pool.row(current)
+            && row.kind == TypeKind::GenericParam
+            && let Some(substituted) = spec_type_args
+                .get(row.data_second as usize)
+                .copied()
+                .and_then(TypeId::new)
+        {
+            current = substituted;
+        }
+        current
     }
 
     pub(crate) fn stored_field_type(
@@ -1637,6 +1674,14 @@ impl<'a> SideTableContext<'a> {
         let Some(access) = self.reference_access(field_type) else {
             return Ok(lowered);
         };
+        if let ValueType::Record(existing, _, _) = lowered
+            && matches!(
+                self.records.get(existing).map(|row| &row.shape),
+                Some(StorageShape::Reference { .. })
+            )
+        {
+            return Ok(lowered);
+        }
         // The type pool groups both exclusive modes together. Keep the
         // declared permission when materializing a reference descriptor.
         let access = match self.syntax.type_references.type_reference(reference) {

@@ -1614,10 +1614,23 @@ impl<'a> SideTableContext<'a> {
         &self,
         source: MachineSource,
     ) -> Option<arena::HandleSpan<syntax_trees::item::TypeParameter>> {
-        let MachineSource::Item(handle) = source else {
-            return None;
-        };
-        self.enclosing_parameters[self.dense_index.item_index(handle)?]
+        match source {
+            MachineSource::Item(handle) => {
+                self.enclosing_parameters[self.dense_index.item_index(handle)?]
+            }
+            MachineSource::ConformanceMember {
+                conformance_item, ..
+            }
+            | MachineSource::TraitDefault {
+                conformance_item, ..
+            } => {
+                let Item::Conformance(conformance) = self.syntax.items.item(conformance_item)
+                else {
+                    return None;
+                };
+                (!conformance.type_parameters.is_empty()).then_some(conformance.type_parameters)
+            }
+        }
     }
 
     pub(crate) fn effective_machine_type_parameters(

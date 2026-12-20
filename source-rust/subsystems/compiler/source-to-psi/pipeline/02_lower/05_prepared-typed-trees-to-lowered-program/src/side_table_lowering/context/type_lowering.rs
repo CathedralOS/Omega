@@ -245,17 +245,50 @@ impl<'a> SideTableContext<'a> {
             return None;
         };
         let symbol = self.resolved.type_symbol(self.dense_index, handle);
-        let span = self.active_type_parameters?;
-        let params = self.syntax.items.type_parameters(span);
-        let tp_index = if let Some(symbol) = symbol {
-            params.iter().position(|parameter| {
-                self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
-            })?
+        let lookup_in = |params: &[syntax_trees::item::TypeParameter]| -> Option<usize> {
+            if let Some(symbol) = symbol {
+                params.iter().position(|parameter| {
+                    self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
+                })
+            } else {
+                let name = ident.as_str(self.syntax);
+                params
+                    .iter()
+                    .position(|parameter| parameter.name.as_str(self.syntax) == name)
+            }
+        };
+        let tp_index = if let Some(span) = self.active_type_parameters
+            && let Some(idx) = lookup_in(self.syntax.items.type_parameters(span))
+        {
+            idx
         } else {
-            let name = ident.as_str(self.syntax);
-            params
-                .iter()
-                .position(|parameter| parameter.name.as_str(self.syntax) == name)?
+            let sig_handle = self.boundary_method?;
+            let mut found = None;
+            let mut offset = 0usize;
+            if let Some(trait_def) = self.syntax.root_item_handles().iter().find_map(|&item| {
+                let Item::Trait(trait_def) = self.syntax.items.item(item) else {
+                    return None;
+                };
+                self.syntax
+                    .items
+                    .state_signatures(trait_def.machines)
+                    .contains(&sig_handle)
+                    .then_some(trait_def)
+            }) {
+                let trait_params = self.syntax.items.type_parameters(trait_def.type_parameters);
+                if let Some(idx) = lookup_in(trait_params) {
+                    found = Some(idx);
+                }
+                offset = trait_params.len();
+            }
+            if found.is_none() {
+                let state_sig = self.syntax.items.state_signature(sig_handle);
+                let method_params = self.syntax.items.type_parameters(state_sig.type_parameters);
+                if let Some(idx) = lookup_in(method_params) {
+                    found = Some(offset + idx);
+                }
+            }
+            found?
         };
         let arg_ref = *self.active_spec_type_arg_refs.get(tp_index)?;
         (arg_ref.is_valid() && arg_ref != handle).then_some((tp_index, arg_ref))
@@ -488,7 +521,24 @@ impl<'a> SideTableContext<'a> {
                 && let Some(arg_type_id) = TypeId::new(raw_arg)
                 && self.typed.type_pool.row(arg_type_id).is_some()
             {
-                self.lower_type_for_reference(machine_id, arg_ref, arg_type_id, spec_type_args)?
+                match self.lower_type_for_reference(
+                    machine_id,
+                    arg_ref,
+                    arg_type_id,
+                    spec_type_args,
+                )? {
+                    Some(lowered_value) => {
+                        let effective_arg_type =
+                            self.substitute_generic_field_type(arg_type_id, spec_type_args);
+                        Some(self.stored_field_type(
+                            machine_id,
+                            arg_ref,
+                            effective_arg_type,
+                            lowered_value,
+                        )?)
+                    }
+                    None => None,
+                }
             } else {
                 None
             };

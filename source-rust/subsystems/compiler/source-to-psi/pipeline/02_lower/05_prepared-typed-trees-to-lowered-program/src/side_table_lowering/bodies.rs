@@ -342,7 +342,7 @@ pub(crate) fn lower_machine_bodies(
         context.active_type_parameters = context
             .machine_decl(plan.source)
             .map(|decl| context.effective_machine_type_parameters(Some(plan.source), decl));
-        let plan_arg_refs = context.spec_type_arg_refs_for(plan.spec_id);
+        let plan_arg_refs = context.plan_type_arg_refs(Some(plan));
         let prev_arg_refs =
             std::mem::replace(&mut context.active_spec_type_arg_refs, plan_arg_refs);
         let lowered_result = lower_single_machine(

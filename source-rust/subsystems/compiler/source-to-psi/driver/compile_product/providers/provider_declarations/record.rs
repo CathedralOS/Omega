@@ -12,6 +12,8 @@ pub struct SideTableProviderSelectionIdentity {
     pub symbol: SymbolId, // Stage 02 symbol of the resolved subject or provider declaration.
     pub path: String,     // Authored Build operand path preserved for diagnostics.
     pub application: Option<String>, // Canonical generic application identity when parameterized.
+    pub application_graph:
+        Option<Box<crate::declaration_selection::product_operands::ProductStaticOperandGraph>>, // Anchored static argument graph when parameterized.
 }
 
 impl SideTableProviderSelectionIdentity {
@@ -68,8 +70,8 @@ pub(crate) fn resolve_provider_operand_in_syntax(
             found.symbol,
         )
     {
-        let application =
-            crate::compile_product::package_selections::canonicalize_applied_provider_operand(
+        let (captured_graph, application) =
+            crate::compile_product::package_selections::canonicalize_applied_provider_operand_with_graph(
                 syntax,
                 dense_index,
                 resolved,
@@ -83,6 +85,7 @@ pub(crate) fn resolve_provider_operand_in_syntax(
             )
             .ok()?;
         found.application = Some(application);
+        found.application_graph = Some(Box::new(captured_graph));
     }
     Some(found)
 }
@@ -183,6 +186,7 @@ fn resolve_provider(
                 symbol,
                 path: path.to_owned(),
                 application: None,
+                application_graph: None,
             })
         });
     match (matches.next(), matches.next()) {

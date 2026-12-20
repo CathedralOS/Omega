@@ -161,18 +161,42 @@ pub(super) fn plan_specialized_provider_conformance_members(
             let method_param_count = context
                 .machine_decl(member_source)
                 .map_or(0, |decl| decl.type_parameters.len());
-            let (mapped_type_args, mapped_const_overrides) =
+            let matching_provider_selection =
+                context.prepared_provider_selections.iter().find(|sel| {
+                    sel.conformance_symbol_id == conformance_symbol
+                        && sel.trait_symbol_id == owner.raw()
+                        && (sel.subject_type_args.is_empty()
+                            || (boundary_spec.type_args.len() >= sel.subject_type_args.len()
+                                && boundary_spec.type_args[..sel.subject_type_args.len()]
+                                    == sel.subject_type_args[..]))
+                });
+            let has_applied_selection_for_conformance =
+                context.prepared_provider_selections.iter().any(|sel| {
+                    sel.conformance_symbol_id == conformance_symbol
+                        && sel.trait_symbol_id == owner.raw()
+                        && !sel.subject_type_args.is_empty()
+                });
+            if has_applied_selection_for_conformance && matching_provider_selection.is_none() {
+                continue;
+            }
+            let (mapped_type_args, mapped_type_arg_refs, mapped_const_overrides) =
                 if conformance_type_params.is_empty() && trait_param_count == 0 {
                     (
                         boundary_spec.type_args.clone(),
+                        boundary_spec.type_arg_refs.clone(),
                         boundary_spec.const_overrides.clone(),
                     )
                 } else {
                     // Boundary specializations index arguments by `[trait_params..., method_params...]`,
                     // while conformance members index by `[conformance_params..., method_params...]`.
-                    // Match trait arguments to conformance parameters by name, then shift method args.
+                    // Match trait arguments to conformance parameters by name, fill any extra
+                    // conformance parameters from the Build-selected provider application, then shift method args.
                     let conf_param_count = conformance_type_params.len();
                     let mut mapped_types = vec![0u32; conf_param_count + method_param_count];
+                    let mut mapped_refs = vec![
+                        syntax_trees::types::TypeReferenceHandle::invalid();
+                        conf_param_count + method_param_count
+                    ];
                     let mut mapped_consts: Vec<(usize, u64)> = Vec::new();
                     for (trait_idx, &arg_ref) in conformance_trait_args.iter().enumerate() {
                         if let syntax_trees::types::TypeReferenceNode::Named(ident) =
@@ -188,6 +212,12 @@ pub(super) fn plan_specialized_provider_conformance_members(
                                 {
                                     mapped_types[conf_idx] = raw_ty;
                                 }
+                                if let Some(&arg_ref_handle) =
+                                    boundary_spec.type_arg_refs.get(trait_idx)
+                                    && arg_ref_handle.is_valid()
+                                {
+                                    mapped_refs[conf_idx] = arg_ref_handle;
+                                }
                                 if let Some(&(_, value)) = boundary_spec
                                     .const_overrides
                                     .iter()
@@ -199,11 +229,33 @@ pub(super) fn plan_specialized_provider_conformance_members(
                             }
                         }
                     }
+                    if let Some(sel) = matching_provider_selection {
+                        for conf_idx in 0..conf_param_count {
+                            if mapped_types[conf_idx] == 0
+                                && let Some(&raw_ty) = sel.provider_type_args.get(conf_idx)
+                                && raw_ty != 0
+                            {
+                                mapped_types[conf_idx] = raw_ty;
+                            }
+                            if !mapped_refs[conf_idx].is_valid()
+                                && let Some(&arg_ref_handle) =
+                                    sel.provider_type_arg_refs.get(conf_idx)
+                                && arg_ref_handle.is_valid()
+                            {
+                                mapped_refs[conf_idx] = arg_ref_handle;
+                            }
+                        }
+                    }
                     for method_idx in 0..method_param_count {
                         let src_idx = trait_param_count + method_idx;
                         let dst_idx = conf_param_count + method_idx;
                         if let Some(&raw_ty) = boundary_spec.type_args.get(src_idx) {
                             mapped_types[dst_idx] = raw_ty;
+                        }
+                        if let Some(&arg_ref_handle) = boundary_spec.type_arg_refs.get(src_idx)
+                            && arg_ref_handle.is_valid()
+                        {
+                            mapped_refs[dst_idx] = arg_ref_handle;
                         }
                         if let Some(&(_, value)) = boundary_spec
                             .const_overrides
@@ -214,7 +266,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
                             mapped_consts.push((dst_idx, value));
                         }
                     }
-                    (mapped_types, mapped_consts)
+                    (mapped_types, mapped_refs, mapped_consts)
                 };
             let matching_spec_id = (0..context.prepared.specialization_count()).find_map(|index| {
                 let spec_id = SpecId::from_zero_based(index);
@@ -242,22 +294,26 @@ pub(super) fn plan_specialized_provider_conformance_members(
                 );
                 compatible.then_some(spec_id)
             });
+            let has_valid_arg_refs = mapped_type_arg_refs.iter().any(|handle| handle.is_valid());
             let synth_idx = context.synthetic_conformance_specs.len();
             context.synthetic_conformance_specs.push(
                 super::super::context::SyntheticConformanceSpec {
                     type_args: mapped_type_args,
+                    type_arg_refs: mapped_type_arg_refs,
                     const_overrides: mapped_const_overrides.clone(),
                     boundary_id: Some(boundary_spec.boundary_id),
                     calling_policy_owner_trait: None,
                 },
             );
-            if let Some(existing_plan) = matching_spec_id.and_then(|spec_id| {
-                context.machine_plans.iter_mut().find(|plan| {
-                    plan.source == member_source
-                        && plan.spec_id == Some(spec_id)
-                        && plan.synthetic_spec.is_none()
+            if !has_valid_arg_refs
+                && let Some(existing_plan) = matching_spec_id.and_then(|spec_id| {
+                    context.machine_plans.iter_mut().find(|plan| {
+                        plan.source == member_source
+                            && plan.spec_id == Some(spec_id)
+                            && plan.synthetic_spec.is_none()
+                    })
                 })
-            }) {
+            {
                 existing_plan.synthetic_spec = Some(synth_idx);
             } else {
                 // Temporarily install this specialization's const overrides so state planning
@@ -435,6 +491,7 @@ pub(super) fn plan_specialized_calling_policy_members(
             .synthetic_conformance_specs
             .push(super::super::context::SyntheticConformanceSpec {
                 type_args: mapped_types,
+                type_arg_refs: Vec::new(),
                 const_overrides: mapped_consts.clone(),
                 boundary_id: None,
                 calling_policy_owner_trait: Some(spec.owner_trait_symbol),

@@ -248,6 +248,7 @@ pub(crate) struct SpecializedBoundaryMethod {
     pub requirement: super::BoundaryRequirement,
     pub boundary_id: BoundaryMachineId,
     pub type_args: Vec<u32>,
+    pub type_arg_refs: Vec<TypeReferenceHandle>,
     pub const_overrides: Vec<(usize, u64)>,
 }
 
@@ -280,6 +281,7 @@ impl BoundaryCallSiteScope {
 #[derive(Debug, Clone)]
 pub(crate) struct SyntheticConformanceSpec {
     pub type_args: Vec<u32>,
+    pub type_arg_refs: Vec<TypeReferenceHandle>,
     pub const_overrides: Vec<(usize, u64)>,
     pub boundary_id: Option<BoundaryMachineId>,
     pub calling_policy_owner_trait: Option<u32>,
@@ -929,6 +931,9 @@ pub(crate) struct SideTableContext<'a> {
     pub(crate) theorem_parameters: Vec<terminal_psi::TheoremParameter>,
     /// Mapping `(machine_id, type_param_index, param_name, proof_position)` for theorem parameters.
     pub(crate) theorem_param_bindings: Vec<(MachineId, usize, String, u32)>,
+    /// Prepared Build-selected provider entries for matching applied generic schemas and
+    /// supplying extra conformance type parameters not present on the boundary trait.
+    pub(crate) prepared_provider_selections: &'a [super::PreparedProviderSelection],
 }
 
 impl<'a> SideTableContext<'a> {
@@ -1043,6 +1048,7 @@ impl<'a> SideTableContext<'a> {
             pending_cleanups: Vec::new(),
             theorem_parameters: Vec::new(),
             theorem_param_bindings: Vec::new(),
+            prepared_provider_selections: &[],
         }
     }
 
@@ -1142,6 +1148,30 @@ impl<'a> SideTableContext<'a> {
         } else {
             &[]
         }
+    }
+
+    pub(crate) fn plan_type_arg_refs(
+        &self,
+        plan: Option<LoweredMachinePlan>,
+    ) -> Vec<TypeReferenceHandle> {
+        let mut refs = plan
+            .and_then(|entry| entry.spec_id)
+            .map(|spec_id| self.spec_type_arg_refs_for(Some(spec_id)))
+            .unwrap_or_default();
+        if let Some(synth_idx) = plan.and_then(|entry| entry.synthetic_spec)
+            && let Some(synth) = self.synthetic_conformance_specs.get(synth_idx)
+            && !synth.type_arg_refs.is_empty()
+        {
+            if refs.len() < synth.type_arg_refs.len() {
+                refs.resize(synth.type_arg_refs.len(), TypeReferenceHandle::invalid());
+            }
+            for (slot, &handle) in synth.type_arg_refs.iter().enumerate() {
+                if handle.is_valid() {
+                    refs[slot] = handle;
+                }
+            }
+        }
+        refs
     }
 
     pub(crate) fn call_site_boundary_count(&self) -> usize {

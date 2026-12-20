@@ -726,6 +726,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
     let mut registered_specializations: Vec<(
         syntax_trees::item::StateSignatureHandle,
         Vec<u32>,
+        Vec<syntax_trees::types::TypeReferenceHandle>,
         Vec<(usize, u64)>,
         semantic_vocabulary::BoundaryMachineId,
     )> = context
@@ -735,6 +736,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
             (
                 entry.requirement.signature,
                 entry.type_args.clone(),
+                entry.type_arg_refs.clone(),
                 entry.const_overrides.clone(),
                 entry.boundary_id,
             )
@@ -802,22 +804,30 @@ pub(super) fn register_specialized_generic_boundary_methods(
 
         for &(_, scope) in sites {
             let spec_opt = scope.active_spec();
-            let (caller_spec_args, caller_const_overrides): (Vec<u32>, Vec<(usize, u64)>) =
-                match scope {
-                    super::super::context::BoundaryCallSiteScope::Spec(spec_id) => (
-                        context.prepared.specialization_type_args(spec_id).to_vec(),
-                        Vec::new(),
-                    ),
-                    super::super::context::BoundaryCallSiteScope::SyntheticConformance(
-                        synthetic_index,
-                    ) => {
-                        let synth = &context.synthetic_conformance_specs[synthetic_index];
-                        (synth.type_args.clone(), synth.const_overrides.clone())
-                    }
-                    super::super::context::BoundaryCallSiteScope::Unspecialized => {
-                        (Vec::new(), Vec::new())
-                    }
-                };
+            let (caller_spec_args, caller_spec_arg_refs, caller_const_overrides): (
+                Vec<u32>,
+                Vec<syntax_trees::types::TypeReferenceHandle>,
+                Vec<(usize, u64)>,
+            ) = match scope {
+                super::super::context::BoundaryCallSiteScope::Spec(spec_id) => (
+                    context.prepared.specialization_type_args(spec_id).to_vec(),
+                    context.spec_type_arg_refs_for(Some(spec_id)),
+                    Vec::new(),
+                ),
+                super::super::context::BoundaryCallSiteScope::SyntheticConformance(
+                    synthetic_index,
+                ) => {
+                    let synth = &context.synthetic_conformance_specs[synthetic_index];
+                    (
+                        synth.type_args.clone(),
+                        synth.type_arg_refs.clone(),
+                        synth.const_overrides.clone(),
+                    )
+                }
+                super::super::context::BoundaryCallSiteScope::Unspecialized => {
+                    (Vec::new(), Vec::new(), Vec::new())
+                }
+            };
 
             let caller_parameters: Vec<&syntax_trees::item::TypeParameter> = match scope {
                 super::super::context::BoundaryCallSiteScope::Spec(spec_id) => context
@@ -891,6 +901,31 @@ pub(super) fn register_specialized_generic_boundary_methods(
             };
 
             let mut type_args: Vec<u32> = vec![0; total_params];
+            let mut type_arg_refs: Vec<syntax_trees::types::TypeReferenceHandle> =
+                vec![syntax_trees::types::TypeReferenceHandle::invalid(); total_params];
+            let unwrap_alias_ref = |context: &SideTableContext<'_>,
+                                    mut reference: syntax_trees::types::TypeReferenceHandle|
+             -> syntax_trees::types::TypeReferenceHandle {
+                for _ in 0..8 {
+                    if !reference.is_valid() {
+                        break;
+                    }
+                    if let syntax_trees::types::TypeReferenceNode::Named(_) =
+                        context.syntax.type_references.type_reference(reference)
+                        && let Some(symbol) =
+                            context.resolved.type_symbol(context.dense_index, reference)
+                        && let Some(item) = context.item_for_symbol(symbol.raw())
+                        && let Item::TypeAlias(alias) = context.syntax.items.item(item)
+                        && alias.type_parameters.is_empty()
+                        && alias.expansion.is_valid()
+                    {
+                        reference = alias.expansion;
+                        continue;
+                    }
+                    break;
+                }
+                reference
+            };
             let receiver_args = if call.target_is_static
                 && call.receiver.is_valid()
                 && let syntax_trees::expression::ExpressionNode::TypeExpression(reference) =
@@ -916,6 +951,19 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         != Some(typed_trees::side_table::TypeKind::GenericParam)
                     {
                         type_args[position] = concrete.raw();
+                        if let Some(raw_row) = context.typed.type_pool.row(raw)
+                            && raw_row.kind == typed_trees::side_table::TypeKind::GenericParam
+                            && let Some(&forwarded) =
+                                caller_spec_arg_refs.get(raw_row.data_second as usize)
+                            && forwarded.is_valid()
+                        {
+                            type_arg_refs[position] = unwrap_alias_ref(context, forwarded);
+                        } else {
+                            let resolved_ref = unwrap_alias_ref(context, reference);
+                            if context.type_reference_has_constrained_descendant(resolved_ref) {
+                                type_arg_refs[position] = resolved_ref;
+                            }
+                        }
                         continue;
                     }
                 }
@@ -932,6 +980,11 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     )
                 {
                     type_args[position] = cid.raw();
+                    if let Some(&forwarded) = caller_spec_arg_refs.get(caller_idx)
+                        && forwarded.is_valid()
+                    {
+                        type_arg_refs[position] = unwrap_alias_ref(context, forwarded);
+                    }
                 }
             }
             let mut const_overrides: Vec<(usize, u64)> = Vec::new();
@@ -1076,6 +1129,19 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         Some(typed_trees::side_table::TypeKind::GenericParam)
                     ) {
                         type_args[idx] = concrete.raw();
+                        if let Some(raw_row) = context.typed.type_pool.row(raw_ty)
+                            && raw_row.kind == typed_trees::side_table::TypeKind::GenericParam
+                            && let Some(&forwarded) =
+                                caller_spec_arg_refs.get(raw_row.data_second as usize)
+                            && forwarded.is_valid()
+                        {
+                            type_arg_refs[idx] = unwrap_alias_ref(context, forwarded);
+                        } else {
+                            let resolved_ref = unwrap_alias_ref(context, static_arg.type_reference);
+                            if context.type_reference_has_constrained_descendant(resolved_ref) {
+                                type_arg_refs[idx] = resolved_ref;
+                            }
+                        }
                         continue;
                     }
                 }
@@ -1125,6 +1191,33 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         )
                     {
                         type_args[idx] = cid.raw();
+                        if let Some(&forwarded) = caller_spec_arg_refs.get(caller_idx)
+                            && forwarded.is_valid()
+                        {
+                            type_arg_refs[idx] = unwrap_alias_ref(context, forwarded);
+                        }
+                        continue;
+                    }
+                }
+                if !is_const_param
+                    && let Some(symbol) = context
+                        .resolved
+                        .static_argument_symbol(context.dense_index, static_arg)
+                    && let Some(item) = context.item_for_symbol(symbol.raw())
+                    && let Item::TypeAlias(alias) = context.syntax.items.item(item)
+                    && alias.type_parameters.is_empty()
+                    && alias.expansion.is_valid()
+                {
+                    let resolved_ref = unwrap_alias_ref(context, alias.expansion);
+                    if let Some(alias_ty) = context
+                        .typed
+                        .symbol_type(symbol.zero_based_index() as u32)
+                        .or_else(|| context.type_reference_type(resolved_ref))
+                    {
+                        type_args[idx] = alias_ty.raw();
+                        if context.type_reference_has_constrained_descendant(resolved_ref) {
+                            type_arg_refs[idx] = resolved_ref;
+                        }
                         continue;
                     }
                 }
@@ -1243,16 +1336,22 @@ pub(super) fn register_specialized_generic_boundary_methods(
                 continue;
             }
 
-            let boundary_id = if let Some(&(_, _, _, existing)) = registered_specializations
+            let boundary_id = if let Some(&(_, _, _, _, existing)) = registered_specializations
                 .iter()
-                .find(|(entry_sig, entry_args, entry_consts, _)| {
+                .find(|(entry_sig, entry_args, entry_refs, entry_consts, _)| {
                     *entry_sig == sig_handle
                         && *entry_args == type_args
+                        && *entry_refs == type_arg_refs
                         && *entry_consts == const_overrides
                 }) {
                 existing
             } else {
                 context.active_const_overrides = const_overrides.clone();
+                let prev_type_parameters = context.active_type_parameters.take();
+                let prev_arg_refs = std::mem::replace(
+                    &mut context.active_spec_type_arg_refs,
+                    type_arg_refs.clone(),
+                );
                 context.boundary_method = Some(sig_handle);
                 let lowered = register_boundary_trait_method(
                     context,
@@ -1265,6 +1364,8 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     None,
                 );
                 context.boundary_method = None;
+                context.active_spec_type_arg_refs = prev_arg_refs;
+                context.active_type_parameters = prev_type_parameters;
                 context.active_const_overrides.clear();
                 let Some(id) = lowered else {
                     continue;
@@ -1314,10 +1415,17 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         requirement,
                         boundary_id: id,
                         type_args: type_args.clone(),
+                        type_arg_refs: type_arg_refs.clone(),
                         const_overrides: const_overrides.clone(),
                     },
                 );
-                registered_specializations.push((sig_handle, type_args, const_overrides, id));
+                registered_specializations.push((
+                    sig_handle,
+                    type_args,
+                    type_arg_refs,
+                    const_overrides,
+                    id,
+                ));
                 id
             };
             context.bind_call_site_boundary(scope, call_slot, boundary_id);

@@ -459,11 +459,13 @@ mod slot_matching_tests {
                 symbol: SymbolId::new(2).unwrap(),
                 path: "Output<u32>".to_owned(),
                 application: Some("Output<u32>".to_owned()),
+                application_graph: None,
             },
             provider: SideTableProviderSelectionIdentity {
                 symbol: SymbolId::new(3).unwrap(),
                 path: "Writer".to_owned(),
                 application: None,
+                application_graph: None,
             },
             target: None,
             composition_mode: Default::default(),

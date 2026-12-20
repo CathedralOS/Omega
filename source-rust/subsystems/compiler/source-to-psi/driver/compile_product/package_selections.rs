@@ -245,6 +245,9 @@ impl PackageHandoffDeclarations {
                     symbol,
                     path: operand.path.clone(),
                     application: application.as_ref().map(|(_, id)| id.clone()),
+                    application_graph: application
+                        .as_ref()
+                        .map(|(graph, _)| Box::new(graph.clone())),
                 },
                 application,
             ))
@@ -754,7 +757,7 @@ fn capture_operand_type(
     }
 }
 
-pub(crate) fn canonicalize_applied_provider_operand(
+pub(crate) fn canonicalize_applied_provider_operand_with_graph(
     syntax: &SyntaxTrees,
     dense: &DenseSyntaxIndex,
     resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
@@ -765,9 +768,9 @@ pub(crate) fn canonicalize_applied_provider_operand(
     authored_path: &str,
     author_source: SourceId,
     graph: &ProductStaticOperandGraph,
-) -> Result<String, Vec<Diagnostic>> {
+) -> Result<(ProductStaticOperandGraph, String), Vec<Diagnostic>> {
     let rejoin = |file: &source_admission::SourceFile| Some(file.source_id);
-    let (_, identity) = capture_applied_provider_operand(
+    capture_applied_provider_operand(
         syntax,
         dense,
         resolved,
@@ -780,8 +783,600 @@ pub(crate) fn canonicalize_applied_provider_operand(
         author_source,
         graph,
         &rejoin,
-    )?;
-    Ok(identity)
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn format_conformance_satisfied_application(
+    syntax: &SyntaxTrees,
+    dense: &DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    files: &SourceMap,
+    scope: DependencyScope,
+    conformance: &syntax_trees::item::ConformanceItem,
+    provider_symbol: symbol_resolved_trees::side_table::SymbolId,
+    provider_graph: Option<&ProductStaticOperandGraph>,
+) -> Option<(symbol_resolved_trees::side_table::SymbolId, String)> {
+    let conf_source = conformance.trait_name.source_span().source_id;
+    let conf_scope = files
+        .get(conf_source)
+        .map(|file| file.dependency_scope)
+        .unwrap_or(scope);
+    let (trait_symbol, trait_span, trait_name) = if let Some(trait_symbol) =
+        resolved.conformance_trait(provider_symbol)
+        && let Some((span, name)) = syntax.root_item_handles().iter().find_map(|&handle| {
+            if resolved.item_symbol(dense, handle) != Some(trait_symbol) {
+                return None;
+            }
+            let Item::Trait(definition) = syntax.root_item(handle) else {
+                return None;
+            };
+            Some((
+                definition.name.source_span(),
+                definition.name.as_str(syntax),
+            ))
+        }) {
+        (trait_symbol, span, name)
+    } else {
+        let authored_trait = conformance.trait_name.as_str(syntax);
+        let (target_source, leaf_name) = if authored_trait.starts_with('|') {
+            super::ProductNames {
+                sources: files,
+                resolved,
+            }
+            .resolve(conf_source, authored_trait)
+            .ok()?
+        } else {
+            (None, authored_trait)
+        };
+        let mut matches = syntax.root_item_handles().iter().filter_map(|&handle| {
+            let Item::Trait(definition) = syntax.root_item(handle) else {
+                return None;
+            };
+            let span = definition.name.source_span();
+            let name = definition.name.as_str(syntax);
+            let file = files.get(span.source_id)?;
+            if name != leaf_name || file.dependency_scope != scope {
+                return None;
+            }
+            if let Some(expected_source) = target_source
+                && span.source_id != expected_source
+            {
+                let expected_file = files.get(expected_source)?;
+                if file.path != expected_file.path {
+                    return None;
+                }
+            }
+            let symbol = resolved.item_symbol(dense, handle)?;
+            Some((symbol, span, name))
+        });
+        let found = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        found
+    };
+    let trait_base = qualified_declaration_identity(files, trait_span, trait_name).ok()?;
+    let conf_params = syntax.items.type_parameters(conformance.type_parameters);
+    let mut param_subst: Vec<(&str, String)> = Vec::new();
+    if !conf_params.is_empty() {
+        let graph = provider_graph?;
+        let root_op = graph.operands.try_get(graph.root)?;
+        let app = graph.applications.try_get(root_op.application)?;
+        let arg_handles = graph.static_arguments.span(app.arguments)?;
+        if arg_handles.len() != conf_params.len() {
+            return None;
+        }
+        for (&arg_handle, param) in arg_handles.iter().zip(conf_params.iter()) {
+            let arg_op = graph.operands.try_get(arg_handle)?;
+            let formatted = if arg_op.structural_type.is_valid() {
+                format_anchored_operand_type(syntax, files, graph, arg_op.structural_type, 0)?
+            } else if let Some(integer) = &arg_op.integer {
+                format!("const(integer:{integer:?})")
+            } else {
+                return None;
+            };
+            param_subst.push((param.name.as_str(syntax), formatted));
+        }
+    }
+    let mut parts: Vec<String> = conformance
+        .trait_lifetime_arguments
+        .iter()
+        .map(|lt| format!("'{}", lt.as_str(syntax)))
+        .collect();
+    for &arg_ref in syntax
+        .type_references
+        .type_reference_handles(conformance.trait_arguments)
+    {
+        parts.push(format_syntax_type_ref_identity(
+            syntax,
+            dense,
+            resolved,
+            files,
+            conf_scope,
+            conf_source,
+            arg_ref,
+            &param_subst,
+            0,
+        )?);
+    }
+    if parts.is_empty() {
+        Some((trait_symbol, trait_base))
+    } else {
+        Some((trait_symbol, format!("{trait_base}<{}>", parts.join(", "))))
+    }
+}
+
+fn format_anchored_operand_type(
+    syntax: &SyntaxTrees,
+    files: &SourceMap,
+    graph: &ProductStaticOperandGraph,
+    type_handle: arena::Handle<ProductOperandType>,
+    depth: usize,
+) -> Option<String> {
+    if depth > 32 {
+        return None;
+    }
+    let decl_name_for_span = |decl_span: SourceSpan| -> Option<&str> {
+        syntax
+            .root_item_handles()
+            .iter()
+            .find_map(|&item| match syntax.root_item(item) {
+                Item::Data(data) if data.name.source_span() == decl_span => {
+                    Some(data.name.as_str(syntax))
+                }
+                Item::TypeAlias(alias) if alias.name.source_span() == decl_span => {
+                    Some(alias.name.as_str(syntax))
+                }
+                Item::Trait(tr) if tr.name.source_span() == decl_span => {
+                    Some(tr.name.as_str(syntax))
+                }
+                Item::Domain(dom) if dom.name.source_span() == decl_span => {
+                    Some(dom.name.as_str(syntax))
+                }
+                Item::Conformance(conf) => conf
+                    .alias
+                    .as_ref()
+                    .filter(|alias| alias.source_span() == decl_span)
+                    .map(|alias| alias.as_str(syntax)),
+                _ => None,
+            })
+    };
+    match graph.types.try_get(type_handle)? {
+        ProductOperandType::CanonicalConst(value) => {
+            Some(format!("const({}:{})", value.type_name, value.encoding))
+        }
+        ProductOperandType::Unit => Some("()".to_owned()),
+        ProductOperandType::Named(name_handle) => {
+            let entry = graph.names.try_get(*name_handle)?;
+            if BuiltinTypeAtom::is_builtin_type_spelling(&entry.text) {
+                return Some(entry.text.clone());
+            }
+            let decl_span = entry.declaration?;
+            let decl_name = decl_name_for_span(decl_span).unwrap_or(entry.text.as_str());
+            qualified_declaration_identity(files, decl_span, decl_name).ok()
+        }
+        ProductOperandType::Generic {
+            name,
+            lifetimes,
+            arguments,
+        } => {
+            let entry = graph.names.try_get(*name)?;
+            let decl_span = entry.declaration?;
+            let decl_name = decl_name_for_span(decl_span).unwrap_or(entry.text.as_str());
+            let base_id = qualified_declaration_identity(files, decl_span, decl_name).ok()?;
+            let mut parts: Vec<String> = graph
+                .names
+                .span(*lifetimes)?
+                .iter()
+                .map(|lt| lt.text.clone())
+                .collect();
+            for &arg in graph.type_arguments.span(*arguments)? {
+                parts.push(format_anchored_operand_type(
+                    syntax,
+                    files,
+                    graph,
+                    arg,
+                    depth + 1,
+                )?);
+            }
+            Some(format!("{base_id}<{}>", parts.join(", ")))
+        }
+        ProductOperandType::Array { element, length } => {
+            let elem = format_anchored_operand_type(syntax, files, graph, *element, depth + 1)?;
+            let ProductArrayLength::Literal(count) = length else {
+                return None;
+            };
+            Some(format!("[{elem}; {count}]"))
+        }
+        ProductOperandType::Slice(element) => Some(format!(
+            "[{}]",
+            format_anchored_operand_type(syntax, files, graph, *element, depth + 1)?
+        )),
+        ProductOperandType::Reference {
+            referee,
+            access,
+            lifetime,
+        } => {
+            let referee_id =
+                format_anchored_operand_type(syntax, files, graph, *referee, depth + 1)?;
+            let lifetime_prefix = match lifetime {
+                Some(handle) => format!("{} ", graph.names.try_get(*handle)?.text),
+                None => String::new(),
+            };
+            let access_prefix = match access {
+                language_core::ReferenceAccess::Shared => "@",
+                language_core::ReferenceAccess::Mutable => "@mutable ",
+                language_core::ReferenceAccess::WriteOnly => "@write ",
+            };
+            Some(format!("{access_prefix}{lifetime_prefix}{referee_id}"))
+        }
+        ProductOperandType::Constrained { base, constraints } => {
+            let base_id = format_anchored_operand_type(syntax, files, graph, *base, depth + 1)?;
+            let constraint_entries = graph.constraints.span(*constraints)?;
+            if constraint_entries.is_empty() {
+                return None;
+            }
+            let mut formatted_constraints = Vec::with_capacity(constraint_entries.len());
+            for constraint in constraint_entries {
+                match constraint {
+                    ProductOperandConstraint::Named(name_handle) => {
+                        let entry = graph.names.try_get(*name_handle)?;
+                        let decl_span = entry.declaration?;
+                        let decl_name =
+                            decl_name_for_span(decl_span).unwrap_or(entry.text.as_str());
+                        formatted_constraints.push(
+                            qualified_declaration_identity(files, decl_span, decl_name).ok()?,
+                        );
+                    }
+                    ProductOperandConstraint::Arithmetic(domain) => {
+                        formatted_constraints.push(format!("arithmetic({domain:?})"));
+                    }
+                    ProductOperandConstraint::Domain {
+                        name: name_handle,
+                        arguments,
+                    } => {
+                        let entry = graph.names.try_get(*name_handle)?;
+                        let decl_span = entry.declaration?;
+                        let decl_name =
+                            decl_name_for_span(decl_span).unwrap_or(entry.text.as_str());
+                        let base_dom =
+                            qualified_declaration_identity(files, decl_span, decl_name).ok()?;
+                        let mut parts = Vec::new();
+                        for &arg in graph.type_arguments.span(*arguments)? {
+                            parts.push(format_anchored_operand_type(
+                                syntax,
+                                files,
+                                graph,
+                                arg,
+                                depth + 1,
+                            )?);
+                        }
+                        formatted_constraints.push(format!("{base_dom}<{}>", parts.join(", ")));
+                    }
+                    ProductOperandConstraint::Invalid => return None,
+                }
+            }
+            formatted_constraints.sort_unstable();
+            formatted_constraints.dedup();
+            Some(format!(
+                "{base_id} in {}",
+                formatted_constraints.join(" & ")
+            ))
+        }
+        ProductOperandType::Invalid
+        | ProductOperandType::Dynamic { .. }
+        | ProductOperandType::ConstExpression(_) => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn format_syntax_type_ref_identity(
+    syntax: &SyntaxTrees,
+    dense: &DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    files: &SourceMap,
+    scope: DependencyScope,
+    author_source: SourceId,
+    handle: syntax_trees::types::TypeReferenceHandle,
+    param_subst: &[(&str, String)],
+    depth: usize,
+) -> Option<String> {
+    use syntax_trees::types::TypeReferenceNode;
+    if depth > 32 || !handle.is_valid() {
+        return None;
+    }
+    let resolve_symbol_id = |symbol: symbol_resolved_trees::side_table::SymbolId| {
+        syntax.root_item_handles().iter().find_map(|&item| {
+            if resolved.item_symbol(dense, item) != Some(symbol) {
+                return None;
+            }
+            match syntax.root_item(item) {
+                Item::Data(data) => Some((data.name.source_span(), data.name.as_str(syntax))),
+                Item::TypeAlias(alias) => {
+                    Some((alias.name.source_span(), alias.name.as_str(syntax)))
+                }
+                Item::Trait(tr) => Some((tr.name.source_span(), tr.name.as_str(syntax))),
+                Item::Conformance(conf) => conf
+                    .alias
+                    .as_ref()
+                    .map(|alias| (alias.source_span(), alias.as_str(syntax))),
+                _ => None,
+            }
+        })
+    };
+    match syntax.type_references.type_reference(handle) {
+        TypeReferenceNode::Unit => Some("()".to_owned()),
+        TypeReferenceNode::Named(ident) => {
+            let name = ident.as_str(syntax);
+            if let Some((_, subst)) = param_subst.iter().find(|(param, _)| *param == name) {
+                return Some(subst.clone());
+            }
+            if BuiltinTypeAtom::is_builtin_type_spelling(name) {
+                return Some(name.to_owned());
+            }
+            if let Some(symbol) = resolved.type_symbol(dense, handle)
+                && let Some((span, decl_name)) = resolve_symbol_id(symbol)
+            {
+                return qualified_declaration_identity(files, span, decl_name).ok();
+            }
+            resolve_product_type_declaration(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                name,
+                0,
+                0,
+            )
+            .ok()
+            .map(|(_, id)| id)
+            .or_else(|| {
+                let mut local = syntax.root_item_handles().iter().filter_map(|&item| {
+                    let (span, decl_name) = match syntax.root_item(item) {
+                        Item::Data(data) => (data.name.source_span(), data.name.as_str(syntax)),
+                        Item::TypeAlias(alias) => {
+                            (alias.name.source_span(), alias.name.as_str(syntax))
+                        }
+                        Item::Trait(tr) => (tr.name.source_span(), tr.name.as_str(syntax)),
+                        Item::Domain(dom) => (dom.name.source_span(), dom.name.as_str(syntax)),
+                        _ => return None,
+                    };
+                    (span.source_id == author_source && decl_name == name)
+                        .then_some((span, decl_name))
+                });
+                let (span, decl_name) = local.next()?;
+                local
+                    .next()
+                    .is_none()
+                    .then(|| qualified_declaration_identity(files, span, decl_name).ok())?
+            })
+        }
+        TypeReferenceNode::Generic {
+            base_name,
+            lifetime_arguments,
+            arguments,
+        } => {
+            let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+            let base_id = if let Some(symbol) = resolved.type_symbol(dense, handle)
+                && let Some((span, decl_name)) = resolve_symbol_id(symbol)
+            {
+                qualified_declaration_identity(files, span, decl_name).ok()?
+            } else {
+                resolve_product_type_declaration(
+                    syntax,
+                    resolved,
+                    files,
+                    scope,
+                    author_source,
+                    base_name.as_str(syntax),
+                    arg_handles.len(),
+                    lifetime_arguments.len(),
+                )
+                .ok()?
+                .1
+            };
+            let mut parts: Vec<String> = lifetime_arguments
+                .iter()
+                .map(|lt| format!("'{}", lt.as_str(syntax)))
+                .collect();
+            for &arg in arg_handles {
+                parts.push(format_syntax_type_ref_identity(
+                    syntax,
+                    dense,
+                    resolved,
+                    files,
+                    scope,
+                    author_source,
+                    arg,
+                    param_subst,
+                    depth + 1,
+                )?);
+            }
+            Some(format!("{base_id}<{}>", parts.join(", ")))
+        }
+        TypeReferenceNode::Reference {
+            access,
+            lifetime,
+            referee,
+        } => {
+            let referee_id = format_syntax_type_ref_identity(
+                syntax,
+                dense,
+                resolved,
+                files,
+                scope,
+                author_source,
+                *referee,
+                param_subst,
+                depth + 1,
+            )?;
+            let lifetime_prefix = lifetime
+                .as_ref()
+                .map_or_else(String::new, |lt| format!("'{} ", lt.as_str(syntax)));
+            let access_prefix = match access {
+                language_core::ReferenceAccess::Shared => "@",
+                language_core::ReferenceAccess::Mutable => "@mutable ",
+                language_core::ReferenceAccess::WriteOnly => "@write ",
+            };
+            Some(format!("{access_prefix}{lifetime_prefix}{referee_id}"))
+        }
+        TypeReferenceNode::Slice { element_type } => Some(format!(
+            "[{}]",
+            format_syntax_type_ref_identity(
+                syntax,
+                dense,
+                resolved,
+                files,
+                scope,
+                author_source,
+                *element_type,
+                param_subst,
+                depth + 1,
+            )?
+        )),
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length,
+        } => {
+            let elem = format_syntax_type_ref_identity(
+                syntax,
+                dense,
+                resolved,
+                files,
+                scope,
+                author_source,
+                *element_type,
+                param_subst,
+                depth + 1,
+            )?;
+            match length {
+                syntax_trees::types::FixedArrayLength::Literal(count) => {
+                    Some(format!("[{elem}; {count}]"))
+                }
+                syntax_trees::types::FixedArrayLength::Expression(length_ref) => {
+                    if let TypeReferenceNode::ConstExpression(expr) =
+                        syntax.type_references.type_reference(*length_ref)
+                        && let syntax_trees::expression::ExpressionNode::Integer(lit) =
+                            syntax.expressions.expression(*expr)
+                        && let Some(count) = lit.value_u64()
+                    {
+                        Some(format!("[{elem}; {count}]"))
+                    } else {
+                        None
+                    }
+                }
+                syntax_trees::types::FixedArrayLength::ConstParameter(_)
+                | syntax_trees::types::FixedArrayLength::ConstCall(_) => None,
+            }
+        }
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            let base_id = format_syntax_type_ref_identity(
+                syntax,
+                dense,
+                resolved,
+                files,
+                scope,
+                author_source,
+                *base_type,
+                param_subst,
+                depth + 1,
+            )?;
+            let constraint_list = syntax.type_references.constraints(*constraints);
+            if constraint_list.is_empty() {
+                return None;
+            }
+            let mut formatted_constraints = Vec::with_capacity(constraint_list.len());
+            for constraint in constraint_list {
+                let name_text = constraint.name.as_str(syntax);
+                let arg_handles = syntax
+                    .type_references
+                    .type_reference_handles(constraint.arguments);
+                let dom_id = resolve_product_type_declaration(
+                    syntax,
+                    resolved,
+                    files,
+                    scope,
+                    author_source,
+                    name_text,
+                    arg_handles.len(),
+                    0,
+                )
+                .ok()
+                .map(|(_, id)| id)
+                .or_else(|| {
+                    let mut local = syntax.root_item_handles().iter().filter_map(|&item| {
+                        let Item::Domain(dom) = syntax.root_item(item) else {
+                            return None;
+                        };
+                        let span = dom.name.source_span();
+                        let decl_name = dom.name.as_str(syntax);
+                        (span.source_id == author_source
+                            && decl_name == name_text
+                            && dom.type_parameters.len() == arg_handles.len())
+                        .then_some((span, decl_name))
+                    });
+                    let (span, decl_name) = local.next()?;
+                    local
+                        .next()
+                        .is_none()
+                        .then(|| qualified_declaration_identity(files, span, decl_name).ok())?
+                })?;
+                if arg_handles.is_empty() {
+                    formatted_constraints.push(dom_id);
+                } else {
+                    let mut parts = Vec::with_capacity(arg_handles.len());
+                    for &arg in arg_handles {
+                        parts.push(format_syntax_type_ref_identity(
+                            syntax,
+                            dense,
+                            resolved,
+                            files,
+                            scope,
+                            author_source,
+                            arg,
+                            param_subst,
+                            depth + 1,
+                        )?);
+                    }
+                    formatted_constraints.push(format!("{dom_id}<{}>", parts.join(", ")));
+                }
+            }
+            formatted_constraints.sort_unstable();
+            formatted_constraints.dedup();
+            Some(format!(
+                "{base_id} in {}",
+                formatted_constraints.join(" & ")
+            ))
+        }
+        TypeReferenceNode::ConstExpression(expr) => match syntax.expressions.expression(*expr) {
+            syntax_trees::expression::ExpressionNode::Integer(lit) => {
+                Some(format!("const(integer:{lit:?})"))
+            }
+            syntax_trees::expression::ExpressionNode::Name {
+                members,
+                application: None,
+            } => {
+                let [single] = syntax.expressions.identifier_path_members(*members) else {
+                    return None;
+                };
+                let name = single.as_str(syntax);
+                param_subst
+                    .iter()
+                    .find(|(param, _)| *param == name)
+                    .map(|(_, subst)| subst.clone())
+            }
+            _ => None,
+        },
+        TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::SomeOpening(_) => None,
+    }
 }
 
 fn capture_applied_provider_operand(
@@ -1115,6 +1710,9 @@ impl crate::InterpretedProviderSelections {
                     symbol,
                     path: operand.path.clone(),
                     application: application.as_ref().map(|(_, id)| id.clone()),
+                    application_graph: application
+                        .as_ref()
+                        .map(|(graph, _)| Box::new(graph.clone())),
                 },
                 application,
                 scope,
