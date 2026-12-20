@@ -96,21 +96,27 @@ mod tests {
         match (actual, baseline) {
             (CpuFeatureSet::X86_64(actual), CpuFeatureSet::X86_64(baseline)) => {
                 assert!(actual.satisfies(baseline));
+                #[cfg(target_arch = "x86_64")]
+                {
+                    use std::arch::is_x86_feature_detected;
+                    use target::X86TargetFeature;
+
+                    assert_eq!(
+                        actual.contains(X86TargetFeature::Bmi1),
+                        is_x86_feature_detected!("bmi1")
+                    );
+                    assert_eq!(
+                        actual.contains(X86TargetFeature::Bmi2),
+                        is_x86_feature_detected!("bmi2")
+                    );
+                }
             }
             (CpuFeatureSet::Aarch64(actual), CpuFeatureSet::Aarch64(baseline)) => {
                 assert!(actual.satisfies(baseline));
             }
             _ => panic!("host observations must match the host ISA"),
         }
-        for profile in [
-            TargetProfile::LinuxX64,
-            TargetProfile::LinuxArm64,
-            TargetProfile::MacosX64,
-            TargetProfile::MacosArm64,
-            TargetProfile::WindowsX64,
-            TargetProfile::WindowsArm64,
-            TargetProfile::UefiX64,
-        ] {
+        for profile in TargetProfile::ALL {
             if profile != host {
                 assert_eq!(capture_host_cpu_features(profile), None);
             }

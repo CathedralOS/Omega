@@ -10,7 +10,7 @@ public machine admits_host_observations(
     contained: bool
 ) -> bool
     reaches none {
-    !contained && host != |targets|::PROFILE_NONE && target == host
+    !contained && target == host && |targets|::profile_supports_host_cpu_observations(host)
 }
 
 public machine capture(

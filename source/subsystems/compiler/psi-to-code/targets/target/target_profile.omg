@@ -687,6 +687,16 @@ public machine profile_native_target(
     }
 }
 
+// The compiler can capture live features only on its six native hosts.
+// Keep this set in step with TargetProfile::host_if_supported in Rust.
+public machine profile_supports_host_cpu_observations(
+    profile: u8
+) -> bool
+    reaches none {
+    profile == PROFILE_LINUX_X64 || profile == PROFILE_LINUX_ARM64 || profile == PROFILE_MACOS_X64 || profile == PROFILE_MACOS_ARM64 || profile == PROFILE_WINDOWS_X64
+        || profile == PROFILE_WINDOWS_ARM64
+}
+
 public machine native_hosted_targets(
 ) -> [NativeTarget; 6] {
     [

@@ -7,6 +7,9 @@ use {compiler_foundation}/numerics/integer_carrier.omg as ic;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
 
 use host/descriptor_io.omg as dio;
+use {backend_target}/target_profile.omg as targets;
+use {backend_target}/features/x86_features.omg as x86;
+use {backend_target}/features/aarch64_features.omg as arm;
 use host/host_cpu_features.omg as hcf;
 use host/host_numeric.omg as hn;
 use host/network_address.omg as na;
@@ -1275,6 +1278,24 @@ public machine test_host_numeric_leaves_and_domain_guards(
     require_true(no_dig_res.valid && no_dig_res.value == 0i64 && no_dig_res.end_offset == 0u64);
 }
 
+public machine test_host_cpu_observations_keep_only_catalogued_features(
+    buffers: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap {
+    let _touch: u8 = buffers.wire[0u64];
+    let host: u8 = |targets|::PROFILE_LINUX_X64;
+    let baseline: u32 = |x86|::X86_SET_BASELINE_BITS;
+    let bmi1: u32 = |x86|::x86_feature_bit(|x86|::X86_FEAT_BMI1);
+    let bmi2: u32 = |x86|::x86_feature_bit(|x86|::X86_FEAT_BMI2);
+    require_true(bmi1 != 0 && bmi2 != 0 && bmi1 != bmi2);
+    require_true(|hcf|::capture_host_cpu_features(host, host, |hcf|::CPU_FEATURE_ISA_X86_64, baseline | bmi1).bits == (baseline | bmi1));
+    require_true(|hcf|::capture_host_cpu_features(host, host, |hcf|::CPU_FEATURE_ISA_X86_64, baseline | bmi2).bits == (baseline | bmi2));
+    require_true(|hcf|::capture_host_cpu_features(host, host, |hcf|::CPU_FEATURE_ISA_X86_64, ~0u32).bits == |x86|::X86_SET_ALL_BITS);
+    let arm_host: u8 = |targets|::PROFILE_LINUX_ARM64;
+    require_true(|hcf|::capture_host_cpu_features(arm_host, arm_host, |hcf|::CPU_FEATURE_ISA_AARCH64, ~0u32).bits == 31u32);
+}
+
 public machine test_host_cpu_features_observation_boundaries(
     bufs: @mutable RuntimeAbiTestBufs
 )
@@ -1283,7 +1304,7 @@ public machine test_host_cpu_features_observation_boundaries(
     let _touch: u8 = bufs.wire[0u64];
 
     // Mirror `only_the_exact_host_target_observes_host_features` for x86-64 and AArch64 hosts.
-    let x86_observed: u32 = |hcf|::x86_feature_bit(|hcf|::X86_FEAT_SSE2) | |hcf|::x86_feature_bit(|hcf|::X86_FEAT_AVX2);
+    let x86_observed: u32 = |x86|::x86_feature_bit(|x86|::X86_FEAT_SSE2) | |x86|::x86_feature_bit(|x86|::X86_FEAT_AVX2);
     let linux_x64_obs: |hcf|::CpuFeatureObservation = |hcf|::capture_host_cpu_features(
         |ra|::PROFILE_LINUX_X64,
         |ra|::PROFILE_LINUX_X64,
@@ -1300,7 +1321,7 @@ public machine test_host_cpu_features_observation_boundaries(
     require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_MACOS_ARM64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
     require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_WINDOWS_X64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
     require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_WINDOWS_ARM64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
-    require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |hcf|::PROFILE_UEFI_X64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
+    require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |targets|::PROFILE_UEFI_X64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
 
     // Wrong ISA or missing baseline feature fails closed.
     require_true(!|hcf|::capture_host_cpu_features(|ra|::PROFILE_LINUX_X64, |ra|::PROFILE_LINUX_X64, |hcf|::CPU_FEATURE_ISA_AARCH64, x86_observed).available);
@@ -1311,17 +1332,17 @@ public machine test_host_cpu_features_observation_boundaries(
         |ra|::PROFILE_MACOS_ARM64,
         |ra|::PROFILE_MACOS_ARM64,
         |hcf|::CPU_FEATURE_ISA_AARCH64,
-        |hcf|::AARCH64_SET_BASELINE_MACOS_ARM64_BITS
+        |arm|::AARCH64_SET_BASELINE_MACOS_ARM64_BITS
     );
     require_true(mac_arm_obs.available && mac_arm_obs.isa == |hcf|::CPU_FEATURE_ISA_AARCH64);
     require_true(!|hcf|::capture_host_cpu_features(
         |ra|::PROFILE_MACOS_ARM64,
         |ra|::PROFILE_MACOS_ARM64,
         |hcf|::CPU_FEATURE_ISA_AARCH64,
-        |hcf|::AARCH64_SET_BASELINE_BITS
+        |arm|::AARCH64_SET_BASELINE_BITS
     ).available);
     // Unsupported host profile (UEFI) fails closed even if requested == host.
-    require_true(!|hcf|::capture_host_cpu_features(|hcf|::PROFILE_UEFI_X64, |hcf|::PROFILE_UEFI_X64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
+    require_true(!|hcf|::capture_host_cpu_features(|targets|::PROFILE_UEFI_X64, |targets|::PROFILE_UEFI_X64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
 }
 
 public machine test_wired_all_runtime_abi_entrypoints(
@@ -1356,8 +1377,7 @@ public machine test_wired_all_runtime_abi_entrypoints(
     let exp_name: [u8; 4] = [69u8, 120u8, 105u8, 116u8];
     let pe_dig: |dio|::ForeignLocatorDigest = |dio|::digest_pe_by_name(@mutable bufs.enc, |ra|::PROFILE_WINDOWS_X64, @lib_name[..], @exp_name[..]);
     require_true(pe_dig.ok);
-    require_true(|hcf|::x86_feature_bit(|hcf|::X86_FEAT_SSE2) == |hcf|::X86_SET_BASELINE_BITS);
-    require_true(|hcf|::x86_feature_bit(0u8) == 0u32);
+    require_true(|hcf|::target_profile_baseline_features(|targets|::PROFILE_UEFI_X64).bits == |x86|::X86_SET_BASELINE_BITS);
     let aff_ok: |hn|::HostAffineTransformResult = |hn|::host_affine_transform(true, 1.0f64, 0.0f64, 0.0f64, 1.0f64, 2.0f64, 3.0f64);
     require_true(aff_ok.available);
     let aff_no: |hn|::HostAffineTransformResult = |hn|::host_affine_transform(false, 1.0f64, 0.0f64, 0.0f64, 1.0f64, 2.0f64, 3.0f64);
