@@ -3648,7 +3648,10 @@ machine OmegaScalarCompiler::prove_subword_sum_fits(
         }
     }
     machine check_midpoint(hi: i32) {
-        return (hi >= 0) && (self.prove_bound(source, state_index, before, hi, 0, ceiling, guard, truth) == 1);
+        transition (hi >= 0) && (self.prove_bound(source, state_index, before, hi, 0, ceiling, guard, truth) == 1) {
+            true -> 1
+            _ -> self.prove_widened_sum_fits_ceiling(state_index, before, left, right, ceiling, guard, truth)
+        }
     }
     machine probe(low: i32, high: i32, mid: i32) {
         transition self.prove_bound(source, state_index, before, right, 0, mid, guard, truth) {
@@ -5768,4 +5771,174 @@ machine OmegaScalarCompiler::guard_proves_wide_le_widened(
             _ -> 0
         }
     }
+}
+
+// Prove `left + right <= ceiling` for subword unsigned operands when an active
+// guard, operand fact, or unchanged enclosing match arm establishes
+// `(left as wide_u) + (right as wide_u) <= cap` (or `< cap + 1`) with `cap <= ceiling`.
+machine OmegaScalarCompiler::prove_widened_sum_fits_ceiling(
+    @mutable self, state_index: i32, before: i32,
+    left: i32, right: i32, ceiling: i32, guard: i32, truth: i32
+) -> i32 {
+    let lsrc: i32 = self.immutable_value_source(left);
+    let rsrc: i32 = self.immutable_value_source(right);
+    let lw: i32 = omega_unsigned_width(self.cell_types[98304 + lsrc]);
+    let rw: i32 = omega_unsigned_width(self.cell_types[98304 + rsrc]);
+    transition (ceiling >= 0) && (lsrc >= 0) && (rsrc >= 0) && (lw > 0) && (lw < 32) && (rw > 0) && (rw < 32) {
+        true -> try_guard(lsrc, rsrc)
+        _ -> 0
+    }
+    machine try_guard(l_s: i32, r_s: i32) {
+        transition (guard >= 0) && (self.read_only_value(guard, 16) == 1) &&
+            (self.guard_proves_widened_sum_le(l_s, r_s, ceiling, guard, truth, 8) == 1) {
+            true -> 1
+            _ -> try_facts(l_s, r_s, self.operand_fact_count)
+        }
+    }
+    machine try_facts(l_s: i32, r_s: i32, count: i32) {
+        transition count > self.first_operand_fact {
+            true -> try_fact_row(l_s, r_s, count - 1, self.operand_facts[count - 1])
+            _ -> try_enclosing(l_s, r_s)
+        }
+    }
+    machine try_fact_row(l_s: i32, r_s: i32, idx: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) && (self.read_only_value(fact.condition, 16) == 1) &&
+            (self.guard_proves_widened_sum_le(l_s, r_s, ceiling, fact.condition, fact.truth, 8) == 1) {
+            true -> 1
+            _ -> try_facts(l_s, r_s, idx)
+        }
+    }
+    machine try_enclosing(l_s: i32, r_s: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(l_s, r_s, body.first_statement,
+                self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_next(l_s: i32, r_s: i32, base_stmt: i32, edge: i32) {
+        transition edge > 0 {
+            true -> enc_check(l_s, r_s, base_stmt, edge - 1, 1)
+            _ -> enc_neg(l_s, r_s, base_stmt, edge)
+        }
+    }
+    machine enc_neg(l_s: i32, r_s: i32, base_stmt: i32, edge: i32) {
+        transition edge < 0 {
+            true -> enc_check(l_s, r_s, base_stmt, -1 - edge, 0)
+            _ -> 0
+        }
+    }
+    machine enc_check(l_s: i32, r_s: i32, base_stmt: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.read_only_value(cond, 16) == 1) &&
+            (self.expr_unchanged_between(state_index, test - base_stmt, before, l_s) == 1) &&
+            (self.expr_unchanged_between(state_index, test - base_stmt, before, r_s) == 1) &&
+            (self.guard_proves_widened_sum_le(l_s, r_s, ceiling, cond, ctruth, 8) == 1) {
+            true -> 1
+            _ -> enc_next(l_s, r_s, base_stmt, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_proves_widened_sum_le(
+    @mutable self, l_s: i32, r_s: i32, ceiling: i32, g: i32, t: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> gkind()
+        _ -> 0
+    }
+    machine gkind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot -> self.guard_proves_widened_sum_le(l_s, r_s, ceiling,
+                self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> gbin(self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine gbin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> (t == 1) &&
+                ((self.guard_proves_widened_sum_le(l_s, r_s, ceiling, row.left, 1, depth - 1) == 1) ||
+                 (self.guard_proves_widened_sum_le(l_s, r_s, ceiling, row.right, 1, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Or -> (t == 0) &&
+                ((self.guard_proves_widened_sum_le(l_s, r_s, ceiling, row.left, 0, depth - 1) == 1) ||
+                 (self.guard_proves_widened_sum_le(l_s, r_s, ceiling, row.right, 0, depth - 1) == 1))
+            OmegaBinaryOperatorKind::LessEqual -> gcmp(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> gcmp(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> gcmp(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::Greater -> gcmp(row.right, row.left, 1)
+            OmegaBinaryOperatorKind::Equal -> geq(row)
+            _ -> 0
+        }
+    }
+    machine geq(row: OmegaBinaryExpressionSyntax) {
+        transition t {
+            1 -> geq_left(row)
+            _ -> 0
+        }
+    }
+    machine geq_left(row: OmegaBinaryExpressionSyntax) {
+        transition self.cap_fits_subword(row.right, ceiling, 0) == 1 {
+            true -> sum_matches(row.left)
+            _ -> geq_right(row)
+        }
+    }
+    machine geq_right(row: OmegaBinaryExpressionSyntax) {
+        transition self.cap_fits_subword(row.left, ceiling, 0) == 1 {
+            true -> sum_matches(row.right)
+            _ -> 0
+        }
+    }
+    machine gcmp(lo: i32, hi: i32, cmp_strict: i32) {
+        transition t {
+            1 -> check_sum_cap(lo, hi, cmp_strict)
+            _ -> check_sum_cap(hi, lo, 1 - cmp_strict)
+        }
+    }
+    machine check_sum_cap(sum_expr: i32, cap_expr: i32, eff_strict: i32) {
+        transition self.cap_fits_subword(cap_expr, ceiling, eff_strict) == 1 {
+            true -> sum_matches(sum_expr)
+            _ -> 0
+        }
+    }
+    machine sum_matches(sum_expr: i32) {
+        let ssrc: i32 = self.immutable_value_source(sum_expr);
+        let sw: i32 = omega_unsigned_width(self.cell_types[98304 + ssrc]);
+        transition (ssrc >= 0) && (sw > omega_unsigned_width(self.cell_types[98304 + l_s])) &&
+            (sw > omega_unsigned_width(self.cell_types[98304 + r_s])) {
+            true -> sum_kind(ssrc)
+            _ -> 0
+        }
+    }
+    machine sum_kind(ssrc: i32) {
+        transition self.parser.expressions[ssrc].kind {
+            OmegaExpressionKind::Binary -> sum_op(self.parser.binary_expressions[self.parser.expressions[ssrc].payload0])
+            _ -> 0
+        }
+    }
+    machine sum_op(srow: OmegaBinaryExpressionSyntax) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Add -> sum_pair(srow.left, srow.right)
+            _ -> 0
+        }
+    }
+    machine sum_pair(a: i32, b: i32) {
+        transition self.same_unsigned_value(a, l_s) == 1 {
+            true -> self.same_unsigned_value(b, r_s) == 1
+            _ -> sum_pair_swap(a, b)
+        }
+    }
+    machine sum_pair_swap(a: i32, b: i32) {
+        transition self.same_unsigned_value(a, r_s) == 1 {
+            true -> self.same_unsigned_value(b, l_s) == 1
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::cap_fits_subword(
+    @mutable self, expr: i32, ceiling: i32, strict: i32
+) -> i32 {
+    let val: i32 = self.interval_literal(expr);
+    return (val >= strict) && (val - strict <= ceiling);
 }

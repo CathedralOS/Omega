@@ -1,0 +1,13 @@
+machine need_page(page: @[u8]) -> u64
+    requires page.length == 4u64 || page.length == 8u64
+    ensures result == page.length {
+    page.length
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    match need_page(@buf[..]) == 6u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
