@@ -2109,7 +2109,8 @@ machine positional_pattern(
     frame: |arms|::Frame,
     opening: |input|::ParserCursor,
     offset: u32
-) -> Step {
+) -> Step
+    terminates by 4294967295u64 - (offset as u64) {
     let slot: u64 = (frame.row_start as u64) + (offset as u64);
     mutable pattern: |values|::TableDestructurePattern = |values|::TableDestructurePattern { .. };
     let result: ExpressionResult = read_positional_pattern(source, stream, table, opening, frame.subjects.start.generation, @mutable pattern);
