@@ -1025,6 +1025,7 @@ CLI_DEPENDENCIES = {
         'psi_declaration_encoding',
         'psi_wire_structural_field_wire',
         'psi_wire_structural_type_wire',
+        'psi_application_identity_display_and_package_apps',
         'build_planning',
         'compiler_build_inputs_anonymous_owner',
         'compiler_foundation',
