@@ -79,8 +79,7 @@ machine fm_operands_eq(
 ) -> bool
     requires n <= FM_MAX_OPERANDS && operand_index <= n
     reaches none
-    terminates by n - operand_index
-{
+    terminates by n - operand_index {
     transition operand_index < n {
         true -> {
             let oa: FloatMeaningOperand = a.operands[operand_index];
@@ -98,8 +97,7 @@ public machine fm_value_eq(
     a: @FloatMeaningValue,
     b: @FloatMeaningValue
 ) -> bool
-    reaches none
-{
+    reaches none {
     let n: u64 = a.operand_count as u64;
     transition a.kind == b.kind && a.contract_id == b.contract_id && a.format == b.format && a.source_id == b.source_id && a.has_format_param == b.has_format_param
             && a.operand_count == b.operand_count && n <= FM_MAX_OPERANDS {
@@ -122,8 +120,7 @@ machine fm_find_value_slice(
     requires n <= values.length && value_index <= n
     ensures result <= n
     reaches none
-    terminates by n - value_index
-{
+    terminates by n - value_index {
     transition value_index < n {
         true -> {
             let cur: FloatMeaningValue = values[value_index];
@@ -145,8 +142,7 @@ machine fm_validate_operands_slice(
 ) -> u8
     requires position < values.length && op_n <= FM_MAX_OPERANDS && operand_index <= op_n
     reaches none
-    terminates by op_n - operand_index
-{
+    terminates by op_n - operand_index {
     transition operand_index < op_n {
         true -> {
             let op: FloatMeaningOperand = val.operands[operand_index];
@@ -191,8 +187,7 @@ machine fm_validate_values_slice_loop(
 ) -> u8
     requires slot_index <= values.length
     reaches none
-    terminates by values.length - slot_index
-{
+    terminates by values.length - slot_index {
     transition slot_index < values.length {
         true -> {
             let cur: FloatMeaningValue = values[slot_index];
@@ -246,8 +241,7 @@ machine fm_clear_reached_slice(
 )
     requires n <= reached.length && slot_index <= n
     reaches none
-    terminates by n - slot_index
-{
+    terminates by n - slot_index {
     transition slot_index < n {
         true -> {
             reached[slot_index] = false;
@@ -274,8 +268,7 @@ machine fm_push_meaning_operands_slice(
     requires n <= reached.length && op_n <= FM_MAX_OPERANDS && operand_index <= op_n && sp <= pending.length
     ensures result.sp <= pending.length
     reaches none
-    terminates by op_n - operand_index
-{
+    terminates by op_n - operand_index {
     transition operand_index < op_n {
         true -> {
             let op: FloatMeaningOperand = val.operands[operand_index];
@@ -319,8 +312,7 @@ machine fm_mark_reachable_slice(
     requires rem_pops <= values.length
     requires sp <= pending.length
     reaches none
-    terminates by rem_pops
-{
+    terminates by rem_pops {
     transition sp > 0u64 {
         true -> {
             transition rem_pops == 0u64 {
@@ -359,8 +351,7 @@ machine fm_all_reached_slice(
 ) -> bool
     requires n <= reached.length && slot_index <= n
     reaches none
-    terminates by n - slot_index
-{
+    terminates by n - slot_index {
     transition slot_index < n {
         true -> {
             transition !reached[slot_index] {
@@ -379,8 +370,7 @@ public machine fm_validate_slice(
     reached: @mutable [bool],
     pending: @mutable [u32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let n: u64 = values.length;
     transition n <= reached.length && n <= 4294967295u64 {
         true -> {
@@ -460,8 +450,7 @@ public machine fm_validate(
     clause: @FloatMeaningClause,
     scratch: @mutable FloatMeaningScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     let n: u64 = clause.len;
     transition n <= FM_MAX_VALUES {
         true -> fm_validate_slice(@clause.values[0u64..n], clause.left, clause.right, @mutable scratch.reached[..], @mutable scratch.pending[..]),
@@ -474,8 +463,7 @@ machine fm_remap_source(
     remap_from: u32,
     remap_to: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     match source_id == remap_from {
         true -> remap_to,
         _ -> source_id
@@ -493,8 +481,7 @@ machine fm_remap_operands_slice(
 )
     requires n <= FM_MAX_OPERANDS && operand_index <= n
     reaches none
-    terminates by n - operand_index
-{
+    terminates by n - operand_index {
     transition operand_index < n {
         true -> {
             let op: FloatMeaningOperand = src_val.operands[operand_index];
@@ -543,8 +530,7 @@ machine fm_intern_slice_loop(
     requires dlen <= dst_values.length
     ensures result.dst_len <= dst_values.length
     reaches none
-    terminates by src_values.length - slot_index
-{
+    terminates by src_values.length - slot_index {
     transition slot_index < src_values.length {
         true -> {
             let sv: FloatMeaningValue = src_values[slot_index];
@@ -610,8 +596,7 @@ public machine fm_intern_substituted_slice(
     remap_from: u32,
     remap_to: u32
 ) -> FloatMeaningInternResult
-    reaches none
-{
+    reaches none {
     let n: u64 = src_values.length;
     let src_st: u8 = fm_validate_slice(src_values, src_left, src_right, reached, pending);
     transition src_st != FM_OK {
@@ -673,8 +658,7 @@ public machine fm_intern_substituted(
     remap_from: u32,
     remap_to: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     dst.len = 0u64;
     let n: u64 = src.len;
     transition n <= FM_MAX_VALUES {

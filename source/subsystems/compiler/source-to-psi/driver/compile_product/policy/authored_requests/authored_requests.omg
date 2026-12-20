@@ -54,8 +54,7 @@ public machine occurrence_key_equal(
     left: OccurrenceKey,
     right: OccurrenceKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
 }
 
@@ -63,8 +62,7 @@ public machine occurrence_key_less(
     left: OccurrenceKey,
     right: OccurrenceKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.source_id != right.source_id {
         true -> left.source_id < right.source_id,
         _ ->
@@ -79,8 +77,7 @@ public machine request_has_product_application(
     operation_kind: u8,
     has_any_application_operand: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     let supports_application: bool = operation_kind == OPERATION_PROVIDER_SELECTION || operation_kind == OPERATION_BOUNDARY_ACCEPTANCE || operation_kind == OPERATION_TEST_GROUP_REGISTRATION;
     supports_application && has_any_application_operand
 }
@@ -90,8 +87,7 @@ machine find_occurrence_start(
     target_key: OccurrenceKey
 ) -> u64
     reaches none
-    ensures result <= occurrences.length
-{
+    ensures result <= occurrences.length {
     walk(occurrences, 0u64, occurrences.length, target_key)
 
     machine walk(
@@ -104,8 +100,7 @@ machine find_occurrence_start(
         requires high_index <= occurrences.length
         requires low_index <= high_index
         ensures result <= occurrences.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index == high_index {
             true -> low_index,
             false -> {
@@ -137,8 +132,7 @@ public machine resolve_authored_owner(
     request_signature_id: u64,
     require_build_scope: bool
 ) -> AuthorLookupOutcome
-    reaches none
-{
+    reaches none {
     let start_index: u64 = find_occurrence_start(occurrences, target_key);
     scan_matches(occurrences, target_key, request_signature_id, require_build_scope, start_index, false, 0u64, false)
 
@@ -154,8 +148,7 @@ public machine resolve_authored_owner(
     ) -> AuthorLookupOutcome
         reaches none
         requires row_index <= occurrences.length
-        terminates by occurrences.length - row_index
-    {
+        terminates by occurrences.length - row_index {
         transition row_index < occurrences.length {
             false ->
                 match !has_owner {
@@ -232,8 +225,7 @@ machine find_declared_start(
     target_key: OccurrenceKey
 ) -> u64
     reaches none
-    ensures result <= declared_rows.length
-{
+    ensures result <= declared_rows.length {
     walk(declared_rows, 0u64, declared_rows.length, target_key)
 
     machine walk(
@@ -246,8 +238,7 @@ machine find_declared_start(
         requires high_index <= declared_rows.length
         requires low_index <= high_index
         ensures result <= declared_rows.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index == high_index {
             true -> low_index,
             false -> {
@@ -281,8 +272,7 @@ public machine match_executed_request(
     author_valid: bool,
     author_id: u64
 ) -> ExecutionMatchOutcome
-    reaches none
-{
+    reaches none {
     match !activation_valid {
         true -> ExecutionMatchOutcome {
                 status: EXECUTION_MATCH_MISSING_ACTIVATION,
@@ -310,8 +300,7 @@ public machine match_executed_request(
     ) -> ExecutionMatchOutcome
         reaches none
         requires row_index <= declared_rows.length
-        terminates by declared_rows.length - row_index
-    {
+        terminates by declared_rows.length - row_index {
         transition row_index < declared_rows.length {
             false -> ExecutionMatchOutcome {
                     status: EXECUTION_MATCH_MISSING_OCCURRENCE,

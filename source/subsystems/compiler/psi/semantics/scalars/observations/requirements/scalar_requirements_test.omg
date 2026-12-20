@@ -11,8 +11,7 @@ public trait PsiSemanticsScalarRequirementsTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine expect(
 
 public machine scalar_field_requirements_zero_and_entailment_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plain_u32: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
         kind: |sfr|::SF_SCALAR,
         carrier_kind: |sfr|::CARRIER_INT,
@@ -165,8 +163,7 @@ public machine scalar_field_requirements_zero_and_entailment_test()
 
 public machine scalar_conditions_provider_edges_and_apps_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bindings: [|sc|::CallableDeclBinding; 2];
     bindings[0u64] = |sc|::CallableDeclBinding { is_boundary: true, callable_id: 10u32, proof_decl_id: 100u32 };
     bindings[1u64] = |sc|::CallableDeclBinding {
@@ -217,8 +214,7 @@ public machine scalar_conditions_provider_edges_and_apps_test()
 
 public machine arrival_storage_view_and_descriptor_access_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // T1: canonical ElementView (owned value access = Mutable)
     // T2: stored reference cell (non-canonical view, stored_ref_access = Mutable, has_declared_access = true)
     // T3: corrupted stored_ref_access / descriptor_value_access tags
@@ -333,8 +329,7 @@ public machine arrival_storage_view_and_descriptor_access_test()
 
 public machine test_wired_all_scalar_requirements_entrypoints()
     satisfies PsiSemanticsScalarRequirementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let seen: |arr|::SeenBlockRootsTable = |entry|::scalar_requirements_seen_block_roots_new();
     expect(seen.occupied == 0u64);
 
@@ -359,8 +354,7 @@ public machine test_wired_all_scalar_requirements_entrypoints()
 
 public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
     satisfies PsiSemanticsScalarRequirementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. SeenBlockRoots open-addressed slice past ARR_SEEN_SLOT_COUNT=32 (48 distinct entries in non-power-of-two 60 slots).
     mutable slots60: [|arr|::BlockRootPair; 60];
     let occ: u64 = fill_seen_pairs(@mutable slots60[..], 0u64, 48u64);
@@ -412,8 +406,7 @@ public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
     ) -> u64
         requires step <= limit && limit <= 48u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> step,
             false -> {
@@ -431,8 +424,7 @@ public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
         limit: u64
     )
         requires idx <= limit && limit <= buf.length && limit == 48u64
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx == limit {
             true -> {},
             false -> {
@@ -450,8 +442,7 @@ public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
     )
         requires idx <= limit && limit <= buf.length && limit == 48u64
         terminates by limit - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx == limit {
             true -> {},
             false -> {

@@ -34,8 +34,7 @@ machine slice_eq(
     expected: @[u8]
 ) -> bool
     requires start <= buf.length
-    requires len <= buf.length - start
-{
+    requires len <= buf.length - start {
     match len != expected.length {
         true -> false,
         _ -> step(buf, start, expected, 0u64)
@@ -50,8 +49,7 @@ machine slice_eq(
         requires start <= buf.length
         requires expected.length <= buf.length - start
         requires byte_index <= expected.length
-        terminates by expected.length - byte_index
-    {
+        terminates by expected.length - byte_index {
         transition byte_index < expected.length {
             true -> {
                 transition buf[start + byte_index] == expected[byte_index] {
@@ -71,8 +69,7 @@ machine slice_eq_ignore_ascii_case(
     expected: @[u8]
 ) -> bool
     requires start <= buf.length
-    requires len <= buf.length - start
-{
+    requires len <= buf.length - start {
     match len != expected.length {
         true -> false,
         _ -> step(buf, start, expected, 0u64)
@@ -87,8 +84,7 @@ machine slice_eq_ignore_ascii_case(
         requires start <= buf.length
         requires expected.length <= buf.length - start
         requires byte_index <= expected.length
-        terminates by expected.length - byte_index
-    {
+        terminates by expected.length - byte_index {
         transition byte_index < expected.length {
             true -> {
                 transition ascii_lower(buf[start + byte_index]) == ascii_lower(expected[byte_index]) {
@@ -114,8 +110,7 @@ public machine needs_windows_internet_companion(
         requested: bool
     ) -> bool
         requires import_index <= imports.length
-        terminates by imports.length - import_index
-    {
+        terminates by imports.length - import_index {
         transition import_index < imports.length {
             true -> {
                 let imp: WindowsImportView = imports[import_index];

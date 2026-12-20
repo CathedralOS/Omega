@@ -10,25 +10,24 @@ public trait PsiProgramIdentityTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_vocabulary_marker_and_fingerprint_hex()
     satisfies PsiProgramIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|pid|::vocabulary_marker_is_current(143u16));
     require_true(!|pid|::vocabulary_marker_is_current(142u16));
     require_true(!|pid|::vocabulary_marker_is_current(0u16));

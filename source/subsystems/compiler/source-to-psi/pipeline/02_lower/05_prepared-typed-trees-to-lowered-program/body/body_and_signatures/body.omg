@@ -107,8 +107,7 @@ machine domain_set_search_loop(
     pos: u64
 ) -> DomainSearch
     requires pos <= 4u64
-    terminates by 4u64 - pos
-{
+    terminates by 4u64 - pos {
     match (pos < set.len) && (pos < 4u64) {
         false -> DomainSearch { found: false, position: pos },
         true -> {
@@ -141,8 +140,7 @@ machine domain_set_subset_loop(
     pos: u64
 ) -> bool
     requires pos <= 4u64
-    terminates by 4u64 - pos
-{
+    terminates by 4u64 - pos {
     match (pos < left.len) && (pos < 4u64) {
         false -> true,
         true ->
@@ -184,8 +182,7 @@ machine shift_right_from(
     target_pos: u64,
     cursor: u64
 ) -> DomainSet
-    terminates by cursor
-{
+    terminates by cursor {
     match (cursor > target_pos) && (cursor < 4u64) {
         false -> set,
         true -> {
@@ -231,8 +228,7 @@ machine shift_left_from(
     count: u64
 ) -> DomainSet
     requires pos <= 4u64
-    terminates by 4u64 - pos
-{
+    terminates by 4u64 - pos {
     match (pos < 3u64) && ((pos + 1u64) < count) {
         false -> set,
         true -> {
@@ -290,8 +286,7 @@ machine domain_set_slice_bsearch(
 ) -> DomainSearch
     requires lo <= hi && hi <= keys.length
     ensures result.position <= keys.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo >= hi {
         true -> DomainSearch { found: false, position: lo },
         false -> {
@@ -347,8 +342,7 @@ public machine domain_set_slice_is_subset_of(
         ri: u64
     ) -> bool
         requires llen <= l.length && rlen <= r.length && li <= llen && ri <= rlen
-        terminates by rlen - ri
-    {
+        terminates by rlen - ri {
         transition li == llen {
             true -> true,
             false ->
@@ -376,8 +370,7 @@ machine domain_slice_shift_right(
     cur: u64
 )
     requires pos <= cur && cur < keys.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         false -> {},
         true -> {
@@ -393,8 +386,7 @@ machine domain_slice_shift_left(
     last: u64
 )
     requires pos <= last && last < keys.length
-    terminates by last - pos
-{
+    terminates by last - pos {
     transition pos < last {
         false -> {},
         true -> {

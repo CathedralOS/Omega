@@ -164,8 +164,7 @@ public machine range_for_index(
         idx: u64
     ) -> |cb|::OptU64
         requires idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             true ->
                 match ids[idx] == target {
@@ -198,8 +197,7 @@ public machine find_block_domain(
         idx: u64
     ) -> |cb|::OptU64
         requires idx <= domains.length
-        terminates by domains.length - idx
-    {
+        terminates by domains.length - idx {
         transition idx < domains.length {
             true ->
                 match domains[idx].block_id == target {
@@ -216,8 +214,7 @@ machine domains_disjoint_sorted(
     idx: u64
 ) -> bool
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition idx < domains.length {
         true -> {
             let cur: BlockPointDomain = domains[idx];
@@ -237,8 +234,7 @@ machine find_block_domain_for_point_sorted(
     remaining_span: u64
 ) -> |cb|::OptU64
     requires low_index <= domains.length && remaining_span <= domains.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
         false -> {
@@ -274,8 +270,7 @@ public machine find_block_domain_for_point(
         idx: u64
     ) -> |cb|::OptU64
         requires idx <= domains.length
-        terminates by domains.length - idx
-    {
+        terminates by domains.length - idx {
         transition idx < domains.length {
             true -> {
                 let d: BlockPointDomain = domains[idx];
@@ -303,8 +298,7 @@ machine loop_exits_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             match idx == 0u64 || edge_pair_less(edges[idx - 1u64].source, edges[idx - 1u64].target, edges[idx].source, edges[idx].target) {
@@ -324,8 +318,7 @@ machine exits_on_edge_sorted(
     remaining_span: u64
 ) -> u32
     requires low_index <= edges.length && remaining_span <= edges.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> 0u32,
         false -> {
@@ -363,8 +356,7 @@ public machine exits_on_edge(
         idx: u64
     ) -> u32
         requires idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             true -> {
                 let e: LoopExitEdge = edges[idx];
@@ -421,8 +413,7 @@ public machine pressure_site_at_definition(
         best: PressureSite
     ) -> PressureSite
         requires idx <= occs.length
-        terminates by occs.length - idx
-    {
+        terminates by occs.length - idx {
         transition idx < occs.length {
             true -> {
                 let occ: |cand|::RegOccurrence = occs[idx];
@@ -475,8 +466,7 @@ machine fragment_covers_site(
     idx: u64
 ) -> bool
     requires idx <= fragments.length
-    terminates by fragments.length - idx
-{
+    terminates by fragments.length - idx {
     transition idx < fragments.length {
         true -> {
             let f: LiveRangeFragment = fragments[idx];
@@ -494,8 +484,7 @@ machine occurrences_sorted_by_point(
     idx: u64
 ) -> bool
     requires idx <= occurrences.length
-    terminates by occurrences.length - idx
-{
+    terminates by occurrences.length - idx {
     transition idx < occurrences.length {
         true -> {
             match idx == 0u64 || occurrences[idx - 1u64].point <= occurrences[idx].point {
@@ -515,8 +504,7 @@ machine lower_bound_occurrence(
 ) -> u64
     requires low_index <= occurrences.length && remaining_span <= occurrences.length - low_index
     ensures result <= occurrences.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -544,8 +532,7 @@ machine scan_sorted_occurrences_from(
     best: NextOcc
 ) -> NextOcc
     requires idx <= occurrences.length
-    terminates by occurrences.length - idx
-{
+    terminates by occurrences.length - idx {
     transition idx < occurrences.length {
         true -> {
             let o: |cand|::RegOccurrence = occurrences[idx];
@@ -585,8 +572,7 @@ machine find_next_occurrence(
     best: NextOcc
 ) -> NextOcc
     requires idx <= occurrences.length
-    terminates by occurrences.length - idx
-{
+    terminates by occurrences.length - idx {
     transition idx < occurrences.length {
         true -> {
             let o: |cand|::RegOccurrence = occurrences[idx];
@@ -633,8 +619,7 @@ machine scan_start_edge_transfers(
     acc: StartTransferScan
 ) -> StartTransferScan
     requires idx <= edge_transfers.length
-    terminates by edge_transfers.length - idx
-{
+    terminates by edge_transfers.length - idx {
     transition idx < edge_transfers.length {
         true -> {
             let t: EdgeTransfer = edge_transfers[idx];
@@ -672,8 +657,7 @@ machine scan_edge_transfers(
     best: CostPair
 ) -> CostPair
     requires idx <= edge_transfers.length
-    terminates by edge_transfers.length - idx
-{
+    terminates by edge_transfers.length - idx {
     transition idx < edge_transfers.length {
         true -> {
             let t: EdgeTransfer = edge_transfers[idx];
@@ -696,8 +680,7 @@ machine has_outgoing_connector(
     idx: u64
 ) -> bool
     requires idx <= edge_connectors.length
-    terminates by edge_connectors.length - idx
-{
+    terminates by edge_connectors.length - idx {
     transition idx < edge_connectors.length {
         true ->
             match edge_connectors[idx].source == block_id {
@@ -714,8 +697,7 @@ machine reset_entries(
     idx: u64
 )
     requires count <= entries.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             entries[idx] = DistanceEntry {
@@ -737,8 +719,7 @@ machine init_heap_positions(
     idx: u64
 )
     requires count <= heap_pos.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             heap_pos[idx] = sentinel;
@@ -753,8 +734,7 @@ machine entry_less_by_index(
     a_idx: u64,
     b_idx: u64
 ) -> bool
-    requires a_idx < entries.length && b_idx < entries.length
-{
+    requires a_idx < entries.length && b_idx < entries.length {
     let a: DistanceEntry = entries[a_idx];
     let b: DistanceEntry = entries[b_idx];
     cost_less(a.exits, a.steps, b.exits, b.steps)
@@ -768,8 +748,7 @@ machine heap_sift_up(
     pos: u64
 )
     requires dom_len <= entries.length && dom_len <= heap.length && dom_len <= heap_pos.length && pos < dom_len
-    terminates by pos
-{
+    terminates by pos {
     transition pos > 0u64 {
         true -> {
             let parent: u64 = (pos - 1u64) / 2u64;
@@ -804,8 +783,7 @@ machine heap_sift_down(
     pos: u64
 )
     requires dom_len <= entries.length && heap_len <= dom_len && dom_len <= heap.length && dom_len <= heap_pos.length && pos < heap_len
-    terminates by heap_len - pos
-{
+    terminates by heap_len - pos {
     let remaining_after_root: u64 = (heap_len - pos) - 1u64;
     transition pos < remaining_after_root {
         true -> {
@@ -853,8 +831,7 @@ machine heap_push_or_update(
     node_idx: u64
 ) -> u64
     requires dom_len <= entries.length && heap_len <= dom_len && dom_len <= heap.length && dom_len <= heap_pos.length && node_idx < dom_len
-    ensures result <= dom_len
-{
+    ensures result <= dom_len {
     let existing_pos: u64 = heap_pos[node_idx];
     match existing_pos < heap_len {
         true -> {
@@ -892,8 +869,7 @@ machine relax_one_connector_heap(
         && heap_len <= block_domains.length
         && block_domains.length <= heap.length
         && block_domains.length <= heap_pos.length
-    ensures result <= block_domains.length
-{
+    ensures result <= block_domains.length {
     match e.source == block_id {
         true -> {
             let target_opt: |cb|::OptU64 = find_block_domain(block_domains, e.target);
@@ -954,8 +930,7 @@ machine relax_connectors_heap(
         && block_domains.length <= heap_pos.length
         && idx <= edge_connectors.length
     ensures result <= block_domains.length
-    terminates by edge_connectors.length - idx
-{
+    terminates by edge_connectors.length - idx {
     transition idx < edge_connectors.length {
         true -> {
             let e: EdgeConnector = edge_connectors[idx];
@@ -1017,8 +992,7 @@ machine dijkstra_heap_loop(
         && block_domains.length <= heap.length
         && block_domains.length <= heap_pos.length
         && remaining <= block_domains.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true ->
             match heap_len > 0u64 {
@@ -1166,8 +1140,7 @@ machine relax_connectors(
 ) -> u64
     requires block_domains.length <= entries.length && idx <= edge_connectors.length && unsettled_count <= block_domains.length
     ensures result <= block_domains.length
-    terminates by edge_connectors.length - idx
-{
+    terminates by edge_connectors.length - idx {
     transition idx < edge_connectors.length {
         true -> {
             let e: EdgeConnector = edge_connectors[idx];
@@ -1202,8 +1175,7 @@ machine relax_one_connector(
     unsettled_count: u64
 ) -> u64
     requires block_domains.length <= entries.length && unsettled_count <= block_domains.length
-    ensures result <= block_domains.length
-{
+    ensures result <= block_domains.length {
     match e.source == block_id {
         true -> {
             let target_opt: |cb|::OptU64 = find_block_domain(block_domains, e.target);
@@ -1252,8 +1224,7 @@ machine pick_min_unsettled(
     state: PickState
 ) -> |cb|::OptU64
     requires count <= entries.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let e: DistanceEntry = entries[idx];
@@ -1286,8 +1257,7 @@ machine dijkstra_loop(
     best: CostPair
 ) -> CostPair
     requires block_domains.length <= entries.length && unsettled_count <= block_domains.length && remaining <= block_domains.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true ->
             match unsettled_count > 0u64 {
@@ -1418,8 +1388,7 @@ public machine next_use_distance(
     edge_connectors: @[EdgeConnector],
     entries: @mutable [DistanceEntry]
 ) -> NextUseDistance
-    requires block_domains.length <= entries.length
-{
+    requires block_domains.length <= entries.length {
     match !site.found || !fragment_covers_site(fragments, site.block_id, site.point, 0u64) {
         true -> NextUseDistance {
                 live_at_site: false,

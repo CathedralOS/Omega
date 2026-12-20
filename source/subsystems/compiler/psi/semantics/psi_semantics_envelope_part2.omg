@@ -658,8 +658,7 @@ public machine semantics_validate_control_graph(
     succ_masks: @[u64],
     count: u64
 ) -> u32
-    requires count <= 64u64 && count <= sorted_block_ids.length && count <= succ_masks.length
-{
+    requires count <= 64u64 && count <= sorted_block_ids.length && count <= succ_masks.length {
     |sem_p2_103|::validate_control_graph(sorted_block_ids, entry_id, succ_masks, count)
 }
 

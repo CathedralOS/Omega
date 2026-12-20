@@ -75,8 +75,7 @@ machine sort_and_check_disjoint(
     )
         requires heap_size <= occupied.length
         requires root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -113,8 +112,7 @@ machine sort_and_check_disjoint(
     )
         requires len <= occupied.length
         requires remaining_roots <= len
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -130,8 +128,7 @@ machine sort_and_check_disjoint(
         heap_size: u64
     )
         requires heap_size <= occupied.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -150,8 +147,7 @@ machine sort_and_check_disjoint(
         idx: u64
     ) -> bool
         requires idx < occupied.length
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             false -> true,
             true -> {
@@ -198,8 +194,7 @@ machine validate_record_fields(
         requires f_idx <= end_idx
         requires end_idx <= fields.length
         requires occ_len <= occupied.length
-        terminates by end_idx - f_idx
-    {
+        terminates by end_idx - f_idx {
         transition f_idx < end_idx {
             false ->
                 match in_order || occ_len <= 1u64 {
@@ -255,8 +250,7 @@ machine check_roots(
         idx: u64
     ) -> bool
         requires idx <= roots.length
-        terminates by roots.length - idx
-    {
+        terminates by roots.length - idx {
         transition idx < roots.length {
             false -> true,
             true ->
@@ -299,8 +293,7 @@ public machine validate_boundary_shape_graph(
     )
         requires len <= colors.length
         requires i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             false -> {},
             true -> {
@@ -323,8 +316,7 @@ public machine validate_boundary_shape_graph(
         requires shapes.length <= colors.length
         requires shapes.length <= frames.length
         requires start_idx <= shapes.length
-        terminates by shapes.length - start_idx
-    {
+        terminates by shapes.length - start_idx {
         transition start_idx < shapes.length {
             false -> 0u8,
             true ->
@@ -353,8 +345,7 @@ public machine validate_boundary_shape_graph(
         requires first_field <= fields.length
         requires field_count <= fields.length - first_field
         requires child_pos <= field_count
-        terminates by field_count - child_pos
-    {
+        terminates by field_count - child_pos {
         transition child_pos < field_count {
             false -> NextFieldResult { status: 0u8, next_pos: child_pos, child_idx: 0u64 },
             true -> {
@@ -394,8 +385,7 @@ public machine validate_boundary_shape_graph(
         requires fields.length <= MAX_BOUNDARY_FIELDS
         requires shapes.length <= colors.length
         requires shapes.length <= frames.length
-        requires root_idx < shapes.length
-    {
+        requires root_idx < shapes.length {
         let s0: BoundaryShape = shapes[root_idx];
         match !is_power_of_two_u32(s0.alignment) {
             true -> 4u8,
@@ -424,8 +414,7 @@ public machine validate_boundary_shape_graph(
         requires sp <= frames.length
         requires unvisited <= shapes.length
         requires unfinished <= shapes.length
-        terminates by unvisited + unfinished
-    {
+        terminates by unvisited + unfinished {
         transition sp > 0u64 {
             false -> 0u8,
             true -> {

@@ -314,8 +314,7 @@ public machine publish_atomic_call_selection(
         attached: u32
     ) -> AtomicPublishOutcome
         requires pos <= occurrences.length
-        terminates by occurrences.length - pos
-    {
+        terminates by occurrences.length - pos {
         transition pos < occurrences.length {
             true -> {
                 let occ: u64 = occurrences[pos] as u64;

@@ -95,8 +95,7 @@ machine find_structural_param(
     params: @[StructuralParamSpec],
     needle: u64
 ) -> u64
-    ensures result <= params.length
-{
+    ensures result <= params.length {
     match params.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -135,8 +134,7 @@ machine find_structural_param(
     ) -> u64
         requires lo <= hi
         ensures result <= params.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo >= hi {
             true -> params.length,
             false -> {
@@ -204,8 +202,7 @@ public machine match_returned_stored_scalar(
         idx: u64
     ) -> bool
         requires idx <= path.length
-        terminates by path.length - idx
-    {
+        terminates by path.length - idx {
         match idx >= path.length {
             true -> true,
             false ->
@@ -226,8 +223,7 @@ public machine match_returned_stored_scalar(
         requires p_idx <= p_end
         requires p_end <= pool.length
         requires path_idx <= path.length
-        terminates by p_end - p_idx
-    {
+        terminates by p_end - p_idx {
         match p_idx >= p_end {
             true -> true,
             false ->
@@ -250,8 +246,7 @@ public machine match_returned_stored_scalar(
         idx: u64
     ) -> bool
         requires idx <= writes.length
-        terminates by writes.length - idx
-    {
+        terminates by writes.length - idx {
         match idx >= writes.length {
             true -> false,
             false -> {
@@ -325,8 +320,7 @@ public machine validate_observation_terms_into(
         idx: u64
     )
         requires idx <= visited.length
-        terminates by visited.length - idx
-    {
+        terminates by visited.length - idx {
         match idx < visited.length {
             false -> {},
             true -> {
@@ -345,8 +339,7 @@ public machine validate_observation_terms_into(
         requires idx <= roots.length
         requires sp <= stack.length
         requires stack.length <= MAX_OBS_WORKSTACK
-        terminates by roots.length - idx
-    {
+        terminates by roots.length - idx {
         match idx >= roots.length {
             true -> sp,
             false ->
@@ -372,8 +365,7 @@ public machine validate_observation_terms_into(
         requires end <= children.length
         requires sp <= stack.length
         requires stack.length <= MAX_OBS_WORKSTACK
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> sp,
             false ->
@@ -430,8 +422,7 @@ public machine validate_observation_terms_into(
         idx: u64
     ) -> bool
         requires idx <= params.length
-        terminates by params.length - idx
-    {
+        terminates by params.length - idx {
         match idx >= params.length {
             true -> false,
             false -> {
@@ -463,8 +454,7 @@ public machine validate_observation_terms_into(
         requires sp <= stack.length
         requires max_node_idx <= visited.length * 32u64
         requires rem_unvisited <= visited.length * 64u64
-        terminates by OBS_MEASURE_STRIDE * rem_unvisited + sp
-    {
+        terminates by OBS_MEASURE_STRIDE * rem_unvisited + sp {
         match sp == 0u64 {
             true -> ERR_OK,
             false -> {

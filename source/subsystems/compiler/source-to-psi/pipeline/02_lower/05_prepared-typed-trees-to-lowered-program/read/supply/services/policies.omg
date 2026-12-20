@@ -119,8 +119,7 @@ machine lower_bound(
 ) -> u64
     requires start <= end && end <= sorted.length
     ensures result <= sorted.length
-    terminates by end - start
-{
+    terminates by end - start {
     let middle: u64 = start + (end - start) / 2u64;
     transition middle >= start && middle < end && end - (middle + 1u64) < end - start && middle - start < end - start {
         false -> start,
@@ -139,8 +138,7 @@ machine shift_right(
     cursor: u64
 )
     requires position <= cursor && cursor < destination.length
-    terminates by cursor - position
-{
+    terminates by cursor - position {
     transition cursor > position {
         false -> {},
         true -> {
@@ -156,8 +154,7 @@ public machine insert_sorted_u64(
     value: u64
 ) -> UnionResult
     requires count <= destination.length
-    ensures result.count <= destination.length
-{
+    ensures result.count <= destination.length {
     let position: u64 = match count > 0u64 && destination[count - 1u64] < value {
         true -> count,
         false -> lower_bound(@destination[0u64..count], 0u64, count, value)
@@ -179,8 +176,7 @@ machine sift_down_u64(
     root: u64
 )
     requires heap_len <= values.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -216,8 +212,7 @@ machine build_heap_u64(
     remaining: u64
 )
     requires count <= values.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -233,8 +228,7 @@ machine drain_heap_u64(
     heap_len: u64
 )
     requires heap_len <= values.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         false -> {},
         true -> {
@@ -252,8 +246,7 @@ machine heapsort_u64(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -271,8 +264,7 @@ machine dedup_sorted_u64(
 ) -> u64
     requires count <= values.length && 1u64 <= write_count && write_count <= read_index && read_index <= count
     ensures result <= count
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     transition read_index < count {
         false -> write_count,
         true -> {
@@ -293,8 +285,7 @@ machine compact_u64_slice(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -318,8 +309,7 @@ machine stage_missing(
     requires count <= sorted_end && sorted_end <= end && end <= destination.length
     requires index <= source.length
     ensures result.count <= destination.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     transition index < source.length {
         false -> {
             transition sorted_end == end {
@@ -386,8 +376,7 @@ public machine union_sorted_u64(
     source_count: u64
 ) -> UnionResult
     requires count <= destination.length && source_count <= source.length
-    ensures result.count <= destination.length
-{
+    ensures result.count <= destination.length {
     transition {
         source_count == 0u64 -> UnionResult { count: count, capacity_error: false },
         source_count == 1u64 -> insert_sorted_u64(destination, count, source[0u64]),

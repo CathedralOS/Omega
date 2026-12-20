@@ -69,8 +69,7 @@ machine active_overlays_strictly_sorted(
         overlay_index: u64
     ) -> bool
         requires overlays.length >= 2u64 && overlay_index <= overlays.length - 1u64
-        terminates by overlays.length - overlay_index
-    {
+        terminates by overlays.length - overlay_index {
         transition overlay_index < overlays.length - 1u64 {
             true -> {
                 let a: |rv|::SliceRange = overlays[overlay_index];
@@ -103,8 +102,7 @@ machine find_reservation_by_name(
     reservation_index: u64
 ) -> u64
     requires reservation_index <= reservations.length
-    terminates by reservations.length - reservation_index
-{
+    terminates by reservations.length - reservation_index {
     transition reservation_index < reservations.length {
         true -> {
             let r: |rv|::SliceRange = reservations[reservation_index].name;
@@ -135,8 +133,7 @@ machine append_u16_slice(
 ) -> AppendU16Result
     requires dst_len <= dst.length && element_index <= src.length
     ensures !result.ok || result.next_len <= dst.length
-    terminates by src.length - element_index
-{
+    terminates by src.length - element_index {
     transition element_index < src.length {
         true -> {
             transition dst_len < dst.length {
@@ -211,8 +208,7 @@ public machine validate_register_reservation_profile(
         overlay_index: u64
     ) -> ReservationProfileResult
         requires out_len <= reserved_out.length && overlay_index <= active_overlays.length
-        terminates by active_overlays.length - overlay_index
-    {
+        terminates by active_overlays.length - overlay_index {
         transition overlay_index < active_overlays.length {
             true -> {
                 let nr: |rv|::SliceRange = active_overlays[overlay_index];
@@ -270,8 +266,7 @@ public machine validate_register_reservation_profile(
         target: |tp|::NativeTarget,
         physical_identity: @[u8; 32]
     ) -> ReservationProfileResult
-        requires raw_len <= reserved_out.length
-    {
+        requires raw_len <= reserved_out.length {
         let dedup_len: u64 = |rv|::sort_dedup_u16(reserved_out, raw_len);
         let w0: |cb|::WriteResult = |id|::encode_native_target(scratch, 0u64, target);
         transition !w0.ok {
@@ -322,8 +317,7 @@ public machine validate_register_reservation_profile(
         overlay_index: u64
     ) -> |cb|::WriteResult
         requires overlay_index <= overlays.length
-        terminates by overlays.length - overlay_index
-    {
+        terminates by overlays.length - overlay_index {
         transition !cur.ok || overlay_index >= overlays.length {
             true -> cur,
             _ -> {

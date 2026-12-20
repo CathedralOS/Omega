@@ -101,8 +101,7 @@ machine contains_u64_loop(
     index: u64
 ) -> bool
     requires limit <= values.length && index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index >= limit {
         true -> false,
         false ->
@@ -118,8 +117,7 @@ machine has_duplicate_u64_loop(
     index: u64
 ) -> bool
     requires index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     match index >= values.length {
         true -> false,
         false ->
@@ -142,8 +140,7 @@ machine has_selected_req_loop(
     index: u64
 ) -> bool
     requires index <= selected.length
-    terminates by selected.length - index
-{
+    terminates by selected.length - index {
     match index >= selected.length {
         true -> false,
         false ->
@@ -160,8 +157,7 @@ machine selected_matches_candidate_loop(
     index: u64
 ) -> bool
     requires index <= selected.length
-    terminates by selected.length - index
-{
+    terminates by selected.length - index {
     match index >= selected.length {
         true -> false,
         false -> {
@@ -188,8 +184,7 @@ machine check_boundary_catalog_loop(
     req_id: u64
 ) -> CatalogCheck
     requires index <= candidates.length
-    terminates by candidates.length - index
-{
+    terminates by candidates.length - index {
     match index >= candidates.length {
         true -> CatalogCheck {
                 valid: found_any && req_id != 0u64,
@@ -227,8 +222,7 @@ machine find_exact_candidate_loop(
     matched_machine: u64
 ) -> CandidateMatchResult
     requires index <= candidates.length && match_count <= 2u64
-    terminates by candidates.length - index
-{
+    terminates by candidates.length - index {
     match index >= candidates.length {
         true ->
             match match_count == 1u64 {

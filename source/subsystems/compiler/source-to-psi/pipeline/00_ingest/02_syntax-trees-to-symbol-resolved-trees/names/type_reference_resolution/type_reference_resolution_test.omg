@@ -15,8 +15,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_equal_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -43,8 +41,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -56,8 +53,7 @@ machine assert_equal_bool(
 // 1. Packed 3-bit trait slot classification and binary search over sorted slot ranges.
 public machine test_packed_trait_slot_flags_and_binary_search()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u8(
         |trait_slot_classification|::classify_trait_parameter_slot_flags(|trait_slot_classification|::PARAM_KIND_CONST, true),
         |trait_slot_classification|::SLOT_FLAG_IMPLEMENTATION
@@ -92,8 +88,7 @@ public machine test_packed_trait_slot_flags_and_binary_search()
 // 2. Role-separated lookup keeps const/value binders from hiding builtin types and vice versa.
 public machine test_type_and_value_role_separation_in_type_position()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parameters: [|trait_slot_classification|::TypeParameterRoleRow; 3];
     // `const u32: Player` must NOT hide builtin `u32` (symbol 900) in type position.
     parameters[0u64] = |trait_slot_classification|::TypeParameterRoleRow {
@@ -129,8 +124,7 @@ public machine test_type_and_value_role_separation_in_type_position()
 // 3. Type-reference shell unwrapping and invalid-carrier short-circuiting during call target dispatch.
 public machine test_type_reference_shell_unwrapping_and_call_target_dispatch()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: Reference -> Node 1: Slice -> Node 2: Constrained -> Node 3: Generic(base=77)
     mutable nodes: [|type_reference_queries|::TypeReferenceQueryNode; 4];
     nodes[0u64] = |type_reference_queries|::TypeReferenceQueryNode {
@@ -185,8 +179,7 @@ public machine test_type_reference_shell_unwrapping_and_call_target_dispatch()
 
 public machine test_only_the_first_machine_state_selects_the_cleanup_owner()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |symbols|::SymbolRowsTable;
     |symbols|::sym_rows_init(@mutable table);
     let owner: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(@mutable table, |symbols|::SymbolNode { kind: |kinds|::KIND_MACHINE,.. });
@@ -219,8 +212,7 @@ public machine test_only_the_first_machine_state_selects_the_cleanup_owner()
         selected: |symbols|::SymbolHandle,
         expected: |symbols|::SymbolHandle
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let actual: |symbols|::SymbolHandle = |type_reference_queries|::lookup_cleanup_machine(table, selected);
         assert_equal_u32(actual.arena_index, expected.arena_index);
         assert_equal_u32(actual.generation, expected.generation);
@@ -229,8 +221,7 @@ public machine test_only_the_first_machine_state_selects_the_cleanup_owner()
 
 public machine test_alias_reference_merge_modes()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(3u32, 0u32), |trait_slot_classification|::ALIAS_REFS_USE_OUTER);
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(0u32, 2u32), |trait_slot_classification|::ALIAS_REFS_USE_PROVENANCE);
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(3u32, 2u32), |trait_slot_classification|::ALIAS_REFS_MERGE_BOTH);
@@ -239,8 +230,7 @@ public machine test_alias_reference_merge_modes()
 // 5. Fast-path predicate skips plain Named/Unit/Callable unless supplied_operand_owner is valid.
 public machine test_type_reference_needs_value_resolution_fast_path()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_NAMED, |vesb|::SYM_INVALID), false);
     assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_UNIT, |vesb|::SYM_INVALID), false);
     assert_equal_bool(|vesb|::type_reference_needs_value_resolution(|vesb|::TYPE_REF_CALLABLE, |vesb|::SYM_INVALID), false);
@@ -253,8 +243,7 @@ public machine test_type_reference_needs_value_resolution_fast_path()
 // 6. Named-slot binding for Value, Callable (with RequirementIdentity distinction), and Implementation.
 public machine test_named_slot_binding_and_machine_declaration_remapping()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine entry state remaps to parent Machine; trait requirement state stays untouched.
     assert_equal_u32(|vesb|::machine_declaration_for_type_slot(200u32, |vesb|::SYM_KIND_STATE, 100u32, |vesb|::SYM_KIND_MACHINE), 100u32);
     assert_equal_u32(|vesb|::machine_declaration_for_type_slot(201u32, |vesb|::SYM_KIND_STATE, 101u32, |vesb|::SYM_KIND_TRAIT), 201u32);
@@ -362,8 +351,7 @@ public machine test_named_slot_binding_and_machine_declaration_remapping()
 // 7. Index subject resolution: variant payload > lexical frontier > type parameter > declared/static const.
 public machine test_index_subject_precedence_and_single_segment_fast_path()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable type_params: [|vesb|::LocalBinderRow; 1];
     type_params[0u64] = |vesb|::LocalBinderRow {
         symbol: 300u32,
@@ -443,8 +431,7 @@ public machine test_index_subject_precedence_and_single_segment_fast_path()
 // 8. Plain type wrapper peeling stops at metadata-bearing wrappers and concrete leaves.
 public machine test_plain_type_wrapper_peeling()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Chain: 0 (Ref -> 1) -> 1 (Slice -> 2) -> 2 (Constrained with const norm -> 3) -> 3 (Named)
     mutable nodes: [|wpcs|::SyntaxTypeNode; 4];
     nodes[0u64] = |wpcs|::SyntaxTypeNode {
@@ -505,8 +492,7 @@ public machine test_plain_type_wrapper_peeling()
 // 9. Const-argument authored expression lowering and selection/operator exposure rules.
 public machine test_const_argument_lowering_exposure_rules()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|wpcs|::should_lower_const_arg_authored_expression(true, false, false), true);
     assert_equal_bool(|wpcs|::should_lower_const_arg_authored_expression(true, true, false), false);
     assert_equal_bool(|wpcs|::should_lower_const_arg_authored_expression(true, true, true), true);
@@ -523,8 +509,7 @@ public machine test_const_argument_lowering_exposure_rules()
 // 10. Receiving-application const-argument slot matching skips empty selection deltas cleanly.
 public machine test_const_argument_slot_matching()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Arg 0: no origins; Arg 1: origins [100, 200]; Arg 2: origin [300]
     mutable arg_starts: [u32; 3];
     arg_starts[0u64] = 0u32;
@@ -582,8 +567,7 @@ public machine test_const_argument_slot_matching()
 // 11. Trait named-slot binding gate skips empty argument lists and non-trait generic targets.
 public machine test_trait_slot_binding_gate_skips_empty_and_non_trait_targets()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(0u64, 10u32, |vesb|::SYM_KIND_TRAIT), false);
     assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(2u64, |vesb|::SYM_INVALID, |vesb|::SYM_KIND_TRAIT), false);
     assert_equal_bool(|vesb|::should_bind_trait_named_slot_arguments(2u64, 10u32, |vesb|::SYM_KIND_DATA), false);
@@ -593,8 +577,7 @@ public machine test_trait_slot_binding_gate_skips_empty_and_non_trait_targets()
 // 12. Empty-argument slot-table skip and nested-machine type scope filter.
 public machine test_empty_argument_slot_skip_and_nested_scope_filter()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ranges: [|trait_slot_classification|::TraitSlotRangeRow; 1];
     ranges[0u64] = |trait_slot_classification|::TraitSlotRangeRow { trait_symbol: 10u32, slot_start: 0u32, slot_count: 2u32 };
     let skipped: |trait_slot_classification|::TraitSlotRangeResult = |trait_slot_classification|::lookup_trait_slot_range_for_arguments(
@@ -619,8 +602,7 @@ public machine test_empty_argument_slot_skip_and_nested_scope_filter()
 
 public machine test_wired_all_type_reference_resolution_entrypoints()
     satisfies Stage02TypeReferenceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. trait_slot_classification.omg
     assert_equal_bool(|trre|::trr_classify_trait_parameter_slot_flags(3u32, true) == 1u8, true);
     assert_equal_bool(|trre|::trr_classify_trait_parameter_slot_flags(3u32, false) == 0u8, true);

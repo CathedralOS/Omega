@@ -14,8 +14,7 @@ public trait InferredArgumentTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine check(
 
 public machine test_repeated_inference_only_keeps_arguments_of_new_instances()
     satisfies InferredArgumentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // As in bind_native<Locator>, only the third parameter determines
     // the generic argument. Each call shares a single typed source batch.
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
@@ -77,8 +75,7 @@ public machine test_repeated_inference_only_keeps_arguments_of_new_instances()
 
 public machine test_constructor_lengths_keep_only_their_own_spans()
     satisfies InferredArgumentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     |symbols|::init_side_table(@mutable resolved);
     let name: u32 = |symbols|::intern_name(@mutable resolved.names, "DllImport");
@@ -110,8 +107,7 @@ public machine test_constructor_lengths_keep_only_their_own_spans()
 
 public machine test_const_generic_call_inference_and_array_equation_twins()
     satisfies InferredArgumentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     |symbols|::init_side_table(@mutable resolved);
     let gate_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Gate");

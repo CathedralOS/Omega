@@ -210,8 +210,7 @@ machine scan_selected_call_choices(
 ) -> ChoiceScanResult
     requires selected_spans.length == selected_decls.length
     requires index <= selected_spans.length
-    terminates by selected_spans.length - index
-{
+    terminates by selected_spans.length - index {
     match index < selected_spans.length {
         false -> ChoiceScanResult { count: count, declaration: found_decl },
         true ->
@@ -241,8 +240,7 @@ machine scan_matching_family_candidates(
 ) -> CandidateScanResult
     requires candidates.length == candidate_decls.length
     requires index <= candidates.length
-    terminates by candidates.length - index
-{
+    terminates by candidates.length - index {
     match index < candidates.length {
         false -> CandidateScanResult { count: count, candidate: found_candidate },
         true ->
@@ -265,8 +263,7 @@ public machine select_unique_constant_overload(
     target_span: u64
 ) -> OverloadSelectionResult
     requires candidates.length == candidate_decls.length
-    requires selected_spans.length == selected_decls.length
-{
+    requires selected_spans.length == selected_decls.length {
     let choices: ChoiceScanResult = scan_selected_call_choices(selected_spans, selected_decls, target_span, 0u64, 0u32, 0u64);
     match choices.count == 0u32 {
         true -> OverloadSelectionResult { status: OVERLOAD_NO_CHOICE, selected_candidate: 0u32 },
@@ -292,8 +289,7 @@ machine clear_dep_visited(
     index: u64
 ) -> u64
     requires index <= visited.length
-    terminates by visited.length - index
-{
+    terminates by visited.length - index {
     match index < visited.length {
         false -> index,
         true -> {
@@ -311,8 +307,7 @@ machine push_dep_children(
     top: u64
 ) -> u64
     requires child_start <= 4294967295u64 && remaining <= 4294967295u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> top,
         false -> {
@@ -370,8 +365,7 @@ machine traverse_dep_loop(
     followed_math_or_prop: u32,
     followed_data_or_alias: u32
 ) -> DepClosureSummary
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 || top == 0u64 {
         true ->
             DepClosureSummary {

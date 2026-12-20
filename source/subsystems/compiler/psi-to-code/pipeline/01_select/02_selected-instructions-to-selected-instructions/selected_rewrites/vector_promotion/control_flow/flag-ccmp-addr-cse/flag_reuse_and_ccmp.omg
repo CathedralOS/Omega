@@ -110,8 +110,7 @@ machine scan_select_targets(
     start: u64,
     term_reads_nzcv: bool
 ) -> u8
-    requires start <= insts.length
-{
+    requires start <= insts.length {
     walk(insts, start, term_reads_nzcv, 0u8)
 
     // Return: 0 = cannot fold or no targets, 1 = foldable with >=1 SelectI64(Eq|Ne) target
@@ -122,8 +121,7 @@ machine scan_select_targets(
         found_any: u8
     ) -> u8
         requires pos <= insts.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             true -> {
                 let row: FlagReuseInst = insts[pos];
@@ -163,8 +161,7 @@ machine rewrite_select_targets(
     orig_cond: u8,
     nonzero_is_true: bool
 ) -> u32
-    requires start <= insts.length
-{
+    requires start <= insts.length {
     walk(insts, start, orig_cond, nonzero_is_true, 0u32)
 
     machine walk(
@@ -175,8 +172,7 @@ machine rewrite_select_targets(
         count: u32
     ) -> u32
         requires pos <= insts.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             true -> {
                 let row: FlagReuseInst = insts[pos];
@@ -234,8 +230,7 @@ machine zero_flag_stamps(
     pos: u64
 )
     requires pos <= stamps.length
-    terminates by stamps.length - pos
-{
+    terminates by stamps.length - pos {
     transition pos < stamps.length {
         true -> {
             stamps[pos] = 0u32;
@@ -256,8 +251,7 @@ public machine fold_block_flag_reuse(
     bool_conds: @mutable [u8]
 ) -> FlagReuseStats
     requires const_stamps.length == const_vals.length
-    requires bool_stamps.length == bool_conds.length
-{
+    requires bool_stamps.length == bool_conds.length {
     zero_flag_stamps(const_stamps, 0u64);
     zero_flag_stamps(bool_stamps, 0u64);
     walk(insts, term_reads_nzcv, const_stamps, const_vals, bool_stamps, bool_conds, 0u64, 1u32, 1u32, 0u8, 0u32, 0u32, 0u64, 0u32, 0u32, 0u32)
@@ -283,8 +277,7 @@ public machine fold_block_flag_reuse(
         requires const_stamps.length == const_vals.length
         requires bool_stamps.length == bool_conds.length
         requires pos <= insts.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             true -> {
                 let row: FlagReuseInst = insts[pos];

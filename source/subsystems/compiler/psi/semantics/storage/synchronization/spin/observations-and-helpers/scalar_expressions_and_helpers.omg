@@ -283,8 +283,7 @@ machine eval_steps_fixed(
     idx: u64
 ) -> EvalOutcome
     requires idx <= steps.length && idx <= results.length
-    terminates by steps.length - idx
-{
+    terminates by steps.length - idx {
     transition (idx < step_len && idx < steps.length && idx < results.length) {
         false -> {
             transition (idx == 0u64) {
@@ -455,8 +454,7 @@ machine inc_if(
     cond: bool,
     v: u64
 ) -> u64
-    requires v <= 32u64
-{
+    requires v <= 32u64 {
     transition (cond) {
         true -> {
             v + 1u64
@@ -477,8 +475,7 @@ machine popcount8(
 machine unentered8(
     mask: u64
 ) -> u64
-    ensures result <= 8u64
-{
+    ensures result <= 8u64 {
     let pc: u64 = popcount8(mask);
     transition (pc <= 8u64) {
         true -> 8u64 - pc,
@@ -489,8 +486,7 @@ machine unentered8(
 machine unvisited4(
     mask: u64
 ) -> u64
-    ensures result <= 4u64
-{
+    ensures result <= 4u64 {
     let pc: u64 = popcount8(mask & 15u64);
     transition (pc <= 4u64) {
         true -> 4u64 - pc,
@@ -513,8 +509,7 @@ machine inline_walk(
     unvisited: u64
 ) -> HelperInlineResult
     requires unentered <= 8u64 && unvisited <= 4u64
-    terminates by 5u64 * unentered + unvisited
-{
+    terminates by 5u64 * unentered + unvisited {
     transition (callee < 8u64 && callee < machines.length && cur_block < 4u64 && accum_delta <= 1000000u64 && steps_emitted <= 32u64) {
         false -> {
             HelperInlineResult {
@@ -783,8 +778,7 @@ machine clear_bool_prefix_loop(
     len: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {},
         false -> {
@@ -814,8 +808,7 @@ machine inline_walk_slice(
     blocks.length <= visited_blocks.length
     requires rem_machines <= machines.length && rem_blocks <=
     blocks.length
-    terminates by 1000000001u64 * rem_machines + rem_blocks
-{
+    terminates by 1000000001u64 * rem_machines + rem_blocks {
     let fail_res: HelperInlineResult = HelperInlineResult {
         inlined: false,
         result_reads_cell: arg_reads_cell,

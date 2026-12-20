@@ -71,8 +71,7 @@ machine u64_slices_equal(
     entry_count: u64
 ) -> bool
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count {
         true -> true,
         false ->
@@ -94,8 +93,7 @@ machine u64_slice_contains(
     target_value: u64
 ) -> bool
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count || entry_index >= values.length {
         true -> false,
         false ->
@@ -112,8 +110,7 @@ machine u64_slice_is_strictly_ascending(
     entry_count: u64
 ) -> bool
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count || entry_index >= values.length {
         true -> true,
         false ->
@@ -136,8 +133,7 @@ machine all_result_items_in_declared(
     declared_count: u64
 ) -> bool
     requires result_index <= result_count
-    terminates by result_count - result_index
-{
+    terminates by result_count - result_index {
     match result_index == result_count {
         true -> true,
         false ->
@@ -160,8 +156,7 @@ machine all_union_items_present_in_result(
     result_count: u64
 ) -> bool
     requires source_index <= source_count
-    terminates by source_count - source_index
-{
+    terminates by source_count - source_index {
     match source_index == source_count {
         true -> true,
         false ->
@@ -186,8 +181,7 @@ machine all_result_items_in_either(
     second_count: u64
 ) -> bool
     requires result_index <= result_count
-    terminates by result_count - result_index
-{
+    terminates by result_count - result_index {
     match result_index == result_count {
         true -> true,
         false ->

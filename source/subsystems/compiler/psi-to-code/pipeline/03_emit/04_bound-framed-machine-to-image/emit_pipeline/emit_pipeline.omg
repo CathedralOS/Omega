@@ -222,8 +222,7 @@ machine append_text_slice(
     text_len: u64,
     dst: @mutable [u8]
 ) -> u64
-    requires count <= src.length
-{
+    requires count <= src.length {
     let cap: u64 = dst.length;
     transition text_len > cap || count > cap - text_len {
         true -> INVALID_OFFSET,
@@ -242,8 +241,7 @@ machine append_text_slice(
         to: @mutable [u8]
     )
         requires offset <= limit && limit <= from.length && dst_pos <= dst_end && dst_end <= to.length
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         transition offset < limit && dst_pos < dst_end {
             true -> {
                 to[dst_pos] = from[offset];
@@ -298,8 +296,7 @@ machine find_block_text_offset(
     block_count: u64,
     target_block_id: u64
 ) -> u64
-    requires block_count <= |bound_ir|::MAX_BOUND_BLOCKS
-{
+    requires block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
     // Offsets are function-relative. A forward edge beyond the emitted
     // prefix must remain pending even if a previous function filled that row.
     let base: u64 = workspace.block_base;
@@ -322,8 +319,7 @@ machine find_block_text_offset(
         wanted_id: u64
     ) -> u64
         requires idx <= limit && limit <= |bound_ir|::MAX_BOUND_BLOCKS
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true ->
                 match ws.block_ids[idx] == wanted_id {
@@ -368,8 +364,7 @@ machine apply_branch_patches(
     workspace: @mutable EmitScratch,
     block_count: u64
 ) -> bool
-    requires block_count <= |bound_ir|::MAX_BOUND_BLOCKS
-{
+    requires block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
     let pcount: u64 = match workspace.patch_count <= MAX_BRANCH_PATCHES {
         true -> workspace.patch_count,
         false -> MAX_BRANCH_PATCHES
@@ -384,8 +379,7 @@ machine apply_branch_patches(
         bcount: u64
     ) -> bool
         requires idx <= limit && limit <= MAX_BRANCH_PATCHES && bcount <= |bound_ir|::MAX_BOUND_BLOCKS
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> true,
             true -> {
@@ -483,8 +477,7 @@ machine find_function_text_offset(
     fn_count: u64,
     wanted_machine_id: u64
 ) -> u64
-    requires fn_count <= function_ids.length && fn_count <= function_offsets.length
-{
+    requires fn_count <= function_ids.length && fn_count <= function_offsets.length {
     scan(function_ids, function_offsets, 0u64, fn_count, wanted_machine_id)
 
     machine scan(
@@ -495,8 +488,7 @@ machine find_function_text_offset(
         wanted_id: u64
     ) -> u64
         requires idx <= limit && limit <= ids.length && limit <= offsets.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true ->
                 match ids[idx] == wanted_id {
@@ -518,8 +510,7 @@ machine apply_call_patches(
     function_count: u64,
     architecture: u8
 ) -> bool
-    requires function_count <= function_ids.length && function_count <= function_offsets.length
-{
+    requires function_count <= function_ids.length && function_count <= function_offsets.length {
     let count: u64 = workspace.call_patch_count;
     transition count <= call_patch_offsets.length && count <= call_target_machines.length {
         true -> patch_loop(text_store, function_ids, function_offsets, call_patch_offsets, call_target_machines, function_count, architecture, 0, count),
@@ -538,8 +529,7 @@ machine apply_call_patches(
         limit: u64
     ) -> bool
         requires index <= limit && limit <= patch_offsets.length && limit <= target_machines.length && functions <= ids.length && functions <= offsets.length
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             false -> true,
             true -> {
@@ -556,8 +546,7 @@ machine apply_call_patches(
 machine callee_saved_reg_limit(
     target_arch: u8
 ) -> u64
-    ensures result <= 30u64
-{
+    ensures result <= 30u64 {
     match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
         true -> 16u64,
         false -> 30u64
@@ -568,8 +557,7 @@ machine count_callee_saved_regs(
     target_arch: u8,
     callee_saved_mask: u32
 ) -> u64
-    ensures result <= 30u64
-{
+    ensures result <= 30u64 {
     let limit: u64 = callee_saved_reg_limit(target_arch);
     count_loop(target_arch, callee_saved_mask, 0u64, limit, 0u64)
 
@@ -582,8 +570,7 @@ machine count_callee_saved_regs(
     ) -> u64
         requires reg_index <= reg_limit && reg_limit <= 30u64 && accumulated <= reg_index
         ensures result <= reg_limit
-        terminates by reg_limit - reg_index
-    {
+        terminates by reg_limit - reg_index {
         transition reg_index >= reg_limit {
             true -> accumulated,
             false -> {
@@ -611,8 +598,7 @@ machine emit_callee_saved_slots(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires reg_index <= reg_limit && reg_limit <= 30u64
-{
+    requires reg_index <= reg_limit && reg_limit <= 30u64 {
     emit_callee_saved_loop(text_store, target_arch, callee_saved_mask, is_restore, slot_cursor, reg_index, reg_limit, include_lr, 30u8, text_len, workspace)
 
     machine emit_callee_saved_loop(
@@ -629,8 +615,7 @@ machine emit_callee_saved_slots(
         ws: @mutable EmitScratch
     ) -> u64
         requires cur_reg <= limit && limit <= 30u64
-        terminates by limit - cur_reg
-    {
+        terminates by limit - cur_reg {
         transition cur_reg >= limit || cur_len > REL32_SPAN {
             true ->
                 match has_pending && cur_len <= REL32_SPAN {
@@ -831,8 +816,7 @@ machine load_stack_parameter(
     offset: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires destination < 16
-{
+    requires destination < 16 {
     transition carrier.carrier == |arithmetic|::CARRIER_FIXED && carrier.sign <= |arithmetic|::SIGN_UNSIGNED {
         false -> INVALID_OFFSET,
         true -> {
@@ -857,8 +841,7 @@ machine emit_parameter_moves(
     workspace: @mutable EmitScratch
 ) -> u64
     requires function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= |bound_ir|::MAX_PARAMETERS
-    terminates by |bound_ir|::MAX_PARAMETERS - index
-{
+    terminates by |bound_ir|::MAX_PARAMETERS - index {
     transition index < |bound_ir|::MAX_PARAMETERS && mask != 0 && text_len <= REL32_SPAN {
         false -> text_len,
         true -> {
@@ -918,8 +901,7 @@ machine find_next_mask_reg(
     limit: u64
 ) -> u8
     requires start_reg <= limit && limit <= 30u64
-    terminates by limit - start_reg
-{
+    terminates by limit - start_reg {
     transition start_reg >= limit {
         true -> 31u8,
         false ->
@@ -938,8 +920,7 @@ machine emit_x86_push_callee_saved(
     workspace: @mutable EmitScratch
 ) -> u64
     requires cur_reg <= 16u64
-    terminates by 16u64 - cur_reg
-{
+    terminates by 16u64 - cur_reg {
     transition cur_reg < 16u64 && text_len <= REL32_SPAN {
         false -> text_len,
         true -> {
@@ -970,8 +951,7 @@ machine emit_x86_pop_callee_saved(
     workspace: @mutable EmitScratch
 ) -> u64
     requires remaining_regs <= 16u64
-    terminates by remaining_regs
-{
+    terminates by remaining_regs {
     transition remaining_regs > 0u64 && text_len <= REL32_SPAN {
         false -> text_len,
         true -> {
@@ -1499,8 +1479,7 @@ machine x86_push_call_args_loop(
     workspace: @mutable EmitScratch
 ) -> u64
     requires arg_index <= arg_count && arg_count <= |bound_ir|::MAX_PARAMETERS && stack_slots <= arg_count
-    terminates by arg_count - arg_index
-{
+    terminates by arg_count - arg_index {
     transition arg_index >= arg_count || text_len > REL32_SPAN {
         true -> text_len,
         false -> {
@@ -1542,8 +1521,7 @@ machine x86_pop_call_args_loop(
     workspace: @mutable EmitScratch
 ) -> u64
     requires remaining <= 8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 || text_len > REL32_SPAN {
         true -> text_len,
         false -> {
@@ -1569,8 +1547,7 @@ machine arm64_store_call_args_loop(
     workspace: @mutable EmitScratch
 ) -> u64
     requires index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS && prefix <= total && total <= 640
-    terminates by arguments.length - index
-{
+    terminates by arguments.length - index {
     transition index >= arguments.length || pos > REL32_SPAN {
         true -> pos,
         false -> {
@@ -1605,8 +1582,7 @@ machine arm64_load_call_args_loop(
     pos: u64
 ) -> u64
     requires index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS
-    terminates by arguments.length - index
-{
+    terminates by arguments.length - index {
     transition index >= arguments.length || pos > REL32_SPAN {
         true -> pos,
         false -> {
@@ -1788,8 +1764,7 @@ machine append_x86_store_mem_fast(
     base_low: u8,
     disp: u32
 ) -> u64
-    requires reg_low < 8u8 && base_low < 8u8
-{
+    requires reg_low < 8u8 && base_low < 8u8 {
     match disp == 0u32 && base_low != 5u8 {
         true -> {
             let seq3: [u8; 3] = [rex_w, 137u8, (reg_low << 3u8) | base_low];
@@ -1918,8 +1893,7 @@ machine append_x86_mem_modrm_disp32(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires reg_field < 16u8 && base_reg < 16u8
-{
+    requires reg_field < 16u8 && base_reg < 16u8 {
     let reg_low: u8 = reg_field & 7u8;
     let base_low: u8 = base_reg & 7u8;
     let needs_sib: bool = base_low == 4u8;
@@ -2162,8 +2136,7 @@ machine append_x86_copy_i64(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires dst < 16u8 && src < 16u8
-{
+    requires dst < 16u8 && src < 16u8 {
     match dst == src || text_len > REL32_SPAN {
         true -> text_len,
         false -> {
@@ -2185,8 +2158,7 @@ machine append_x86_lea_disp(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires dst < 16u8 && base < 16u8 && imm_mag <= 2147483647u64
-{
+    requires dst < 16u8 && base < 16u8 && imm_mag <= 2147483647u64 {
     let signed_disp: u64 = match is_neg {
         true -> 0u64 -% imm_mag,
         false -> imm_mag
@@ -2251,8 +2223,7 @@ machine append_x86_mov_imm64(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires dst < 16u8
-{
+    requires dst < 16u8 {
     match text_len > REL32_SPAN {
         true -> text_len,
         false -> {
@@ -2336,8 +2307,7 @@ machine append_x86_integer_input(
     pos: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires src < 16 && dst < 16
-{
+    requires src < 16 && dst < 16 {
     let ext: u8 = match bits {
         8 ->
             match signed {
@@ -2381,8 +2351,7 @@ machine append_x86_scalar_bit_op(
     pos: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires lhs < 16u8 && dst < 16u8
-{
+    requires lhs < 16u8 && dst < 16u8 {
     let low_dst: u8 = dst & 7u8;
     let hi_dst: bool = dst >= 8u8;
     transition {
@@ -4767,8 +4736,7 @@ machine encode_aarch64_mov_imm64(
     text_len: u64,
     text: @mutable [u8]
 ) -> u64
-    requires dst <= 30u8
-{
+    requires dst <= 30u8 {
     let cap: u64 = text.length;
     let rd: u32 = dst as u32;
     let hw0: u32 = (imm & 65535u64) as u32;
@@ -4892,8 +4860,7 @@ machine encode_aarch64_test_rr_word(
     test_sh: u8
 ) -> u32
     requires lhs <= 30u8
-    requires rhs <= 30u8
-{
+    requires rhs <= 30u8 {
     let sh_kind: u32 = ((test_sh >> 6u8) & 3u8) as u32;
     let sh_imm: u32 = (test_sh & 63u8) as u32;
     match test_aux {
@@ -4964,8 +4931,7 @@ machine encode_aarch64_cmp_rr_word(
     cmp_sh: u8
 ) -> u32
     requires lhs <= 30u8
-    requires rhs <= 30u8
-{
+    requires rhs <= 30u8 {
     match cmp_aux {
         |selected_ir|::SEL_CMP_RR_PLAIN ->
             match cmp_sh == 0u8 {
@@ -5004,8 +4970,7 @@ machine append_aarch64_integer_input(
     signed: bool,
     pos: u64
 ) -> u64
-    requires src <= 30 && dst <= 30
-{
+    requires src <= 30 && dst <= 30 {
     let source: u32 = src as u32;
     let destination: u32 = dst as u32;
     transition {
@@ -6230,8 +6195,7 @@ machine emit_x86_jmp_target(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS
-{
+    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
     match text_len > REL32_SPAN {
         true -> text_len,
         false -> {
@@ -6267,8 +6231,7 @@ machine emit_x86_jcc_target(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS
-{
+    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
     match text_len > REL32_SPAN {
         true -> text_len,
         false -> {
@@ -6305,8 +6268,7 @@ machine emit_jump_target(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS
-{
+    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
     transition {
         target_arch == |bound_ir|::BOUND_ARCH_X86_64 -> emit_x86_jmp_target(text_store, emitted_block_count, target_block, text_len, workspace),
         target_arch == |bound_ir|::BOUND_ARCH_AARCH64 -> {
@@ -6337,8 +6299,7 @@ machine encode_terminator(
     cursor: EncodeCursor,
     workspace: @mutable EmitScratch
 ) -> EncodeCursor
-    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS
-{
+    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
     let kind: u8 = term.terminator_kind;
     let elide_fallthrough: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS);
     transition {
@@ -7063,8 +7024,7 @@ machine emit_container(
     workspace: @mutable EmitScratch,
     image_output: @mutable [u8]
 ) -> EmittedNativeImage
-    requires text_length > 0u64 && text_length <= text_store.length && entry_offset < text_length
-{
+    requires text_length > 0u64 && text_length <= text_store.length && entry_offset < text_length {
     let empty_buffer: [u8; 1] = [0u8];
     let empty_slice: @[u8] = @empty_buffer[0u64..0u64];
     let text_slice: @[u8] = @text_store[0u64..text_length];
@@ -7301,8 +7261,7 @@ machine find_alpha_entry_address(
     index: u64
 ) -> u64
     requires index <= symbols.length
-    terminates by symbols.length - index
-{
+    terminates by symbols.length - index {
     transition index >= symbols.length {
         true -> 0u64,
         false -> {
@@ -7321,8 +7280,7 @@ machine copy_alpha_tape_bytes(
     index: u64
 )
     requires index <= src.length && src.length <= dst.length
-    terminates by src.length - index
-{
+    terminates by src.length - index {
     transition index < src.length {
         true -> {
             dst[index] = src[index];
@@ -7340,8 +7298,7 @@ machine finalize_alpha_batched_image(
     next_encoded: u64,
     entry_addr: u64
 ) -> EmittedNativeImage
-    requires |alpha_tape|::ENTRY_STUB_BYTES <= next_len && next_len <= text_store.length && next_len <= image_output.length
-{
+    requires |alpha_tape|::ENTRY_STUB_BYTES <= next_len && next_len <= text_store.length && next_len <= image_output.length {
     match |alpha|::encode_entry_stub(entry_addr, @mutable text_store[..|alpha_tape|::ENTRY_STUB_BYTES]) {
         |alpha|::Outcome::Ready { length } -> {
             transition length == |alpha_tape|::ENTRY_STUB_BYTES {
@@ -7598,6 +7555,7 @@ machine emit_hosted_image(
             }
         }
     }
+
     machine encode_all_functions(
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
@@ -7618,8 +7576,7 @@ machine emit_hosted_image(
             && fn_count <= function_ids.length - base
             && base <= function_offsets.length
             && fn_count <= function_offsets.length - base
-        terminates by fn_count - fn_index
-    {
+        terminates by fn_count - fn_index {
         transition fn_index >= fn_count || cursor.status != EMIT_OK {
             true -> cursor,
             false -> {
@@ -7792,8 +7749,7 @@ machine emit_hosted_image(
         index: u64
     )
         requires index <= cache.length
-        terminates by cache.length - index
-    {
+        terminates by cache.length - index {
         transition index < cache.length {
             true -> {
                 cache[index] = 0u8;
@@ -7826,8 +7782,7 @@ machine emit_hosted_image(
             && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
             && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
             && flag_events.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        terminates by blen - boffset
-    {
+        terminates by blen - boffset {
         transition boffset >= blen || cursor.status != EMIT_OK {
             true -> cursor,
             false -> {
@@ -7995,8 +7950,7 @@ machine emit_hosted_image(
         call_target_machines: @mutable [u64]
     ) -> EncodeCursor
         requires events.length == ilen && ioffset <= ilen && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
-        terminates by ilen - ioffset
-    {
+        terminates by ilen - ioffset {
         transition ioffset >= ilen || cursor.status != EMIT_OK {
             true -> cursor,
             false -> {

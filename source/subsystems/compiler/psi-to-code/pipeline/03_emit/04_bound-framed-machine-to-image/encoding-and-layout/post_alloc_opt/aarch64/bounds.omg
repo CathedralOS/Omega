@@ -139,8 +139,7 @@ public machine collect_single_use_registers(
         repeated: u32
     ) -> A64SingleUseResult
         requires idx <= ws.length
-        terminates by ws.length - idx
-    {
+        terminates by ws.length - idx {
         transition idx < ws.length {
             false -> A64SingleUseResult {
                     valid: true,

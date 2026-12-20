@@ -57,8 +57,7 @@ machine call_dependencies(
         index: u64
     ) -> bool
         requires index <= args.length
-        terminates by args.length - index
-    {
+        terminates by args.length - index {
         transition {
             mask == 0 -> true,
             index == args.length -> false,
@@ -98,8 +97,7 @@ public machine satisfies_binder(
         id: u64
     ) -> bool
         requires id <= program.insts.length && id <= deps.required.length
-        terminates by id
-    {
+        terminates by id {
         transition {
             id == 0 || id < deps.first -> true,
             deps.required[id - 1] && !producer(program, deps, owner, start, mask, id) -> false,
@@ -115,8 +113,7 @@ public machine satisfies_binder(
         mask: u64,
         id: u64
     ) -> bool
-        requires id > 0 && id <= program.insts.length
-    {
+        requires id > 0 && id <= program.insts.length {
         let inst: |lpir|::LoweredInst = program.insts[id - 1];
         let first: u64 = owner.param_start as u64;
         let local: u64 = inst.arg_a as u64;
@@ -141,8 +138,7 @@ public machine satisfies_binder(
         local_id: u32
     ) -> u32
         requires start <= cursor && cursor <= program.insts.length
-        terminates by cursor - start
-    {
+        terminates by cursor - start {
         transition cursor == start {
             true -> 0u32,
             false -> {

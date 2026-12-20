@@ -10,8 +10,7 @@ public trait BlockBindingsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_arrival_memberships_binary_search_and_cast()
     satisfies BlockBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r0: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
         machine_id: 1u64,
         edge_id: 2u64,
@@ -85,8 +83,7 @@ public machine test_arrival_memberships_binary_search_and_cast()
 
 public machine test_frontier_range_queries_and_borrowed_source()
     satisfies BlockBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f0: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 2u64, path_len: 0u64 };
     let f1: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 5u64, path_len: 0u64 };
     let f2: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 5u64, path_len: 2u64 };
@@ -120,8 +117,7 @@ public machine test_frontier_range_queries_and_borrowed_source()
 
 public machine test_block_entry_claims_and_cleanup_exit_frontier()
     satisfies BlockBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let c0: |bc|::ClaimEntry = |bc|::ClaimEntry {
         claim_id: 1u64,
         place: 20u64,
@@ -206,8 +202,7 @@ public machine test_block_entry_claims_and_cleanup_exit_frontier()
 
 public machine test_unified_block_bindings_entrypoints()
     satisfies BlockBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // arrival_memberships: access_covers positive + fail-closed weaker borrow.
     assert_true(|entry|::access_covers(|am|::ACCESS_MUTABLE, |am|::ACCESS_SHARED));
     assert_true(!|entry|::access_covers(|am|::ACCESS_SHARED, |am|::ACCESS_MUTABLE));
@@ -228,8 +223,7 @@ machine fill_block_bindings_72_loop(
     idx: u64
 )
     requires changes.length == 72u64 && frontier.length == 72u64 && specs.length == 72u64 && arrived.length == 72u64 && idx <= 72u64
-    terminates by 72u64 - idx
-{
+    terminates by 72u64 - idx {
     transition (idx >= 72u64) {
         true -> {},
         false -> {
@@ -272,8 +266,7 @@ machine fill_block_bindings_72_loop(
 
 public machine test_block_bindings_unbounded_slices_and_scratch_72()
     satisfies BlockBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 rows (> legacy 8-cap AND > 64-bit bitmask fast-path cap)
     mutable changes: [|am|::QualificationChangeRow; 72];
     mutable frontier: [|bc|::FrontierEntry; 72];

@@ -8,8 +8,7 @@ public trait Stage07PublicationPackageReviewTests {
 machine expect_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine expect_true(
 
 public machine test_normalize_roots_and_cache_lookup()
     satisfies Stage07PublicationPackageReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bodies: [u32; 4] = [7u32, 3u32, 7u32, 1u32];
     mutable roots: [u32; 6];
     let n: u64 = |pr|::normalize_review_roots(true, 3u32, @bodies[..], @mutable roots[..]);
@@ -40,8 +38,7 @@ public machine test_normalize_roots_and_cache_lookup()
 
 public machine test_compute_numeric_requirements_exact_fallback_and_empty()
     satisfies Stage07PublicationPackageReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boundaries: [|pr|::BoundaryDecl; 4] = [
         |pr|::BoundaryDecl { boundary_id: 10u32, is_numeric_primitive: true },
         |pr|::BoundaryDecl { boundary_id: 20u32, is_numeric_primitive: false },

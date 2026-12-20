@@ -131,8 +131,7 @@ machine build_rewrite_query_loop(
     ri: bool
 ) -> RewriteQueryFlags
     requires idx <= rules.length
-    terminates by rules.length - idx
-{
+    terminates by rules.length - idx {
     match idx < rules.length {
         false -> RewriteQueryFlags {
                 redundant_call_markers: rcm,
@@ -165,8 +164,7 @@ machine find_lf_loop(
     requires idx <= bytes.length
     ensures result >= idx
     ensures result <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> bytes.length,
         true ->
@@ -183,8 +181,7 @@ machine line_is_pending_decision(
     body_end: u64
 ) -> bool
     requires body_end <= bytes.length
-    requires start <= body_end
-{
+    requires start <= body_end {
     // "decision " (9 bytes) + " pending" (8 bytes) => body length >= 17.
     match body_end >= 17u64 {
         false -> false,
@@ -231,8 +228,7 @@ machine scan_pending_decisions_loop(
     requires pending <= line_start
     requires crlf <= line_start
     requires lf <= line_start
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining > 0u64 && line_start < bytes.length {
         false -> PendingDecisionScan { pending_count: pending, crlf_count: crlf, lf_count: lf },
         true -> {

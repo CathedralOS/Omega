@@ -197,8 +197,7 @@ machine u64_add_two(
     left_word: u64,
     right_word: u64
 ) -> LimbAddResult
-    ensures result.carry_out <= 1u64
-{
+    ensures result.carry_out <= 1u64 {
     let headroom: u64 = MAX_U64 - left_word;
     match right_word <= headroom {
         true -> LimbAddResult { sum_word: left_word + right_word, carry_out: 0u64 },
@@ -218,8 +217,7 @@ machine u64_add_with_carry(
     carry_in: u64
 ) -> LimbAddResult
     requires carry_in <= 1u64
-    ensures result.carry_out <= 1u64
-{
+    ensures result.carry_out <= 1u64 {
     let first_add: LimbAddResult = u64_add_two(left_word, right_word);
     let second_add: LimbAddResult = u64_add_two(first_add.sum_word, carry_in);
     let total_carry: u64 = match first_add.carry_out != 0u64 || second_add.carry_out != 0u64 {
@@ -233,8 +231,7 @@ machine u64_sub_two(
     left_word: u64,
     right_word: u64
 ) -> LimbSubResult
-    ensures result.borrow_out <= 1u64
-{
+    ensures result.borrow_out <= 1u64 {
     match left_word >= right_word {
         true -> LimbSubResult { difference_word: left_word - right_word, borrow_out: 0u64 },
         false -> {
@@ -254,8 +251,7 @@ machine u64_sub_with_borrow(
     borrow_in: u64
 ) -> LimbSubResult
     requires borrow_in <= 1u64
-    ensures result.borrow_out <= 1u64
-{
+    ensures result.borrow_out <= 1u64 {
     let first_sub: LimbSubResult = u64_sub_two(left_word, right_word);
     let second_sub: LimbSubResult = u64_sub_two(first_sub.difference_word, borrow_in);
     let total_borrow: u64 = match first_sub.borrow_out != 0u64 || second_sub.borrow_out != 0u64 {
@@ -296,8 +292,7 @@ machine u64_bit_len_step(
 ) -> u64
     requires bit_index <= 63u64
     ensures result >= 1u64 && result <= 64u64
-    terminates by bit_index
-{
+    terminates by bit_index {
     match bit_index == 0u64 {
         true -> 1u64,
         false ->
@@ -311,8 +306,7 @@ machine u64_bit_len_step(
 public machine u64_bit_len(
     value: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match value == 0u64 {
         true -> 0u64,
         false -> u64_bit_len_step(value, 63u64)
@@ -323,8 +317,7 @@ machine u64_bit_len_nonzero(
     value: u64
 ) -> u64
     requires value != 0u64
-    ensures result >= 1u64 && result <= 64u64
-{
+    ensures result >= 1u64 && result <= 64u64 {
     u64_bit_len_step(value, 63u64)
 }
 
@@ -333,8 +326,7 @@ machine u64_shl_step(
     remaining_shifts: u64
 ) -> u64
     requires remaining_shifts <= 64u64
-    terminates by remaining_shifts
-{
+    terminates by remaining_shifts {
     match remaining_shifts == 0u64 {
         true -> current_value,
         false -> {
@@ -463,8 +455,7 @@ public machine u256_mul_u64(
 public machine u256_bit_len(
     value: Uint256
 ) -> u64
-    ensures result <= 256u64
-{
+    ensures result <= 256u64 {
     match value.word3 != 0u64 {
         true -> 192u64 + u64_bit_len(value.word3),
         false ->
@@ -502,8 +493,7 @@ machine u256_shl_bits_step(
     remaining_shifts: u64
 ) -> Uint256
     requires remaining_shifts <= 64u64
-    terminates by remaining_shifts
-{
+    terminates by remaining_shifts {
     match remaining_shifts == 0u64 {
         true -> current_value,
         false -> u256_shl_bits_step(u256_shl_one(current_value), remaining_shifts - 1u64)
@@ -581,8 +571,7 @@ machine u256_shr_round_step(
     sticky_bit: bool
 ) -> ShrRoundResult
     requires remaining_shifts <= 256u64
-    terminates by remaining_shifts
-{
+    terminates by remaining_shifts {
     match remaining_shifts == 0u64 {
         true -> ShrRoundResult {
                 quotient: quotient,
@@ -1843,8 +1832,7 @@ machine scan_significand(
 ) -> ScanSignificandResult
     requires precision_bits == 24u64 || precision_bits == 53u64
     ensures result.dropped_bits >= 0i64 && result.dropped_bits <= 256i64
-    ensures result.remaining_bits <= 53u64
-{
+    ensures result.remaining_bits <= 53u64 {
     let total_bits: u64 = u256_bit_len(significand);
     match total_bits > precision_bits {
         true -> {

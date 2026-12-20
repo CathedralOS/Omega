@@ -41,8 +41,7 @@ public machine bitmask_is_empty(
         limit: u64
     ) -> bool
         requires word_index <= limit && limit <= words.length
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index >= limit {
             true -> true,
             false -> {
@@ -174,8 +173,7 @@ public machine bitmask_overlaps(
         limit: u64
     ) -> bool
         requires word_index <= limit && limit <= left_words.length && limit <= right_words.length
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index >= limit {
             true -> false,
             false -> {
@@ -226,8 +224,7 @@ public machine bitmask_union(
         limit: u64
     )
         requires word_index <= limit && limit <= dest_words.length && limit <= src_words.length
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 dest_words[word_index] = dest_words[word_index] | src_words[word_index];
@@ -278,8 +275,7 @@ public machine bitmask_intersect(
         limit: u64
     )
         requires word_index <= limit && limit <= dest_words.length && limit <= other_words.length
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 dest_words[word_index] = dest_words[word_index] & other_words[word_index];
@@ -295,8 +291,7 @@ public machine bitmask_intersect(
         limit: u64
     )
         requires word_index <= limit && limit <= words.length
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 words[word_index] = 0u64;
@@ -335,8 +330,7 @@ public machine bitmask_clear(
         limit: u64
     )
         requires word_index <= limit && limit <= words.length
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 words[word_index] = 0u64;

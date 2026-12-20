@@ -501,8 +501,7 @@ machine scale_indices_bev_loop(
     root_vreg: u32
 ) -> BevVregResult
     requires start <= end && end <= indices.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start >= end {
         true -> BevVregResult { status: BEV_OK, vreg: root_vreg, zero_offset_folded: false },
         false -> {
@@ -528,8 +527,7 @@ machine cross_refs_bev_loop(
     root_vreg: u32
 ) -> BevVregResult
     requires slot_idx <= slots.length && first_idx <= indices.length
-    terminates by slots.length - slot_idx
-{
+    terminates by slots.length - slot_idx {
     transition slot_idx >= slots.length {
         true -> scale_indices_bev_loop(st, insts, indices, first_idx, indices.length, root_vreg),
         false -> {
@@ -591,8 +589,7 @@ machine emit_root_spans_loop(
     accepted_fact: u64
 ) -> u8
     requires idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     transition idx >= roots.length {
         true -> BEV_OK,
         false -> {

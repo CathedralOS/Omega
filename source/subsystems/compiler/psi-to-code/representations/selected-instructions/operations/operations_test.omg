@@ -23,8 +23,7 @@ public trait OperationsTests {
 public data OperationsTestFn = machine(bufs: @mutable OperationsTestBufs) crashes? Trap;
 
 public machine with_operations_bufs<const Test: OperationsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: OperationsTestBufs;
     Test(@mutable bufs);
 }
@@ -32,17 +31,17 @@ public machine with_operations_bufs<const Test: OperationsTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -52,8 +51,7 @@ machine verify_all_atomic_forms(
 )
     requires ord <= |at|::ATOMIC_FORM_COUNT
     crashes? Trap
-    terminates by |at|::ATOMIC_FORM_COUNT - ord
-{
+    terminates by |at|::ATOMIC_FORM_COUNT - ord {
     transition ord < |at|::ATOMIC_FORM_COUNT {
         true -> {
             let opt: |at|::OptionalAtomicForm = |at|::atomic_form_from_ordinal(ord);
@@ -99,8 +97,7 @@ public machine test_atomic_forms_and_width_bytes(
     bufs: @mutable OperationsTestBufs
 )
     satisfies OperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.dummy = 1u8;
     require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS8) == 1u8);
     require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS16) == 2u8);
@@ -162,8 +159,7 @@ public machine test_instruction_forms_and_origin_encoding(
     bufs: @mutable OperationsTestBufs
 )
     satisfies OperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.dummy = 2u8;
     // FloatResultPolicyForm (including fail-closed unknown policy/format tags)
     let f0: |forms|::OptionalFloatPolicyForm = |forms|::float_policy_from_payload(0u8);
@@ -231,8 +227,7 @@ public machine test_wired_all_selected_operations_entrypoints(
     bufs: @mutable OperationsTestBufs
 )
     satisfies OperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch: u8 = bufs.dummy;
     require_true(_touch == _touch);
 

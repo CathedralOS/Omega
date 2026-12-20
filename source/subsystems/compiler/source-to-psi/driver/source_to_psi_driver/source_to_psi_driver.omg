@@ -92,8 +92,7 @@ public machine combine_source_to_psi_driver_phases(
     policy_outcome: |policy_phase|::ProviderPolicyOutcome,
     compile_outcome: |compile_phase|::CompileHandoffOutcome
 ) -> SourceToPsiDriverOutcome
-    reaches none
-{
+    reaches none {
     match request_outcome.status != |request_phase|::REQUEST_STAGE_OK {
         true ->
             SourceToPsiDriverOutcome {
@@ -167,8 +166,7 @@ machine run_minimal_request_staging_phase(
     first_page: u64,
     page_count: u64
 ) -> |request_phase|::RequestStagingOutcome
-    reaches none
-{
+    reaches none {
     let occurrence_key: |authored_requests|::OccurrenceKey = |authored_requests|::OccurrenceKey { source_id: 1u64, span_start: 10u64, span_end: 40u64 };
     let primary_slot: |source_targets|::SourceEntrySlotDescriptor = |source_targets|::SourceEntrySlotDescriptor {
         owner_id: 100u64,
@@ -316,8 +314,7 @@ machine run_minimal_request_staging_phase(
 
 machine run_minimal_provider_policy_phase(
 ) -> |policy_phase|::ProviderPolicyOutcome
-    reaches none
-{
+    reaches none {
     let choice_slot_sym: |provider_choices|::ChoiceSymbolKey = |provider_choices|::ChoiceSymbolKey { arena_index: 20u64, generation: 1u64 };
     let choice_prov_sym: |provider_choices|::ChoiceSymbolKey = |provider_choices|::ChoiceSymbolKey { arena_index: 30u64, generation: 1u64 };
     let slot_key: |provider_choices|::SlotKey = |provider_choices|::SlotKey {
@@ -571,8 +568,7 @@ machine run_minimal_provider_policy_phase(
 
 machine run_minimal_compile_handoff_phase(
 ) -> |compile_phase|::CompileHandoffOutcome
-    reaches none
-{
+    reaches none {
     let summary: |compile_phase|::CompileHandoffSummary = |compile_phase|::CompileHandoffSummary {
         has_build_subject_package: true,
         requested_deployment_target: 1u64,
@@ -715,8 +711,7 @@ public machine validate_source_to_psi_driver_envelope(
     first_page: u64,
     page_count: u64
 ) -> SourceToPsiDriverEnvelopeResult
-    reaches none
-{
+    reaches none {
     let request_outcome: |request_phase|::RequestStagingOutcome = run_minimal_request_staging_phase(first_page, page_count);
     match request_outcome.status == |request_phase|::REQUEST_STAGE_ERR_PAGING {
         true -> SourceToPsiDriverEnvelopeResult {
@@ -739,8 +734,7 @@ public machine validate_source_to_psi_driver_envelope(
 
 public machine source_to_psi_driver_ready(
 ) -> bool
-    reaches none
-{
+    reaches none {
     let result: SourceToPsiDriverEnvelopeResult = validate_source_to_psi_driver_envelope(1u64, 4u64);
     result.status == DRIVER_OK && result.paging_valid && result.checked_subpackages == TOTAL_CANONICAL_DRIVER_SUBPACKAGES
 }
@@ -751,16 +745,14 @@ public machine admit_product_dependency_action(
     has_unsafe_atom_reach: bool,
     deployment_count: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     |compile_product|::decide_admit_dependency_uses_action(reach_edge_count, has_unsafe_atom_reach, deployment_count)
 }
 
 public machine can_drop_product_frontend(
     policy: |compile_product|::FrontendDropPolicyInput
 ) -> bool
-    reaches none
-{
+    reaches none {
     |compile_product|::can_drop_frontend_before_check(policy)
 }
 
@@ -774,8 +766,7 @@ public machine validate_build_stage_receiver(
     has_entry_state: bool,
     entry_parameters: @[|compile_build|::BuildReceiverParameterFact]
 ) -> |compile_build|::BuildReceiverValidationResult
-    reaches none
-{
+    reaches none {
     |compile_build|::validate_side_table_build_receiver(
         files,
         path_bytes,
@@ -805,8 +796,7 @@ public machine orchestrate_build_compilation(
     handoff_defaults: @[|package_handoff|::RetainedProviderEntry],
     sorted_build_paths: @[u64]
 ) -> |compile_phase|::BuildOrchestrationOutcome
-    reaches none
-{
+    reaches none {
     |compile_phase|::orchestrate_build_compilation(
         input,
         calling_targets,
@@ -834,8 +824,7 @@ public machine validate_build_entry_receiver(
     has_entry_state: bool,
     entry_parameters: @[|compile_build|::BuildReceiverParameterFact]
 ) -> |compile_build|::BuildReceiverValidationResult
-    reaches none
-{
+    reaches none {
     |compile_phase|::validate_build_entry_receiver(
         files,
         path_bytes,
@@ -853,8 +842,7 @@ public machine collect_build_evaluated_constants(
     items: @[|compile_build|::RootConstItemFact],
     output: @mutable [|compile_build|::EvaluatedBuildConstantRead]
 ) -> |compile_build|::EvaluatedConstantsCollectionResult
-    reaches none
-{
+    reaches none {
     |compile_phase|::collect_build_evaluated_constants(files, items, output)
 }
 
@@ -870,8 +858,7 @@ public machine evaluate_lowered_source_judgment(
     prior_closure_instructions: u64,
     total_closure_instructions: u64
 ) -> |compile_phase|::LoweredSourceJudgmentOutcome
-    reaches none
-{
+    reaches none {
     |compile_phase|::evaluate_lowered_source_judgment(
         specialized_demand_gate,
         frozen_override_count,
@@ -924,8 +911,7 @@ public machine admit_request_and_stage_sources_into(
     reach_seen: @mutable [bool],
     admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
 ) -> |request_phase|::RequestStagingOutcome
-    reaches none
-{
+    reaches none {
     |request_phase|::admit_request_and_stage_sources_into(
         summary,
         request_occurrences,
@@ -1014,8 +1000,7 @@ public machine settle_providers_bindings_and_policy_into(
     selected_defaults_scratch: @mutable [bool],
     predicted_rows: @mutable [|provider_settlement|::ChosenDefaultLayoutRow]
 ) -> |policy_phase|::ProviderPolicyOutcome
-    reaches none
-{
+    reaches none {
     |policy_phase|::settle_providers_bindings_and_policy_into(
         summary,
         default_statements,
@@ -1110,8 +1095,7 @@ public machine orchestrate_compile_judge_and_handoff_into(
     effect_nodes_scratch: @mutable [|rewrite_analysis|::MachineEffectNode],
     advisory_entries: @mutable [|advisories|::AdvisoryEntry]
 ) -> |compile_phase|::CompileHandoffOutcome
-    reaches none
-{
+    reaches none {
     |compile_phase|::orchestrate_compile_judge_and_handoff_into(
         summary,
         build_calling_targets,

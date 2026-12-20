@@ -10,8 +10,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -26,8 +25,7 @@ machine fill_consent_req_names(
     i: u64
 )
     requires pool.length == 160u64 && spans.length == 40u64 && i <= 40u64
-    terminates by 40u64 - i
-{
+    terminates by 40u64 - i {
     transition i < 40u64 {
         true -> {
             // 4-byte ASCII name "r00_" .. "r39_" at offset i * 4.
@@ -62,8 +60,7 @@ machine fill_consent_permissions_and_reqs(
         && svc_reqs.length == 40u64
         && accepted_perms.length == 40u64
         && i <= 40u64
-    terminates by 40u64 - i
-{
+    terminates by 40u64 - i {
     transition i < 40u64 {
         true -> {
             let rev: u64 = 39u64 - i;
@@ -103,8 +100,7 @@ machine fill_consent_assumptions(
     i: u64
 )
     requires inputs.length == 40u64 && i <= 40u64
-    terminates by 40u64 - i
-{
+    terminates by 40u64 - i {
     transition i < 40u64 {
         true -> {
             let rev: u64 = 39u64 - i;
@@ -122,8 +118,7 @@ machine fill_consent_assumptions(
 
 public machine test_unbounded_runtime_consent_slices_and_csr()
     satisfies RuntimeConsentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 permissions + 40 component assumptions + 1 binding with 40 grants (> MAX_BINDING_GRANTS = 8,
     // > MAX_REALIZED_PERMISSIONS = 32, > MAX_COMPONENT_ASSUMPTIONS = 32, > MAX_RUNTIME_SERVICE_PERMISSIONS = 32).
     let schema: |consent|::Digest32 = |consent|::digest32_filled(0x21u8);
@@ -354,8 +349,7 @@ machine verify_all_assumptions_ascending(
     requires count <= sorted_assumptions.length
     requires index <= count
     terminates by count - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index < count {
         false -> {},
         true -> {
@@ -368,8 +362,7 @@ machine verify_all_assumptions_ascending(
 
 public machine test_runtime_consent_heapsort_order_and_duplicate_rejection()
     satisfies RuntimeConsentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let schema: |consent|::Digest32 = |consent|::digest32_filled(0x21u8);
     let pkg: |consent|::Digest32 = |consent|::digest32_filled(0x33u8);
     let comp: |consent|::Digest32 = |consent|::digest32_filled(0x55u8);

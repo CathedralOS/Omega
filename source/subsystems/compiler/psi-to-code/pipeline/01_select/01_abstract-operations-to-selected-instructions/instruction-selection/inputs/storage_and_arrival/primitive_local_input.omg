@@ -163,8 +163,7 @@ public machine find_primitive_local(
     candidates: @[PrimitiveLocalCand],
     place: u64
 ) -> OptPrimitiveLocal
-    reaches none
-{
+    reaches none {
     scan(candidates, place, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -176,8 +175,7 @@ public machine find_primitive_local(
     ) -> OptPrimitiveLocal
         requires idx <= cs.length && (matches == 0u64 || first_idx < cs.length)
         terminates by cs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= cs.length {
             true ->
                 match matches == 1u64 {
@@ -245,8 +243,7 @@ public machine find_block_arrival(
     arrivals: @[BlockArrivalRow],
     place: u64
 ) -> OptParam
-    reaches none
-{
+    reaches none {
     scan(entry_block, arrivals, place, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -259,8 +256,7 @@ public machine find_block_arrival(
     ) -> OptParam
         requires idx <= rows.length && (matches == 0u64 || first_idx < rows.length)
         terminates by rows.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rows.length {
             true ->
                 match matches == 1u64 {
@@ -313,8 +309,7 @@ public machine find_read_parameter(
     arrivals: @[BlockArrivalRow],
     place: u64
 ) -> OptParam
-    reaches none
-{
+    reaches none {
     let idx: u64 = find_sig(sig_params, place, 0u64);
     match idx < sig_params.length {
         true -> {
@@ -337,8 +332,7 @@ public machine find_read_parameter(
         requires i <= ps.length
         ensures result <= ps.length
         terminates by ps.length - i
-        reaches none
-    {
+        reaches none {
         match i >= ps.length {
             true -> ps.length,
             false ->
@@ -358,8 +352,7 @@ machine find_op_result(
     requires idx <= op_results.length
     ensures result <= op_results.length
     terminates by op_results.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= op_results.length {
         true -> op_results.length,
         false ->
@@ -378,8 +371,7 @@ public machine find_projected_read_root(
     op_results: @[OpResultRow],
     place: u64
 ) -> OptTypeId
-    reaches none
-{
+    reaches none {
     let op_idx: u64 = find_op_result(op_results, place, 0u64);
     match op_idx < op_results.length {
         true -> OptTypeId { found: true, type_id: op_results[op_idx].structural_type },
@@ -405,8 +397,7 @@ public machine resolve_read_storage_codec(
     arrivals: @[BlockArrivalRow],
     op_results: @[OpResultRow]
 ) -> CodecResolution
-    reaches none
-{
+    reaches none {
     match !has_scalar_result || !has_structural_signature {
         true -> CodecResolution { source_kind: CODEC_NONE, root_type: 0u64 },
         false ->
@@ -444,8 +435,7 @@ public machine resolve_read_storage_fragments(
     arrivals: @[BlockArrivalRow],
     op_results: @[OpResultRow]
 ) -> FragmentsResolution
-    reaches none
-{
+    reaches none {
     match !has_structural_signature {
         true -> FragmentsResolution { source_kind: FRAGS_NONE, root_type: 0u64 },
         false ->
@@ -474,16 +464,14 @@ public machine length_count_matches(
     result_is_u64: bool,
     runtime_indices_match: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     result_is_u64 && runtime_indices_match
 }
 
 machine is_reading_borrow(
     access: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     access == |sa|::ACCESS_SHARED_BORROW || access == |sa|::ACCESS_MUTABLE_BORROW
 }
 
@@ -496,8 +484,7 @@ public machine resolve_read_geometry(
     arrivals: @[BlockArrivalRow],
     op_results: @[OpResultRow]
 ) -> ReadGeometryResult
-    reaches none
-{
+    reaches none {
     let fail: ReadGeometryResult = ReadGeometryResult {
         found: false,
         place_id: 0u64,
@@ -634,8 +621,7 @@ public machine resolve_read_geometry(
         op_res: @[OpResultRow],
         err_val: ReadGeometryResult
     ) -> ReadGeometryResult
-        reaches none
-    {
+        reaches none {
         match !sp.has_structural_signature {
             true -> err_val,
             false -> {

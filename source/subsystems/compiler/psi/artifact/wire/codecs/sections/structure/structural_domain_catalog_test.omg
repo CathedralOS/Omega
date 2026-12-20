@@ -16,8 +16,7 @@ machine require_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine require_true(
 machine require_ok(
     status: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(status == |codec|::CODEC_OK);
 }
 
@@ -39,8 +37,7 @@ machine write_bytes_field(
     buffer: @mutable [u8],
     payload: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_len(writer, buffer, payload.length));
     require_ok(|wire|::write_bytes(writer, buffer, payload));
 }
@@ -56,8 +53,7 @@ machine write_minimal_domain(
     subject_identity: u32,
     byte_predicate_mask: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_id(writer, buffer, domain_id));
     require_ok(|wire|::write_id(writer, buffer, semantic_domain));
     require_ok(|wire|::write_bool(writer, buffer, false));
@@ -79,8 +75,7 @@ machine write_route(
     declaration_identity: u32,
     target_identity: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_u8(writer, buffer, route_tag));
     require_ok(|wire|::write_u32(writer, buffer, declaration_identity));
     require_ok(|wire|::write_u32(writer, buffer, target_identity));
@@ -97,8 +92,7 @@ machine write_domain_caller(
     declaration_identity: u32,
     target_identity: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_bool(writer, buffer, required));
     write_bytes_field(writer, buffer, first_bytes);
     write_bytes_field(writer, buffer, second_bytes);
@@ -112,8 +106,7 @@ machine write_atomic_flags(
     set_first_flag: bool,
     set_ninth_flag: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_bool(writer, buffer, set_first_flag));
     require_ok(|wire|::write_bool(writer, buffer, false));
     require_ok(|wire|::write_bool(writer, buffer, false));
@@ -139,8 +132,7 @@ machine write_observation(
     allows_atomic_compare_exchange: bool,
     exposure: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_bool(writer, buffer, true));
     require_ok(|wire|::write_u8(writer, buffer, family));
     require_ok(|wire|::write_bool(writer, buffer, allows_read));
@@ -154,8 +146,7 @@ machine expect_single_domain_status(
     bytes: @[u8],
     expected_status: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|domain_catalog|::StructuralDomainRow; 1];
     mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 4];
     let result: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(bytes, 0u64, @mutable rows[..], @mutable scratch[..]);
@@ -168,8 +159,7 @@ machine expect_single_domain_status(
 
 public machine test_domain_catalog_empty_minimal_and_boundaries()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|domain_catalog|::StructuralDomainRow; 2];
     mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 2];
 
@@ -250,8 +240,7 @@ public machine test_domain_catalog_empty_minimal_and_boundaries()
 
 public machine test_domain_memberships_predicates_and_byte_masks()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 224];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -404,8 +393,7 @@ public machine test_domain_memberships_predicates_and_byte_masks()
 
 public machine test_domain_content_projections_and_establishment_routes()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 288];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -582,8 +570,7 @@ public machine test_domain_content_projections_and_establishment_routes()
 
 public machine test_domain_access_policy_and_observations()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 384];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -769,8 +756,7 @@ public machine test_domain_access_policy_and_observations()
 
 public machine test_encode_structural_domain_minimal_roundtrip_and_refusals()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let reqs: [u64; 2] = [100u64, 102u64];

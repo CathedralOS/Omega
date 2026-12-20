@@ -9,8 +9,7 @@ use root_grants.omg as grants;
 public machine copy_disposition_for_opaque(
     opaque_multiplicity: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     |opaque|::copy_disposition_for_opaque(opaque_multiplicity)
 }
 
@@ -19,8 +18,7 @@ public machine validate_inert_carrier(
     root_node_index: u64,
     copy_disposition: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     |opaque|::validate_inert_carrier(nodes, root_node_index, copy_disposition)
 }
 
@@ -34,8 +32,7 @@ public machine validate_inert_carrier_with_scratch(
     checked_nodes: @mutable [u64],
     step_budget: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |opaque|::validate_inert_carrier_with_scratch(
         nodes,
         root_node_index,
@@ -58,8 +55,7 @@ public machine validate_inert_carrier_csr_with_scratch(
     visit_state: @mutable [u8],
     step_budget: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |opaque|::validate_inert_carrier_csr_with_scratch(
         nodes,
         child_indices,
@@ -77,8 +73,7 @@ public machine validate_inert_carrier_csr_with_scratch(
 public machine classify_root_grant_subject(
     input: |grants|::RootGrantSubjectInput
 ) -> u8
-    reaches none
-{
+    reaches none {
     |grants|::classify_root_grant_subject(input)
 }
 
@@ -89,8 +84,7 @@ public machine collect_grant_selected_targets_into(
     out_target_ids: @mutable [u64]
 ) -> |grants|::GrantTargetCollectOutcome
     reaches none
-    ensures result.count <= out_target_ids.length
-{
+    ensures result.count <= out_target_ids.length {
     |grants|::collect_grant_selected_targets_into(grant_subject_kind, provider_declaration_id, selections, out_target_ids)
 }
 
@@ -100,7 +94,6 @@ public machine collect_grant_selected_targets(
     selections: @[|grants|::ProviderSelectionTargetRow],
     output: @mutable |grants|::GrantSelectedTargets
 ) -> u64
-    reaches none
-{
+    reaches none {
     |grants|::collect_grant_selected_targets(grant_subject_kind, provider_declaration_id, selections, output)
 }

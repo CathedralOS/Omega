@@ -171,8 +171,7 @@ machine reset_u8_loop(
 ) -> u64
     requires count <= buf.length
     requires elem_index <= count
-    terminates by count - elem_index
-{
+    terminates by count - elem_index {
     transition elem_index >= count {
         true -> 0u64,
         false -> {
@@ -189,8 +188,7 @@ machine reset_escape_loop(
 ) -> u64
     requires count <= buf.length
     requires elem_index <= count
-    terminates by count - elem_index
-{
+    terminates by count - elem_index {
     transition elem_index >= count {
         true -> 0u64,
         false -> {
@@ -321,8 +319,7 @@ machine build_disjoint_loop(
 ) -> u64
     requires inst_count <= insts.length
     requires inst_index <= inst_count
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index >= inst_count {
         true -> 0u64,
         false -> {
@@ -378,8 +375,7 @@ public machine build_block_disjoint_info(
     vreg_off: @mutable [u32],
     outgoing_escape: @mutable [u64]
 ) -> u64
-    requires inst_count <= insts.length
-{
+    requires inst_count <= insts.length {
     let vlen: u64 = vreg_kind.length;
     let olen: u64 = outgoing_escape.length;
     _ = reset_u8_loop(vreg_kind, 0u64, vlen);
@@ -697,8 +693,7 @@ machine verify_intervening_loop(
     requires i2 <= insts.length
     requires i2 <= removed.length
     requires k <= i2
-    terminates by i2 - k
-{
+    terminates by i2 - k {
     transition k >= i2 {
         true -> true,
         false -> {
@@ -843,8 +838,7 @@ machine search_pair_loop(
     requires i1 < limit
     requires i2 > i1
     requires i2 <= limit
-    terminates by limit - i2
-{
+    terminates by limit - i2 {
     transition i2 >= limit {
         true -> empty_search_hit(),
         false -> {
@@ -1006,8 +1000,7 @@ machine search_pair_partner(
 ) -> PairSearchHit
     requires inst_count <= insts.length
     requires inst_count <= removed.length
-    requires i1 < inst_count
-{
+    requires i1 < inst_count {
     let stride: u32 = |pm|::pair_kind_stride(c1.kind);
     let max_off: u32 = |pm|::pair_kind_max_offset(c1.kind);
     let span: u64 = |pm|::MAX_PAIR_WINDOW + 1u64;
@@ -1062,8 +1055,7 @@ machine count_pairable_loop(
 ) -> u64
     requires inst_count <= insts.length
     requires inst_index <= inst_count
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index >= inst_count || acc >= 2u64 {
         true -> acc,
         false -> {
@@ -1133,8 +1125,7 @@ machine compact_loop(
     requires inst_count <= removed.length
     requires write_index <= read_index
     requires read_index <= inst_count
-    terminates by inst_count - read_index
-{
+    terminates by inst_count - read_index {
     transition read_index >= inst_count {
         true -> write_index,
         false -> {
@@ -1157,8 +1148,7 @@ machine maybe_compact_block_insts(
     block_changed: u8
 ) -> u64
     requires inst_count <= insts.length
-    requires inst_count <= removed.length
-{
+    requires inst_count <= removed.length {
     transition block_changed != 0u8 {
         true -> compact_loop(insts, removed, 0u64, 0u64, inst_count),
         false -> inst_count
@@ -1180,8 +1170,7 @@ machine apply_pair_hit(
     requires inst_count <= insts.length
     requires inst_count <= removed.length
     requires i1 < inst_count
-    requires hit_i2 < inst_count
-{
+    requires hit_i2 < inst_count {
     let is_load: bool = |pm|::pair_kind_is_load(c1.kind);
     let new_kind: u8 = |pm|::paired_inst_kind(c1.kind);
     let pair_width: u32 = |pm|::pair_kind_pair_width(c1.kind);
@@ -1282,8 +1271,7 @@ machine pair_block_loop(
     requires inst_count <= insts.length
     requires inst_count <= removed.length
     requires i1 <= inst_count
-    terminates by inst_count - i1
-{
+    terminates by inst_count - i1 {
     transition i1 >= inst_count {
         true -> st,
         false -> {
@@ -1423,8 +1411,7 @@ public machine pair_block_loads_and_stores_guarded(
     mem_remaps: @mutable [|pm|::MemRemap]
 ) -> PairResult
     requires inst_count <= insts.length
-    requires inst_count <= removed.length
-{
+    requires inst_count <= removed.length {
     let cand_count: u64 = count_pairable_loop(insts, 0u64, inst_count, caps, 0u64);
     transition block_has_settlement || inst_count < 2u64 || cand_count < 2u64 {
         true -> PairResult {
@@ -1497,8 +1484,7 @@ public machine pair_block_loads_and_stores(
     mem_remaps: @mutable [|pm|::MemRemap]
 ) -> PairResult
     requires inst_count <= insts.length
-    requires inst_count <= removed.length
-{
+    requires inst_count <= removed.length {
     pair_block_loads_and_stores_guarded(
         insts,
         inst_count,
@@ -1540,8 +1526,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
     requires inst_count <= insts.length
     requires global_id.length == global_kind.length
     requires global_off.length == global_kind.length
-    requires global_kind.length <= multi_def.length
-{
+    requires global_kind.length <= multi_def.length {
     let vreg_count: u64 = global_kind.length;
     clear_global_ptrs(global_kind, global_id, global_off, 0u64);
     let scratch_ok: bool = vreg_count <= worklist.length && vreg_count <= edge_counts.length && vreg_count < edge_offsets.length && vreg_count <= write_cursors.length
@@ -1584,8 +1569,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
         vreg_index: u64
     )
         requires ids.length == kinds.length && offs.length == kinds.length && vreg_index <= kinds.length
-        terminates by kinds.length - vreg_index
-    {
+        terminates by kinds.length - vreg_index {
         transition vreg_index < kinds.length {
             false -> {},
             true -> {
@@ -1603,8 +1587,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
         idx: u64
     )
         requires count <= buf.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -1634,8 +1617,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
             && kinds.length <= worklist.length
             && root_count <= kinds.length
         ensures result <= kinds.length
-        terminates by count - inst_index
-    {
+        terminates by count - inst_index {
         transition inst_index < count {
             false -> root_count,
             true -> {
@@ -1673,8 +1655,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
         edge_counts: @mutable [u64]
     )
         requires count <= rows.length && inst_index <= count && vreg_count <= mdef.length && vreg_count <= edge_counts.length
-        terminates by count - inst_index
-    {
+        terminates by count - inst_index {
         transition inst_index < count {
             false -> {},
             true -> {
@@ -1709,8 +1690,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
     )
         requires vreg_count <= edge_counts.length && vreg_count < edge_offsets.length && vreg_count <= write_cursors.length
         requires vreg_index <= vreg_count && running_offset <= edge_cap
-        terminates by vreg_count - vreg_index
-    {
+        terminates by vreg_count - vreg_index {
         transition vreg_index < vreg_count {
             false -> {
                 edge_offsets[vreg_index] = running_offset;
@@ -1745,8 +1725,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
             && vreg_count <= write_cursors.length
             && edge_cap <= edge_dsts.length
             && edge_cap <= edge_deltas.length
-        terminates by count - inst_index
-    {
+        terminates by count - inst_index {
         transition inst_index < count {
             false -> {},
             true -> {
@@ -1802,8 +1781,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
             && kinds.length <= worklist.length
             && tail_index <= kinds.length
         ensures result <= kinds.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> tail_index,
             true -> {
@@ -1855,8 +1833,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
             && kinds.length <= worklist.length
             && head_index <= kinds.length
             && tail_index <= kinds.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && head_index < tail_index && head_index < kinds.length {
             false -> {},
             true -> {
@@ -1907,8 +1884,7 @@ public machine collect_global_non_escaping_local_ptrs(
     requires global_kind.length <= 64u64
     requires global_id.length == global_kind.length
     requires global_off.length == global_kind.length
-    requires global_kind.length <= multi_def.length
-{
+    requires global_kind.length <= multi_def.length {
     mutable worklist: [u64; 64];
     mutable edge_counts: [u64; 64];
     mutable edge_offsets: [u64; 65];
@@ -1954,8 +1930,7 @@ public machine propagate_local_copy_chain_escapes(
     ptr_slot: @mutable [u32],
     escaped_locals: @mutable [u8]
 )
-    requires ptr_has_slot.length == ptr_slot.length
-{
+    requires ptr_has_slot.length == ptr_slot.length {
     let max_rounds: u64 = match copies.length < 18446744073709551615u64 {
         true -> copies.length + 1u64,
         false -> copies.length
@@ -1985,8 +1960,7 @@ public machine propagate_local_copy_chain_escapes(
         progress: bool
     ) -> bool
         requires has_slot.length == slots.length && pos <= edges.length
-        terminates by edges.length - pos
-    {
+        terminates by edges.length - pos {
         transition pos < edges.length {
             false -> progress,
             true -> {
@@ -2038,8 +2012,7 @@ public machine propagate_local_copy_chain_escapes(
         remaining: u64
     )
         requires has_slot.length == slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -2067,8 +2040,7 @@ public machine collect_pair_multi_def_flags(
 )
     requires body_count <= body_insts.length
     requires term_count <= term_insts.length
-    requires seen_def.length == multi_def.length
-{
+    requires seen_def.length == multi_def.length {
     _ = reset_u8_loop(seen_def, 0u64, seen_def.length);
     _ = reset_u8_loop(multi_def, 0u64, multi_def.length);
     record_entries(entry_def_vregs, seen_def, multi_def, 0u64);
@@ -2080,8 +2052,7 @@ public machine collect_pair_multi_def_flags(
         seen: @mutable [u8],
         multi: @mutable [u8]
     )
-        requires seen.length == multi.length
-    {
+        requires seen.length == multi.length {
         let idx: u64 = vreg as u64;
         match idx < seen.length {
             true ->
@@ -2104,8 +2075,7 @@ public machine collect_pair_multi_def_flags(
         pos: u64
     )
         requires seen.length == multi.length && pos <= vregs.length
-        terminates by vregs.length - pos
-    {
+        terminates by vregs.length - pos {
         transition pos < vregs.length {
             false -> {},
             true -> {
@@ -2123,8 +2093,7 @@ public machine collect_pair_multi_def_flags(
         pos: u64
     )
         requires count <= rows.length && seen.length == multi.length && pos <= count
-        terminates by count - pos
-    {
+        terminates by count - pos {
         transition pos < count {
             false -> {},
             true -> {

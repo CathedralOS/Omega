@@ -66,8 +66,7 @@ machine count_window_stores(
 ) -> u64
     requires len <= requests.length && idx <= len && acc <= idx
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> acc,
         true -> {
@@ -89,8 +88,7 @@ machine finish_window_with_scratch(
     dp_a: @mutable [|sch|::StateEntry],
     dp_b: @mutable [|sch|::StateEntry]
 )
-    requires req_len <= requests.length
-{
+    requires req_len <= requests.length {
     match req_len == 0u64 && !overflowed {
         true -> {},
         false -> {
@@ -135,8 +133,7 @@ public machine measure_block_traffic_with_scratch(
     dp_b: @mutable [|sch|::StateEntry],
     totals: @mutable TrafficTotals
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     walk_block(rows, row_count, 0u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
 
     machine add_spill(
@@ -168,8 +165,7 @@ public machine measure_block_traffic_with_scratch(
         totals: @mutable TrafficTotals
     )
         requires row_count <= rows.length && idx <= row_count && req_len <= requests.length
-        terminates by row_count - idx
-    {
+        terminates by row_count - idx {
         transition idx < row_count {
             false -> finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b),
             true -> {
@@ -244,8 +240,7 @@ public machine measure_block_traffic(
     row_count: u64,
     totals: @mutable TrafficTotals
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     mutable requests: [|sch|::SpillRequest; 256];
     mutable slots: [u32; 256];
     mutable dp_a: [|sch|::StateEntry; 513];
@@ -308,8 +303,7 @@ machine u32_is_sorted_range(
     end: u64
 ) -> bool
     requires idx <= end && end <= ids.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition end > 0u64 && idx < end - 1u64 {
         false -> true,
         true -> {
@@ -329,8 +323,7 @@ machine u32_range_sift_down(
     root_index: u64
 )
     requires heap_len <= ids.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -366,8 +359,7 @@ machine u32_range_heapify_loop(
     next_root: u64
 )
     requires heap_len <= ids.length && next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -383,8 +375,7 @@ machine u32_range_extract_loop(
     heap_len: u64
 )
     requires heap_len <= ids.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -404,8 +395,7 @@ machine sort_u32_range_loop(
     cur: u64,
     end: u64
 )
-    requires start <= cur && cur <= end && end <= ids.length
-{
+    requires start <= cur && cur <= end && end <= ids.length {
     let len: u64 = end - start;
     match len <= 1u64 {
         true -> {},
@@ -432,8 +422,7 @@ machine collect_fn_copies_loop(
 ) -> InitialCopiesBuildOutcome
     requires idx <= end && end <= inst_ids.length && inst_ids.length == inst_kinds.length && written <= out_ids.length
     ensures result.total_copies <= out_ids.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> InitialCopiesBuildOutcome { ok: true, total_copies: written },
         true ->
@@ -468,8 +457,7 @@ machine build_initial_copies_fns_loop(
         && inst_ids.length == inst_kinds.length
         && written <= out_ids.length
     ensures result.total_copies <= out_ids.length
-    terminates by fn_count - fn_idx
-{
+    terminates by fn_count - fn_idx {
     transition fn_idx < fn_count {
         false -> InitialCopiesBuildOutcome { ok: true, total_copies: written },
         true -> {
@@ -507,8 +495,7 @@ public machine collect_initial_copies_csr(
     out_offsets: @mutable [u32],
     out_ids: @mutable [u32]
 ) -> InitialCopiesBuildOutcome
-    ensures result.total_copies <= out_ids.length
-{
+    ensures result.total_copies <= out_ids.length {
     transition fn_inst_offsets.length == 0u64 || out_offsets.length < fn_inst_offsets.length || inst_ids.length != inst_kinds.length {
         true -> InitialCopiesBuildOutcome { ok: false, total_copies: 0u64 },
         false -> {
@@ -526,8 +513,7 @@ machine bsearch_u32_range(
     span: u64
 ) -> bool
     requires lo <= ids.length && span <= ids.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> false,
         true -> {
@@ -617,8 +603,7 @@ public machine count_copy_metrics(
         inserted: u64
     ) -> CopyMetrics
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> CopyMetrics { copies: copies, coalesced: coalesced, inserted: inserted },
             true -> {
@@ -660,8 +645,7 @@ public machine count_spill_slots(
         total_bytes: u64
     ) -> SpillSlotTotals
         requires idx <= slots.length
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         transition idx < slots.length {
             false -> SpillSlotTotals { slots: count, slot_bytes: total_bytes },
             true -> {
@@ -708,8 +692,7 @@ public machine count_recovery_rewrites(
         fixed_occurrences: u64
     ) -> RecoveryRewriteCounts
         requires idx <= transformations.length
-        terminates by transformations.length - idx
-    {
+        terminates by transformations.length - idx {
         transition idx < transformations.length {
             false -> RecoveryRewriteCounts {
                     spills: spills,
@@ -756,8 +739,7 @@ public machine traffic_schedule_add(
     left: |sch|::TrafficCount,
     right: |sch|::TrafficCount
 ) -> |sch|::TrafficCount
-    requires left.stores <= 1048576u64 && right.stores <= 1048576u64 && left.reloads <= 1048576u64 && right.reloads <= 1048576u64
-{
+    requires left.stores <= 1048576u64 && right.stores <= 1048576u64 && left.reloads <= 1048576u64 && right.reloads <= 1048576u64 {
     |sch|::traffic_add(left, right)
 }
 
@@ -767,8 +749,7 @@ public machine traffic_schedule_better(
     cur_stores: u64,
     cur_reloads: u64
 ) -> bool
-    requires cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 && cur_stores <= 1048576u64 && cur_reloads <= 1048576u64
-{
+    requires cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 && cur_stores <= 1048576u64 && cur_reloads <= 1048576u64 {
     |sch|::traffic_better(cand_stores, cand_reloads, cur_stores, cur_reloads)
 }
 
@@ -792,8 +773,7 @@ public machine traffic_minimum_spill_traffic_with_scratch(
     dp_a: @mutable [|sch|::StateEntry],
     dp_b: @mutable [|sch|::StateEntry]
 ) -> |sch|::MinimumTrafficResult
-    requires request_count <= requests.length
-{
+    requires request_count <= requests.length {
     |sch|::minimum_spill_traffic_with_scratch(requests, request_count, slots, dp_a, dp_b)
 }
 
@@ -806,8 +786,7 @@ public machine traffic_measure_block_traffic_with_scratch(
     dp_b: @mutable [|sch|::StateEntry],
     totals: @mutable TrafficTotals
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     measure_block_traffic_with_scratch(rows, row_count, requests, slots, dp_a, dp_b, totals);
 }
 
@@ -818,7 +797,6 @@ public machine traffic_collect_initial_copies_csr(
     out_offsets: @mutable [u32],
     out_ids: @mutable [u32]
 ) -> InitialCopiesBuildOutcome
-    ensures result.total_copies <= out_ids.length
-{
+    ensures result.total_copies <= out_ids.length {
     collect_initial_copies_csr(fn_inst_offsets, inst_ids, inst_kinds, out_offsets, out_ids)
 }

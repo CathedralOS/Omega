@@ -9,16 +9,14 @@ public trait AdmitMachineAndScalarLoweringTests {
 public data AdmitMachineAndScalarLoweringTestFn = machine() crashes? Trap;
 
 public machine run_admit_machine_and_scalar_lowering_test<const Test: AdmitMachineAndScalarLoweringTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -29,8 +27,7 @@ machine assert_true(
 
 public machine test_scalar_arithmetic_shift_and_float_rules()
     satisfies AdmitMachineAndScalarLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact add requires obligation; wrapping add rejects obligation; divide always requires obligation.
     assert_true(|machine_and_scalar_lowering|::admit_integer_arithmetic(true, |integer|::OVERFLOW_EXACT, |integer|::OP_ADD, true));
     assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, |integer|::OVERFLOW_WRAPPING, |integer|::OP_ADD, true));
@@ -47,8 +44,7 @@ public machine test_scalar_arithmetic_shift_and_float_rules()
 
 public machine test_terminator_arity_and_return_agreement()
     satisfies AdmitMachineAndScalarLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|machine_and_scalar_lowering|::check_successor_edge_arity(true, 2u64, 2u64, 1u64, 1u64) == |machine_and_scalar_lowering|::TERMINATOR_OK);
     assert_true(|machine_and_scalar_lowering|::check_successor_edge_arity(false, 2u64, 2u64, 1u64, 1u64) == |machine_and_scalar_lowering|::TERMINATOR_BLOCK_MISSING);
     assert_true(|machine_and_scalar_lowering|::check_successor_edge_arity(true, 2u64, 1u64, 1u64, 1u64) == |machine_and_scalar_lowering|::TERMINATOR_ARITY_MISMATCH);
@@ -69,8 +65,7 @@ public machine test_terminator_arity_and_return_agreement()
 
 public machine test_dense_table_direct_and_fallback_lookup_and_claim_merge()
     satisfies AdmitMachineAndScalarLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dense_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 4] = [
         |machine_and_scalar_lowering|::DenseIdEntry { identifier: 1u64, payload: 10u64 },
         |machine_and_scalar_lowering|::DenseIdEntry { identifier: 2u64, payload: 20u64 },
@@ -118,8 +113,7 @@ public machine test_dense_table_direct_and_fallback_lookup_and_claim_merge()
 
 public machine test_machine_and_scalar_lowering_fail_closed_guards()
     satisfies AdmitMachineAndScalarLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown overflow_policy or operator_kind fails closed even when has_obligation is false.
     assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, 99u8, |integer|::OP_ADD, false));
     assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, |integer|::OVERFLOW_WRAPPING, 99u8, false));
@@ -150,8 +144,7 @@ public machine test_machine_and_scalar_lowering_fail_closed_guards()
 
 public machine test_ported_scalar_lowering_admission_rules()
     satisfies AdmitMachineAndScalarLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // IEEE float policy, constant, and nearest FMA.
     assert_true(|machine_and_scalar_lowering|::admit_float_result_policy(true, true));
     assert_true(!|machine_and_scalar_lowering|::admit_float_result_policy(true, false));
@@ -297,8 +290,7 @@ public machine test_ported_scalar_lowering_admission_rules()
 
 public machine test_calls_and_routing_operation_admission()
     satisfies AdmitMachineAndScalarLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // SelectMachine and CallMachine opened-package contracts.
     assert_true(|machine_and_scalar_lowering|::admit_select_machine(true, true));
     assert_true(!|machine_and_scalar_lowering|::admit_select_machine(true, false));

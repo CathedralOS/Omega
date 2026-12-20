@@ -100,8 +100,7 @@ public machine inherited_bounds(
         name: @[u8],
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining < 3 || remaining > name.length -> 0,
             name[remaining - 1] == 58 && name[remaining - 2] == 58 -> remaining - 2,
@@ -239,8 +238,7 @@ machine visit(
     owner: Target,
     program: @mutable |ir|::LoweredProgram
 )
-    terminates by left
-{
+    terminates by left {
     transition {
         left == 0 || !|ir|::is_ok(program) -> {},
         slot >= page.facts.length || slot >= typed.fact_values.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -732,8 +730,7 @@ machine walk(
     program: @mutable |ir|::LoweredProgram
 ) -> bool
     requires id <= |exprs|::EXPRESSION_CAPACITY
-    terminates by id
-{
+    terminates by id {
     transition id == 0 || !|ir|::is_ok(program) {
         true -> complete,
         false -> {
@@ -1310,8 +1307,7 @@ machine retain_disjunction(
         fuel: u64
     ) -> bool
         requires len <= stack.length
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             len == 0u64 -> true,
             fuel == 0u64 -> false,
@@ -1435,8 +1431,7 @@ machine find_case_guard(
         fuel: u64
     ) -> u32
         requires len <= stack.length
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             len == 0u64 || fuel == 0u64 -> 0u32,
             _ -> {
@@ -1512,8 +1507,7 @@ machine retain_case_conjunction(
         fuel: u64
     ) -> bool
         requires len <= stack.length
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             len == 0u64 -> true,
             fuel == 0u64 -> false,
@@ -1831,8 +1825,7 @@ machine retain_record_domain_on_param(
         dst_idx: u64,
         remaining: u64
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || src_idx >= 16u64 || dst_idx >= 16u64 {
             true -> {},
             false -> {
@@ -1851,8 +1844,7 @@ machine retain_record_domain_on_param(
         budget: u64,
         matched: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 {
             true -> matched > 0u64,
             false -> {
@@ -1903,8 +1895,7 @@ machine retain_record_domain_on_param(
         matched: u64
     ) -> bool
         requires index <= limit && limit <= program.field_bounds.length
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index >= limit {
             true -> matched > 0u64,
             false -> {
@@ -1967,8 +1958,7 @@ machine record_entails_field_bound(
         idx: u64
     ) -> bool
         requires idx <= depth && depth <= a.offsets.length && depth <= b.offsets.length
-        terminates by depth - idx
-    {
+        terminates by depth - idx {
         transition idx >= depth {
             true -> true,
             false -> {
@@ -1989,8 +1979,7 @@ machine record_entails_field_bound(
         lo: i128,
         hi: i128
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 {
             true -> found && lo <= hi && |ir|::field_range_holds(probe, lo, hi),
             false -> {
@@ -2041,8 +2030,7 @@ machine record_entails_field_bound(
         hi: i128
     ) -> bool
         requires index <= program.field_bound_count && program.field_bound_count <= program.field_bounds.length
-        terminates by program.field_bound_count - index
-    {
+        terminates by program.field_bound_count - index {
         transition index == program.field_bound_count {
             true -> found && lo <= hi && |ir|::field_range_holds(probe, lo, hi),
             false -> {
@@ -3062,8 +3050,7 @@ machine narrow_boundary_result(
         index: u64,
         limit: u64
     ) -> u64
-        requires index <= limit && limit <= |ir|::MAX_BOUNDARY_RESULT_RANGES
-    {
+        requires index <= limit && limit <= |ir|::MAX_BOUNDARY_RESULT_RANGES {
         match index == 0u64 && limit == program.boundary_result_range_count && |ir|::boundary_result_range_index_ready(program) {
             true -> find_indexed(program, member, |ir|::first_boundary_result_range_for_member(program, member), limit, limit),
             false -> find_linear(program, member, index, limit)
@@ -3076,8 +3063,7 @@ machine narrow_boundary_result(
             best: u64,
             budget: u64
         ) -> u64
-            terminates by budget
-        {
+            terminates by budget {
             transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > |ir|::MAX_BOUNDARY_RESULT_RANGES {
                 true -> best,
                 false -> {
@@ -3098,8 +3084,7 @@ machine narrow_boundary_result(
             limit: u64
         ) -> u64
             requires index <= limit && limit <= |ir|::MAX_BOUNDARY_RESULT_RANGES
-            terminates by limit - index
-        {
+            terminates by limit - index {
             transition index >= limit {
                 true -> limit,
                 false -> {
@@ -3129,8 +3114,7 @@ machine narrow(
     endpoint: i128,
     program: @mutable |ir|::LoweredProgram
 ) -> bool
-    requires variable < resolved.expr_syms.length && variable < resolved.result_owner.length
-{
+    requires variable < resolved.expr_syms.length && variable < resolved.result_owner.length {
     let symbol: u32 = resolved.expr_syms[variable];
     let is_result: bool = returned && !deref;
     let id: u64 = match is_result {
@@ -3494,6 +3478,7 @@ public machine crash_condition(
                 _ -> |ir|::CrashCondition::Unknown
             }
     }
+
     machine parameter(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -3573,8 +3558,7 @@ public machine lower_boundary_requirement_clauses(
         program: @mutable |ir|::LoweredProgram
     )
         requires slot <= end_slot && end_slot <= clauses.items.length
-        terminates by end_slot - slot
-    {
+        terminates by end_slot - slot {
         transition slot == end_slot || !|ir|::is_ok(program) {
             true -> {},
             false -> {
@@ -3617,8 +3601,7 @@ public machine lower_boundary_requirement_clauses(
         program: @mutable |ir|::LoweredProgram
     )
         requires slot <= end_slot && end_slot <= clauses.facts.length
-        terminates by end_slot - slot
-    {
+        terminates by end_slot - slot {
         transition slot == end_slot || !|ir|::is_ok(program) {
             true -> {},
             false -> {
@@ -3660,8 +3643,7 @@ public machine lower_boundary_requirement_clauses(
         acc: BoundaryFieldPath,
         fuel: u64
     ) -> BoundaryFieldPath
-        terminates by fuel
-    {
+        terminates by fuel {
         let idx: u64 = handle.arena_index as u64;
         transition fuel == 0 || idx == 0 || idx - 1 >= tables.expressions.nodes.length || idx - 1 >= resolved.expr_syms.length {
             true -> BoundaryFieldPath { .. },
@@ -3791,8 +3773,7 @@ public machine lower_boundary_requirement_clauses(
             program: @mutable |ir|::LoweredProgram
         )
             requires count <= 32u64
-            terminates by fuel
-        {
+            terminates by fuel {
             transition {
                 count == 0u64 || !|ir|::is_ok(program) -> {},
                 fuel == 0u64 -> append_unproved(program, member),
@@ -4331,8 +4312,7 @@ machine retain_case_type_equations(
         program: @mutable |ir|::LoweredProgram,
         fuel: u64
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             fuel == 0 || branches.count == 0 || !|ir|::is_ok(program) -> {},
             _ -> {
@@ -4369,8 +4349,7 @@ machine retain_case_type_equations(
         program: @|ir|::LoweredProgram,
         fuel: u64
     ) -> u32
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             fuel == 0 || terms.count == 0 -> 0,
             _ -> {
@@ -4397,8 +4376,7 @@ machine retain_case_type_equations(
         program: @mutable |ir|::LoweredProgram,
         fuel: u64
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             fuel == 0 || terms.count == 0 || !|ir|::is_ok(program) -> {},
             _ -> {
@@ -4551,8 +4529,7 @@ public machine record_predicate_summary(
         generation: u32,
         program: @mutable |ir|::LoweredProgram
     )
-        requires expr_slot < tables.expressions.nodes.length
-    {
+        requires expr_slot < tables.expressions.nodes.length {
         transition expr_slot < prepared.expr_const.length && prepared.expr_const[expr_slot].kind == |pside|::CONST_BOOL {
             true -> {
                 let kind: u8 = match prepared.expr_const[expr_slot].bool_val {
@@ -4706,8 +4683,7 @@ public machine record_predicate_summary(
         program: @mutable |ir|::LoweredProgram
     ) -> bool
         requires len <= stack.length
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             len == 0u64 -> true,
             fuel == 0u64 -> false,
@@ -4963,8 +4939,7 @@ machine expand_predicate_call(
         index: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u64 -> true,
             index >= program.predicate_conjunct_count || index >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
@@ -4995,8 +4970,7 @@ machine expand_predicate_call(
         index: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u64 -> true,
             index >= program.predicate_conjunct_count || index >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
@@ -5023,8 +4997,7 @@ machine expand_predicate_call(
         index: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u64 -> true,
             index >= program.predicate_conjunct_count || index >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
@@ -5210,8 +5183,7 @@ machine reverse_offsets_8(
     depth: u64
 )
     requires index <= depth && depth <= 8u64
-    terminates by depth - index
-{
+    terminates by depth - index {
     transition index >= depth {
         true -> {},
         false -> {
@@ -5261,8 +5233,7 @@ machine extract_ensures_array_root(
         depth: u64,
         out: @mutable |ir|::EnsuresFieldBound
     ) -> bool
-        terminates by slot
-    {
+        terminates by slot {
         transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= resolved.result_owner.length
                 || slot >= typed.member_fields.length {
             true -> false,
@@ -5350,8 +5321,7 @@ machine extract_ensures_field_path(
         depth: u64,
         out: @mutable |ir|::EnsuresFieldBound
     ) -> bool
-        terminates by slot
-    {
+        terminates by slot {
         let generation: u32 = tables.text.sources[0].generation;
         transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= typed.member_fields.length {
             true -> false,

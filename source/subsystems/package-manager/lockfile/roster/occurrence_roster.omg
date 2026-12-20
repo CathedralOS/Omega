@@ -60,8 +60,7 @@ machine binary_search_u64_loop(
 ) -> u64
     requires low_index <= values.length
     requires span <= values.length - low_index
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> UNRESOLVED_TARGET,
         false -> {
@@ -93,8 +92,7 @@ machine advance_requests_before_key_loop(
     package_key_id: u64
 ) -> u64
     requires request_count <= requests.length && request_cursor <= request_count
-    terminates by request_count - request_cursor
-{
+    terminates by request_count - request_cursor {
     transition request_cursor >= request_count {
         true -> request_cursor,
         false ->
@@ -112,8 +110,7 @@ machine advance_requests_matching_key_loop(
     package_key_id: u64
 ) -> u64
     requires request_count <= requests.length && request_cursor <= request_count
-    terminates by request_count - request_cursor
-{
+    terminates by request_count - request_cursor {
     transition request_cursor >= request_count {
         true -> request_cursor,
         false ->
@@ -141,8 +138,7 @@ machine u64_strictly_ascending_step(
     requires count <= values.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -158,8 +154,7 @@ machine u64_strictly_ascending(
     values: @[u64],
     count: u64
 ) -> bool
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> true,
         false -> u64_strictly_ascending_step(values, count, 1u64)
@@ -176,8 +171,7 @@ machine validate_requests_step(
     requires package_count <= package_key_ids.length
     requires request_count <= requests.length
     requires idx <= request_count
-    terminates by request_count - idx
-{
+    terminates by request_count - idx {
     transition idx == request_count {
         true -> true,
         false -> {
@@ -202,8 +196,7 @@ machine csr_zero_u8_step(
     buf: @mutable [u8]
 )
     requires limit <= buf.length && cursor <= limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> {},
         false -> {
@@ -219,8 +212,7 @@ machine csr_fill_unresolved_targets_step(
     edge_targets: @mutable [u32]
 )
     requires limit <= edge_targets.length && cursor <= limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> {},
         false -> {
@@ -244,8 +236,7 @@ machine csr_build_edge_ranges_step(
     requires package_count <= edge_starts.length && package_count <= edge_ends.length
     requires request_count <= requests.length && request_count < MAX_CSR_SLOTS
     requires package_index <= package_count && request_cursor <= request_count
-    terminates by package_count - package_index
-{
+    terminates by package_count - package_index {
     transition package_index == package_count {
         true -> true,
         false -> {
@@ -297,8 +288,7 @@ machine csr_propagate_requester_edges_step(
     requires edge_index <= edge_end && edge_end <= request_count
     requires pending_count <= package_count
     ensures result.pending_count <= package_count
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index == edge_end {
         true -> CsrPropagateStep { ok: true, pending_count: pending_count },
         false -> {
@@ -398,8 +388,7 @@ machine csr_drain_pending_step(
     requires package_count <= purpose_masks.length && package_count <= pending.length
     requires request_count <= requests.length && request_count <= edge_targets.length
     requires pending_count <= package_count
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition pending_count == 0u64 {
         true -> true,
         false ->
@@ -463,8 +452,7 @@ machine csr_any_zero_mask_step(
     purpose_masks: @[u8]
 ) -> bool
     requires package_count <= purpose_masks.length && cursor <= package_count
-    terminates by package_count - cursor
-{
+    terminates by package_count - cursor {
     transition cursor == package_count {
         true -> false,
         false ->
@@ -571,8 +559,7 @@ public machine derive_occurrence_purpose_masks(
     purpose_masks: @mutable [u8; 16]
 ) -> OccurrenceRosterVerdict
     requires package_count <= package_key_ids.length && package_count <= MAX_LOCK_PACKAGES
-    requires request_count <= requests.length && request_count <= MAX_LOCK_REQUESTS
-{
+    requires request_count <= requests.length && request_count <= MAX_LOCK_REQUESTS {
     mutable edge_starts: [u32; 16];
     mutable edge_ends: [u32; 16];
     mutable edge_targets: [u32; 32];
@@ -610,8 +597,7 @@ machine sum_occurrence_counts_slice_loop(
 ) -> u64
     requires package_count <= purpose_masks.length && package_count < MAX_CSR_SLOTS && package_index <= package_count
     requires accumulated <= MAX_CSR_OCCURRENCES
-    terminates by package_count - package_index
-{
+    terminates by package_count - package_index {
     transition package_index >= package_count {
         true -> accumulated,
         false -> {
@@ -634,8 +620,7 @@ machine validate_single_occurrence_row_slice(
     sorted_package_identities: @[u64],
     package_count: u64
 ) -> LockTargetVerdict
-    requires package_count <= sorted_package_identities.length
-{
+    requires package_count <= sorted_package_identities.length {
     match row.package_identity != expected_package_identity || row.purpose != expected_purpose {
         true -> LockTargetVerdict::OccurrenceCoverage,
         false -> {
@@ -687,8 +672,7 @@ machine validate_lock_occurrences_slice_loop(
     requires package_count <= package_identities.length && package_count <= sorted_package_identities.length && package_count <= purpose_masks.length
     requires package_index <= package_count
     requires occurrence_count <= occurrences.length && occurrence_index <= occurrence_count
-    terminates by package_count - package_index
-{
+    terminates by package_count - package_index {
     transition package_index >= package_count {
         true -> LockTargetVerdict::Valid,
         false -> {
@@ -946,8 +930,7 @@ public machine validate_lock_target_occurrences(
     requires package_count <= sorted_package_identities.length
     requires package_count <= MAX_LOCK_PACKAGES
     requires request_count <= requests.length && request_count <= MAX_LOCK_REQUESTS
-    requires occurrence_count <= occurrences.length
-{
+    requires occurrence_count <= occurrences.length {
     mutable edge_starts: [u32; 16];
     mutable edge_ends: [u32; 16];
     mutable edge_targets: [u32; 32];

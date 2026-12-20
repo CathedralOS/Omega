@@ -163,8 +163,7 @@ machine sum_entry_params_loop(
     acc: u64
 ) -> SizeOption
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> size_some(acc),
         true -> {
@@ -196,8 +195,7 @@ machine sum_values_range_loop(
     acc: u64
 ) -> SizeOption
     requires idx <= end && end <= values.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> size_some(acc),
         true -> {
@@ -225,8 +223,7 @@ machine crossing_peak_loop(
     peak: u64
 ) -> SizeOption
     requires idx <= end && end <= crossings.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> size_some(peak),
         true -> {
@@ -254,8 +251,7 @@ machine frame_states_peak_loop(
     peak: u64
 ) -> SizeOption
     requires idx <= end && end <= states.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> size_some(peak),
         true -> {
@@ -325,8 +321,7 @@ machine find_frame_slot_rev(
     remaining: u64
 ) -> SlotOption
     requires remaining <= frames.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> SlotOption { found: false, slot: 0u64 },
         false -> {
@@ -408,8 +403,7 @@ public machine find_sorted_frame_slot(
         high_index: u64
     ) -> SlotOption
         requires low_index <= high_index && high_index <= frames.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let mid: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -455,8 +449,7 @@ machine push_callees_loop(
 ) -> PushCalleesResult
     requires idx <= end && end <= calls.length && pending_slot.length == pending_leaving.length && stack_len <= pending_slot.length
     ensures result.stack_len <= pending_slot.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> PushCalleesResult { ok: true, stack_len: stack_len },
         true -> {
@@ -492,8 +485,7 @@ machine max_child_bound_loop(
     peak: u64
 ) -> SizeOption
     requires idx <= end && end <= calls.length && visit_states.length == bounds.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> size_some(peak),
         true -> {
@@ -527,8 +519,7 @@ machine path_bound_worklist_loop(
     fuel: u64
 ) -> bool
     requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length && stack_len <= pending_slot.length
-    terminates by fuel
-{
+    terminates by fuel {
     match stack_len == 0u64 {
         true -> true,
         false ->
@@ -669,8 +660,7 @@ machine clear_u64_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> {},
         true -> {
@@ -692,8 +682,7 @@ public machine path_bound_in_workspace(
     pending_leaving: @mutable [bool],
     fuel: u64
 ) -> SizeOption
-    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
-{
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
     let lookup: SlotOption = find_frame_slot(frames, root_id);
     match lookup.found && lookup.slot < frames.length && lookup.slot < visit_states.length && pending_slot.length > 0u64 {
         false -> size_none(),
@@ -725,8 +714,7 @@ public machine path_bound(
     pending_leaving: @mutable [bool],
     fuel: u64
 ) -> SizeOption
-    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
-{
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
     clear_u64_loop(visit_states, 0u64);
     clear_u64_loop(bounds, 0u64);
     path_bound_in_workspace(root_id, frames, sizes, calls, filter, visit_states, bounds, pending_slot, pending_leaving, fuel)
@@ -747,8 +735,7 @@ public machine supports_retained(
     pending_leaving: @mutable [bool],
     fuel: u64
 ) -> bool
-    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
-{
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
     let needed: SizeOption = match storage == STORAGE_FIXED {
         true -> path_bound(root_id, frames, sizes, calls, FILTER_ALL, visit_states, bounds, pending_slot, pending_leaving, fuel),
         false -> {
@@ -780,8 +767,7 @@ machine split_execution_callees_loop(
     needed: u64
 ) -> SizeOption
     requires call_idx <= call_end && call_end <= calls.length && visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
-    terminates by call_end - call_idx
-{
+    terminates by call_end - call_idx {
     match call_idx < call_end {
         false -> size_some(needed),
         true -> {
@@ -855,8 +841,7 @@ machine split_execution_frames_loop(
     needed: u64
 ) -> SizeOption
     requires frame_idx <= frames.length && visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
-    terminates by frames.length - frame_idx
-{
+    terminates by frames.length - frame_idx {
     match frame_idx < frames.length {
         false -> size_some(needed),
         true -> {
@@ -916,8 +901,7 @@ public machine supports_split_execution(
     pending_leaving: @mutable [bool],
     fuel: u64
 ) -> bool
-    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
-{
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
     let lookup: SlotOption = find_frame_slot(frames, root_id);
     match lookup.found && lookup.slot < frames.length {
         false -> false,

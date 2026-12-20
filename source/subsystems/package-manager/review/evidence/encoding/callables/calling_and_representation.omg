@@ -175,8 +175,7 @@ public data ShapeGraphWorkspace {
 public machine is_power_of_two_u64(
     x: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     x > 0u64 && (x & (x - 1u64)) == 0u64
 }
 
@@ -187,8 +186,7 @@ public machine contained(
     alignment: u64,
     parent: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match alignment > 0u64 && (alignment & (alignment - 1u64)) == 0u64 {
         false -> false,
         true ->
@@ -203,8 +201,7 @@ public machine contained(
 public machine validate_representation_target(
     t: RepresentationTarget
 ) -> u8
-    reaches none
-{
+    reaches none {
     let is_host: bool = t.profile == REPR_PROFILE_CROSS_PLATFORM_CLI || t.profile == REPR_PROFILE_LOCAL_UNCHECKED;
     match is_host {
         true -> {
@@ -249,8 +246,7 @@ machine span_gt(
     a: ByteSpan,
     b: ByteSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.start > b.start || (a.start == b.start && a.end > b.end)
 }
 
@@ -260,8 +256,7 @@ machine spans_already_sorted(
     idx: u64
 ) -> bool
     requires n <= occupied.length && idx >= 1u64 && idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         false -> true,
         true ->
@@ -278,8 +273,7 @@ machine sift_down_span(
     heap_size: u64
 )
     requires heap_size <= occupied.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -315,8 +309,7 @@ machine build_heap_spans(
     remaining: u64
 )
     requires count <= occupied.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -332,8 +325,7 @@ machine drain_heap_spans(
     heap_size: u64
 )
     requires heap_size <= occupied.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -352,8 +344,7 @@ machine sort_spans_heapsort(
     n: u64
 )
     requires n <= occupied.length
-    reaches none
-{
+    reaches none {
     match n <= 1u64 {
         true -> {},
         false ->
@@ -382,8 +373,7 @@ public machine validate_shape_graph_into(
     stack_node: @mutable [u16],
     stack_child: @mutable [u16]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match shapes.length > 65535u64 || colors.length < shapes.length || stack_node.length < shapes.length || stack_child.length < shapes.length {
         true -> CALL_ERR_SHAPE_CAPACITY,
         false -> {
@@ -412,8 +402,7 @@ public machine validate_shape_graph_into(
         n: u64
     ) -> u64
         requires n <= colors.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> idx,
             true -> {
@@ -429,8 +418,7 @@ public machine validate_shape_graph_into(
         idx: u64
     ) -> u8
         requires idx <= roots.length
-        terminates by roots.length - idx
-    {
+        terminates by roots.length - idx {
         transition idx < roots.length {
             false -> CALL_OK,
             true ->
@@ -447,8 +435,7 @@ public machine validate_shape_graph_into(
         idx: u64
     ) -> bool
         requires n <= occupied.length && idx >= 1u64 && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> true,
             true ->
@@ -471,8 +458,7 @@ public machine validate_shape_graph_into(
     ) -> CollectSpansResult
         requires first_field <= fields.length && field_count <= fields.length - first_field && idx <= field_count && occ_len <= occupied.length
         ensures result.len <= occupied.length
-        terminates by field_count - idx
-    {
+        terminates by field_count - idx {
         transition idx < field_count {
             false -> CollectSpansResult { status: CALL_OK, len: occ_len },
             true -> {
@@ -521,8 +507,7 @@ public machine validate_shape_graph_into(
         node: u64
     ) -> u8
         requires shapes.length <= colors.length && node < shapes.length
-        reaches none
-    {
+        reaches none {
         let s: BoundaryShape = shapes[node];
         match s.class {
             3u8 -> {
@@ -595,8 +580,7 @@ public machine validate_shape_graph_into(
             && shapes.length <= stack_child.length
             && sp <= stack_node.length
             && sp <= stack_child.length
-        terminates by budget
-    {
+        terminates by budget {
         transition sp > 0u64 && budget > 0u64 {
             false ->
                 match sp == 0u64 {
@@ -709,8 +693,7 @@ public machine validate_shape_graph_into(
             && shapes.length <= stack_node.length
             && shapes.length <= stack_child.length
             && idx <= shapes.length
-        terminates by shapes.length - idx
-    {
+        terminates by shapes.length - idx {
         transition idx < shapes.length {
             false -> CALL_OK,
             true ->
@@ -750,8 +733,7 @@ public machine validate_shape_graph(
     result_root: u16,
     ws: @mutable ShapeGraphWorkspace
 ) -> u8
-    reaches none
-{
+    reaches none {
     match shapes.length > MAX_BOUNDARY_SHAPES || fields.length > MAX_BOUNDARY_SHAPES {
         true -> CALL_ERR_SHAPE_CAPACITY,
         false ->
@@ -777,8 +759,7 @@ public machine verify_opaque_shape_path(
     steps: @[OpaquePathStep],
     expected_carrier_root: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     walk(shapes, fields, start_root, steps, expected_carrier_root, 0u64)
 
     machine walk(
@@ -790,8 +771,7 @@ public machine verify_opaque_shape_path(
         idx: u64
     ) -> u8
         requires idx <= steps.length
-        terminates by steps.length - idx
-    {
+        terminates by steps.length - idx {
         transition idx < steps.length {
             false ->
                 match root == expected {
@@ -838,8 +818,7 @@ public machine validate_calling_native_formal_correspondence_into(
     dispatch_only_formal: u32,
     formal_counts: @mutable [u16]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match formal_counts.length < semantic_formals.length {
         true -> CALL_ERR_SHAPE_CAPACITY,
         false ->
@@ -862,8 +841,7 @@ public machine validate_calling_native_formal_correspondence_into(
         n: u64
     )
         requires n <= counts.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> {},
             true -> {
@@ -883,8 +861,7 @@ public machine validate_calling_native_formal_correspondence_into(
         idx: u64
     ) -> u8
         requires semantic_formals.length <= counts.length && idx <= native_params.length
-        terminates by native_params.length - idx
-    {
+        terminates by native_params.length - idx {
         transition idx < native_params.length {
             false -> CALL_OK,
             true -> {
@@ -940,8 +917,7 @@ public machine validate_calling_native_formal_correspondence_into(
         idx: u64
     ) -> u8
         requires n <= counts.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> CALL_OK,
             true -> {
@@ -969,8 +945,7 @@ public machine validate_calling_native_formal_correspondence(
     has_dispatch_only: bool,
     dispatch_only_formal: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     match semantic_formals.length > MAX_BOUNDARY_SHAPES || native_params.length > MAX_BOUNDARY_SHAPES {
         true -> CALL_ERR_SHAPE_CAPACITY,
         false -> {
@@ -993,8 +968,7 @@ machine range_gt(
     a: CallbackRange,
     b: CallbackRange
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.native_ordinal > b.native_ordinal || (a.native_ordinal == b.native_ordinal && a.start > b.start) || (a.native_ordinal == b.native_ordinal
         && a.start == b.start && a.end > b.end)
 }
@@ -1005,8 +979,7 @@ machine ranges_already_sorted(
     idx: u64
 ) -> bool
     requires count <= ranges.length && idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -1023,8 +996,7 @@ machine sift_down_range(
     heap_size: u64
 )
     requires heap_size <= ranges.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1060,8 +1032,7 @@ machine build_heap_ranges(
     remaining: u64
 )
     requires count <= ranges.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -1077,8 +1048,7 @@ machine drain_heap_ranges(
     heap_size: u64
 )
     requires heap_size <= ranges.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -1100,8 +1070,7 @@ public machine validate_disjoint_callback_ranges(
     count: u64
 ) -> u8
     requires count <= ranges.length
-    reaches none
-{
+    reaches none {
     match count <= 1u64 {
         true -> CALL_OK,
         false -> {
@@ -1122,8 +1091,7 @@ public machine validate_disjoint_callback_ranges(
         idx: u64
     ) -> u8
         requires count <= ranges.length && idx >= 1u64 && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> CALL_OK,
             true -> {
@@ -1148,8 +1116,7 @@ public machine validate_representation_policy(
     selections: @[ReprSelectionSummary],
     demands: @[ReprDemandSummary]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let t_err: u8 = validate_representation_target(target);
     match t_err != CALL_OK {
         true -> t_err,
@@ -1182,8 +1149,7 @@ public machine validate_representation_policy(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= decls.length
-        terminates by decls.length - idx
-    {
+        terminates by decls.length - idx {
         transition idx < decls.length {
             false -> true,
             true ->
@@ -1201,8 +1167,7 @@ public machine validate_representation_policy(
         owner_pkg: u64,
         opaque_id: u64
     ) -> u8
-        reaches none
-    {
+        reaches none {
         match owner_kind == |bv|::OWNER_KIND_PACKAGE && owner_pkg == package_id {
             false -> CALL_OK,
             true ->
@@ -1217,8 +1182,7 @@ public machine validate_representation_policy(
         producers: @[ReprProducerSummary],
         conformance_id: u64
     ) -> u64
-        reaches none
-    {
+        reaches none {
         search(producers, conformance_id, 0u64, producers.length)
 
         machine search(
@@ -1227,8 +1191,7 @@ public machine validate_representation_policy(
             lo: u64,
             span: u64
         ) -> u64
-            terminates by span
-        {
+            terminates by span {
             transition span > 0u64 {
                 false -> producers.length,
                 true -> {
@@ -1267,8 +1230,7 @@ public machine validate_representation_policy(
         selections: @[ReprSelectionSummary],
         opaque_id: u64
     ) -> u64
-        reaches none
-    {
+        reaches none {
         search(selections, opaque_id, 0u64, selections.length)
 
         machine search(
@@ -1277,8 +1239,7 @@ public machine validate_representation_policy(
             lo: u64,
             span: u64
         ) -> u64
-            terminates by span
-        {
+            terminates by span {
             transition span > 0u64 {
                 false -> selections.length,
                 true -> {
@@ -1318,8 +1279,7 @@ public machine validate_representation_policy(
         declarations: @[u64],
         producers: @[ReprProducerSummary]
     ) -> u8
-        reaches none
-    {
+        reaches none {
         let p_ord: bool = match producers.length <= 1u64 {
             true -> true,
             false -> ordered_p(producers, 1u64)
@@ -1334,8 +1294,7 @@ public machine validate_representation_policy(
             idx: u64
         ) -> bool
             requires idx >= 1u64 && idx <= producers.length
-            terminates by producers.length - idx
-        {
+            terminates by producers.length - idx {
             transition idx < producers.length {
                 false -> true,
                 true ->
@@ -1353,8 +1312,7 @@ public machine validate_representation_policy(
             idx: u64
         ) -> u8
             requires idx <= producers.length
-            terminates by producers.length - idx
-        {
+            terminates by producers.length - idx {
             transition idx < producers.length {
                 false -> CALL_OK,
                 true -> {
@@ -1380,8 +1338,7 @@ public machine validate_representation_policy(
         producers: @[ReprProducerSummary],
         selections: @[ReprSelectionSummary]
     ) -> u8
-        reaches none
-    {
+        reaches none {
         let s_ord: bool = match selections.length <= 1u64 {
             true -> true,
             false -> ordered_s(selections, 1u64)
@@ -1396,8 +1353,7 @@ public machine validate_representation_policy(
             idx: u64
         ) -> bool
             requires idx >= 1u64 && idx <= selections.length
-            terminates by selections.length - idx
-        {
+            terminates by selections.length - idx {
             transition idx < selections.length {
                 false -> true,
                 true ->
@@ -1416,8 +1372,7 @@ public machine validate_representation_policy(
             idx: u64
         ) -> u8
             requires idx <= selections.length
-            terminates by selections.length - idx
-        {
+            terminates by selections.length - idx {
             transition idx < selections.length {
                 false -> CALL_OK,
                 true -> {
@@ -1452,8 +1407,7 @@ public machine validate_representation_policy(
     ) -> u64
         requires idx <= demands.length
         ensures result >= idx && result <= demands.length
-        terminates by demands.length - idx
-    {
+        terminates by demands.length - idx {
         transition idx < demands.length {
             false -> idx,
             true ->
@@ -1471,8 +1425,7 @@ public machine validate_representation_policy(
         end: u64
     ) -> u8
         requires idx <= end && end <= demands.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             false -> CALL_OK,
             true -> {
@@ -1492,8 +1445,7 @@ public machine validate_representation_policy(
         idx: u64
     ) -> u8
         requires idx <= demands.length
-        terminates by demands.length - idx
-    {
+        terminates by demands.length - idx {
         transition idx < demands.length {
             false -> CALL_OK,
             true -> {

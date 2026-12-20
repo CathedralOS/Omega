@@ -10,8 +10,7 @@ public data ProviderCallValidationTestFn = machine() crashes? Trap reaches none;
 
 public machine run_provider_call_validation_test<const Test: ProviderCallValidationTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -41,8 +39,7 @@ machine make_scalar_result(
     val_id: u64,
     ty_id: u64
 ) -> |ir|::ResultDescriptor
-    reaches none
-{
+    reaches none {
     mutable r: |ir|::ResultDescriptor;
     r.kind = |ir|::RES_SCALAR;
     r.value_id = val_id;
@@ -58,8 +55,7 @@ machine make_struct_result(
     q1: u64,
     pn: u64
 ) -> |ir|::ResultDescriptor
-    reaches none
-{
+    reaches none {
     mutable r: |ir|::ResultDescriptor;
     r.kind = |ir|::RES_STRUCTURAL;
     r.type_id = ty_id;
@@ -73,8 +69,7 @@ machine make_struct_result(
 
 machine make_valid_call_input(
 ) -> |ir|::CallValidationInput
-    reaches none
-{
+    reaches none {
     mutable inp: |ir|::CallValidationInput;
 
     // Two installed providers (deliberately unsorted + duplicate boundary 100 to verify stable dedup keeps first = candidate 20)
@@ -223,8 +218,7 @@ machine make_valid_call_input(
 public machine test_validation_happy_and_external()
     satisfies ProviderCallValidationTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Empty installed fast path
     mutable empty_inp: |ir|::CallValidationInput;
     let r_empty: |ir|::CallValidationResult = |ir|::validate_installed_provider_calls(@empty_inp);
@@ -268,8 +262,7 @@ public machine test_validation_happy_and_external()
 public machine test_validation_boundary_and_claims()
     satisfies ProviderCallValidationTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Scalar result validation & Unit result validation + empty claims fast path
     mutable scalar_inp: |ir|::CallValidationInput = make_valid_call_input();
     scalar_inp.boundaries[0].result = make_scalar_result(0, 11);
@@ -372,8 +365,7 @@ machine fill_unbounded_call_tables(
     index: u64
 )
     requires index <= 20 && inst.length >= 24 && bdecl.length >= 20 && mach.length >= 21
-    terminates by 20 - index
-{
+    terminates by 20 - index {
     transition index < 20 {
         true -> {
             // Deliberately insert in reverse boundary_id order to exercise in-place sort past 16.
@@ -427,8 +419,7 @@ machine fill_unbounded_domains(
     index: u64
 )
     requires index <= 20 && domains.length >= 20
-    terminates by 20 - index
-{
+    terminates by 20 - index {
     transition index < 20 {
         true -> {
             domains[index] = |ir|::DomainDecl {
@@ -447,8 +438,7 @@ machine fill_unbounded_ops(
     index: u64
 )
     requires index <= 40 && ops.length >= 40
-    terminates by 40 - index
-{
+    terminates by 40 - index {
     transition index < 40 {
         true -> {
             let slot: u64 = index % 20u64;
@@ -480,8 +470,7 @@ machine fill_unbounded_ops(
 public machine test_unbounded_installed_provider_calls_into()
     satisfies ProviderCallValidationTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable inst: [|ir|::InstalledConformance; 24];
     mutable bdecl: [|ir|::BoundaryDecl; 20];
     mutable mach: [|ir|::TerminalMachineInfo; 21];
@@ -581,8 +570,7 @@ machine fill_csr_proj_quals(
     n: u64
 )
     requires i <= n && n <= 100 && n <= pool.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             pool[i] = 100u64 + i * 10u64;
@@ -598,8 +586,7 @@ machine fill_csr_domains_sorted(
     n: u64
 )
     requires i <= n && n <= 100 && n <= domains.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             domains[i] = |ir|::DomainDecl {
@@ -618,8 +605,7 @@ machine fill_csr_param_quals_12(
     i: u64
 )
     requires i <= 12u64 && pqs.length >= 14u64
-    terminates by 12u64 - i
-{
+    terminates by 12u64 - i {
     transition i < 12u64 {
         true -> {
             // Insert domains 519..508 in reverse order for param 5, path 42 (> old 4 params & > old 8 projections).
@@ -635,8 +621,7 @@ machine fill_csr_content_projs_12(
     i: u64
 )
     requires i <= 12u64 && projs.length >= 12u64
-    terminates by 12u64 - i
-{
+    terminates by 12u64 - i {
     transition i < 12u64 {
         true -> {
             // Domains 508..519 correspond to domain indices 8..19 -> projection_id 9..20 (sorted ascending).
@@ -657,8 +642,7 @@ machine fill_csr_claims_and_receipts_12(
     i: u64
 )
     requires i <= 12u64 && claims.length >= 12u64 && receipts.length >= 12u64
-    terminates by 12u64 - i
-{
+    terminates by 12u64 - i {
     transition i < 12u64 {
         true -> {
             // Claim 0 uses param 5, path 42 (has 12 content projections); claims 1..11 use params 0..5 with unique paths (no content projections).
@@ -697,8 +681,7 @@ machine fill_csr_tables_sorted(
     i: u64
 )
     requires i <= 20u64 && inst.length >= 20u64 && bdecl.length >= 20u64 && mach.length >= 21u64
-    terminates by 20u64 - i
-{
+    terminates by 20u64 - i {
     transition i < 20u64 {
         true -> {
             let bid: u64 = 101u64 + i;
@@ -812,8 +795,7 @@ machine fill_csr_ops_40(
     i: u64
 )
     requires i <= 40u64 && ops.length >= 40u64
-    terminates by 40u64 - i
-{
+    terminates by 40u64 - i {
     transition i < 40u64 {
         true -> {
             let slot: u64 = i % 20u64;
@@ -889,8 +871,7 @@ machine rev_inst_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[n - 1u64 - i];
@@ -907,8 +888,7 @@ machine rev_csr_bdecl_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[n - 1u64 - i];
@@ -925,8 +905,7 @@ machine rev_csr_mach_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[n - 1u64 - i];
@@ -943,8 +922,7 @@ machine rev_domains_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[n - 1u64 - i];
@@ -957,8 +935,7 @@ machine rev_domains_loop(
 public machine test_csr_unbounded_call_validation()
     satisfies ProviderCallValidationTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Build flat-CSR pools breaking EVERY old ceiling:
     // 20 boundaries/installed, 21 machines, 20 domains, 40 ops, 6 structural params,
     // 6..7 projected quals, 12 entry claims & 12 receipts per op, 12 content projections.

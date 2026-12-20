@@ -76,8 +76,7 @@ public machine branch_covers(
             i: u64
         ) -> bool
             requires xs.length <= ys.length && i <= xs.length
-            terminates by xs.length - i
-        {
+            terminates by xs.length - i {
             transition i < xs.length {
                 true ->
                     match xs[i] == ys[i] {
@@ -181,8 +180,7 @@ public machine compose_claim_bounds(
         trunk_overflow: bool
     ) -> u8
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let row: ClaimBoundRow = rows[i];
@@ -228,8 +226,7 @@ public machine compose_claim_bounds(
         last_non_trunk_idx: u64
     ) -> PreparedClaims
         requires aligned.length >= rows.length && i <= rows.length && non_trunk_count <= i
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let row: ClaimBoundRow = rows[i];
@@ -309,8 +306,7 @@ public machine compose_claim_bounds(
         acc: u64
     ) -> BoundResult
         requires aligned.length >= rows.length && j <= rows.length
-        terminates by rows.length - j
-    {
+        terminates by rows.length - j {
         transition j < rows.length {
             true ->
                 match rows[j].branch.len == 0u64 {
@@ -340,8 +336,7 @@ public machine compose_claim_bounds(
         worst: u64
     ) -> BoundResult
         requires aligned.length >= rows.length && i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].branch.len == 0u64 {

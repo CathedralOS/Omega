@@ -82,8 +82,7 @@ public machine input_contents_step(
         index: u64
     ) -> u64
         requires index <= prefix.length
-        terminates by prefix.length - index
-    {
+        terminates by prefix.length - index {
         transition {
             index == prefix.length -> SYM_EXPAND_ELEMENT,
             prefix[index] == element -> SYM_REJECT,
@@ -104,8 +103,7 @@ machine copy_sites_offset_loop(
 )
     requires src.length < dst.length
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx == src.length) {
         true -> {},
         false -> {
@@ -140,8 +138,7 @@ machine union_dep_words_loop(
 )
     requires dst.length == src.length
     requires idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     transition (idx == dst.length) {
         true -> {},
         false -> {
@@ -173,8 +170,7 @@ public machine substitute_provider_chain(
     callee_chain: ProviderChain,
     substituted_dep_mask: u64
 ) -> ProviderChain
-    requires callee_chain.len <= 7u64
-{
+    requires callee_chain.len <= 7u64 {
     mutable merged: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let _res: ProviderChainSliceResult = substitute_provider_chain_slices(caller_site, @callee_chain.sites[0u64..callee_chain.len], @mutable merged[..]);
     ProviderChain {

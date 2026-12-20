@@ -173,8 +173,7 @@ public machine follow_written_declaration(
         target_kind: u32,
         remaining_steps: u64
     ) -> SymbolResolutionResult
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 {
             true -> SymbolResolutionResult {
                     status: DECL_ERR_ORIGIN_NOT_EARLIER,
@@ -325,8 +324,7 @@ machine lookup_package_witness_scope(
         requires low_index <= rows.length
         requires remaining_span <= rows.length - low_index
         ensures result <= rows.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -361,8 +359,7 @@ machine lookup_package_witness_scope(
         scan_index: u64
     ) -> bool
         requires scan_index <= rows.length
-        terminates by rows.length - scan_index
-    {
+        terminates by rows.length - scan_index {
         transition scan_index >= rows.length {
             true -> false,
             false -> {
@@ -401,8 +398,7 @@ machine slice_contains_u32_in_range(
         target: u32
     ) -> bool
         requires slot_index <= values.length
-        terminates by values.length - slot_index
-    {
+        terminates by values.length - slot_index {
         transition slot_index >= limit || slot_index >= values.length {
             true -> false,
             false -> {
@@ -442,8 +438,7 @@ machine has_package_binding(
         binding_index: u64
     ) -> bool
         requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index
-    {
+        terminates by bindings.length - binding_index {
         transition binding_index >= bindings.length {
             true -> false,
             false -> {
@@ -480,8 +475,7 @@ machine walk_lexical_scopes(
         visited_count: u64,
         remaining_steps: u64
     ) -> ScopeWalkOutcome
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition current_scope == ABSENT_SLOT {
             true -> ScopeWalkOutcome { status: DECL_OK, found: false, visited_count: visited_count },
             false -> {
@@ -955,8 +949,7 @@ public machine dedup_callable_declaration(
     ) -> u64
         requires low_index <= entries.length
         requires remaining_span <= entries.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {

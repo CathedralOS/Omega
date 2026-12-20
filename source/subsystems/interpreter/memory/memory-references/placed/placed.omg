@@ -310,8 +310,7 @@ machine find_private_entry_slice_loop(
     allocation_identity: u64
 ) -> bool
     requires entry_count <= entries.length && entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition (entry_index == entry_count) {
         true -> false,
         false -> {
@@ -335,8 +334,7 @@ public machine validate_access_backing_slice(
     private_entries: @[PrivateEntryRecord],
     private_entry_count: u64
 ) -> u8
-    requires private_entry_count <= private_entries.length
-{
+    requires private_entry_count <= private_entries.length {
     transition (captured.storage_kind == ACCESS_STORAGE_RESIDENT || captured.storage_kind == ACCESS_STORAGE_EXTERNAL) {
         true -> {
             transition (provider_descriptor_matches && provider_descriptor_is_live) {
@@ -389,8 +387,7 @@ public machine validate_access_backing(
     private_entries: [PrivateEntryRecord; 4],
     private_entry_count: u64
 ) -> u8
-    requires private_entry_count <= PLACED_MAX_PRIVATE_ENTRIES
-{
+    requires private_entry_count <= PLACED_MAX_PRIVATE_ENTRIES {
     validate_access_backing_slice(
         captured,
         provider_descriptor_matches,
@@ -433,8 +430,7 @@ machine has_private_entry_identity_slice_loop(
     allocation_identity: u64
 ) -> bool
     requires entry_count <= entries.length && entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition (entry_index == entry_count) {
         true -> false,
         false -> {
@@ -460,8 +456,7 @@ public machine validate_private_entry_ram_recipe_slice(
     existing_entry_count: u64,
     all_fields_scalar_and_unique: bool
 ) -> u8
-    requires existing_entry_count <= existing_entries.length
-{
+    requires existing_entry_count <= existing_entries.length {
     let valid_recipe: bool = recipe_terminal_matches && recipe_machine_matches && establishment_found && referent_type == recipe_schema && referent_path_is_empty
         && referent_qualifications_empty && !has_private_entry_identity_slice_loop(existing_entries, existing_entry_count, 0u64, referent_identity)
         && all_fields_scalar_and_unique;
@@ -484,8 +479,7 @@ public machine validate_private_entry_ram_recipe(
     existing_entry_count: u64,
     all_fields_scalar_and_unique: bool
 ) -> u8
-    requires existing_entry_count <= PLACED_MAX_PRIVATE_ENTRIES
-{
+    requires existing_entry_count <= PLACED_MAX_PRIVATE_ENTRIES {
     validate_private_entry_ram_recipe_slice(
         recipe_terminal_matches,
         recipe_machine_matches,
@@ -507,8 +501,7 @@ machine zero_bytes_slice_loop(
     idx: u64
 )
     requires count <= buffer.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> {},
         false -> {
@@ -528,8 +521,7 @@ machine write_le_field_bytes_slice_loop(
     requires byte_offset <= buffer.length
     requires byte_width <= buffer.length - byte_offset
     requires byte_index <= byte_width
-    terminates by byte_width - byte_index
-{
+    terminates by byte_width - byte_index {
     transition (byte_index == byte_width) {
         true -> true,
         false -> {
@@ -549,8 +541,7 @@ machine observe_private_entry_fields_slice_loop(
 ) -> bool
     requires field_count <= fields.length && field_index <= field_count
     requires contents_byte_length <= buffer.length
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition (field_index == field_count) {
         true -> true,
         false -> {
@@ -576,8 +567,7 @@ public machine observe_private_entry_ram_bytes_into(
     field_count: u64,
     out_buffer: @mutable [u8]
 ) -> PrivateEntryObservationSliceResult
-    requires field_count <= fields.length
-{
+    requires field_count <= fields.length {
     transition (!result_is_unit || !call_stack_is_empty) {
         true -> PrivateEntryObservationSliceResult {
                 ok: false,
@@ -620,8 +610,7 @@ public machine observe_private_entry_ram_bytes(
     fields: [PrivateEntryScalarField; 8],
     field_count: u64
 ) -> PrivateEntryObservationResult
-    requires field_count <= PLACED_MAX_RAM_FIELDS
-{
+    requires field_count <= PLACED_MAX_RAM_FIELDS {
     mutable output_buffer: [u8; 32] = zero_value::<[u8; 32]>();
     let res: PrivateEntryObservationSliceResult = observe_private_entry_ram_bytes_into(
         result_is_unit,
@@ -722,8 +711,7 @@ machine find_slot_by_access_slot_slice_loop(
     access_slot: u32
 ) -> u64
     requires slot_count <= slots.length && slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition (slot_index == slot_count) {
         true -> slot_count,
         false -> {
@@ -744,8 +732,7 @@ machine find_slot_by_view_field_slice_loop(
     view_field: u64
 ) -> u64
     requires slot_count <= slots.length && slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition (slot_index == slot_count) {
         true -> slot_count,
         false -> {
@@ -765,8 +752,7 @@ machine append_projection_segments_slice_loop(
     relative_end: u64
 ) -> AccessReference
     requires relative_start <= relative_end && relative_end <= relative_segments.length
-    terminates by relative_end - relative_start
-{
+    terminates by relative_end - relative_start {
     transition (relative_start == relative_end) {
         true -> reference,
         false -> {
@@ -819,8 +805,7 @@ public machine project_access_presentation_slice(
     resolved_tip_matches_presentation: bool
 ) -> ProjectPresentationResult
     requires slot_count <= slots.length
-    requires prefix_length <= prefix.length
-{
+    requires prefix_length <= prefix.length {
     transition (!backing_valid) {
         true -> ProjectPresentationResult {
                 ok: false,
@@ -892,8 +877,7 @@ public machine project_access_presentation(
     resolved_tip_matches_presentation: bool
 ) -> ProjectPresentationResult
     requires slot_count <= PLACED_MAX_SLOTS
-    requires prefix_length <= PLACED_MAX_PROJECTION
-{
+    requires prefix_length <= PLACED_MAX_PROJECTION {
     project_access_presentation_slice(
         captured,
         backing_valid,
@@ -915,8 +899,7 @@ machine count_boundary_slot_matches_slice_loop(
     match_count: u64
 ) -> u64
     requires slot_count <= slots.length && slot_index <= slot_count && match_count <= 2u64
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition (slot_index == slot_count || match_count >= 2u64) {
         true -> match_count,
         false -> {
@@ -935,8 +918,7 @@ machine first_boundary_slot_match_slice_loop(
     boundary_id: u64
 ) -> u64
     requires slot_count <= slots.length && slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition (slot_index == slot_count) {
         true -> slot_count,
         false -> {
@@ -955,8 +937,7 @@ public machine find_ram_field_by_slot_slice(
     access_slot: u32
 ) -> u64
     requires ram_field_count <= ram_fields.length && field_index <= ram_field_count
-    terminates by ram_field_count - field_index
-{
+    terminates by ram_field_count - field_index {
     transition (field_index == ram_field_count) {
         true -> ram_field_count,
         false -> {
@@ -974,8 +955,7 @@ public machine find_ram_field_by_slot(
     field_index: u64,
     access_slot: u32
 ) -> u64
-    requires ram_field_count <= PLACED_MAX_RAM_FIELDS && field_index <= ram_field_count
-{
+    requires ram_field_count <= PLACED_MAX_RAM_FIELDS && field_index <= ram_field_count {
     find_ram_field_by_slot_slice(@ram_fields[..], ram_field_count, field_index, access_slot)
 }
 
@@ -999,8 +979,7 @@ public machine dispatch_access_boundary_slice(
     ram_field_count: u64
 ) -> AccessBoundaryDispatchResult
     requires slot_count <= slots.length
-    requires ram_field_count <= ram_fields.length
-{
+    requires ram_field_count <= ram_fields.length {
     let match_count: u64 = count_boundary_slot_matches_slice_loop(slots, slot_count, 0u64, boundary_id, 0u64);
     transition (match_count == 0u64) {
         true ->
@@ -1207,8 +1186,7 @@ public machine dispatch_access_boundary(
     ram_field_count: u64
 ) -> AccessBoundaryDispatchResult
     requires slot_count <= PLACED_MAX_SLOTS
-    requires ram_field_count <= PLACED_MAX_RAM_FIELDS
-{
+    requires ram_field_count <= PLACED_MAX_RAM_FIELDS {
     dispatch_access_boundary_slice(
         @slots[..],
         slot_count,

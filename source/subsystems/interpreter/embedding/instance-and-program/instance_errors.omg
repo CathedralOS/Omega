@@ -116,8 +116,7 @@ public machine instance_error_sponsor_exhaustion(
         remaining_steps: u64
     ) -> SponsorExhaustionResult
         requires current_index < nodes.length && remaining_steps <= nodes.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             true -> {
                 let next_remaining: u64 = remaining_steps - 1u64;

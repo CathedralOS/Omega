@@ -13,8 +13,7 @@ public trait CallsAndComponentsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_true(
 
 public machine test_direct_call_roles_and_provider_partition()
     satisfies CallsAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let role_ok: bool = |cd|::direct_call_role_matches(|cd|::ROLE_UNIT, |cd|::ROLE_UNIT) == |cd|::ROLE_OK && |cd|::direct_call_role_matches(
         |cd|::ROLE_STRUCTURAL,
         |cd|::ROLE_UNIT
@@ -45,8 +43,7 @@ public machine test_direct_call_roles_and_provider_partition()
 
 public machine test_boundary_wait_suspension_and_park_reuse()
     satisfies CallsAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_crossing: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(false, false, false, false, 0u64, 5u64);
     let fresh_park: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(false, false, true, false, 0u64, 5u64);
     let reuse_park: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(
@@ -71,8 +68,7 @@ public machine test_boundary_wait_suspension_and_park_reuse()
 
 public machine test_component_result_custody_and_empty_argument()
     satisfies CallsAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linear_ok: |comp|::ComponentResultInput = |comp|::ComponentResultInput {
         provider_matches: true,
         candidate_matches: true,
@@ -141,8 +137,7 @@ public machine test_component_result_custody_and_empty_argument()
 
 public machine test_component_contents_rehome_and_scalar_loans()
     satisfies CallsAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ccs|::component_contents_leaves_capturable(false, false, false, false));
     assert_true(!|ccs|::component_contents_leaves_capturable(true, false, false, false));
     assert_true(!|ccs|::component_contents_leaves_capturable(false, true, false, false));
@@ -233,8 +228,7 @@ public machine test_component_contents_rehome_and_scalar_loans()
 
 public machine test_boundary_completion_and_component_invoke_flow()
     satisfies CallsAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|bc|::select_boundary_effect_dispatch(true, true) == |bc|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT);
     assert_true(|bc|::select_boundary_effect_dispatch(false, true) == |bc|::EFFECT_DISPATCH_WASM_GUEST_MEMORY);
     assert_true(|bc|::select_boundary_effect_dispatch(false, false) == |bc|::EFFECT_DISPATCH_HOST_BUFFERS);
@@ -309,8 +303,7 @@ public machine test_boundary_completion_and_component_invoke_flow()
 
 public machine test_component_arguments_custody_overlaps_and_lent_inputs()
     satisfies CallsAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Valid multi-argument preparation:
     //    arg 0: SharedBorrow byte view [0..8)
     //    arg 1: MutableBorrow byte view [8..16) (disjoint window)
@@ -567,8 +560,7 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
 
 public machine test_wired_all_calls_and_components_entrypoints()
     satisfies CallsAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. boundary_completion
     assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(true, false) == |bc|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT);
     assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(false, true) == |bc|::EFFECT_DISPATCH_WASM_GUEST_MEMORY);
@@ -601,8 +593,7 @@ machine fill_twelve_byte_view_args(
     requires total_args <= 32u64
     requires total_args <= params.length
     requires total_args <= args.length
-    terminates by total_args - arg_index
-{
+    terminates by total_args - arg_index {
     match arg_index < total_args {
         false -> {},
         true -> {
@@ -648,8 +639,7 @@ machine fill_twenty_affine_places(
     requires place_index <= total_places
     requires total_places <= 64u64
     requires total_places <= places.length
-    terminates by total_places - place_index
-{
+    terminates by total_places - place_index {
     match place_index < total_places {
         false -> {},
         true -> {
@@ -670,8 +660,7 @@ machine fill_twenty_quals_and_maps(
     requires total_quals <= 64u64
     requires total_quals <= source_quals.length
     requires total_quals <= maps.length
-    terminates by total_quals - qual_index
-{
+    terminates by total_quals - qual_index {
     match qual_index < total_quals {
         false -> {},
         true -> {
@@ -690,8 +679,7 @@ machine fill_twenty_quals_and_maps(
 
 public machine test_component_arguments_unbounded_slices()
     satisfies CallsAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 12 component arguments (> legacy MAX_COMPONENT_ARGUMENTS = 8):
     //    args 0..10: disjoint alternating Shared/Mutable byte views
     //    arg 10: Owned Affine argument with 20 qualifications (> legacy 4) and 20 membership maps (> legacy 16), retiring place 1019 from a 20-entry affine frontier (> legacy 16)
@@ -897,8 +885,7 @@ machine fill_provider_param_specs_24_loop(
     idx: u64
 )
     requires specs.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition (idx >= 24u64) {
         true -> {},
         false -> {
@@ -913,8 +900,7 @@ machine fill_provider_param_specs_24_loop(
 
 public machine test_partition_provider_parameters_unbounded_slice_24()
     satisfies CallsAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 provider parameter specs (> legacy 8-cap): indices 0, 6, 12, 18 are owned scalar arrays (4), rest opaque (20)
     mutable specs: [|cd|::ProviderParamSpec; 24];
     fill_provider_param_specs_24_loop(@mutable specs[..], 0u64);

@@ -190,8 +190,7 @@ public machine encode_binding(
     out: @mutable [u8],
     pos: u64
 ) -> EncodeResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     transition out.length - pos < 9u64 || binding.operation > ACT_OP_STEP_SPLIT_PROGRESS {
         true -> EncodeResult { ok: false, len: pos },
         _ -> {
@@ -212,8 +211,7 @@ machine put_u8(
     pos: u64,
     v: u8
 ) -> EncodeResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     transition pos < out.length {
         true -> {
             out[pos] = v;
@@ -228,8 +226,7 @@ machine put_u32(
     pos: u64,
     v: u32
 ) -> EncodeResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     let r: |cb|::WriteResult = |cb|::write_u32(out, pos, v);
     EncodeResult { ok: r.ok, len: r.next_pos }
 }
@@ -239,8 +236,7 @@ machine put_u64(
     pos: u64,
     v: u64
 ) -> EncodeResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     let r: |cb|::WriteResult = |cb|::write_u64(out, pos, v);
     EncodeResult { ok: r.ok, len: r.next_pos }
 }
@@ -250,8 +246,7 @@ machine put_field(
     pos: u64,
     f: FixedField
 ) -> EncodeResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     let r1: EncodeResult = put_u32(out, pos, f.offset);
     transition !r1.ok || r1.len > out.length {
         true -> EncodeResult { ok: false, len: pos },
@@ -264,8 +259,7 @@ machine put_case(
     pos: u64,
     c: FixedCase3
 ) -> EncodeResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     transition c.field_count > 3u8 {
         true -> EncodeResult { ok: false, len: pos },
         _ -> {
@@ -285,8 +279,7 @@ machine put_case(
         pos: u64,
         tag: u64
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let r0: EncodeResult = put_u32(out, pos, 4294967295u32);
         transition !r0.ok || r0.len > out.length {
             true -> EncodeResult { ok: false, len: pos },
@@ -299,8 +292,7 @@ machine put_case(
         pos: u64,
         c: FixedCase3
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         transition c.field_count == 0u8 {
             true -> EncodeResult { ok: true, len: pos },
             _ -> {
@@ -341,8 +333,7 @@ public machine encode_activation_call(
     out: @mutable [u8],
     pos: u64
 ) -> EncodeResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     let profile_ok: bool = call.profile >= |tp|::PROFILE_LINUX_ARM64 && call.profile <= |tp|::PROFILE_LINUX_RISCV64;
     transition !profile_ok || call.action.kind > ACTION_STEP_SPLIT {
         true -> EncodeResult { ok: false, len: pos },
@@ -366,8 +357,7 @@ public machine encode_activation_call(
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let r_kind: EncodeResult = put_u8(out, pos, a.kind);
         transition !r_kind.ok || r_kind.len > out.length {
             true -> EncodeResult { ok: false, len: pos },
@@ -392,8 +382,7 @@ public machine encode_activation_call(
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         transition a.storage > STORAGE_SPLIT {
             true -> EncodeResult { ok: false, len: pos },
             _ -> {
@@ -430,8 +419,7 @@ public machine encode_activation_call(
         pos: u64,
         has_rejected: bool
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let pb: u8 = match a.progress_or_mut {
             true -> 1u8,
             _ -> 0u8
@@ -476,8 +464,7 @@ public machine encode_activation_call(
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let r0: EncodeResult = put_field(out, pos, a.anchor);
         transition !r0.ok || r0.len > out.length {
             true -> EncodeResult { ok: false, len: pos },
@@ -496,8 +483,7 @@ public machine encode_activation_call(
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let r0: EncodeResult = put_u64(out, pos, a.worker);
         transition !r0.ok || r0.len > out.length {
             true -> EncodeResult { ok: false, len: pos },
@@ -528,8 +514,7 @@ public machine encode_activation_call(
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let r0: EncodeResult = put_u8(out, pos, a.mode);
         transition !r0.ok || r0.len > out.length {
             true -> EncodeResult { ok: false, len: pos },
@@ -560,8 +545,7 @@ public machine encode_activation_call(
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let r0: EncodeResult = put_u64(out, pos, a.worker);
         transition !r0.ok || r0.len > out.length {
             true -> EncodeResult { ok: false, len: pos },
@@ -610,8 +594,7 @@ public machine encode_activation_call(
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let r0: EncodeResult = put_u64(out, pos, a.worker);
         transition !r0.ok || r0.len > out.length {
             true -> EncodeResult { ok: false, len: pos },
@@ -630,8 +613,7 @@ public machine encode_activation_call(
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let r0: EncodeResult = put_u64(out, pos, a.worker);
         transition !r0.ok || r0.len > out.length {
             true -> EncodeResult { ok: false, len: pos },
@@ -799,8 +781,7 @@ public machine plan_fixed_call_frame(
         cursor: u32
     ) -> CursorStep
         requires i <= params.length
-        terminates by params.length - i
-    {
+        terminates by params.length - i {
         transition i < params.length {
             true -> {
                 let st: CursorStep = place_home(cursor, params[i]);

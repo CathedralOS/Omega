@@ -101,8 +101,7 @@ machine find_distribution_step(
 ) -> bool
     requires dist_len <= dists.length
     requires pos <= dist_len
-    terminates by dist_len - pos
-{
+    terminates by dist_len - pos {
     match pos < dist_len {
         false -> false,
         true -> {
@@ -124,8 +123,7 @@ machine find_license_linear_step(
     requires lic_len <= licenses.length
     requires pos <= lic_len
     ensures result == NONE_SLOT || result < lic_len
-    terminates by lic_len - pos
-{
+    terminates by lic_len - pos {
     match pos < lic_len {
         false -> NONE_SLOT,
         true ->
@@ -141,8 +139,7 @@ machine clear_slots_step(
     pos: u64
 ) -> u64
     requires pos <= slots.length
-    terminates by slots.length - pos
-{
+    terminates by slots.length - pos {
     match pos < slots.length {
         false -> pos,
         true -> {
@@ -169,8 +166,7 @@ machine collect_operand_licenses_step(
     requires pos <= grants.length
     requires lic_len <= licenses_out.length
     requires dist_len <= dists_out.length
-    terminates by grants.length - pos
-{
+    terminates by grants.length - pos {
     match pos < grants.length {
         false -> LicenseCollectionResult { license_count: lic_len, distribution_count: dist_len },
         true -> {
@@ -382,8 +378,7 @@ machine check_citation_premises_step(
     requires start <= end
     requires end <= premises.length
     requires pos >= start && pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos < end {
         false -> PROVE_OK,
         true -> {
@@ -421,8 +416,7 @@ machine init_citations_step(
     requires pos <= citations.length
     requires evidence_count <= evidence_out.length
     requires waiting_count <= waiting_out.length
-    terminates by citations.length - pos
-{
+    terminates by citations.length - pos {
     match pos < citations.length {
         false -> InitCitationsState {
                 evidence_count: evidence_count,
@@ -536,8 +530,7 @@ machine run_waiting_round_step(
     requires scan_pos <= waiting_len
     requires write_pos <= scan_pos
     requires evidence_count <= evidence_out.length
-    terminates by waiting_len - scan_pos
-{
+    terminates by waiting_len - scan_pos {
     match scan_pos < waiting_len {
         false ->
             RoundState {
@@ -695,8 +688,7 @@ machine schedule_rounds_step(
     requires waiting_len <= waiting.length
     requires evidence_count <= evidence_out.length
     requires rounds <= 64u64
-    terminates by 64u64 - rounds
-{
+    terminates by 64u64 - rounds {
     match waiting_len == 0u64 {
         true ->
             CitationScheduleResult {

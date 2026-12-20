@@ -10,16 +10,14 @@ public trait ScopedRangesTests {
 public data ScopedRangesTestFn = machine() crashes? Trap;
 
 public machine run_scoped_ranges_test<const Test: ScopedRangesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -29,16 +27,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_interval_lattice_and_guard_refinements()
     satisfies ScopedRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let carrier: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 0i64, max_value: 255i64 };
     let initial: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 };
     let stepped: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 1i64, max_value: 1i64 };
@@ -190,8 +186,7 @@ public machine test_interval_lattice_and_guard_refinements()
 
 public machine test_cfg_rpo_and_loop_header_detection()
     satisfies ScopedRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (backedge => 1 is loop header), 4 unreachable.
     mutable spans: [|sr|::CfgSuccSpan; 5];
     spans[0u64] = |sr|::CfgSuccSpan { start_index: 0u32, edge_count: 1u32 };
@@ -239,8 +234,7 @@ public machine test_cfg_rpo_and_loop_header_detection()
 
 public machine test_csr_block_refinement_lookup_and_skip_gates()
     satisfies ScopedRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|sr|::can_skip_edge_refinements(false));
     require_true(!|sr|::can_skip_edge_refinements(true));
     require_true(|sr|::can_skip_edge_param_ranges(0u64));
@@ -280,8 +274,7 @@ public machine test_csr_block_refinement_lookup_and_skip_gates()
 
 public machine test_flat_edge_binding_ranges_and_inline_refinements()
     satisfies ScopedRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Flat parallel edge_binding_ranges: O(1) direct-slot hit, fallback scan hit, and miss.
     let binding_params: [u32; 4] = [10u32, 20u32, 30u32, 10u32];
     let binding_ranges: [|sr|::OptionalInterval; 4] = [
@@ -354,8 +347,7 @@ public machine test_flat_edge_binding_ranges_and_inline_refinements()
 
 public machine test_rpo_pass_worklist_and_slot_user_csr()
     satisfies ScopedRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rpo_position: [u64; 5] = [0u64, 1u64, 2u64, 3u64, |sr|::NO_RPO_POSITION];
     // Slot 0 users: blocks [1, 3, 2]; Slot 1 users: blocks [1].
     let user_offsets: [u64; 3] = [0u64, 3u64, 4u64];
@@ -460,8 +452,7 @@ machine has_reg_range_loop(
 ) -> bool
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false -> {
@@ -489,8 +480,7 @@ machine has_reg_range(
 
 public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
     satisfies ScopedRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 8 virtual registers:
     // r0: EntryParameter u8 (v0) -> tainted when normalize_entry_integers = true
     // r1: InstructionResult u8 (v0) via CopyI64 from r0 -> inherits taint
@@ -913,8 +903,7 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
 
 public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
     satisfies ScopedRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1) Tracking helpers: disqualify deduplication + transitive folded terminator resolution.
     mutable disq: [u64; 4];
     let d1: u64 = |ft|::disqualify_refinement_block(@mutable disq[..], 0u64, 3u64);
@@ -1107,8 +1096,7 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
 
 public machine test_scoped_ranges_entrypoints()
     satisfies ScopedRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // fact_transport
     require_true(|srep|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Boolean, 1u64));
     require_true(|srep|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Integer, 16u64));
@@ -1131,8 +1119,7 @@ machine init_300_cfg_chain_loop(
     idx: u64
 )
     requires spans.length == 300u64 && pool.length == 300u64 && idx <= 300u64
-    terminates by 300u64 - idx
-{
+    terminates by 300u64 - idx {
     transition idx < 300u64 {
         false -> {},
         true -> {
@@ -1153,8 +1140,7 @@ machine init_160_vregs_loop(
     idx: u64
 )
     requires vregs.length == 160u64 && def_ranges.length == 160u64 && seeded.length == 160u64 && idx <= 160u64
-    terminates by 160u64 - idx
-{
+    terminates by 160u64 - idx {
     transition idx < 160u64 {
         false -> {},
         true -> {
@@ -1188,8 +1174,7 @@ machine init_80_blocks_chain_loop(
 )
     requires
     blocks.length == 80u64 && succs.length == 79u64 && source_edges.length == 79u64 && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {},
         true -> {
@@ -1233,8 +1218,7 @@ machine init_80_blocks_chain_loop(
 
 public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     satisfies ScopedRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. compute_cfg_rpo_and_loop_headers on 300 blocks (> legacy 256).
     mutable spans300: [|sr|::CfgSuccSpan; 300];
     mutable pool300: [u32; 300];
@@ -1423,8 +1407,7 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
 
 public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     satisfies ScopedRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Out-of-order + monotonic tail + duplicate-intersect upsert_refinement over 32 entries.
     mutable entries: [|sr|::RefinementEntry; 32];
     let n1: u64 = insert_32_scrambled_refinements(@mutable entries[..], 0u64, 0u64);
@@ -1516,8 +1499,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     ) -> u64
         requires entries.length == 32u64 && count <= entries.length && step <= 32u64
         ensures result <= entries.length
-        terminates by 32u64 - step
-    {
+        terminates by 32u64 - step {
         transition step < 32u64 {
             false -> count,
             true -> {
@@ -1533,8 +1515,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
         i: u64
     ) -> bool
         requires entries.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             false -> true,
             true ->
@@ -1550,8 +1531,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
         i: u64
     )
         requires pos.length == 65u64 && i <= 64u64
-        terminates by 64u64 - i
-    {
+        terminates by 64u64 - i {
         transition i < 64u64 {
             false -> {},
             true -> {
@@ -1566,8 +1546,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
         i: u64
     )
         requires flags.length == 64u64 && i <= 64u64
-        terminates by 64u64 - i
-    {
+        terminates by 64u64 - i {
         transition i < 64u64 {
             false -> {},
             true -> {
@@ -1588,8 +1567,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     ) -> |sr|::RpoWorklistCounts
         requires counts.current_len <= cur.length && counts.next_len <= nxt.length && k <= 32u64
         ensures result.current_len <= cur.length && result.next_len <= nxt.length
-        terminates by 32u64 - k
-    {
+        terminates by 32u64 - k {
         transition k < 32u64 {
             false -> counts,
             true -> {
@@ -1611,8 +1589,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     ) -> |sr|::RpoWorklistCounts
         requires counts.current_len <= cur.length && counts.next_len <= nxt.length && k <= 32u64
         ensures result.current_len <= cur.length && result.next_len <= nxt.length
-        terminates by 32u64 - k
-    {
+        terminates by 32u64 - k {
         transition k < 32u64 {
             false -> counts,
             true -> {
@@ -1630,8 +1607,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
         expected: u64
     ) -> bool
         requires cur.length == 64u64 && cur_len <= cur.length && expected <= 64u64
-        terminates by 64u64 - expected
-    {
+        terminates by 64u64 - expected {
         transition expected < 64u64 {
             false -> {
                 let empty_pop: |sr|::RpoPopOutcome = |srep|::pop_min_rpo_worklist_block(cur, in_cur, cur_len);

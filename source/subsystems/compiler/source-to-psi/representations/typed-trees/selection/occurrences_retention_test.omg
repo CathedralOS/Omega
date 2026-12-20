@@ -30,8 +30,7 @@ public trait OccurrencesRetentionTests {
 public data OccurrencesRetentionTestFn = machine(bufs: @mutable OccurrencesRetentionTestBufs) crashes? Trap;
 
 public machine with_occurrences_retention_bufs<const Test: OccurrencesRetentionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: OccurrencesRetentionTestBufs;
     Test(@mutable bufs);
 }
@@ -40,8 +39,7 @@ machine assert_check(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -54,8 +52,7 @@ public machine test_type_occurrences_ancestors_dedup_and_filter(
     bufs: @mutable OccurrencesRetentionTestBufs
 )
     satisfies OccurrencesRetentionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Symbol tree:
     //   10 (Machine, parent=INVALID): current copy desc=1001
     //   11 (Other, parent=10): child scope inside machine 10
@@ -165,8 +162,7 @@ public machine test_type_occurrences_cyclic_parent_terminates(
     bufs: @mutable OccurrencesRetentionTestBufs
 )
     satisfies OccurrencesRetentionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Cyclic parents 40 <-> 41 must terminate without infinite recursion.
     bufs.occ_graph.symbols[0u64] = |to|::SymbolRow { symbol: 40u32, parent: 41u32, kind: |to|::TO_KIND_OTHER };
     bufs.occ_graph.symbols[1u64] = |to|::SymbolRow { symbol: 41u32, parent: 40u32, kind: |to|::TO_KIND_OTHER };
@@ -185,8 +181,7 @@ public machine test_live_application_retention_captured_and_removed(
     bufs: @mutable OccurrencesRetentionTestBufs
 )
     satisfies OccurrencesRetentionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Hierarchy: 100 (removed) -> child 101; 200 (live) -> child 201.
     bufs.ret_in.parents[0u64] = |lr|::ParentRow { symbol: 101u32, parent: 100u32 };
     bufs.ret_in.parents[1u64] = |lr|::ParentRow { symbol: 201u32, parent: 200u32 };
@@ -326,8 +321,7 @@ public machine test_live_application_retention_overflow_rejected(
     bufs: @mutable OccurrencesRetentionTestBufs
 )
     satisfies OccurrencesRetentionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.ret_in.parents_len = 0u64;
     bufs.ret_in.removed_len = 0u64;
     bufs.ret_in.live_machines_len = 0u64;
@@ -345,8 +339,7 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
     bufs: @mutable OccurrencesRetentionTestBufs
 )
     satisfies OccurrencesRetentionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 160 reverse-ordered capture rows (two interleaved waves of 80 distinct pairs > LR_MAX_ITEMS=64)
     // into an exact-capacity 80-slot `big_supplies_out` slice, plus 80 removed-owner data apps
     // rescued via captured supplies and 80 live trait apps.
@@ -425,8 +418,7 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
         app_desc: u32
     )
         requires caps.length >= 160u64 && dapps.length >= 80u64 && tapps.length >= 80u64 && idx <= 80u64 && app_desc <= 80u32
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 && app_desc > 0u32 {
             false -> {},
             true -> {
@@ -465,8 +457,7 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
     )
         requires pairs.length >= 80u64 && idx <= 80u64 && expected_app <= 81u32
         terminates by 80u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 80u64 && expected_app <= 80u32 {
             false -> {},
             true -> {
@@ -481,8 +472,7 @@ public machine test_type_occurrences_unbounded_slices_above_64(
     _bufs: @mutable OccurrencesRetentionTestBufs
 )
     satisfies OccurrencesRetentionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 symbols, 80 copies, 80 owners, and 82 occurrences (> legacy 64 caps across every table).
     // Owner 80 has two conflicting copies (ambiguous -> skipped), leaving 79 accepted owners/descriptions.
     mutable symbols: [|to|::SymbolRow; 80];
@@ -563,8 +553,7 @@ public machine test_type_occurrences_unbounded_slices_above_64(
         idx: u64
     )
         requires syms.length == 80u64 && cps.length == 81u64 && owns.length == 80u64 && occs.length == 82u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {

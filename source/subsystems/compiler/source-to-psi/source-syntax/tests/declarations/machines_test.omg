@@ -19,8 +19,7 @@ public trait MachineTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -31,8 +30,7 @@ machine check(
 
 public machine test_machine_paths_visibility_and_body_presence()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let result: |syntax|::ParseResult = |syntax|::parse_text("package app; public machine Box::run() { /* empty */ } machine done; use lib.omg;", @mutable text);
     check(result in |syntax|::ParseResult::Complete);
@@ -66,8 +64,7 @@ public machine test_machine_paths_visibility_and_body_presence()
 
 public machine test_machine_sequence_and_unparsed_input()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine first {} machine second() {}", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.count == 2 && text.roots.used == 2);
@@ -82,8 +79,7 @@ public machine test_machine_sequence_and_unparsed_input()
 
 public machine test_operational_clause_sites_and_defaults()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let source: @[u8] = "machine a() terminates? reaches none suspends? blocks crashes? Trap; machine b() crashes Abort {} machine c {}";
     check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
@@ -139,8 +135,7 @@ public machine test_operational_clause_sites_and_defaults()
 
 public machine test_operational_clause_refusal_and_reset()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     match |syntax|::parse_text("machine b() blocks; machine a() blocks blocks;", @mutable text) {
         |syntax|::ParseResult::Parse { error } -> {
@@ -170,8 +165,7 @@ public machine test_operational_clause_refusal_and_reset()
 
 public machine test_parameter_ranges_and_shared_type_table()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let source: @[u8] = "data D { x: u64; } machine f(const x[erased]: D, b: @mutable [u8]) -> u64 blocks?; machine g(y: @D) {}";
     check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
@@ -206,8 +200,7 @@ public machine test_parameter_ranges_and_shared_type_table()
 
 public machine test_parameter_refusal_rolls_back_the_file()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     match |syntax|::parse_text("machine f(a: @mutable u8) {} machine g(x:) {}", @mutable text) {
         |syntax|::ParseResult::Parse { error } -> {
@@ -228,8 +221,7 @@ public machine test_parameter_refusal_rolls_back_the_file()
 
 public machine test_crash_statement_ranges_and_terminal_targets()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let source: @[u8] = "machine a() { crash /* cause */ Trap; crash Abort; } machine b() { crash Trap; }";
     check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
@@ -291,8 +283,7 @@ public machine test_crash_statement_ranges_and_terminal_targets()
 
 public machine test_body_refusals_and_partial_transition_cleanup()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     match |syntax|::parse_text("machine a() { crash Trap; } machine b() { crash Nope; }", @mutable text) {
         |syntax|::ParseResult::Parse { error } -> {
@@ -315,8 +306,7 @@ public machine test_body_refusals_and_partial_transition_cleanup()
 
 public machine test_expression_statement_and_value_target()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f(x: u8) -> u8 { true; 42; x }", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.tables.expressions.count == 3);
@@ -355,8 +345,7 @@ public machine test_expression_statement_and_value_target()
 
 public machine test_machine_operator_spelling_and_boundary()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let source: @[u8] = "public boundary machine [..] /*gap*/ Slice::range(x: u8) -> u8; machine + add() {} machine plain() {} machine >> shift() {}";
     check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
@@ -408,8 +397,7 @@ machine check_parse_error(
     end: u64,
     message: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match |syntax|::parse_text(source, text) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == start && error.end == end);
@@ -426,8 +414,7 @@ machine check_parse_error(
 
 public machine test_machine_operator_refusals_keep_raw_token_boundaries()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check_parse_error(
         @mutable text,
@@ -458,8 +445,7 @@ public machine test_machine_operator_refusals_keep_raw_token_boundaries()
 
 public machine test_machine_qualifiers_belong_only_to_complete_paths()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check_parse_error(@mutable text, "machine |wire|::Frame::Header::() {}", 31, 32, "expected identifier, found punctuation `(`");
     check(text.roots.qualifiers.used == 0);
@@ -485,8 +471,7 @@ public machine test_machine_qualifiers_belong_only_to_complete_paths()
 
 public machine test_attached_machine_path_and_missing_member()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine Type::Domain::encode() {}", @mutable text) in |syntax|::ParseResult::Complete);
     match text.roots.items[0] {
@@ -518,8 +503,7 @@ public machine test_attached_machine_path_and_missing_member()
 
 public machine test_file_qualified_machine_and_bit_or_use_different_heads()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine |lib|::Type::run() {} machine | combine() {}", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.count == 2 && text.roots.used == 3);
@@ -550,8 +534,7 @@ public machine test_file_qualified_machine_and_bit_or_use_different_heads()
 
 public machine test_utf16_arrays_use_disjoint_handle_spans()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() { utf16\"\"; utf16 /* gap */ \"A\\0\\xC3\\xA9\\xE2\\x82\\xAC\\xF0\\x9F\\x98\\x80\"; utf16\"Z\"; utf16 }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -592,8 +575,7 @@ public machine test_utf16_arrays_use_disjoint_handle_spans()
     ) -> u64
         requires offset <= bytes.length
         ensures result <= bytes.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && offset < bytes.length {
             true -> {
                 bytes[offset] = 65u8;
@@ -608,8 +590,7 @@ public machine test_utf16_arrays_use_disjoint_handle_spans()
         first: u32,
         length: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         transition node {
             |values|::ExpressionNode::ArrayLiteral { elements } -> {
                 check(elements.count == length && elements.start.arena_index == first);
@@ -630,8 +611,7 @@ public machine test_utf16_arrays_use_disjoint_handle_spans()
         expected: u64
     )
         requires index < table.expression_handles.length
-        crashes? Trap
-    {
+        crashes? Trap {
         let slot: u64 = table.expression_handles[index].arena_index as u64;
         transition slot > 0 && slot <= table.count && slot <= table.nodes.length {
             false -> check(false),
@@ -647,8 +627,7 @@ public machine test_utf16_arrays_use_disjoint_handle_spans()
 
 public machine test_member_assignment_and_target_spans()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { a . /*gap*/ b.T::c = d.e; a.b }", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.tables.expressions.count == 7);
@@ -717,8 +696,7 @@ public machine test_member_assignment_and_target_spans()
 
 public machine test_member_assignment_refusal_and_rewind()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { x.y = 1; x.z = utf16 \"hi\".; }", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.tables.expressions.count == 0 && text.roots.tables.expressions.handle_count == 0);
@@ -737,8 +715,7 @@ public machine test_member_assignment_refusal_and_rewind()
 
 public machine test_expression_paths_keep_joined_text_and_members()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { | lib | :: T /*x*/ :: value.other }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.path_count == 2);
@@ -777,8 +754,7 @@ public machine test_expression_paths_keep_joined_text_and_members()
 
 public machine test_expression_path_rewind_and_array_extent()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { a :: b; | lib |::T::self }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.path_text.owned_len == 0);
@@ -793,8 +769,7 @@ public machine test_expression_path_rewind_and_array_extent()
 
 public machine test_nested_machine_direct_children_and_paths()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let source: @[u8] = "machine outer() -> u64 { 42 machine first() { machine inner() {} } machine second() {} } machine after() {}";
     check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
@@ -827,8 +802,7 @@ public machine test_nested_machine_direct_children_and_paths()
 
 public machine test_nested_machine_siblings_survive_a_later_child_with_its_own_children()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "machine prepare() { machine begin() {} machine finish() { machine load() {} machine save() {} } } machine publish() { machine send() {} machine confirm() {} } machine leaf() { ready(); }";
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -860,8 +834,7 @@ public machine test_nested_machine_siblings_survive_a_later_child_with_its_own_c
 
 public machine test_nested_machine_contracts_and_statement_boundaries()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine outer() { transition { _ -> pass() } machine pass(x: u8) -> u8 requires x > 0 { x } }", @mutable text) in |syntax|::ParseResult::Complete);
     let child: |declarations|::Machine = text.roots.tables.nested_machines.items[0];
@@ -881,8 +854,7 @@ public machine test_nested_machine_contracts_and_statement_boundaries()
 
 public machine test_nested_machine_refusals_clear_the_file()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     match |syntax|::parse_text("machine outer() { machine child() {} x; }", @mutable text) {
         |syntax|::ParseResult::Parse { error } -> {
@@ -910,8 +882,7 @@ public machine test_nested_machine_refusals_clear_the_file()
 
 public machine test_nested_machine_imports_belong_to_nearest_declaration()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let source: @[u8] = "machine outer() { |lib|::f() machine child(x: |lib|::T) { |lib|::g(x) } } use lib.omg;";
     check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
@@ -923,8 +894,7 @@ public machine test_nested_machine_imports_belong_to_nearest_declaration()
 
 public machine test_nested_machine_keeps_its_own_generic_parameters()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let source: @[u8] = "machine outer<T>() { machine child<U>(x: U) -> U { x } machine other<V>() {} }";
     check(|syntax|::parse_text(source, @mutable text) in |syntax|::ParseResult::Complete);
@@ -936,8 +906,7 @@ public machine test_nested_machine_keeps_its_own_generic_parameters()
 
 public machine test_machine_reach_and_invoke_spans_exclude_nested_arguments()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() reaches A<T> + |lib|::C invokes B<U> reaches D, E invokes F requires ready {} use lib.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -968,8 +937,7 @@ public machine test_machine_reach_and_invoke_spans_exclude_nested_arguments()
 
 public machine test_installation_bound_service_requirements()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("boundary machine read() reaches <= X<T> + Y; boundary trait P { machine load() reaches <= T; }", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.items[0] {
@@ -992,8 +960,7 @@ public machine test_installation_bound_service_requirements()
 
 public machine test_invalid_service_rows_rewind_declaration_pages()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     match |syntax|::parse_text("machine f() reaches Suspend;", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
@@ -1015,8 +982,7 @@ public machine test_invalid_service_rows_rewind_declaration_pages()
 
 public machine test_realization_keeps_applied_trait_member_and_alias()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine decode() satisfies |codec|::Decoder<'source, Buffer<Packet>, 3>::decode as decode_packet reaches Log {} use codec.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1052,8 +1018,7 @@ public machine test_realization_keeps_applied_trait_member_and_alias()
 
 public machine test_exact_requirement_application_preserves_nested_arguments_and_alias()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine decode() satisfies Codec<'input, 'output, Header, Pair<Key, Value>, Footer>::decode as decode_packet reaches Log {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1084,8 +1049,7 @@ public machine test_exact_requirement_application_preserves_nested_arguments_and
 
 public machine test_exact_requirement_application_rejects_invalid_suffixes_at_their_tokens()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check_parse_error(
         @mutable file,
@@ -1113,8 +1077,7 @@ public machine test_exact_requirement_application_rejects_invalid_suffixes_at_th
 
 public machine test_realization_refusals_rewind_the_declaration()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine decode() satisfies Decoder::decode;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("boundary machine decode() satisfies Decoder::decode reaches <= Log;", @mutable file) in |syntax|::ParseResult::Parse);
@@ -1130,8 +1093,7 @@ public machine test_realization_refusals_rewind_the_declaration()
 
 public machine test_stack_demands_share_the_signature_clause_cursor()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "boundary machine read() stack 0x40 bytes reaches none; boundary trait T { machine get() reaches none stack 32 bytes; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1154,8 +1116,7 @@ public machine test_stack_demands_share_the_signature_clause_cursor()
 
 public machine test_unexpected_declaration_after_machine()
     satisfies MachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check_parse_error(
         @mutable text,

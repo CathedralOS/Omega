@@ -11,8 +11,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -31,8 +30,7 @@ machine check_edge_1_loop(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx < edges.length {
         false -> true,
         true -> {
@@ -59,8 +57,7 @@ machine check_edge_2_inner(
     j: u64
 ) -> bool
     requires j <= edges.length
-    terminates by edges.length - j
-{
+    terminates by edges.length - j {
     match j < edges.length {
         false -> true,
         true -> {
@@ -87,8 +84,7 @@ machine check_edge_2_outer(
     i: u64
 ) -> bool
     requires i <= edges.length
-    terminates by edges.length - i
-{
+    terminates by edges.length - i {
     match i < edges.length {
         false -> true,
         true ->
@@ -109,8 +105,7 @@ machine verify_seq_3(
     b2: u64,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u64; 3];
     buf[0u64] = b0;
     buf[1u64] = b1;
@@ -132,8 +127,7 @@ machine verify_seq_4(
     b3: u64,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u64; 4];
     buf[0u64] = b0;
     buf[1u64] = b1;
@@ -147,8 +141,7 @@ machine verify_seq_4(
 
 public machine test_byte_observation_runtime_and_clause_calls()
     satisfies Stage05ByteObservationsAndFixedBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable decls: [|obs|::ByteObservationDecl; 2];
     decls[0u64] = |obs|::ByteObservationDecl {
         target_symbol: 100u64,
@@ -359,8 +352,7 @@ public machine test_byte_observation_runtime_and_clause_calls()
 
 public machine test_fixed_byte_validation_and_single_bound_fastpaths()
     satisfies Stage05ByteObservationsAndFixedBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|fb|::PropNode; 64];
     mutable children: [u64; 64];
     mutable scratch: [u64; 8];
@@ -503,8 +495,7 @@ public machine test_fixed_byte_validation_and_single_bound_fastpaths()
 
 public machine test_fixed_byte_predicates_match_oracle_1_and_2_bytes()
     satisfies Stage05ByteObservationsAndFixedBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable edges: [u64; 18];
     edges[0u64] = 0u64;
     edges[1u64] = 1u64;
@@ -594,8 +585,7 @@ public machine test_fixed_byte_predicates_match_oracle_1_and_2_bytes()
 
 public machine test_fixed_byte_utf8_3_and_4_byte_sequences_match_oracle()
     satisfies Stage05ByteObservationsAndFixedBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|fb|::PropNode; 512];
     mutable children: [u64; 512];
     mutable scratch: [u64; 8];
@@ -649,8 +639,7 @@ public machine test_fixed_byte_utf8_3_and_4_byte_sequences_match_oracle()
 
 public machine test_byte_observations_and_fixed_bytes_entrypoints_wiring()
     satisfies Stage05ByteObservationsAndFixedBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable decls: [|obs|::ByteObservationDecl; 1];
     let hit: |obs|::DeclLookup = |entry|::lookup_byte_observation_declaration(@decls[0u64..0u64], 1u64);
     assert_true(!hit.found);
@@ -663,8 +652,7 @@ public machine test_byte_observations_and_fixed_bytes_entrypoints_wiring()
 
 public machine test_eval_prop_into_beyond_512_nodes()
     satisfies Stage05ByteObservationsAndFixedBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 600-node proposition arena (>512 legacy cap): node 0 checks byte[0] <= 127; nodes 1..599 chain PROP_CONJUNCTION.
     mutable nodes: [|fb|::PropNode; 600];
     mutable children: [u64; 1200];
@@ -693,8 +681,7 @@ public machine test_eval_prop_into_beyond_512_nodes()
         count: u64
     )
         requires idx >= 1u64 && idx <= count && count <= nodes.length && count <= 1024u64 && count * 2u64 <= children.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count {
             true -> {},
             false -> {

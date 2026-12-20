@@ -15,8 +15,7 @@ public trait PublishedTargetProvidersTests {
 public data PublicationTestFn = machine(bufs: @mutable PublicationTestBufs) crashes? Trap;
 
 public machine with_publication_bufs<const Test: PublicationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PublicationTestBufs;
     Test(@mutable bufs);
 }
@@ -24,8 +23,7 @@ public machine with_publication_bufs<const Test: PublicationTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -38,8 +36,7 @@ public machine test_source_choices_follow_exact_publication_and_target(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublishedTargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source_manifest: |pubp|::ArtifactIdentity = |pubp|::ArtifactIdentity { w0: 1u64, w1: 2u64, w2: 3u64, w3: 4u64 };
     let other_manifest: |pubp|::ArtifactIdentity = |pubp|::ArtifactIdentity { w0: 1u64, w1: 2u64, w2: 3u64, w3: 99u64 };
 
@@ -104,8 +101,7 @@ public machine test_independent_packages_heapsort_and_compaction_72(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublishedTargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.out_pkgs[0u64] = 0u32;
     let manifest: |pubp|::ArtifactIdentity = |pubp|::ArtifactIdentity { w0: 7u64, w1: 8u64, w2: 9u64, w3: 10u64 };
 
@@ -173,8 +169,7 @@ public machine test_independent_packages_heapsort_and_compaction_72(
         i: u64
     )
         requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {
@@ -206,8 +201,7 @@ public machine test_independent_packages_heapsort_and_compaction_72(
         i: u64
     )
         requires dst.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {
@@ -227,8 +221,7 @@ public machine test_independent_packages_heapsort_and_compaction_72(
     )
         requires arr.length >= 48u64 && i <= 48u64
         crashes? Trap
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {

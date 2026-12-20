@@ -15,8 +15,7 @@ machine require_ok(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     transition condition {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine require_ok(
 machine make_digest(
     seed: u8
 ) -> [u8; 32]
-    requires seed >= 1u8 && seed <= 200u8
-{
+    requires seed >= 1u8 && seed <= 200u8 {
     mutable out: [u8; 32] = |imp|::bytes32_zero();
     fill_loop(@mutable out, seed, 0u64);
     out
@@ -40,8 +38,7 @@ machine make_digest(
         byte_index: u64
     )
         requires seed >= 1u8 && seed <= 200u8 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> {},
             true -> {
@@ -57,8 +54,7 @@ machine sample_machine(
     abi_hash: u64,
     digest_seed: u8
 ) -> |imp|::ImportedMachineSummary
-    requires digest_seed >= 1u8 && digest_seed <= 200u8
-{
+    requires digest_seed >= 1u8 && digest_seed <= 200u8 {
     |imp|::ImportedMachineSummary {
         decl_id: decl_id,
         reaches_mask: 5u64,
@@ -76,8 +72,7 @@ machine sample_machine(
 
 public machine test_positive_imported_interface_roundtrip_and_binary_lookup()
     satisfies ImportedInterfaceLoaderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |resolver|::init_side_table(@mutable resolved);
     require_ok(|resolver|::is_ok(@resolved));
@@ -161,8 +156,7 @@ public machine test_positive_imported_interface_roundtrip_and_binary_lookup()
 
 public machine test_negative_zero_commitments_refused()
     satisfies ImportedInterfaceLoaderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |resolver|::init_side_table(@mutable resolved);
     let names: [u8; 3] = "foo";
@@ -192,8 +186,7 @@ public machine test_negative_zero_commitments_refused()
 
 public machine test_negative_non_canonical_decl_ids_and_empty_name_refused()
     satisfies ImportedInterfaceLoaderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let names: [u8; 6] = "foobar";
     let machines: [|imp|::ImportedMachineSummary; 1] = [sample_machine(10u64, 1u64, 9u8)];
     let interfaces: [|imp|::ImportedInterfaceHeader; 1] = [|imp|::ImportedInterfaceHeader { package_id: 2u64, program_fingerprint: make_digest(10u8), abi_hash: make_digest(20u8), content_sha256: make_digest(30u8), decl_start: 0u64, decl_count: 2u64, machine_start: 0u64, machine_count: 1u64 }];
@@ -270,8 +263,7 @@ public machine test_negative_non_canonical_decl_ids_and_empty_name_refused()
 
 public machine test_negative_zero_machine_digest_refused()
     satisfies ImportedInterfaceLoaderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |resolver|::init_side_table(@mutable resolved);
     let names: [u8; 4] = "work";

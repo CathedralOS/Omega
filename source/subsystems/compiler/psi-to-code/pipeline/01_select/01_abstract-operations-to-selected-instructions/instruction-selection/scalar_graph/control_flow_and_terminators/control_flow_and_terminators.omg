@@ -398,8 +398,7 @@ public machine has_any_pinned_use_operand(
         operand_index: u64
     ) -> bool
         requires operand_index <= operands.length
-        terminates by operands.length - operand_index
-    {
+        terminates by operands.length - operand_index {
         transition operand_index < operands.length {
             false -> false,
             true -> {

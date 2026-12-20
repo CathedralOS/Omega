@@ -273,8 +273,7 @@ machine find_domain_carrier(
     idx: u64
 ) -> u64
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     match idx >= domains.length {
         true -> domains.length,
         _ -> {
@@ -294,8 +293,7 @@ machine copy_u64(
     offset: u64
 ) -> u64
     requires idx <= src.length && offset <= dst.length && src.length <= dst.length - offset
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx >= src.length {
         true -> 0u64,
         _ -> {
@@ -311,8 +309,7 @@ machine has_all_elements(
     end: u64
 ) -> bool
     requires cur <= end && end <= pool.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur >= end {
         true -> false,
         _ ->
@@ -331,8 +328,7 @@ machine emit_whole_loop(
     count: u64
 ) -> u64
     requires idx <= whole.length && count <= out.length
-    terminates by whole.length - idx
-{
+    terminates by whole.length - idx {
     match idx >= whole.length {
         true -> count,
         _ ->
@@ -361,8 +357,7 @@ machine emit_projected_loop(
     count: u64
 ) -> u64
     requires idx <= projected.length && count <= out.length
-    terminates by projected.length - idx
-{
+    terminates by projected.length - idx {
     match idx >= projected.length {
         true -> count,
         _ -> {
@@ -410,8 +405,7 @@ machine restore_pair_loop(
     count: u64
 ) -> u64
     requires idx <= pairs.length && count <= out.length
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     match idx >= pairs.length {
         true -> count,
         _ -> {
@@ -444,8 +438,7 @@ machine restore_whole_range(
     count: u64
 ) -> u64
     requires off <= pair.whole_len && count <= out.length
-    terminates by pair.whole_len - off
-{
+    terminates by pair.whole_len - off {
     match off >= pair.whole_len {
         true -> count,
         _ -> {
@@ -485,8 +478,7 @@ machine restore_proj_range(
     count: u64
 ) -> u64
     requires off <= pair.proj_len && count <= out.length
-    terminates by pair.proj_len - off
-{
+    terminates by pair.proj_len - off {
     match off >= pair.proj_len {
         true -> count,
         _ -> {

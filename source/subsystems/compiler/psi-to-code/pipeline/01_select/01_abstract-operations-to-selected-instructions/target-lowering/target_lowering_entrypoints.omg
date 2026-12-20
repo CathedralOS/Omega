@@ -16,8 +16,7 @@ public machine stage01_target_lowering_ready(
 public machine validate_stage01_target_lowering_envelope(
     op_count: u64
 ) -> |tl|::Stage01TargetLoweringEnvelopeResult
-    requires op_count <= 16u64
-{
+    requires op_count <= 16u64 {
     |tl|::validate_stage01_target_lowering_envelope(op_count)
 }
 
@@ -45,8 +44,7 @@ public machine collect_retained_private_references_into(
     installed_interrupt_callbacks: @[u64],
     out_ids: @mutable [u64]
 ) -> |tlo|::PrivateRefWriteOut
-    ensures result.count <= out_ids.length
-{
+    ensures result.count <= out_ids.length {
     |tlo|::collect_retained_private_references_into(foreign_callbacks, installed_interrupt_callbacks, out_ids)
 }
 

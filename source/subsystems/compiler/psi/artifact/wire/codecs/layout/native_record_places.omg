@@ -190,8 +190,7 @@ machine inventory_rows(
     index: u64
 ) -> bool
     requires index <= records.length
-    terminates by records.length - index
-{
+    terminates by records.length - index {
     transition {
         !selected && index < records.length && sum_storage(@records[index]) -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
         index == records.length -> layout_index == layouts.length,
@@ -272,8 +271,7 @@ machine inventory_rows(
         reader: @mutable |wire|::WireReader,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         mutable field: |fields|::FieldDeclaration;
         transition {
             remaining == 0 -> offset == declarations.length && reader.offset == inventory.length,
@@ -550,8 +548,7 @@ machine byte_storage(
     index: u64
 ) -> u64
     requires index <= records.length
-    terminates by records.length - index
-{
+    terminates by records.length - index {
     transition index == records.length {
         true -> 0,
         false -> {
@@ -599,8 +596,7 @@ machine view_align_up(
     offset: u64,
     alignment: u64
 ) -> u64
-    requires alignment > 0 && alignment <= 8 && offset <= 512
-{
+    requires alignment > 0 && alignment <= 8 && offset <= 512 {
     let remainder: u64 = offset % alignment;
     transition remainder == 0 {
         true -> offset,
@@ -684,8 +680,7 @@ machine describe_record_view(
         max_alignment: u64
     ) -> u64
         requires max_alignment > 0 && max_alignment <= 8 && byte_end <= 512
-        terminates by remaining
-    {
+        terminates by remaining {
         mutable field: |fields|::FieldDeclaration;
         let slot: u64 = locals.view_field_count;
         transition {
@@ -769,8 +764,7 @@ public machine find_view_field_slot(
         identity: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || slot >= locals.view_fields.length || slot >= locals.view_field_count -> locals.view_fields.length,
             locals.view_fields[slot].identity == identity -> slot,
@@ -856,8 +850,7 @@ machine read_parameters(
     index: u64
 ) -> bool
     requires index <= parameters.length
-    terminates by parameters.length - index
-{
+    terminates by parameters.length - index {
     transition {
         index >= parameters.length -> {
             locals.parameter_fields = locals.total;
@@ -1004,8 +997,7 @@ machine record_layout(
     block: bool,
     remaining: u64
 ) -> Place
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || remaining > locals.slots.length -> Place { .. },
         _ -> {
@@ -1044,8 +1036,7 @@ machine read_places(
     index: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         index >= locals.slots.length -> false,
@@ -1121,8 +1112,7 @@ machine storage_index(
     index: u64
 ) -> u64
     requires index <= records.length
-    terminates by records.length - index
-{
+    terminates by records.length - index {
     transition {
         index == records.length -> records.length,
         records[index].header.type_id == id -> index,
@@ -1183,8 +1173,7 @@ machine read_storage(
     index: u64
 ) -> bool
     requires index <= records.length
-    terminates by records.length - index
-{
+    terminates by records.length - index {
     transition {
         index == records.length -> false,
         records[index].header.type_id != place.storage -> read_storage(bytes, records, place, locals, index + 1),
@@ -1297,8 +1286,7 @@ machine scalar_rows(
     axis: u64
 ) -> bool
     requires axis <= place.dimensions.length
-    terminates by place.dimensions.length - axis
-{
+    terminates by place.dimensions.length - axis {
     transition {
         index >= records.length || axis >= place.dimensions.length -> false,
         _ -> {
@@ -1341,8 +1329,7 @@ public machine row_position(
         base: u64
     ) -> u64
         requires axis <= path.segments.length
-        terminates by path.segments.length - axis
-    {
+        terminates by path.segments.length - axis {
         transition {
             axis == path.len ->
                 match base < home.count {
@@ -1424,8 +1411,7 @@ machine repeat_fields(
     width: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let next: u64 = locals.total;
     transition {
         remaining == 0 -> true,
@@ -1525,8 +1511,7 @@ machine read_cases(
     locals: @mutable Locals,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u64 = locals.case_count;
     transition {
         remaining == 0 -> reader.offset == input.length,
@@ -1676,8 +1661,7 @@ public machine case_fields(
     id: u64,
     remaining: u64
 ) -> CaseFields
-    terminates by remaining
-{
+    terminates by remaining {
     let missing: CaseFields = CaseFields { .. };
     transition {
         remaining == 0 || remaining > home.case_count || home.first_case >= locals.case_count || home.first_case >= locals.cases.length -> missing,
@@ -1726,8 +1710,7 @@ machine reserve_elements(
     first: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u64 = locals.total;
     transition {
         remaining == 0 -> true,
@@ -1770,8 +1753,7 @@ machine record_key(
     slot: u64,
     parent: u64
 ) -> bool
-    terminates by depth
-{
+    terminates by depth {
     transition {
         slot >= members.length || depth >= key.ids.length || depth > parents.length -> false,
         _ -> {
@@ -1836,8 +1818,7 @@ machine read_fields(
         current: FieldCursor,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         let first: u64 = locals.total;
         let slot: u64 = locals.member_count;
         mutable field: |fields|::FieldDeclaration;
@@ -2112,8 +2093,7 @@ public machine block_parameter(
         source: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let next: u64 = locals.case_count;
         transition {
             remaining == 0 -> true,
@@ -2133,8 +2113,7 @@ machine activate(
     id: u64,
     row: Place
 )
-    requires id > 0 && id <= locals.slots.length && locals.established < locals.slots.length
-{
+    requires id > 0 && id <= locals.slots.length && locals.established < locals.slots.length {
     match row.multiplicity == |tags|::MULTIPLICITY_AFFINE {
         true -> {
             locals.roots = |sets|::set(locals.roots, id, true);
@@ -2206,8 +2185,7 @@ public machine operand_field_path(
         path: @mutable FieldPath,
         left: u64
     ) -> u8
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 -> |codec|::CODEC_OK,
             left > operand.segments.length || left > path.segments.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -2270,8 +2248,7 @@ public machine copy_member(
         index: u64
     ) -> Member
         requires index <= path.segments.length
-        terminates by path.segments.length - index
-    {
+        terminates by path.segments.length - index {
         transition {
             index >= path.len || index >= path.segments.length || path.segments[index].tag != |places|::SEG_FIELD -> Member { .. },
             _ -> {
@@ -2330,8 +2307,7 @@ public machine read_record_elements(
     element: u64
 ) -> bool
     requires element <= home.extent
-    terminates by home.extent - element
-{
+    terminates by home.extent - element {
     let slot: u64 = home.first +| element;
     mutable source: |operands|::StructuralArgument;
     transition {
@@ -2492,8 +2468,7 @@ machine arrival_slot(
     index: u64
 ) -> u64
     requires index <= 512
-    terminates by 512 - index
-{
+    terminates by 512 - index {
     transition {
         index >= locals.arrivals.length || index >= locals.arrival_count || locals.arrivals[index].block == block -> index,
         _ -> arrival_slot(locals, block, index + 1)
@@ -2641,8 +2616,7 @@ public machine view_root(
         current: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || current == 0 || current > locals.slots.length -> 0,
             !locals.slots[current - 1].byte_view || locals.slots[current - 1].origin == 0 -> current,
@@ -2664,8 +2638,7 @@ public machine view_aliases_place(
         target: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             current == 0 || current > locals.slots.length -> false,
@@ -2699,8 +2672,7 @@ public machine has_child_view(
         remaining: u64
     ) -> bool
         requires remaining <= locals.slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> false,
             false -> {
@@ -2738,8 +2710,7 @@ public machine open_view_aliases(
         remaining: u64
     ) -> bool
         requires remaining <= locals.slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> false,
             false -> {
@@ -2785,8 +2756,7 @@ public machine open_view_conflicts_borrow(
         remaining: u64
     ) -> bool
         requires remaining <= locals.slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> false,
             false -> {
@@ -2958,8 +2928,7 @@ machine find_member(
         identity: bool,
         remaining: u64
     ) -> Member
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || key == 0 || slot >= locals.member_count || slot >= locals.members.length -> Member { .. },
             _ -> {
@@ -3106,8 +3075,7 @@ machine descend(
     end: u64,
     depth: u64
 ) -> u64
-    requires depth <= path.len
-{
+    requires depth <= path.len {
     let member: Member = locate(locals, path, field, identity, base, slot, end, depth);
     transition member.id != 0 && member.storage == 0 {
         true -> member.first,
@@ -3126,8 +3094,7 @@ machine locate(
     depth: u64
 ) -> Member
     requires depth <= path.len
-    terminates by path.len - depth
-{
+    terminates by path.len - depth {
     transition {
         depth == path.len -> {
             mutable row: Member = find_member(locals, slot, end, field, identity);
@@ -3172,8 +3139,7 @@ public machine cleanup(
         before: u64,
         roots: |sets|::PlaceSet
     ) -> RemainingRoots
-        terminates by remaining
-    {
+        terminates by remaining {
         let invalid: RemainingRoots = RemainingRoots { .. };
         transition {
             remaining == 0 -> RemainingRoots { ok: true, roots: roots },
@@ -3340,13 +3306,13 @@ public machine replace_record(
             }
         }
     }
+
     machine mark_fields(
         locals: @mutable Locals,
         dest: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             !mark_write(locals, dest, remaining - 1) -> false,

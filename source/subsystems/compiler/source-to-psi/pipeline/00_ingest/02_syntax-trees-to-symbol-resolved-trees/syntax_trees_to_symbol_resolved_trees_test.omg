@@ -10,8 +10,7 @@ public trait SyntaxTreesToSymbolResolvedTreesTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine require_ok(
 
 public machine test_stage02_resolve_envelope()
     satisfies SyntaxTreesToSymbolResolvedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_res: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::validate_stage02_resolve_envelope(1u64);
     require_ok(ok_res.status == |stage02|::STAGE02_OK);
     require_ok(ok_res.arg_resolution_active);
@@ -38,8 +36,7 @@ public machine test_stage02_resolve_envelope()
 
 public machine test_stage02_resolve_closure_phases()
     satisfies SyntaxTreesToSymbolResolvedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |stage02|::Stage02ResolveSpec = |stage02|::default_stage02_resolve_spec(1u64);
     let ok: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::admit_stage02_resolve_closure(base);
     require_ok(ok.status == |stage02|::STAGE02_OK);
@@ -84,8 +81,7 @@ public machine test_stage02_resolve_closure_phases()
 
 public machine test_wired_all_stage02_entrypoints()
     satisfies SyntaxTreesToSymbolResolvedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // syntax_trees_to_symbol_resolved_trees.omg through facade
     require_ok(|ep|::stage02_syntax_trees_to_symbol_resolved_trees_ready());
     let ok_env: |stage02|::Stage02ResolveEnvelopeResult = |ep|::validate_stage02_resolve_envelope(2u64);

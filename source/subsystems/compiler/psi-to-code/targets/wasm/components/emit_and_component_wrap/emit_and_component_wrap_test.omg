@@ -8,8 +8,7 @@ public trait BackendWasmEmitAndComponentWrapTests {
 public data BackendWasmEmitAndComponentWrapTestFn = machine() crashes? Trap;
 
 public machine run_wasm_emit_and_component_wrap_test<const Test: BackendWasmEmitAndComponentWrapTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -17,8 +16,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -29,8 +27,7 @@ machine require_true(
 
 public machine test_entry_wrapper_materialized_frame_and_indirect_table()
     satisfies BackendWasmEmitAndComponentWrapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|emit_mod|::decide_entry_wrapper_policy(true, true, false, false, false) == |emit_mod|::ENTRY_WRAPPER_NONE);
     require_true(|emit_mod|::decide_entry_wrapper_policy(false, true, true, true, false) == |emit_mod|::ENTRY_WRAPPER_COMPONENT_RUN);
     require_true(|emit_mod|::decide_entry_wrapper_policy(false, true, false, true, true) == |emit_mod|::ENTRY_WRAPPER_START_WITH_PROC_EXIT);
@@ -58,8 +55,7 @@ public machine test_entry_wrapper_materialized_frame_and_indirect_table()
 
 public machine test_component_shim_partition_and_wit_record_toposort()
     satisfies BackendWasmEmitAndComponentWrapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let kinds: [u64; 4] = [
         |emit_mod|::LOWERING_SCALAR_FUNC,
         |emit_mod|::LOWERING_RESOURCE_DROP,
@@ -153,8 +149,7 @@ public machine test_component_shim_partition_and_wit_record_toposort()
 
 public machine test_materialized_entry_slots_into_exceeds_legacy_caps()
     satisfies BackendWasmEmitAndComponentWrapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let extent_spec: |emit_mod|::StructuralParamLayoutSpec = |emit_mod|::StructuralParamLayoutSpec {
         size_bytes: 16u64,
         align_bytes: 8u64,
@@ -200,8 +195,7 @@ public machine test_materialized_entry_slots_into_exceeds_legacy_caps()
     )
         reaches none
         requires param_index <= out_params.length
-        terminates by out_params.length - param_index
-    {
+        terminates by out_params.length - param_index {
         match param_index < out_params.length {
             false -> {},
             true -> {
@@ -214,8 +208,7 @@ public machine test_materialized_entry_slots_into_exceeds_legacy_caps()
 
 public machine test_toposort_wit_records_csr_exceeds_legacy_caps()
     satisfies BackendWasmEmitAndComponentWrapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 20 records in reverse order: record 1 has 0 deps, records 2..19 depend on (id - 1),
     // and record 20 depends on 6 earlier records [1, 4, 8, 12, 16, 19] (exceeding both 16-record and 4-dep caps).
     mutable record_ids: [u64; 20];
@@ -307,8 +300,7 @@ public machine test_toposort_wit_records_csr_exceeds_legacy_caps()
         requires counts.length == 20u64
         requires deps.length == 24u64
         requires slot_index >= 1u64 && slot_index <= 20u64
-        terminates by 20u64 - slot_index
-    {
+        terminates by 20u64 - slot_index {
         match slot_index < 20u64 {
             false -> {},
             true -> {

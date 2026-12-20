@@ -280,8 +280,7 @@ machine same(
     byte_index: u64
 ) -> bool
     requires byte_index <= a.length
-    terminates by a.length - byte_index
-{
+    terminates by a.length - byte_index {
     transition {
         a.length != b.length -> false,
         byte_index == a.length -> true,
@@ -318,8 +317,7 @@ public machine valid_goals(
         index: u64
     ) -> bool
         requires index <= links.length
-        terminates by links.length - index
-    {
+        terminates by links.length - index {
         transition index < links.length {
             false -> true,
             true -> {

@@ -104,8 +104,7 @@ machine empty_directories(
         index: u64
     ) -> bool
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition {
             index == rows.length || id == 0 -> false,
             rows[index].header.type_id != id -> empty_record(rows, id, index + 1),
@@ -295,8 +294,7 @@ public machine case_label(
     ) -> u64
         requires end <= name.length
         ensures result <= end
-        terminates by end
-    {
+        terminates by end {
         transition {
             end < 2 -> 0,
             name[end - 1] == 58 && name[end - 2] == 58 -> end,

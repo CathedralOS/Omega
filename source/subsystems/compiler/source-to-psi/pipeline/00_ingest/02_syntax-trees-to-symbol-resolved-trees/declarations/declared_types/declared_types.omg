@@ -84,8 +84,7 @@ machine contains_u64_step(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx >= values.length {
         true -> false,
         false -> {
@@ -113,8 +112,7 @@ machine binary_search_u64_step(
 ) -> u64
     requires limit <= sorted.length && low_index <= limit && remaining_span <= limit - low_index
     ensures result <= limit
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -139,8 +137,7 @@ public machine lower_bound_u64(
     target: u64
 ) -> u64
     requires len <= sorted.length
-    ensures result <= len
-{
+    ensures result <= len {
     binary_search_u64_step(sorted, target, len, 0u64, len)
 }
 
@@ -150,8 +147,7 @@ machine shift_right_step(
     cursor: u64
 ) -> u64
     requires pos <= cursor && cursor < buf.length
-    terminates by cursor - pos
-{
+    terminates by cursor - pos {
     match cursor <= pos {
         true -> pos,
         false -> {
@@ -173,8 +169,7 @@ public machine insert_sorted_unique(
     value: u64
 ) -> u64
     requires len <= buf.length
-    ensures result <= buf.length
-{
+    ensures result <= buf.length {
     match len == 0u64 {
         true ->
             match len < buf.length {
@@ -230,8 +225,7 @@ machine count_public_roles_step(
 ) -> u64
     requires idx <= roles.length && acc <= idx
     ensures result <= roles.length
-    terminates by roles.length - idx
-{
+    terminates by roles.length - idx {
     match idx >= roles.length {
         true -> acc,
         false -> {
@@ -250,8 +244,7 @@ machine has_opening_arg_step(
     idx: u64
 ) -> bool
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx >= args.length {
         true -> false,
         false -> {
@@ -275,8 +268,7 @@ machine count_non_opening_args_step(
 ) -> u64
     requires idx <= args.length && acc <= idx
     ensures result <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx >= args.length {
         true -> acc,
         false -> {
@@ -344,8 +336,7 @@ machine has_requires_contract_step(
     idx: u64
 ) -> bool
     requires idx <= contracts.length
-    terminates by contracts.length - idx
-{
+    terminates by contracts.length - idx {
     match idx >= contracts.length {
         true -> false,
         false -> {
@@ -367,8 +358,7 @@ machine has_value_binder_step(
     idx: u64
 ) -> bool
     requires idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     match idx >= binders.length {
         true -> false,
         false -> {
@@ -407,8 +397,7 @@ machine push_if_present(
     value: u64
 ) -> u64
     requires len <= pending.length
-    ensures result <= pending.length
-{
+    ensures result <= pending.length {
     match present {
         false -> len,
         true -> {
@@ -433,8 +422,7 @@ machine mark_header_worklist_step(
     budget: u64
 ) -> u64
     requires pending_len <= pending.length && seen_len <= seen.length
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 {
         true -> seen_len,
         false -> {
@@ -488,8 +476,7 @@ machine dt_all_false_loop(
     limit: u64
 ) -> bool
     requires limit <= marked.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> true,
         true ->
@@ -506,8 +493,7 @@ machine dt_clear_bools_loop(
     limit: u64
 )
     requires limit <= marked.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -523,8 +509,7 @@ machine dt_u64_strictly_ascending(
     len: u64
 ) -> bool
     requires len <= values.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true -> {
@@ -547,8 +532,7 @@ machine dt_sift_down_u64(
     heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -584,8 +568,7 @@ machine dt_heapify_u64(
     len: u64
 )
     requires len <= values.length && next_count <= len
-    terminates by next_count
-{
+    terminates by next_count {
     transition next_count == 0u64 {
         true -> {},
         false -> {
@@ -601,8 +584,7 @@ machine dt_drain_heap_u64(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -620,8 +602,7 @@ machine dt_sort_u64_slice(
     values: @mutable [u64],
     len: u64
 )
-    requires len <= values.length
-{
+    requires len <= values.length {
     transition len > 1u64 {
         true ->
             match dt_u64_strictly_ascending(@values[..], 0u64, len) {
@@ -645,8 +626,7 @@ machine dt_push_unmarked_child(
     child: u64
 ) -> PushChildState
     requires node_count <= marked.length && state.pending_len <= pending.length && state.seen_len <= seen.length
-    ensures result.pending_len <= pending.length && result.seen_len <= seen.length
-{
+    ensures result.pending_len <= pending.length && result.seen_len <= seen.length {
     match !state.ok || !present || child >= node_count {
         true -> state,
         false ->
@@ -685,8 +665,7 @@ machine mark_header_push_marked_step(
 ) -> HeaderMarkResult
     requires nodes.length <= marked.length && pending_len <= pending.length && seen_len <= seen.length
     ensures result.visited_count <= seen.length
-    terminates by budget
-{
+    terminates by budget {
     transition pending_len == 0u64 {
         true -> HeaderMarkResult { ok: true, visited_count: seen_len },
         false -> {
@@ -729,8 +708,7 @@ public machine mark_header_references_checked(
     seen: @mutable [u64],
     marked: @mutable [bool]
 ) -> HeaderMarkResult
-    ensures result.visited_count <= seen.length
-{
+    ensures result.visited_count <= seen.length {
     match marked.length < nodes.length {
         true -> HeaderMarkResult { ok: false, visited_count: 0u64 },
         false -> {
@@ -869,8 +847,7 @@ machine join_source_spans_step(
     end: u64
 ) -> JoinedSpanResult
     requires idx <= segments.length
-    terminates by segments.length - idx
-{
+    terminates by segments.length - idx {
     match idx >= segments.length {
         true -> JoinedSpanResult { valid: true, source_id: source_id, start: start, end: end },
         false -> {

@@ -11,8 +11,7 @@ public machine include_row(
     capacity: u64
 ) -> OutputCounts
     requires counts.written_count <= capacity
-    ensures result.written_count <= capacity
-{
+    ensures result.written_count <= capacity {
     let written: u64 = match counts.written_count < capacity {
         true -> counts.written_count + 1u64,
         false -> counts.written_count

@@ -9,8 +9,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_eq_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -35,8 +33,7 @@ machine assert_eq_bool(
 
 public machine test_selection_validation_and_acquisition_policy()
     satisfies GitResolutionSelectionAndExactObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_eq_u64(
         |grse|::validate_exact_git_revision_spec(|grse|::ExactRevisionInput {
             commit_algo: |grse|::ALGO_SHA1,
@@ -81,8 +78,7 @@ public machine test_selection_validation_and_acquisition_policy()
 
 public machine test_exact_objects_fetch_gating_and_kind_checks()
     satisfies GitResolutionSelectionAndExactObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Both commit and tree present -> no fetch needed
     let present: |grse|::ExactFetchDecision = |grse|::decide_exact_revision_fetch(|grse|::ExactObjectProbeInput {
         revision_algo: |grse|::ALGO_SHA1,
@@ -142,8 +138,7 @@ public machine test_exact_objects_fetch_gating_and_kind_checks()
 
 public machine test_bounded_git_fetch_sentinel_plan()
     satisfies GitResolutionSelectionAndExactObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok: |grse|::BoundedFetchPlan = |grse|::plan_bounded_git_fetch(1048576u64);
     assert_eq_u64(ok.status, |grse|::STATUS_OK);
     assert_eq_u64(ok.blob_limit_sentinel, 1048577u64);
@@ -155,8 +150,7 @@ public machine test_bounded_git_fetch_sentinel_plan()
 
 public machine test_fail_closed_unknown_algorithms_and_selection_kinds()
     satisfies GitResolutionSelectionAndExactObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unknown or missing commit/tree hash algorithms fail closed.
     assert_eq_u64(
         |grse|::validate_exact_git_revision_spec(|grse|::ExactRevisionInput {

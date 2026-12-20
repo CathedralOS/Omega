@@ -76,8 +76,7 @@ machine find_type_loop(
     type_id: u64
 ) -> TypeLookup
     requires remaining <= types.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> TypeLookup { found: false, idx: 0u64 },
         _ -> {
@@ -197,6 +196,7 @@ public machine seal_reference_field(
 
 public data AccessViewInputRow [copy] {
     machine: u64;
+
     runtime_position: u64;
     demand_matches: bool;
 }
@@ -218,8 +218,7 @@ machine contains_place_loop(
     place: u64
 ) -> bool
     requires remaining <= places.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         _ -> {
@@ -243,8 +242,7 @@ machine collect_access_formals_into_loop(
     requires idx <= inputs.length
     requires out_count <= out_places.length
     ensures result.count <= out_places.length
-    terminates by inputs.length - idx
-{
+    terminates by inputs.length - idx {
     match idx == inputs.length {
         true -> AccessFormalsWriteOutcome { status: ERR_OK, count: out_count },
         _ -> {
@@ -277,8 +275,7 @@ public machine resolve_access_formals_into(
     inputs: @[AccessViewInputRow],
     out_places: @mutable [u64]
 ) -> AccessFormalsWriteOutcome
-    ensures result.count <= out_places.length
-{
+    ensures result.count <= out_places.length {
     match inputs.length == 0u64 {
         true -> AccessFormalsWriteOutcome { status: ERR_OK, count: 0u64 },
         _ -> collect_access_formals_into_loop(machine, param_places, inputs, 0u64, out_places, 0u64)
@@ -329,8 +326,7 @@ machine find_scalar_loop(
     value_id: u64
 ) -> ScalarEntry
     requires remaining <= entries.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 },
         _ -> {
@@ -349,8 +345,7 @@ machine find_overflow_position_sorted(
     value_id: u64
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     search_span(entries, entry_count, value_id, 0u64, entry_count)
 
     machine search_span(
@@ -362,8 +357,7 @@ machine find_overflow_position_sorted(
     ) -> u64
         requires limit_count <= entries.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length
-    {
+        terminates by span_length {
         transition (span_length == 0u64) {
             true -> low_index,
             false -> {
@@ -396,8 +390,7 @@ machine find_overflow_sorted(
     entry_count: u64,
     value_id: u64
 ) -> ScalarEntry
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     let entry_index: u64 = find_overflow_position_sorted(entries, entry_count, value_id);
     match entry_index < entry_count && entries[entry_index].value_id == value_id {
         true -> entries[entry_index],
@@ -411,8 +404,7 @@ machine shift_overflow_right(
     cursor_index: u64
 )
     requires insert_index <= cursor_index && cursor_index < entries.length
-    terminates by cursor_index - insert_index
-{
+    terminates by cursor_index - insert_index {
     transition cursor_index > insert_index {
         true -> {
             let prev_index: u64 = cursor_index - 1u64;
@@ -429,8 +421,7 @@ machine shift_overflow_left(
     new_count: u64
 )
     requires new_count < entries.length && entry_index <= new_count
-    terminates by new_count - entry_index
-{
+    terminates by new_count - entry_index {
     transition entry_index < new_count {
         true -> {
             let next_index: u64 = entry_index + 1u64;
@@ -451,8 +442,7 @@ public data ScalarValuesState [copy] {
 
 public machine scalar_values_state_init(
 ) -> ScalarValuesState
-    ensures !result.has_inserted && result.overflow_count == 0u64
-{
+    ensures !result.has_inserted && result.overflow_count == 0u64 {
     ScalarValuesState {
         inserted_id: 0u64,
         inserted_payload: 0u64,
@@ -468,8 +458,7 @@ public machine scalar_values_get_from(
     live: @[ScalarEntry],
     value_id: u64
 ) -> ScalarEntry
-    requires state.overflow_count <= overflow.length
-{
+    requires state.overflow_count <= overflow.length {
     match state.has_inserted && state.inserted_id == value_id {
         true -> ScalarEntry {
                 value_id: state.inserted_id,
@@ -493,8 +482,7 @@ public machine scalar_values_insert_into(
     entry: ScalarEntry
 ) -> bool
     requires state.overflow_count <= overflow.length
-    ensures state.overflow_count <= overflow.length
-{
+    ensures state.overflow_count <= overflow.length {
     match entry.kind == SCALAR_NONE || entry.kind > SCALAR_INT_RUNTIME {
         true -> false,
         _ -> {
@@ -547,8 +535,7 @@ public machine scalar_values_remove_inserted_into(
     value_id: u64
 ) -> ScalarEntry
     requires state.overflow_count <= overflow.length
-    ensures state.overflow_count <= overflow.length
-{
+    ensures state.overflow_count <= overflow.length {
     match state.has_inserted && state.inserted_id == value_id {
         true -> {
             let res: ScalarEntry = ScalarEntry {
@@ -581,8 +568,7 @@ public machine scalar_values_get(
     value_id: u64
 ) -> ScalarEntry
     requires table.overflow_count <= MAX_VALUES
-    requires table.live_count <= MAX_VALUES
-{
+    requires table.live_count <= MAX_VALUES {
     let st: ScalarValuesState = ScalarValuesState {
         inserted_id: table.inserted_id,
         inserted_payload: table.inserted_payload,
@@ -600,8 +586,7 @@ public machine scalar_values_insert(
     requires table.overflow_count <= MAX_VALUES
     requires table.live_count <= MAX_VALUES
     ensures table.overflow_count <= MAX_VALUES
-    ensures table.live_count <= MAX_VALUES
-{
+    ensures table.live_count <= MAX_VALUES {
     mutable st: ScalarValuesState = ScalarValuesState {
         inserted_id: table.inserted_id,
         inserted_payload: table.inserted_payload,
@@ -625,8 +610,7 @@ public machine scalar_values_remove_inserted(
     requires table.overflow_count <= MAX_VALUES
     requires table.live_count <= MAX_VALUES
     ensures table.overflow_count <= MAX_VALUES
-    ensures table.live_count <= MAX_VALUES
-{
+    ensures table.live_count <= MAX_VALUES {
     mutable st: ScalarValuesState = ScalarValuesState {
         inserted_id: table.inserted_id,
         inserted_payload: table.inserted_payload,
@@ -657,8 +641,7 @@ machine has_matching_length_op_loop(
     length_value: u64
 ) -> bool
     requires remaining <= ops.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         _ -> {
@@ -726,8 +709,7 @@ machine path_has_forbidden_segment_loop(
     remaining: u64
 ) -> bool
     requires remaining <= path.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         _ -> {
@@ -797,8 +779,7 @@ public machine check_shared_owner_view_with_path(
 public machine check_shared_owner_view(
     q: SharedOwnerViewQuery
 ) -> u8
-    requires q.path_len <= MAX_PATH
-{
+    requires q.path_len <= MAX_PATH {
     let spec: SharedOwnerViewSpec = SharedOwnerViewSpec {
         bounded_capacity: q.bounded_capacity,
         source_byte_offset: q.source_byte_offset,
@@ -881,8 +862,7 @@ public machine propagate_reference_bearing_types_csr_into(
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = true;
@@ -902,8 +882,7 @@ public machine propagate_reference_bearing_types_csr_into(
     ) -> u64
         requires n <= 4294967295u64 && n <= seeds.length && n <= marked.length && n <= worklist.length && slot_index <= n && tail_index <= slot_index
         ensures result <= n
-        terminates by n - slot_index
-    {
+        terminates by n - slot_index {
         transition slot_index < n {
             true ->
                 match seeds[slot_index] {
@@ -927,8 +906,7 @@ public machine propagate_reference_bearing_types_csr_into(
         slot_index: u64
     )
         requires limit <= offsets.length && slot_index <= limit
-        terminates by limit - slot_index
-    {
+        terminates by limit - slot_index {
         transition slot_index < limit {
             true -> {
                 offsets[slot_index] = 0u64;
@@ -946,8 +924,7 @@ public machine propagate_reference_bearing_types_csr_into(
         edge_index: u64
     )
         requires n < offsets.length && edge_index <= edge_rows.length
-        terminates by edge_rows.length - edge_index
-    {
+        terminates by edge_rows.length - edge_index {
         transition edge_index < edge_rows.length {
             true -> {
                 let child_slot: u64 = edge_rows[edge_index].child_slot as u64;
@@ -984,8 +961,7 @@ public machine propagate_reference_bearing_types_csr_into(
         slot_index: u64
     )
         requires n < offsets.length && n <= cursors.length && slot_index <= n
-        terminates by n - slot_index
-    {
+        terminates by n - slot_index {
         transition slot_index < n {
             true -> {
                 let start_offset: u64 = offsets[slot_index];
@@ -1011,8 +987,7 @@ public machine propagate_reference_bearing_types_csr_into(
         edge_index: u64
     )
         requires n <= 4294967295u64 && n <= cursors.length && edge_cap <= parents.length && edge_index <= edge_rows.length
-        terminates by edge_rows.length - edge_index
-    {
+        terminates by edge_rows.length - edge_index {
         transition edge_index < edge_rows.length {
             true -> {
                 let child_slot: u64 = edge_rows[edge_index].child_slot as u64;
@@ -1046,8 +1021,7 @@ public machine propagate_reference_bearing_types_csr_into(
         tail_index: u64
     ) -> u64
         requires n <= 4294967295u64 && n < offsets.length && n <= marked.length && n <= worklist.length && head_index <= tail_index && tail_index <= n
-        terminates by n - head_index
-    {
+        terminates by n - head_index {
         transition head_index < tail_index {
             true -> {
                 let child_slot: u64 = worklist[head_index] as u64;
@@ -1081,8 +1055,7 @@ public machine propagate_reference_bearing_types_csr_into(
     ) -> u64
         requires n <= 4294967295u64 && n <= marked.length && n <= worklist.length && edge_index <= edge_end && edge_end <= parents.length && tail_index <= n
         ensures result >= tail_index && result <= n
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             true -> {
                 let parent_slot: u64 = parents[edge_index] as u64;

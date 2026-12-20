@@ -48,7 +48,6 @@ public machine collect_requirement_closure_checked(
     visited: @mutable [bool],
     seen: @mutable [|td|::RequirementKey]
 ) -> |td|::ClosureCollectResult
-    ensures result.count <= seen.length
-{
+    ensures result.count <= seen.length {
     |td|::collect_requirement_closure_checked(traits, edges, root_idx, stack, visited, seen)
 }

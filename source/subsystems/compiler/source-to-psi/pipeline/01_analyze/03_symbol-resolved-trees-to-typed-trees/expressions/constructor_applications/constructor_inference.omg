@@ -51,8 +51,7 @@ machine scan_array_element_types(
     current_type: u32
 ) -> u32
     requires element_index <= element_types.length
-    terminates by element_types.length - element_index
-{
+    terminates by element_types.length - element_index {
     transition element_index == element_types.length {
         true -> current_type,
         false -> {
@@ -106,8 +105,7 @@ machine scan_call_result_parameters(
     parameter_index: u64
 ) -> bool
     requires parameter_index <= parameters.length
-    terminates by parameters.length - parameter_index
-{
+    terminates by parameters.length - parameter_index {
     transition parameter_index == parameters.length {
         true -> true,
         false -> {
@@ -162,8 +160,7 @@ machine scan_locator_const_defaults(
     requires parameter_index <= parameters.length
     requires filled_count <= parameter_index
     requires parameters.length == inferred_slots.length
-    terminates by parameters.length - parameter_index
-{
+    terminates by parameters.length - parameter_index {
     transition parameter_index == parameters.length {
         true -> filled_count,
         false -> {
@@ -191,8 +188,7 @@ public machine fill_locator_inactive_const_defaults(
     zero_const_handle: u32
 ) -> u64
     requires parameters.length <= 1048576u64
-    requires parameters.length == inferred_slots.length
-{
+    requires parameters.length == inferred_slots.length {
     transition is_external_binding_locator && (parameters.length == 3u64) && (zero_const_handle != CTOR_INFER_ABSENT) {
         false -> 0u64,
         true -> scan_locator_const_defaults(parameters, inferred_slots, zero_const_handle, 0u64, 0u64)

@@ -10,8 +10,7 @@ public trait SourceAcquisitionIdentityTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -392,8 +391,7 @@ machine str_bad_traversal(
 
 public machine test_github_and_gitlab_normalization_and_zero_rescan()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_https: |gl|::ParsedGitLocator = |gl|::parse_git_locator(str_github_https());
     assert_true(p_https.err == |gl|::ID_OK);
     assert_true(p_https.scheme_allocs == 0u64);
@@ -417,8 +415,7 @@ public machine test_github_and_gitlab_normalization_and_zero_rescan()
 
 public machine test_generic_git_port_and_rejection_rules()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let gen: |gl|::NormalizedGitLineage = |gl|::normalize_git_lineage(str_generic_ssh_port());
     assert_true(gen.err == |gl|::ID_OK);
     assert_true(gen.kind == |gl|::LINEAGE_GIT);
@@ -445,8 +442,7 @@ public machine test_generic_git_port_and_rejection_rules()
 
 public machine test_git_object_id_and_zero_alloc_resolution()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sha1_hex: [u8; 64] = [
         48u8,
         49u8,
@@ -617,8 +613,7 @@ public machine test_git_object_id_and_zero_alloc_resolution()
 
 public machine test_wired_source_acquisition_identity_entrypoints()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_loc: |gl|::Str64 = |gl|::empty_str64();
     let parsed_bad: |gl|::ParsedGitLocator = |ep|::identity_parse_git_locator(empty_loc);
     assert_true(parsed_bad.err != |gl|::ID_OK);
@@ -628,8 +623,7 @@ public machine test_wired_source_acquisition_identity_entrypoints()
 
 public machine test_unbounded_slice_git_locators_lineage_and_oid_parsing()
     satisfies SourceAcquisitionIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 84-byte GitHub HTTPS URL (> legacy 64-byte Str64 cap)
     let gh_long: @[u8] = "HTTPS://GitHub.COM/CathedralOS-Systems-Org/omega-package-manager-source-registry.git";
     let gh_norm: |gl|::NormalizedGitLineageSpan = |ep|::identity_normalize_git_lineage_slice(gh_long);

@@ -180,8 +180,7 @@ machine mp_slice_eq_u64(
         i: u64
     ) -> bool
         requires i <= len && start <= buf.length && len <= buf.length - start && len <= other.length
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 transition buf[start + i] == other[i] {
@@ -219,8 +218,7 @@ machine mp_intern_u64_span_slice(
         start: u64
     ) -> SpanInternResult
         requires start <= cur_len && cur_len <= buf.length && item_len <= items.length
-        terminates by cur_len - start
-    {
+        terminates by cur_len - start {
         transition start < cur_len && item_len <= cur_len - start {
             true -> {
                 transition mp_slice_eq_u64(@buf[..], start, item_len, items, item_len) {
@@ -249,8 +247,7 @@ machine mp_intern_u64_span_slice(
         i: u64
     )
         requires i <= item_len && cur_len <= buf.length && item_len <= buf.length - cur_len && item_len <= items.length
-        terminates by item_len - i
-    {
+        terminates by item_len - i {
         transition i < item_len {
             true -> {
                 buf[cur_len + i] = items[i];
@@ -330,8 +327,7 @@ machine mp_insert_sorted_unique_slice(
         val: u64
     ) -> u64
         requires low_index <= scratch.length && span <= scratch.length - low_index
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
@@ -357,8 +353,7 @@ machine mp_insert_sorted_unique_slice(
         j: u64
     )
         requires pos <= j && j < scratch.length
-        terminates by j - pos
-    {
+        terminates by j - pos {
         transition j > pos {
             true -> {
                 scratch[j] = scratch[j - 1u64];
@@ -387,8 +382,7 @@ public machine mp_find_node_slice(
         limit: u64
     ) -> u64
         requires i <= limit && limit <= nodes.length
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true -> {
                 transition prop_node_eq(nodes[i], node) {
@@ -678,8 +672,7 @@ machine mp_combine_child_inputs_slice(
         acc: InspectSummary
     ) -> InspectSummary
         requires i <= limit && limit <= parts.length && node_limit <= inputs.length
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true -> {
                 let child: u64 = parts[i];
@@ -737,8 +730,7 @@ machine mp_combine_child_inputs_slice(
         i: u64
     ) -> bool
         requires i <= limit && limit <= parts.length && node_limit <= inputs.length
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true -> {
                 let child: u64 = parts[i];
@@ -770,8 +762,7 @@ machine mp_combine_child_inputs_slice(
         k: u64
     ) -> bool
         requires k <= len && start <= input_values.length && len <= input_values.length - start
-        terminates by len - k
-    {
+        terminates by len - k {
         transition k < len {
             true -> {
                 let v: u64 = input_values[start + k];
@@ -1002,8 +993,7 @@ public machine mp_conjuncts_slice(
         idx: u64
     )
         requires limit <= buf.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx >= limit {
             true -> {},
             _ -> {
@@ -1021,8 +1011,7 @@ public machine mp_conjuncts_slice(
     )
         requires k <= sub_members.length
         requires dst_end <= stack.length && k <= dst_end
-        terminates by k
-    {
+        terminates by k {
         transition k > 0u64 {
             true -> {
                 let idx: u64 = k - 1u64;
@@ -1041,8 +1030,7 @@ public machine mp_conjuncts_slice(
         sp: u64
     ) -> PushMembersResult
         requires sp <= stack.length
-        ensures !result.ok || result.next_sp <= stack.length
-    {
+        ensures !result.ok || result.next_sp <= stack.length {
         match start <= members.length && len <= members.length - start && len <= stack.length - sp {
             false -> PushMembersResult { ok: false, next_sp: sp },
             true -> {
@@ -1066,8 +1054,7 @@ public machine mp_conjuncts_slice(
     ) -> bool
         requires limit <= nodes.length && limit <= visited.length && limit < MP_CONJUNCT_TRAVERSAL_STRIDE
         requires stack.length < MP_CONJUNCT_TRAVERSAL_STRIDE && sp_val <= stack.length && rem_unvisited < MP_CONJUNCT_TRAVERSAL_STRIDE
-        terminates by MP_CONJUNCT_TRAVERSAL_STRIDE * rem_unvisited + sp_val
-    {
+        terminates by MP_CONJUNCT_TRAVERSAL_STRIDE * rem_unvisited + sp_val {
         transition sp_val > 0u64 {
             true -> {
                 let next_sp: u64 = sp_val - 1u64;

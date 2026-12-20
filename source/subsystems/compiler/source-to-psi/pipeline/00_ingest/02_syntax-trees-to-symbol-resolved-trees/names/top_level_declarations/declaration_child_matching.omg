@@ -90,8 +90,7 @@ public machine match_next_child_of_kind(
         skip_nested_machines: bool
     ) -> u64
         requires current_cursor <= children.length
-        terminates by children.length - current_cursor
-    {
+        terminates by children.length - current_cursor {
         transition current_cursor < children.length && skip_nested_machines {
             false -> current_cursor,
             true ->
@@ -189,8 +188,7 @@ machine template_subjects_clear_slots_slice(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index == slots.length {
         true -> {},
         false -> {
@@ -209,8 +207,7 @@ machine template_subjects_place_slot_slice(
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probe_step <= slots.length
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     transition probe_step == slots.length {
         true -> false,
         false ->
@@ -239,8 +236,7 @@ machine template_subjects_rebuild_slots_slice_step(
     requires slots.length > 0u64
     requires row_count <= rows.length
     requires row_position <= row_count
-    terminates by row_count - row_position
-{
+    terminates by row_count - row_position {
     transition row_position == row_count {
         true -> true,
         false -> {
@@ -263,8 +259,7 @@ machine template_subjects_find_linear_slice(
     requires row_count <= rows.length
     requires row_position <= row_count
     ensures result <= row_count
-    terminates by row_count - row_position
-{
+    terminates by row_count - row_position {
     transition row_position == row_count {
         true -> row_count,
         false ->
@@ -289,8 +284,7 @@ machine template_subjects_find_open_slice(
     requires slot_index < slots.length
     requires probe_step <= slots.length
     ensures result <= row_count
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     transition probe_step == slots.length {
         true -> row_count,
         false -> {
@@ -322,8 +316,7 @@ machine template_subjects_find_row_slices(
     name_id: u64
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     match using_open_slots {
         true ->
             match slots.length == 0u64 {
@@ -372,8 +365,7 @@ public machine template_subjects_insert_slices(
     name_id: u64,
     subject_symbol: u32
 ) -> TemplateSubjectsInsertResult
-    ensures result.state.row_count <= rows.length || !result.ok
-{
+    ensures result.state.row_count <= rows.length || !result.ok {
     let row_count: u64 = state.row_count;
     match row_count > rows.length || (state.using_open_slots && slots.length == 0u64) {
         true -> TemplateSubjectsInsertResult { ok: false, state: state },

@@ -13,8 +13,7 @@ machine row_index(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         type_id == 0 || index >= rows.length -> rows.length,
         rows[index].header.type_id == type_id -> index,
@@ -77,8 +76,7 @@ machine descriptors(
     index: u64
 ) -> bool
     requires index <= spans.length
-    terminates by spans.length - index
-{
+    terminates by spans.length - index {
     transition {
         index == spans.length -> used == end,
         index >= cells.length || used > end || start > |st|::MAX_BYTE_ARENA || end > |st|::MAX_BYTE_ARENA - start -> false,

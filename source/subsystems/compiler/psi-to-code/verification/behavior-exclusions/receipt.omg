@@ -140,8 +140,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true -> {
                 transition a[i] == b[i] {
@@ -182,8 +181,7 @@ machine span_bytes_eq(
         requires bs_ <= pool_b.length
         requires len <= pool_b.length - bs_
         requires i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 transition pool_a[as_ + i] == pool_b[bs_ + i] {
@@ -231,8 +229,7 @@ public machine canonical_set_covers_slice(
     ) -> bool
         requires sn <= spans.length
         requires j <= sn
-        terminates by sn - j
-    {
+        terminates by sn - j {
         transition j < sn {
             true -> {
                 transition span_bytes_eq(super_pool, spans[j], req_pool, target) {
@@ -256,8 +253,7 @@ public machine canonical_set_covers_slice(
         requires sn <= super_spans.length
         requires rn <= req_spans.length
         requires i <= rn
-        terminates by rn - i
-    {
+        terminates by rn - i {
         transition i < rn {
             true -> {
                 transition contains_service(super_spans, sn, super_pool, req_spans[i], req_pool, 0u64) {
@@ -318,8 +314,7 @@ machine all_spans_in_bounds(
 ) -> bool
     requires n <= spans.length
     requires i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             transition span_in_bounds(pool, spans[i]) {
@@ -352,8 +347,7 @@ machine count_bits_u16(
 ) -> u64
     requires bit <= 16u8
     requires acc <= bit as u64
-    terminates by 16u8 - bit
-{
+    terminates by 16u8 - bit {
     transition bit < 16u8 {
         true -> {
             let hit: u64 = match (m & |auth|::authority_class_bit(bit)) != 0u16 {
@@ -458,8 +452,7 @@ public machine compute_receipt_digest_checked_slice(
     )
         requires n <= machines.length
         requires i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 |dde|::dde_u64(enc, machines[i]);
@@ -478,8 +471,7 @@ public machine compute_receipt_digest_checked_slice(
     )
         requires n <= spans.length
         requires i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 feed_span(enc, pool, spans[i]);
@@ -506,8 +498,7 @@ public machine compute_receipt_digest_checked_slice(
         tag: u8
     )
         requires tag <= 16u8
-        terminates by 16u8 - tag
-    {
+        terminates by 16u8 - tag {
         transition tag < 16u8 {
             true -> {
                 feed_phys_tag(enc, mask, tag);
@@ -717,8 +708,7 @@ machine u64_slices_eq(
     nb: u64
 ) -> bool
     requires na <= a.length
-    requires nb <= b.length
-{
+    requires nb <= b.length {
     transition na != nb {
         true -> false,
         _ -> step(a, b, na, 0u64)
@@ -733,8 +723,7 @@ machine u64_slices_eq(
         requires n <= a.length
         requires n <= b.length
         requires i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 transition a[i] == b[i] {

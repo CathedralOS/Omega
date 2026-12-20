@@ -55,8 +55,7 @@ public trait IsaX86Tests {
 public data IsaX86TestFn = machine(bufs: @mutable IsaX86Bufs) crashes? Trap;
 
 public machine with_isa_x86_bufs<const Test: IsaX86TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: IsaX86Bufs;
     Test(@mutable bufs);
 }
@@ -64,8 +63,7 @@ public machine with_isa_x86_bufs<const Test: IsaX86TestFn>()
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -75,8 +73,7 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -87,8 +84,7 @@ machine bytes_eq_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         false -> true,
         true ->
@@ -112,8 +108,7 @@ machine bytes_eq(
 public machine test_mxcsr_and_hosted_kernel(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // IEEE float MXCSR encodings: 0, 4, 127, 128, 0x1234, and 0x8000_0000 reject.
     assert_true(|ifl|::OMEGA_CANONICAL_MXCSR == 8064u32);
     let st4: |ifl|::MxcsrEncoded = |ifl|::encode_stmxcsr_rsp_displacement(4u32);
@@ -141,8 +136,7 @@ public machine test_mxcsr_and_hosted_kernel(
 public machine test_frame_protocol_and_memory_encoders(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let id_ok: [u8; 32] = |af|::digest32_zero();
     mutable id_bad: [u8; 32] = id_ok;
     id_bad[0u64] = 1u8;
@@ -236,8 +230,7 @@ public machine test_frame_protocol_and_memory_encoders(
 public machine test_selected_emit_and_control(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Base displacement: RAX+0 (1B), RBP+0 (2B disp8=0), RSP+0 (2B SIB), RSP+127 (3B), R12-129 (6B).
     let d0: |sfe|::AppendResult = |sfe|::append_base_displacement(@mutable bufs.sel_buf[..], 0u64, 0u8, 0u8, 0i32);
     assert_true(d0.ok && d0.next_len == 1u64 && bufs.sel_buf[0u64] == 0u8);
@@ -332,8 +325,7 @@ public machine test_selected_emit_and_control(
 public machine test_selected_system_hosted_float_calls(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Memory fences: LFENCE, SFENCE, MFENCE.
     let fl: |sfe|::SmallForm = |sfe|::encode_memory_fence(|sfe|::FENCE_LOAD);
     let fs: |sfe|::SmallForm = |sfe|::encode_memory_fence(|sfe|::FENCE_STORE);
@@ -462,8 +454,7 @@ public machine test_selected_system_hosted_float_calls(
 public machine test_memory_forms(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Ordinary memory: Load8/16/32/64, Store8 (with REX for RSI=6), Store16 (0x66), LEA.
     let l8: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_LOAD, 1u8, 7u8, 0u8, 0u32, @mutable bufs.sel_buf[..]);
     assert_true(l8.ok && l8.next_len == 3u64 && bufs.sel_buf[0u64] == 15u8 && bufs.sel_buf[1u64] == 182u8 && bufs.sel_buf[2u64] == 7u8);
@@ -515,8 +506,7 @@ public machine test_memory_forms(
 public machine test_byte_loops(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // zero_bytes (54B) and copy_bytes (60B).
     let zb: [u8; 54] = |mbl|::encode_zero_bytes(7u8, 6u8, 1u8);
     assert_true(zb[0u64] == 64u8 && zb[1u64] == 185u8 && zb[2u64] == 8u8 && zb[9u64] == 119u8 && zb[10u64] == 20u8 && zb[52u64] == 114u8 && zb[53u64] == 242u8);
@@ -552,8 +542,7 @@ machine check_saturating_forms(
 )
     crashes? Trap
     requires index <= 40 && out.length >= 41
-    terminates by 40 - index
-{
+    terminates by 40 - index {
     transition index >= 40 {
         true -> {},
         false -> {
@@ -585,8 +574,7 @@ machine check_saturating_forms(
 public machine test_saturating_forms(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check_saturating_forms(0, @mutable bufs.sel_buf[..]);
     let mul: u8 = |x86_effects|::SAT_OP_MULTIPLY;
     let u64_carrier: u8 = |sizes|::INT_CARRIER_U64;
@@ -611,8 +599,7 @@ public machine test_saturating_forms(
 public machine test_trapping_convert_forms(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let convert: u8 = |x86_effects|::TRAP_OP_CONVERT;
     let regs: [u8; 3] = [10, 0, 11];
     // Both changes of sign at 64 bits require bit 63 to be clear.
@@ -641,8 +628,7 @@ public machine test_trapping_convert_forms(
 public machine test_trapping_shift_forms(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Scalar forms use R10, RCX, RAX, R11. Keep both conditional
     // skips and both UD2 sites in the 64-bit left-shift encoding.
     let round: |sfe|::AppendResult = |sff|::encode_trapping_binary(|x86_effects|::TRAP_OP_SHIFT_LEFT, false, 64, 10, 1, 0, 11, @mutable bufs.sel_buf[..]);
@@ -666,8 +652,7 @@ public machine test_trapping_shift_forms(
 public machine test_trapping_binary_forms(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // RAX / R9 -> RAX with RDX clobbered. Check the two independent UD2
     // edges, the exact JNE displacement and the final remainder move.
     let div: u8 = |x86_effects|::TRAP_OP_DIVIDE;
@@ -739,8 +724,7 @@ public machine test_trapping_binary_forms(
         offset: u64
     ) -> bool
         requires offset <= expected.length
-        terminates by expected.length - offset
-    {
+        terminates by expected.length - offset {
         transition offset < expected.length && offset < actual.length {
             true ->
                 match actual[offset] == expected[offset] {
@@ -755,8 +739,7 @@ public machine test_trapping_binary_forms(
 public machine test_scalar_integer_forms(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Self-clear zero (2B), u32 (5B low / 6B high), negative i32 (7B) and movabs (10B).
     let m0: |sfe|::AppendResult = |sff|::encode_materialize_i64(0u8, 0u64, true, @mutable bufs.sel_buf[..]);
     assert_true(m0.ok && m0.next_len == 2u64 && bufs.sel_buf[0u64] == 49u8 && bufs.sel_buf[1u64] == 192u8);
@@ -882,8 +865,7 @@ public machine test_scalar_integer_forms(
 public machine test_scalar_float_reg_forms(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // CopyFloat64: identity elision (0B), low regs (4B C5 vmovaps), high rm (5B C4 vmovaps).
     let cf0: |sfe|::AppendResult = |sff|::encode_copy_float64(2u8, 2u8, @mutable bufs.sel_buf[..]);
     assert_true(cf0.ok && cf0.next_len == 0u64);
@@ -921,8 +903,7 @@ public machine test_scalar_float_reg_forms(
 public machine test_scalar_calls_and_ieee_float_arithmetic(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Direct scalar call (e8 00 00 00 00) & tail call (e9 00 00 00 00) templates + validation.
     let sc: |ifac|::ScalarCallTemplate = |ifac|::encode_scalar_call_template(77u64, false);
     assert_true(sc.bytes[0u64] == 232u8 && sc.bytes[4u64] == 0u8 && sc.fixup.kind == |ifac|::CALL_FIXUP_DIRECT_REL32 && sc.fixup.patch_byte_offset == 1u16
@@ -1109,8 +1090,7 @@ public machine test_scalar_calls_and_ieee_float_arithmetic(
 public machine test_system_registers_and_installed_tables(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Immediate port write (PIC EOI 0x20 -> 0x20, 27B) + validation.
     let pw: [u8; 27] = |sr|::encode_immediate_port_write(32u16, 32u8);
     assert_true(pw[0u64] == 73u8 && pw[1u64] == 186u8 && pw[2u64] == 32u8 && pw[15u64] == 32u8 && pw[26u64] == 238u8);
@@ -1194,8 +1174,7 @@ public machine test_system_registers_and_installed_tables(
 public machine test_packed_simd_and_avx2(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 2-byte C5 VEX (vpaddw xmm0, xmm1, xmm2) & 3-byte C4 VEX (vpaddw ymm9, ymm10, ymm11) + immediate rejection.
     let v2: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 253u8, 0u8, 1u8, 2u8));
     assert_true(v2.ok && v2.len == 4u8 && v2.bytes[0u64] == 197u8 && v2.bytes[2u64] == 253u8 && v2.bytes[3u64] == 194u8);
@@ -1256,8 +1235,7 @@ public machine test_packed_simd_and_avx2(
 public machine test_packed_width_changes(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Saturating f32x4 -> i32x4 sequence (6 VEX instructions, 26 bytes, #19154 GNU as reference bytes).
     let sat: |sfe|::AppendResult = |pwc|::encode_saturating_f32x4_to_i32x4(0u8, @mutable bufs.sel_buf[..]);
     let expected_f32x4_sat: [u8; 26] = [
@@ -1361,8 +1339,7 @@ public machine test_packed_width_changes(
 public machine test_packed_planar_u8(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Concat u8x8: 4 VEX instructions (vmovq, vmovq, vpunpcklqdq, vmovdqu).
     let cat: |sfe|::AppendResult = |ppu|::encode_concat_u8x8(7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
     assert_true(cat.ok && cat.next_len == 16u64 && bufs.sel_buf[2u64] == 126u8 && bufs.sel_buf[14u64] == 127u8);
@@ -1409,8 +1386,7 @@ public machine test_packed_planar_u8(
 public machine test_packed_avx2_vector256(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Load/store 256, zero materialize, self-copy elision vs copy.
     let load256: |sfe|::AppendResult = |pa256|::encode_avx2_load_store_256(true, 7u8, 2u8, 32i32, @mutable bufs.sel_buf[..]);
     assert_true(load256.ok && load256.next_len == 5u64 && bufs.sel_buf[2u64] == 16u8 && bufs.sel_buf[4u64] == 32u8);
@@ -1549,8 +1525,7 @@ public machine test_packed_avx2_vector256(
 public machine test_packed_register_ops(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // ClmulXor (4 VEX insns) and BitSelect (i16x8 3 insns; f32x4 same-branch 1 insn vs {m,f}={0,1} 3 insns).
     let clmul_xor: |sfe|::AppendResult = |pro|::encode_clmul_xor_u64x2_reg(0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
     assert_true(clmul_xor.ok && clmul_xor.next_len == 20u64 && bufs.sel_buf[3u64] == 68u8 && bufs.sel_buf[18u64] == 239u8);
@@ -1630,8 +1605,7 @@ public machine test_packed_register_ops(
 public machine test_packed_memory_ops(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Legacy AES-NI / SHA-NI crypto instruction golden bytes (`crypto.rs`) and memory wrappers.
     let aes_enc: |sfe|::AppendResult = |pmo|::append_crypto_instruction(@mutable bufs.sel_buf[..], 0u64, |pmo|::CRYPTO_AES_ENCRYPT_ROUND, 9u8, 11u8);
     assert_true(aes_enc.ok && aes_enc.next_len == 6u64 && bufs.sel_buf[0u64] == 102u8 && bufs.sel_buf[1u64] == 69u8 && bufs.sel_buf[2u64] == 15u8
@@ -1718,8 +1692,7 @@ public machine test_packed_memory_ops(
 public machine test_memory_validation_and_effects(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Return-home & alias-partition validation (`request_validation.rs`).
     let rax_only: [u8; 1] = [0u8];
     let rax_rdx: [u8; 2] = [0u8, 2u8];
@@ -2035,8 +2008,7 @@ machine pattern_matches_at(
     offset: u64
 ) -> bool
     requires start <= haystack.length && needle.length <= haystack.length - start && offset <= needle.length
-    terminates by needle.length - offset
-{
+    terminates by needle.length - offset {
     transition offset < needle.length {
         true -> {
             transition haystack[start + offset] == needle[offset] {
@@ -2054,8 +2026,7 @@ machine find_pattern(
     cursor: u64
 ) -> PatternSearchResult
     requires cursor <= haystack.length
-    terminates by haystack.length - cursor
-{
+    terminates by haystack.length - cursor {
     transition needle.length <= haystack.length - cursor {
         true -> {
             transition pattern_matches_at(haystack, cursor, needle, 0u64) {
@@ -2079,8 +2050,7 @@ machine check_x86_cpu_probe_destinations(
 )
     requires destination <= 16u8 && output.length >= 128u64
     crashes? Trap
-    terminates by 16u8 - destination
-{
+    terminates by 16u8 - destination {
     transition destination < 16u8 {
         true -> {
             match destination == 4u8 {
@@ -2121,8 +2091,7 @@ machine check_x86_cpu_probe_all_features(
 )
     requires feature_index <= |xf|::X86_FEATURE_COUNT && output.length >= 128u64
     crashes? Trap
-    terminates by |xf|::X86_FEATURE_COUNT - feature_index
-{
+    terminates by |xf|::X86_FEATURE_COUNT - feature_index {
     transition feature_index < |xf|::X86_FEATURE_COUNT {
         true -> {
             let feature: u8 = |xf|::X86_ALL_FEATURES[feature_index];
@@ -2136,8 +2105,7 @@ machine check_x86_cpu_probe_all_features(
 public machine test_x86_cpu_feature_probes(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check_x86_cpu_probe_all_features(0u64, @mutable bufs.sel_buf[..]);
     assert_true(!|cpu_feat|::encode_x86_64_cpu_feature_probe(0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|cpu_feat|::encode_x86_64_cpu_feature_probe(|xf|::X86_FEAT_SSE2, 16u8, @mutable bufs.sel_buf[..]).ok);
@@ -2146,8 +2114,7 @@ public machine test_x86_cpu_feature_probes(
 public machine test_x86_callback_field_and_normalized_foreign_call(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let reg_r11: |na|::MachineRegister = |na|::reg_x86_gpr(11u8);
     let reg_r10: |na|::MachineRegister = |na|::reg_x86_gpr(10u8);
     let reg_rax: |na|::MachineRegister = |na|::reg_x86_gpr(0u8);
@@ -2388,8 +2355,7 @@ public machine test_x86_callback_field_and_normalized_foreign_call(
 public machine test_x86_branch_forms_encoding(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let nz_key: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
         family: |branch_forms|::FAMILY_CONDITIONAL_BRANCH_NONZERO,
         variant: 0u32
@@ -2489,8 +2455,7 @@ public machine test_x86_branch_forms_encoding(
 public machine test_wired_all_isa_x86_64_entrypoints(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. hosted_kernel
     let iret: [u8; 2] = |x86_entry|::x86_interrupt_return_bytes();
     assert_true(iret[0u64] == 72u8 && iret[1u64] == 207u8);
@@ -2622,8 +2587,7 @@ machine init_48_labeled_steps_loop(
     idx: u64
 )
     requires steps.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition idx < 48u64 {
         false -> {},
         true -> {
@@ -2649,8 +2613,7 @@ machine init_48_labeled_steps_loop(
 public machine test_unbounded_labeled_stream_into(
     bufs: @mutable IsaX86Bufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 distinct labels and 48 JMP rel32 patches (> legacy 32-slot cap).
     mutable steps: [|sfe|::LabeledStep; 48];
     init_48_labeled_steps_loop(@mutable steps[..], 0u64);
@@ -2707,8 +2670,7 @@ public machine test_isa_x86_cases(
     bufs: @mutable IsaX86Bufs
 )
     satisfies IsaX86Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_mxcsr_and_hosted_kernel(bufs);
     with_isa_x86_bufs::<test_frame_protocol_and_memory_encoders>();
     with_isa_x86_bufs::<test_selected_emit_and_control>();

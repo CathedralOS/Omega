@@ -11,8 +11,7 @@ public trait Stage04CallSitesTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine empty_site(
 
 public machine test_entered_machine_and_applied_site_classification()
     satisfies Stage04CallSitesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let symbols: [|sites|::SymbolEntry; 4] = [
         |sites|::SymbolEntry {
             is_valid: true,
@@ -94,8 +92,7 @@ machine fill_constrained_chain(
 )
     requires 40u64 <= nodes.length
     requires position <= 40u64
-    terminates by 40u64 - position
-{
+    terminates by 40u64 - position {
     transition position < 40u64 {
         true -> {
             nodes[position] = |sites|::TypeReferenceEntry {
@@ -111,8 +108,7 @@ machine fill_constrained_chain(
 
 public machine test_deep_finite_family_carrier()
     satisfies Stage04CallSitesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|sites|::TypeReferenceEntry; 41];
     fill_constrained_chain(@mutable nodes[..], 0u64);
     nodes[40] = |sites|::TypeReferenceEntry {
@@ -132,8 +128,7 @@ public machine test_deep_finite_family_carrier()
 
 public machine test_finite_family_unwrap_cycles_and_site_collection()
     satisfies Stage04CallSitesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: Finite callable; 1: Constrained -> 0; 2: Constrained -> 3; 3: Constrained -> 2 (cycle); 4: Plain
     let type_nodes: [|sites|::TypeReferenceEntry; 5] = [
         |sites|::TypeReferenceEntry {
@@ -286,8 +281,7 @@ public machine test_finite_family_unwrap_cycles_and_site_collection()
 
 public machine test_single_buffer_runtime_argument_entry()
     satisfies Stage04CallSitesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let static_only: [|sites|::ApplicationBindingRow; 1] = [|sites|::ApplicationBindingRow { kind: |sites|::BINDING_KIND_STATIC, subject_symbol: 10u64, expression_handle: 0u64, expression_valid: false }];
     let existing_arguments: [u64; 2] = [500u64, 600u64];
     mutable merged: [u64; 4] = [11u64, 12u64, 13u64, 14u64];
@@ -367,8 +361,7 @@ public machine test_single_buffer_runtime_argument_entry()
 
 public machine test_generic_runtime_contract_prefilter_for_finite_families()
     satisfies Stage04CallSitesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let non_generic_contracts: [|sites|::RuntimeCallableContractSummary; 2] = [
         |sites|::RuntimeCallableContractSummary { is_valid: true, type_parameter_count: 0u64 },
         |sites|::RuntimeCallableContractSummary { is_valid: false, type_parameter_count: 2u64 }

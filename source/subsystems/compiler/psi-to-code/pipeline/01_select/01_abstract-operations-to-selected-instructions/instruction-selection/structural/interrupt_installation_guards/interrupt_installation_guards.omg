@@ -59,8 +59,7 @@ machine strictly_increasing_loop(
 ) -> bool
     requires values.length >= 1u64
     requires idx <= values.length - 1u64
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx >= values.length - 1u64 {
         true -> true,
         false ->
@@ -88,8 +87,7 @@ machine find_counterpart_loop(
     found_idx: u64
 ) -> CounterpartResult
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     match idx >= entries.length {
         true -> CounterpartResult { found: found_count == 1u64, entry_index: found_idx },
         false ->
@@ -119,8 +117,7 @@ machine binary_search_loop(
 ) -> bool
     requires low_index <= sorted.length
     requires span <= sorted.length - low_index
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> false,
         true -> {

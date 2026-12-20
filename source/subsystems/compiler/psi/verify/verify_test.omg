@@ -53,8 +53,7 @@ public data VerifyTestBuffers {
 public data VerifyTestFn = machine(buffers: @mutable VerifyTestBuffers) crashes? Trap;
 
 public machine with_verify_test_buffers<const Test: VerifyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: VerifyTestBuffers;
     Test(@mutable buffers);
 }
@@ -70,8 +69,7 @@ machine require_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -128,8 +126,7 @@ machine copy_bytes_slice(
     requires byte_count <= source.length
     requires byte_count <= destination.length
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     transition byte_index == byte_count {
         true -> {},
         false -> {
@@ -441,8 +438,7 @@ public machine test_native_audit_keeps_checked_integers_separate_from_leaves(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(publish_arithmetic_module(buffers, 40, 2, true).ok);
     mutable op: |scalar_body|::ScalarOperation = buffers.publish_input.ops[2];
     require_true(|verify|::operation_is_admitted(@op, true));
@@ -470,8 +466,7 @@ public machine test_positive_psiart_v4_modules(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Arithmetic scalar return module: verify under Host and Contained modes with pinned manifest.
     let arith_pub: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 19u64, 23u64, true);
     let arith_len: u64 = arith_pub.written;
@@ -625,8 +620,7 @@ public machine test_negative_psiart_v4_refusals(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let published: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 7u64, 35u64, true);
     let artifact_len: u64 = published.written;
     require_true(published.ok && artifact_len > 64u64 && artifact_len < 16380u64);
@@ -752,8 +746,7 @@ public machine test_identity_execution_and_interface_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let portable_name: [u8; 10] = "pkg::entry";
     let local_name: [u8; 10] = "inv::local";
     let valid_decl: |execution_roots|::CheckedMachineDeclaration = |execution_roots|::CheckedMachineDeclaration {
@@ -893,8 +886,7 @@ public machine test_layout_type_and_scalar_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let record_layout: |native_layouts|::NativeRecordLayout = |native_layouts|::NativeRecordLayout {
         record_id: 1u64,
         data_identity: 1u32,
@@ -1099,8 +1091,7 @@ public machine test_machine_access_semantics_and_proof_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rank_values: [|cycle_ranking|::TerminalIntegerRankValue; 2] = [
         |cycle_ranking|::TerminalIntegerRankValue { integer_type: 1u8, value_id: 10u64 },
         |cycle_ranking|::TerminalIntegerRankValue { integer_type: 1u8, value_id: 11u64 }
@@ -1527,8 +1518,7 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let original: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 19, 23, true);
     require_true(original.ok);
     buffers.publish_input.blocks.rows[64] = buffers.publish_input.blocks.rows[0];
@@ -1581,8 +1571,7 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     )
         requires i <= 64 &&
         blocks.length >= 65
-        terminates by 64 - i
-    {
+        terminates by 64 - i {
         transition i < 64 {
             false -> {},
             true -> {
@@ -1597,8 +1586,7 @@ public machine test_wired_publication_records_aspect_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let signature_id: [u8; 32] = sample_package_key(0x21u8);
     let fingerprint: [u8; 32] = sample_package_key(0x42u8);
     let package_digest: [u8; 32] = sample_package_key(0x77u8);
@@ -1705,8 +1693,7 @@ public machine test_wired_all_verify_entrypoints(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable spec: |semantic_closure|::PsiSemanticsPart2ClosureSpec = |semantic_closure|::default_psi_semantics_part2_closure_spec();
     require_true(|ep|::verify_semantic_packages(spec));
     spec.phase4_carrier_alignment = 0u64;
@@ -1820,8 +1807,7 @@ public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80-block CSR control graph (> 64 blocks!) admitted via `verify_machine_control_graph_csr`.
     mutable block_ids: [u64; 80];
     mutable offsets: [u64; 81];
@@ -2030,8 +2016,7 @@ public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
         idx: u64
     )
         requires ids_out.length == 80u64 && off_out.length == 81u64 && tgt_out.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -2053,8 +2038,7 @@ public machine test_unbounded_csr_cfg_and_folded_scalar_invariants_into(
         idx: u64
     )
         requires deps_out.length == 40u64 && lo_out.length == 40u64 && hi_out.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         transition idx < 40u64 {
             false -> {},
             true -> {

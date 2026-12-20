@@ -86,8 +86,7 @@ public machine decode_hex_digest_ignore_case(
     ) -> bool
         requires hex_bytes.length == 64u64
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             false -> true,
             true -> {
@@ -113,8 +112,7 @@ machine digests_equal(
     byte_index: u64
 ) -> bool
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     match byte_index < 32u64 {
         false -> true,
         true ->
@@ -172,8 +170,7 @@ machine package_in_product_scope(
 ) -> bool
     requires package_count <= packages.length
     requires package_index <= package_count
-    terminates by package_count - package_index
-{
+    terminates by package_count - package_index {
     match package_index < package_count {
         false -> false,
         true ->
@@ -195,8 +192,7 @@ public machine seen_role_bitset_insert_tag(
     seen_bitset: @mutable SeenRoleBitset,
     canonical_tag: u64
 ) -> bool
-    requires canonical_tag < 256u64
-{
+    requires canonical_tag < 256u64 {
     let word_index: u64 = canonical_tag >> 6u64;
     let bit_offset: u64 = canonical_tag & 63u64;
     let bit_mask: u64 = 1u64 << bit_offset;
@@ -215,8 +211,7 @@ machine zero_overflow_slots(
     slot_index: u64
 )
     requires slot_index <= overflow_slots.length
-    terminates by overflow_slots.length - slot_index
-{
+    terminates by overflow_slots.length - slot_index {
     match slot_index < overflow_slots.length {
         false -> {},
         true -> {
@@ -244,8 +239,7 @@ machine probe_overflow_role_loop(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step
-{
+    terminates by overflow_slots.length - probe_step {
     match probe_step < overflow_slots.length {
         false -> PROVIDER_STATUS_CAPACITY_EXCEEDED,
         true -> {
@@ -287,8 +281,7 @@ machine validate_root_grants_loop(
     requires grant_start <= grants.length
     requires grant_count <= grants.length - grant_start
     requires grant_offset <= grant_count
-    terminates by grant_count - grant_offset
-{
+    terminates by grant_count - grant_offset {
     match grant_offset < grant_count {
         false -> PROVIDER_STATUS_OK,
         true -> {
@@ -365,8 +358,7 @@ machine collect_product_occurrences_loop(
     root_grant_count: @mutable u64
 ) -> u8
     requires occurrence_index <= occurrences.length
-    terminates by occurrences.length - occurrence_index
-{
+    terminates by occurrences.length - occurrence_index {
     match occurrence_index < occurrences.length {
         false -> PROVIDER_STATUS_OK,
         true -> {

@@ -69,8 +69,7 @@ machine already_requested(
     requires index <=
     selectors.length
     terminates by
-    selectors.length - index
-{
+    selectors.length - index {
     transition index < selectors.length {
         false -> false,
         true -> {

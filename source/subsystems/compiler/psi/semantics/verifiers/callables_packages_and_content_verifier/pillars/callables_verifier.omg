@@ -296,8 +296,7 @@ machine has_unresolved_site(
     site_index: u64
 ) -> bool
     requires site_index <= unresolved_flags.length
-    terminates by unresolved_flags.length - site_index
-{
+    terminates by unresolved_flags.length - site_index {
     transition site_index < unresolved_flags.length {
         false -> false,
         true -> {

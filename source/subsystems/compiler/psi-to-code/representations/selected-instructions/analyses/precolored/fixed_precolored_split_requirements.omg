@@ -69,8 +69,7 @@ machine binary_search_u16_slice_loop(
     needle: u16
 ) -> bool
     requires lo <= buf.length && span <= buf.length - lo
-    terminates by span
-{
+    terminates by span {
     transition (span > 0u64) {
         true -> {
             let span_m1: u64 = span - 1u64;
@@ -106,8 +105,7 @@ machine find_cut_interval_loop(
     found_idx: u64
 ) -> CutBoundaryResult
     requires idx <= fixed_len && found_count <= idx
-    terminates by fixed_len - idx
-{
+    terminates by fixed_len - idx {
     transition (idx >= fixed_len || idx >= fixed.length) {
         true -> {
             transition (found_count == 0u64) {
@@ -205,8 +203,7 @@ machine count_matching_transitions_loop(
     matches: u64
 ) -> u64
     requires idx <= t_len && matches <= idx
-    terminates by t_len - idx
-{
+    terminates by t_len - idx {
     transition (idx >= t_len || idx >= transitions.length) {
         true -> matches,
         false -> {
@@ -260,8 +257,7 @@ public machine has_nonempty_intersection(
         r_len: u64
     ) -> bool
         requires offset <= l_len
-        terminates by l_len - offset
-    {
+        terminates by l_len - offset {
         transition (offset >= l_len || l_start > left.length || offset >= left.length - l_start) {
             true -> false,
             false -> {
@@ -284,8 +280,7 @@ machine retain_intersection_loop(
     r_len: u64
 ) -> u64
     requires read_idx <= shared_len && write_idx <= read_idx && shared_len <= shared.length
-    terminates by shared_len - read_idx
-{
+    terminates by shared_len - read_idx {
     transition (read_idx >= shared_len) {
         true -> write_idx,
         false -> {
@@ -323,8 +318,7 @@ machine copy_u16_slice_loop(
     dst_start: u64
 ) -> u64
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition (offset >= len || src_start > src.length || offset >= src.length - src_start || dst_start > dst.length || offset >= dst.length - dst_start) {
         true -> offset,
         false -> {
@@ -440,8 +434,7 @@ machine partition_spans_loop(
     pool_len: u64
 ) -> PartitionResult
     requires offset <= span_len
-    terminates by span_len - offset
-{
+    terminates by span_len - offset {
     transition (offset >= span_len || span_start > spans.length || offset >= spans.length - span_start) {
         true -> {
             transition (prev_end != source_end || seg_start >= source_end || shared_len == 0u64) {

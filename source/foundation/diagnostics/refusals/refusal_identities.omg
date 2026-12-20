@@ -798,8 +798,7 @@ public machine write_identity(
         output: @mutable [u8],
         write_offset: u64
     ) -> IdentityCopyResult
-        requires family_index >= 1 && family_index <= 14 && code_value >= 1
-    {
+        requires family_index >= 1 && family_index <= 14 && code_value >= 1 {
         let family_count: u64 = FAMILY_COUNT[family_index] as u64;
         match code_value <= family_count {
             true -> copy_entry((FAMILY_BASE[family_index] as u64) + (code_value - 1), output, write_offset),
@@ -832,8 +831,7 @@ public machine write_identity(
         write_offset: u64
     ) -> IdentityCopyResult
         requires source_index <= source_end && source_end <= 12479
-        terminates by source_end - source_index
-    {
+        terminates by source_end - source_index {
         transition source_index < source_end {
             true ->
                 match write_offset < output.length {

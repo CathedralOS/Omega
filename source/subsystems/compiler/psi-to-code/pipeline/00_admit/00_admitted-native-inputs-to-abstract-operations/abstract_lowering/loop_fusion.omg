@@ -350,8 +350,7 @@ machine lookup_binding(
     param_id: u64
 ) -> u64
     requires idx <= pairs.length
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     match idx < pairs.length {
         false -> NO_VAL_ID,
         true ->
@@ -368,8 +367,7 @@ machine find_param_bound_to_arg(
     arg_id: u64
 ) -> u64
     requires idx <= pairs.length
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     match idx < pairs.length {
         false -> NO_VAL_ID,
         true ->
@@ -390,8 +388,7 @@ machine resolve_scalar_origin_step(
     l1_entry_b: @[BindingPair],
     steps: u64
 ) -> u64
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> cur,
         false -> {
@@ -464,8 +461,7 @@ machine resolve_home_root_step(
     l1_entry_h: @[BindingPair],
     steps: u64
 ) -> u64
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> cur,
         false -> {
@@ -525,8 +521,7 @@ machine find_int_const(
     val_id: u64
 ) -> ConstHit
     requires idx <= consts.length
-    terminates by consts.length - idx
-{
+    terminates by consts.length - idx {
     match idx < consts.length {
         false -> ConstHit { found: false, is_signed: false, bits: 0u64 },
         true ->
@@ -563,8 +558,7 @@ machine find_length_source(
     val_id: u64
 ) -> u64
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx < sources.length {
         false -> NO_VAL_ID,
         true ->
@@ -634,8 +628,7 @@ machine scan_header_ops(
     bound: u64
 ) -> HeaderScanResult
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx < ops.length {
         false -> HeaderScanResult {
                 all_pure: true,
@@ -674,8 +667,7 @@ machine find_scalar_param(
     val_id: u64
 ) -> ParamFindResult
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> ParamFindResult { found: false, is_integer: false, iv_type: 0u32 },
         true ->
@@ -700,8 +692,7 @@ machine find_iv_increment_op(
     consts: @[IntConstRow]
 ) -> bool
     requires idx <= body_ops.length
-    terminates by body_ops.length - idx
-{
+    terminates by body_ops.length - idx {
     match idx < body_ops.length {
         false -> false,
         true -> {
@@ -726,8 +717,7 @@ machine check_scalar_params_invariant(
     body_b: @[BindingPair]
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> true,
         true -> {
@@ -763,8 +753,7 @@ machine check_home_params_invariant(
     body_h: @[BindingPair]
 ) -> bool
     requires idx <= home_params.length
-    terminates by home_params.length - idx
-{
+    terminates by home_params.length - idx {
     match idx < home_params.length {
         false -> true,
         true -> {
@@ -891,8 +880,7 @@ machine u64_slice_contains(
     target: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx < arr.length {
         false -> false,
         true ->
@@ -909,8 +897,7 @@ machine any_claim_eliminated(
     elim_homes: @[u64]
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match idx < claims.length {
         false -> false,
         true ->
@@ -927,8 +914,7 @@ machine lookup_def_block(
     val_id: u64
 ) -> u64
     requires idx <= defs.length
-    terminates by defs.length - idx
-{
+    terminates by defs.length - idx {
     match idx < defs.length {
         false -> NO_BLOCK_ID,
         true ->
@@ -949,8 +935,7 @@ machine has_duplicate_resolved_homes(
     l1_entry_h: @[BindingPair]
 ) -> bool
     requires i <= homes.length
-    terminates by homes.length - i
-{
+    terminates by homes.length - i {
     match i < homes.length {
         false -> false,
         true -> {
@@ -974,8 +959,7 @@ machine scan_dup_home_inner(
     l1_entry_h: @[BindingPair]
 ) -> bool
     requires j <= homes.length
-    terminates by homes.length - j
-{
+    terminates by homes.length - j {
     match j < homes.length {
         false -> false,
         true ->
@@ -1001,8 +985,7 @@ machine op_uses_any_in(
 ) -> bool
     requires len <= vals.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -1022,8 +1005,7 @@ machine check_bridge_hoist_ops(
     defs: @[ValueDefBlockRow]
 ) -> bool
     requires idx <= bridge_ops.length
-    terminates by bridge_ops.length - idx
-{
+    terminates by bridge_ops.length - idx {
     match idx < bridge_ops.length {
         false -> true,
         true -> {
@@ -1097,8 +1079,7 @@ machine collect_producer_deps(
     requires idx <= h1_ops.length
     requires deps_len <= deps_buf.length
     ensures result.len <= deps_buf.length
-    terminates by h1_ops.length - idx
-{
+    terminates by h1_ops.length - idx {
     match idx < h1_ops.length {
         false -> ProducerDepsResult { len: deps_len, overflowed: false },
         true -> {
@@ -1130,8 +1111,7 @@ machine any_binding_arg_in(
 ) -> bool
     requires idx <= pairs.length
     requires len <= vals.length
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     match idx < pairs.length {
         false -> false,
         true ->
@@ -1159,8 +1139,7 @@ machine find_home_flag_slot(
     requires len <= table.length
     requires idx <= len
     ensures result == NO_VAL_ID || result < len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> NO_VAL_ID,
         true ->
@@ -1191,8 +1170,7 @@ machine scan_b1_ops(
     requires idx <= b1_ops.length
     requires table_len <= table.length
     ensures result.table_len <= table.length
-    terminates by b1_ops.length - idx
-{
+    terminates by b1_ops.length - idx {
     match idx < b1_ops.length {
         false -> B1ScanResult { ok: true, table_len: table_len },
         true -> {
@@ -1285,8 +1263,7 @@ machine scan_b2_ops(
     requires idx <= b2_ops.length
     requires prod_deps_len <= prod_deps.length
     requires table_len <= table.length
-    terminates by b2_ops.length - idx
-{
+    terminates by b2_ops.length - idx {
     match idx < b2_ops.length {
         false -> B2ScanResult {
                 status: FUSION_OK,

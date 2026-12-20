@@ -52,8 +52,7 @@ machine failed_components_result(
     status: u64,
     detail_code: u64
 ) -> DriverComponentsStageResult
-    reaches none
-{
+    reaches none {
     DriverComponentsStageResult {
         ok: false,
         status: status,
@@ -84,8 +83,7 @@ machine copy_supplier_dependencies(
     requires edge_cursor <= target_buffer.length
     reaches none
     ensures result <= target_buffer.length
-    terminates by dependency_count - dependency_index
-{
+    terminates by dependency_count - dependency_index {
     transition dependency_index < dependency_count {
         false -> edge_cursor,
         true ->
@@ -114,8 +112,7 @@ machine build_supplier_csr(
     requires node_index <= catalog.length
     requires edge_cursor <= dependency_targets.length
     reaches none
-    terminates by catalog.length - node_index
-{
+    terminates by catalog.length - node_index {
     transition node_index < catalog.length {
         false -> {
             dependency_offsets[node_index] = edge_cursor;
@@ -154,8 +151,7 @@ machine verify_supplier_bindings_present(
     requires verified_count <= verified_keys.length
     requires verified_count <= verified_entries.length
     reaches none
-    terminates by supplier_bindings.length - binding_index
-{
+    terminates by supplier_bindings.length - binding_index {
     transition binding_index < supplier_bindings.length {
         false -> true,
         true -> {
@@ -193,8 +189,7 @@ machine emit_or_rejoin_products(
     requires emitted_count <= emitted_products.length
     requires rejoined_count <= candidate_index
     reaches none
-    terminates by candidate_products.length - candidate_index
-{
+    terminates by candidate_products.length - candidate_index {
     transition candidate_index < candidate_products.length {
         false -> ProductEmitOutcome {
                 ok: true,
@@ -279,8 +274,7 @@ machine settle_component_calls(
     requires emitted_count <= emitted_products.length
     requires call_index <= call_specs.length
     reaches none
-    terminates by call_specs.length - call_index
-{
+    terminates by call_specs.length - call_index {
     transition call_index < call_specs.length {
         false -> SettleCallsOutcome {
                 ok: true,
@@ -336,8 +330,7 @@ public machine verify_and_settle_components_stage(
     call_specs: @[ComponentCallSettlementSpec],
     receiver_identities: @[u32]
 ) -> DriverComponentsStageResult
-    reaches none
-{
+    reaches none {
     match supplier_roots.length > MAX_DRIVER_SUPPLIERS || supplier_catalog.length > MAX_DRIVER_SUPPLIERS || import_bindings.length > MAX_DRIVER_COMPONENT_PRODUCTS
             || candidate_products.length > MAX_DRIVER_COMPONENT_PRODUCTS {
         true -> failed_components_result(COMPONENTS_STAGE_ERR_CAPACITY, 1u64),
@@ -486,8 +479,7 @@ machine project_csr_catalog(
     requires node_index <= catalog.length
     requires edge_cursor <= dependency_targets_out.length
     reaches none
-    terminates by catalog.length - node_index
-{
+    terminates by catalog.length - node_index {
     transition node_index < catalog.length {
         false -> {
             dependency_offsets[node_index] = edge_cursor;
@@ -557,8 +549,7 @@ public machine verify_and_settle_components_stage_csr(
     bound_call_indices: @mutable [u32],
     emitted_products: @mutable [|component_settlement|::ComponentProductRow]
 ) -> DriverComponentsStageResult
-    reaches none
-{
+    reaches none {
     let catalog_length: u64 = supplier_catalog.length;
     match catalog_length > requested_keys.length || catalog_length > owner_keys.length || catalog_length >= dependency_offsets.length || import_bindings.length > bound_call_indices.length {
         true -> failed_components_result(COMPONENTS_STAGE_ERR_CAPACITY, 1u64),

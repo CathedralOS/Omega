@@ -14,8 +14,7 @@ public machine extend<'s, 't, Tag, Value>(
     rows: @'t mutable [|option|::Optional<Value>]
 ) -> Page<'t, Tag, Value>
     reaches none
-    requires previous.count == previous.rows.length, previous.count <= 0xffffffffffffffffu64 - previous.start
-{
+    requires previous.count == previous.rows.length, previous.count <= 0xffffffffffffffffu64 - previous.start {
     Page {
         rows: rows,
         start: previous.start + previous.count,
@@ -27,8 +26,7 @@ machine exchange<Value>(
     slot: @mutable |option|::Optional<Value>,
     value: |option|::Optional<Value>
 ) -> |option|::Optional<Value>
-    reaches none
-{
+    reaches none {
     let old: |option|::Optional<Value> = move $slot;
     $slot = move value;
     move old
@@ -39,8 +37,7 @@ public machine append_row<'s, Tag, Value>(
     value: Value
 ) -> |dense|::Id<Tag>
     reaches none
-    requires page.count < page.rows.length, page.count < 0xffffffffffffffffu64 - page.start
-{
+    requires page.count < page.rows.length, page.count < 0xffffffffffffffffu64 - page.start {
     let index: u64 = page.count;
     let id: u64 = page.start + page.count;
     _ = exchange::<Value>(@mutable page.rows[index], |option|::Optional::<Value>::Some { value: move value });
@@ -55,8 +52,7 @@ public machine exchange_at<'s, Tag, Value>(
     value: |option|::Optional<Value>
 ) -> |option|::Optional<Value>
     reaches none
-    requires page.start <= id.index, id.index - page.start < page.count, id.index - page.start < page.rows.length
-{
+    requires page.start <= id.index, id.index - page.start < page.count, id.index - page.start < page.rows.length {
     exchange::<Value>(@mutable page.rows[id.index - page.start], move value)
 }
 
@@ -66,7 +62,6 @@ public machine extend_inline<'s, Tag, Value [copy], const Capacity: u64>(
     rows: @'s mutable [|option|::Optional<Value>]
 ) -> Page<'s, Tag, Value>
     reaches none
-    requires previous.count == previous.rows.length
-{
+    requires previous.count == previous.rows.length {
     Page { rows: rows, start: previous.count, count: 0u64 }
 }

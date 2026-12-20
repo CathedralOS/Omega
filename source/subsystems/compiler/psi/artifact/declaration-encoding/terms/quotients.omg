@@ -117,8 +117,7 @@ public machine quotient_append_text(
         i: u64
     )
         requires base <= dst.length && src.length <= dst.length - base && i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[base + i] = src[i];
@@ -457,8 +456,7 @@ public machine encode_quotient_catalog(
         i: u64
     ) -> u8
         requires cat.rep_len <= QUOT_MAX_REPS && cat.text_len <= QUOT_MAX_TEXT_BYTES && i <= cat.rep_len
-        terminates by cat.rep_len - i
-    {
+        terminates by cat.rep_len - i {
         transition i < cat.rep_len {
             true -> {
                 let rep: QuotientRepresentationWire = cat.reps[i];
@@ -503,8 +501,7 @@ public machine encode_quotient_catalog(
         i: u64
     ) -> u8
         requires cat.op_len <= QUOT_MAX_OPS && cat.pos_pool_len <= QUOT_MAX_POS_POOL && cat.text_len <= QUOT_MAX_TEXT_BYTES && i <= cat.op_len
-        terminates by cat.op_len - i
-    {
+        terminates by cat.op_len - i {
         transition i < cat.op_len {
             true -> {
                 let op: QuotientOperationWire = cat.ops[i];
@@ -566,8 +563,7 @@ public machine encode_quotient_catalog(
             && base <= cat.pos_pool_len
             && len <= cat.pos_pool_len - base
             && j <= len
-        terminates by len - j
-    {
+        terminates by len - j {
         transition j < len {
             true -> {
                 let st: u8 = write_positional(writer, buf, @cat.text[..cat.text_len], cat.pos_pool[base + j]);
@@ -587,8 +583,7 @@ public machine encode_quotient_catalog(
         i: u64
     ) -> u8
         requires cat.adapt_len <= QUOT_MAX_ADAPTS && i <= cat.adapt_len
-        terminates by cat.adapt_len - i
-    {
+        terminates by cat.adapt_len - i {
         transition i < cat.adapt_len {
             true -> {
                 let ad: QuotientAdaptationWire = cat.adapts[i];
@@ -721,8 +716,7 @@ public machine decode_quotient_catalog(
         i: u64
     ) -> u8
         requires count <= QUOT_MAX_REPS && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let q_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
@@ -782,8 +776,7 @@ public machine decode_quotient_catalog(
         i: u64
     ) -> u8
         requires count <= QUOT_MAX_OPS && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let pm_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
@@ -864,8 +857,7 @@ public machine decode_quotient_catalog(
         j: u64
     ) -> u8
         requires base <= QUOT_MAX_POS_POOL && len <= QUOT_MAX_POS_POOL - base && j <= len
-        terminates by len - j
-    {
+        terminates by len - j {
         transition j < len {
             true -> {
                 mutable p: QuotientPositionalWire = QuotientPositionalWire {
@@ -900,8 +892,7 @@ public machine decode_quotient_catalog(
         i: u64
     ) -> u8
         requires count <= QUOT_MAX_ADAPTS && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let m_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);

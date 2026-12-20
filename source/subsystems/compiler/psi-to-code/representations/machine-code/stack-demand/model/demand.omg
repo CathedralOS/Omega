@@ -92,24 +92,21 @@ data DfsOutcome [copy] {
 public machine stack_demand_requires_host_stack(
     d: StackDemandResult
 ) -> bool
-    reaches none
-{
+    reaches none {
     d.has_hosted_instruction || d.has_hosted_bindings || d.has_compiler_imports
 }
 
 public machine stack_demand_has_finite_ceiling(
     d: StackDemandResult
 ) -> bool
-    reaches none
-{
+    reaches none {
     !stack_demand_requires_host_stack(d)
 }
 
 public machine stack_demand_has_same_stack_supply(
     d: StackDemandResult
 ) -> bool
-    reaches none
-{
+    reaches none {
     !d.has_compiler_imports && !d.has_hosted_instruction
 }
 
@@ -123,8 +120,7 @@ public machine stack_demand_with_entry_cost(
     bytes: u64,
     alignment: u32
 ) -> EntryCostResult
-    reaches none
-{
+    reaches none {
     transition bytes <= U64_MAX - d.known_stack_bytes {
         false -> EntryCostResult { ok: false, demand: d },
         true -> {
@@ -162,8 +158,7 @@ machine make_error(
     target_id: u32,
     entry: u64
 ) -> StackDemandResult
-    reaches none
-{
+    reaches none {
     StackDemandResult {
         status: status,
         error_machine: machine_id,
@@ -195,8 +190,7 @@ public machine derive_physical_stack_demand(
     peak_path_out: @mutable [u64],
     contributing_out: @mutable [u64]
 ) -> StackDemandResult
-    reaches none
-{
+    reaches none {
     transition requested_entry != program_entry {
         true -> make_error(ERR_DIFFERENT_ENTRY, program_entry, requested_entry, 0u64, program_target, requested_entry),
         _ ->
@@ -230,8 +224,7 @@ public machine derive_cohort_physical_stack_demand(
     peak_path_out: @mutable [u64],
     contributing_out: @mutable [u64]
 ) -> StackDemandResult
-    reaches none
-{
+    reaches none {
     let n: u64 = functions.length;
     transition nodes.length < n || stack.length < n || peak_path_out.length < n || contributing_out.length < n {
         true -> make_error(ERR_BUFFER_TOO_SMALL, entry, 0u64, 0u64, program_target, entry),
@@ -285,8 +278,7 @@ public machine derive_cohort_physical_stack_demand(
     ) -> DuplicateMachineCheck
         requires idx <= fns.length
         reaches none
-        terminates by fns.length - idx
-    {
+        terminates by fns.length - idx {
         transition idx < fns.length {
             false -> DuplicateMachineCheck { found: false, machine_id: 0u64 },
             true -> {
@@ -311,8 +303,7 @@ public machine derive_cohort_physical_stack_demand(
     )
         requires idx <= limit, limit <= nodes.length
         reaches none
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true -> {
                 nodes[idx] = VisitNode { state: VISIT_UNVISITED, peak: 0u64, peak_callee: NO_CALLEE };
@@ -327,8 +318,7 @@ machine find_function_index(
     functions: @[|ps|::PhysicalStackFunction],
     target: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     bsearch(functions, target, 0u64, functions.length)
 
     machine bsearch(
@@ -339,8 +329,7 @@ machine find_function_index(
     ) -> u64
         requires lo <= fns.length, span <= fns.length - lo
         reaches none
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> fns.length,
             _ -> {
@@ -380,8 +369,7 @@ machine run_composition(
     contributing_out: @mutable [u64]
 ) -> StackDemandResult
     requires root < functions.length, nodes.length >= functions.length, stack.length >= functions.length, peak_path_out.length >= functions.length, contributing_out.length >= functions.length
-    reaches none
-{
+    reaches none {
     nodes[root] = VisitNode { state: VISIT_ACTIVE, peak: 0u64, peak_callee: NO_CALLEE };
     stack[0] = DfsFrame {
         func_idx: root,
@@ -449,8 +437,7 @@ machine run_composition(
     ) -> u64
         requires idx <= fns.length
         reaches none
-        terminates by fns.length - idx
-    {
+        terminates by fns.length - idx {
         transition idx < fns.length {
             false -> acc,
             true -> {
@@ -482,8 +469,7 @@ machine run_composition(
     ) -> u64
         requires len <= fns.length, out.length >= fns.length, nodes.length >= fns.length
         reaches none
-        terminates by fns.length - len
-    {
+        terminates by fns.length - len {
         transition len < fns.length && curr < fns.length {
             false -> len,
             true -> {
@@ -506,8 +492,7 @@ machine run_composition(
     ) -> u64
         requires idx <= fns.length, written <= idx, out.length >= fns.length, nodes.length >= fns.length
         reaches none
-        terminates by fns.length - idx
-    {
+        terminates by fns.length - idx {
         transition idx < fns.length {
             false -> written,
             true -> {
@@ -549,8 +534,7 @@ machine dfs_step(
         && nodes.length >= functions.length
         && stack.length >= functions.length
     reaches none
-    terminates by 2u64 * rem_unvisited + rem_edges + depth
-{
+    terminates by 2u64 * rem_unvisited + rem_edges + depth {
     transition depth == 0u64 {
         true ->
             DfsOutcome {
@@ -869,8 +853,7 @@ machine eval_foreign_calls(
 ) -> ForeignSummary
     requires idx <= limit
     reaches none
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false ->
             ForeignSummary {
@@ -1090,8 +1073,7 @@ machine eval_callbacks(
 ) -> CallbackSummary
     requires idx <= limit
     reaches none
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false ->
             CallbackSummary {
@@ -1163,8 +1145,7 @@ machine eval_callbacks(
     ) -> u64
         requires i <= demands.length
         reaches none
-        terminates by demands.length - i
-    {
+        terminates by demands.length - i {
         transition i < demands.length {
             false -> demands.length,
             true -> {

@@ -17,8 +17,7 @@ public trait InterpreterMemoryProvidersTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_true(
 
 public machine test_provider_backing_rw_and_retire()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let init: [u8; 16] = [
         7u8,
         11u8,
@@ -86,8 +84,7 @@ public machine test_provider_backing_rw_and_retire()
 
 public machine test_provider_storage_liveness_and_prepare_view()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a0: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 256u64 };
     let ea: |ps|::AllocationSlotMeta = |ps|::empty_alloc_slot();
     let allocs: [|ps|::AllocationSlotMeta; 8] = [a0, ea, ea, ea, ea, ea, ea, ea];
@@ -130,8 +127,7 @@ public machine test_provider_storage_liveness_and_prepare_view()
 
 public machine test_value_image_carrier_and_endian_codecs()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let layout: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(8u64, 8u64, 4u64, 4u64);
     let overflow: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(|vi|::U64_MAX_VI, 8u64, 4u64, 4u64);
     assert_true(layout.ok && layout.descriptor_byte_size == 16u64 && !overflow.ok);
@@ -150,8 +146,7 @@ public machine test_value_image_carrier_and_endian_codecs()
 
 public machine test_replacement_receipt_sorted_validation()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let projected: [|ps|::ProjectedClaimRow; 2] = [
         |ps|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 },
         |ps|::ProjectedClaimRow { claim_id: 20u64, path_tag: 200u64 }
@@ -178,8 +173,7 @@ public machine test_replacement_receipt_sorted_validation()
 
 public machine test_wired_all_memory_providers_entrypoints()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|mprove|::mprov_ranges_intersect(0u64, 8u64, 4u64, 12u64));
     assert_true(!|mprove|::mprov_ranges_intersect(0u64, 4u64, 4u64, 8u64));
     assert_true(|mprove|::mprov_empty_transported_table().count == 0u64);
@@ -229,8 +223,7 @@ public machine test_wired_all_memory_providers_entrypoints()
 
 public machine test_provider_backing_unbounded_slices()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable primary_bytes: [u8; 32] = [
         0u8,
         0u8,
@@ -419,8 +412,7 @@ machine fill_profile_decode_inputs_loop(
     index: u64
 )
     requires raw_ext.length == 24u64 && raw_atom.length == 24u64 && index <= 24u64
-    terminates by 24u64 - index
-{
+    terminates by 24u64 - index {
     transition index < 24u64 {
         false -> {},
         true -> {
@@ -451,8 +443,7 @@ machine fill_unsorted_reach_48_loop(
     index: u64
 )
     requires raw_services.length == 48u64 && index <= 48u64
-    terminates by 48u64 - index
-{
+    terminates by 48u64 - index {
     transition index < 48u64 {
         false -> {},
         true -> {
@@ -469,8 +460,7 @@ machine fill_unsorted_reach_48_loop(
 
 public machine test_profiles_unbounded_decode_and_heapsort_reach()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 24 external & atomic transfer rules (> legacy MAX_PROFILE_TRANSFERS = 16).
     mutable raw_ext: [|prof|::RawTransferInput; 24] = zero_value::<[|prof|::RawTransferInput; 24]>();
     mutable raw_atom: [|prof|::RawAtomicEntryInput; 24] = zero_value::<[|prof|::RawAtomicEntryInput; 24]>();
@@ -559,8 +549,7 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
 
 public machine test_flat_segment_spans_csr_vacancies_and_compaction()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Deep 12-segment path (> legacy MAX_PATH_SEGMENTS = 8) via push_joined + occupancy Take/Refill.
     mutable spans: [|rf|::SegmentSpan; 32] = zero_value::<[|rf|::SegmentSpan; 32]>();
     mutable segments: [|rf|::PathSegment; 320] = zero_value::<[|rf|::PathSegment; 320]>();
@@ -694,8 +683,7 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
     ) -> |rf|::FlatSegmentSpansState
         requires idx <= 12u64
         terminates by 12u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 12u64 {
             false -> cur,
             true -> {
@@ -724,8 +712,7 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
         rem: u64
     ) -> |rf|::FlatSegmentSpansState
         terminates by rem
-        crashes? Trap
-    {
+        crashes? Trap {
         transition rem > 0u64 {
             false -> cur,
             true -> {

@@ -82,8 +82,7 @@ public machine index_resolved_data_symbols_by_name(
         limit: u64
     ) -> u8
         requires symbol_index <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - symbol_index
-    {
+        terminates by limit - symbol_index {
         transition {
             symbol_index >= limit -> |fnv|::FNV_INSERT_OK,
             resolved.symbol_kind[symbol_index] != |rside|::KIND_DATA -> scan(resolved, header, entries, buckets, symbol_index + 1u64, limit),

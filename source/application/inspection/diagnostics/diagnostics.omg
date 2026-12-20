@@ -80,8 +80,7 @@ machine matches_pattern_at_loop(
     requires start <= haystack.length
     requires offset <= needle.length
     requires needle.length <= haystack.length - start
-    terminates by needle.length - offset
-{
+    terminates by needle.length - offset {
     match offset < needle.length {
         false -> true,
         true ->
@@ -99,8 +98,7 @@ machine find_pattern_loop(
 ) -> u64
     requires idx <= haystack.length
     ensures result <= haystack.length
-    terminates by haystack.length - idx
-{
+    terminates by haystack.length - idx {
     match needle.length == 0u64 {
         true -> idx,
         false ->
@@ -122,8 +120,7 @@ machine find_pattern_loop(
 public machine find_cause_cutoff(
     message: @[u8]
 ) -> u64
-    ensures result <= message.length
-{
+    ensures result <= message.length {
     // Markers: " while reading " (15 bytes) and "; " (2 bytes).
     let while_reading: [u8; 15] = [
         32u8,
@@ -166,8 +163,7 @@ machine normalize_cause_loop(
     requires emitted <= idx
     requires quotes <= idx
     requires runs <= idx
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> CauseNormalizeSummary {
                 truncated_len: limit,
@@ -308,8 +304,7 @@ machine append_escaped_pair(
     escaped_byte: u8
 ) -> u64
     requires written <= output.length
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     transition output.length >= 2u64 && written <= output.length - 2u64 {
         false -> written,
         true -> {
@@ -329,8 +324,7 @@ machine format_diagnostic_line_safe_loop(
     requires index <= message.length
     requires written <= output.length
     ensures result <= output.length
-    terminates by message.length - index
-{
+    terminates by message.length - index {
     transition index < message.length && written < output.length {
         false -> written,
         true -> {
@@ -365,7 +359,6 @@ public machine format_diagnostic_line_safe(
     message: @[u8],
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     format_diagnostic_line_safe_loop(message, 0u64, output, 0u64)
 }

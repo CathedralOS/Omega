@@ -80,8 +80,7 @@ public data ActiveSet [copy] {
 
 public machine empty_active_set(
 ) -> ActiveSet
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     mutable arr: [u64; 16];
     arr[0u64] = 0u64;
     arr[1u64] = 0u64;
@@ -109,8 +108,7 @@ machine active_contains_loop(
 ) -> bool
     requires active.len <= 16u64
     requires idx <= active.len
-    terminates by active.len - idx
-{
+    terminates by active.len - idx {
     transition (idx >= active.len) {
         true -> false,
         false -> {
@@ -126,8 +124,7 @@ public machine active_contains(
     active: ActiveSet,
     target: u64
 ) -> bool
-    requires active.len <= 16u64
-{
+    requires active.len <= 16u64 {
     active_contains_loop(active, target, 0u64)
 }
 
@@ -136,8 +133,7 @@ public machine active_push(
     item: u64
 ) -> ActiveSet
     requires active.len <= 16u64
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     transition (active.len >= 16u64) {
         true -> active,
         false -> {
@@ -164,8 +160,7 @@ machine u64_prefix_contains_loop(
 ) -> bool
     requires count <= items.length
     requires item_cursor <= count
-    terminates by count - item_cursor
-{
+    terminates by count - item_cursor {
     transition (item_cursor >= count) {
         true -> false,
         false -> {
@@ -183,8 +178,7 @@ machine find_param_type_loop(
     idx: u64
 ) -> MaybeU64
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition (idx >= params.length) {
         true -> none_u64(),
         false -> {
@@ -202,8 +196,7 @@ machine find_producer_loop(
     idx: u64
 ) -> MaybeU64
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition (idx >= ops.length) {
         true -> none_u64(),
         false -> {
@@ -221,8 +214,7 @@ machine find_scalar_producer_loop(
     idx: u64
 ) -> MaybeU64
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition (idx >= ops.length) {
         true -> none_u64(),
         false -> {
@@ -263,8 +255,7 @@ machine find_block_structural_param_loop(
     idx: u64
 ) -> MaybeU64
     requires idx <= bparams.length
-    terminates by bparams.length - idx
-{
+    terminates by bparams.length - idx {
     transition (idx >= bparams.length) {
         true -> none_u64(),
         false -> {
@@ -282,8 +273,7 @@ machine find_block_scalar_param_loop(
     idx: u64
 ) -> MaybeU64
     requires idx <= bparams.length
-    terminates by bparams.length - idx
-{
+    terminates by bparams.length - idx {
     transition (idx >= bparams.length) {
         true -> none_u64(),
         false -> {
@@ -315,8 +305,7 @@ machine push_whole_incoming_slice_loop(
     requires edge_cursor <= edges.length
     requires stack_len <= work_stack.length
     ensures result.stack_len <= work_stack.length
-    terminates by edges.length - edge_cursor
-{
+    terminates by edges.length - edge_cursor {
     transition (edge_cursor >= edges.length) {
         true -> PushSliceResult { ok: found_any, stack_len: stack_len },
         false -> {
@@ -382,8 +371,7 @@ machine whole_dfs_slice_loop(
     requires active_len <= active.length
     requires done_len <= done.length
     requires remaining_fresh <= MAX_UNBOUNDED_ORIGIN_NODES
-    terminates by stack_stride * remaining_fresh + stack_len
-{
+    terminates by stack_stride * remaining_fresh + stack_len {
     transition (stack_len == 0u64) {
         true -> resolved,
         false -> {
@@ -630,8 +618,7 @@ machine push_scalar_incoming_slice_loop(
     requires edge_cursor <= edges.length
     requires stack_len <= work_stack.length
     ensures result.stack_len <= work_stack.length
-    terminates by edges.length - edge_cursor
-{
+    terminates by edges.length - edge_cursor {
     transition (edge_cursor >= edges.length) {
         true -> PushSliceResult { ok: found_any, stack_len: stack_len },
         false -> {
@@ -677,8 +664,7 @@ machine scalar_dfs_slice_loop(
     requires active_len <= scalar_active.length
     requires done_len <= scalar_done.length
     requires remaining_fresh <= MAX_UNBOUNDED_ORIGIN_NODES
-    terminates by stack_stride * remaining_fresh + stack_len
-{
+    terminates by stack_stride * remaining_fresh + stack_len {
     transition (stack_len == 0u64) {
         true -> resolved,
         false -> {

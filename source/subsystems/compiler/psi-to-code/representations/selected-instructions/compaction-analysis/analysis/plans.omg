@@ -132,8 +132,7 @@ public machine liveness_plan_total_blocks(
         total_blocks: u64
     ) -> u64
         requires function_index <= limit && limit <= PLAN_MAX_FUNCS && total_blocks <= 1024u64
-        terminates by limit - function_index
-    {
+        terminates by limit - function_index {
         transition function_index < limit {
             true -> {
                 let block_count: u64 = match plan.functions[function_index].block_len <= PLAN_MAX_BLOCKS {
@@ -186,8 +185,7 @@ machine function_liveness_eq(
         limit: u64
     ) -> bool
         requires block_index <= limit && limit <= PLAN_MAX_BLOCKS
-        terminates by limit - block_index
-    {
+        terminates by limit - block_index {
         transition block_index < limit {
             true -> {
                 transition block_liveness_eq(left.blocks[block_index], right.blocks[block_index]) {
@@ -220,8 +218,7 @@ public machine liveness_plan_eq(
         limit: u64
     ) -> bool
         requires function_index <= limit && limit <= PLAN_MAX_FUNCS
-        terminates by limit - function_index
-    {
+        terminates by limit - function_index {
         transition function_index < limit {
             true -> {
                 transition function_liveness_eq(@left.functions[function_index], @right.functions[function_index]) {
@@ -293,8 +290,7 @@ public machine live_ranges_overlap_from(
     right_fragments: @[LiveRangeFragment],
     right_count: u64
 ) -> bool
-    requires left_count <= left_fragments.length && right_count <= right_fragments.length
-{
+    requires left_count <= left_fragments.length && right_count <= right_fragments.length {
     check_left_fragments(left_fragments, right_fragments, 0u64, left_count, right_count)
 
     machine check_left_fragments(
@@ -305,8 +301,7 @@ public machine live_ranges_overlap_from(
         right_count: u64
     ) -> bool
         requires left_index <= left_count && left_count <= left_fragments.length && right_count <= right_fragments.length
-        terminates by left_count - left_index
-    {
+        terminates by left_count - left_index {
         transition left_index < left_count {
             true -> {
                 transition check_right_fragments(left_fragments[left_index], right_fragments, 0u64, right_count) {
@@ -325,8 +320,7 @@ public machine live_ranges_overlap_from(
         right_count: u64
     ) -> bool
         requires right_index <= right_count && right_count <= right_fragments.length
-        terminates by right_count - right_index
-    {
+        terminates by right_count - right_index {
         transition right_index < right_count {
             true -> {
                 transition fragments_overlap(left_fragment, right_fragments[right_index]) {
@@ -361,8 +355,7 @@ public data FixedInputCursor [copy] {
 
 public machine fixed_input_cursor_init(
 ) -> FixedInputCursor
-    ensures result.invoke_no_normal_count == 0u64 && result.fixed_input_len == 0u64
-{
+    ensures result.invoke_no_normal_count == 0u64 && result.fixed_input_len == 0u64 {
     FixedInputCursor { invoke_no_normal_count: 0u64, fixed_input_len: 0u64 }
 }
 
@@ -372,8 +365,7 @@ public machine constraints_push_fixed_input_into(
     row: SelectedFixedInputConstraint
 ) -> bool
     requires cursor.fixed_input_len <= fixed_inputs.length
-    ensures cursor.fixed_input_len <= fixed_inputs.length
-{
+    ensures cursor.fixed_input_len <= fixed_inputs.length {
     let fixed_input_index: u64 = cursor.fixed_input_len;
     match fixed_input_index < fixed_inputs.length {
         true -> {
@@ -407,8 +399,7 @@ public machine flat_liveness_plan_header_init(
     work_schedule: u64,
     target_id: u8
 ) -> FlatLivenessPlanHeader
-    ensures result.func_len == 0u64
-{
+    ensures result.func_len == 0u64 {
     FlatLivenessPlanHeader {
         selected_storage_id: selected_storage_id,
         optimization_unit: optimization_unit,
@@ -424,8 +415,7 @@ public machine liveness_plan_push_function_into(
     function_summary: FlatFunctionLiveness
 ) -> bool
     requires header.func_len <= functions.length
-    ensures header.func_len <= functions.length
-{
+    ensures header.func_len <= functions.length {
     let function_index: u64 = header.func_len;
     match function_index < functions.length {
         true -> {
@@ -441,8 +431,7 @@ public machine liveness_plan_total_blocks_from(
     functions: @[FlatFunctionLiveness],
     func_len: u64
 ) -> u64
-    requires func_len <= functions.length
-{
+    requires func_len <= functions.length {
     sum_blocks(functions, 0u64, func_len, 0u64)
 
     machine sum_blocks(
@@ -452,8 +441,7 @@ public machine liveness_plan_total_blocks_from(
         total_blocks: u64
     ) -> u64
         requires function_index <= limit && limit <= functions.length
-        terminates by limit - function_index
-    {
+        terminates by limit - function_index {
         transition function_index < limit {
             true -> {
                 let block_count: u64 = functions[function_index].block_len;
@@ -505,8 +493,7 @@ machine flat_function_liveness_eq(
             && right_start <= right_blocks.length
             && limit <= right_blocks.length - right_start
             && block_offset <= limit
-        terminates by limit - block_offset
-    {
+        terminates by limit - block_offset {
         transition block_offset < limit {
             true -> {
                 transition block_liveness_eq(left_blocks[left_start + block_offset], right_blocks[right_start + block_offset]) {
@@ -527,8 +514,7 @@ public machine liveness_plan_eq_from(
     right_functions: @[FlatFunctionLiveness],
     right_blocks: @[BlockLivenessSummary]
 ) -> bool
-    requires left_header.func_len <= left_functions.length && right_header.func_len <= right_functions.length
-{
+    requires left_header.func_len <= left_functions.length && right_header.func_len <= right_functions.length {
     let metadata_matches: bool = left_header.target_id == right_header.target_id && left_header.optimization_unit == right_header.optimization_unit
         && left_header.work_schedule == right_header.work_schedule && left_header.selected_storage_id == right_header.selected_storage_id && left_header.func_len == right_header.func_len;
     transition metadata_matches {
@@ -545,8 +531,7 @@ public machine liveness_plan_eq_from(
         limit: u64
     ) -> bool
         requires function_index <= limit && limit <= left_functions.length && limit <= right_functions.length
-        terminates by limit - function_index
-    {
+        terminates by limit - function_index {
         transition function_index < limit {
             true -> {
                 transition flat_function_liveness_eq(left_functions[function_index], left_blocks, right_functions[function_index], right_blocks) {
@@ -569,8 +554,7 @@ public machine live_range_cursor_init(
     virtual_register: u32,
     class_id: u32
 ) -> LiveRangeCursor
-    ensures result.fragment_len == 0u64
-{
+    ensures result.fragment_len == 0u64 {
     LiveRangeCursor {
         fragment_len: 0u64,
         virtual_register: virtual_register,
@@ -584,8 +568,7 @@ public machine live_range_push_fragment_into(
     fragment: LiveRangeFragment
 ) -> bool
     requires cursor.fragment_len <= fragments.length
-    ensures cursor.fragment_len <= fragments.length
-{
+    ensures cursor.fragment_len <= fragments.length {
     let fragment_index: u64 = cursor.fragment_len;
     match fragment_index < fragments.length && fragment.start_point <= fragment.end_point {
         true -> {

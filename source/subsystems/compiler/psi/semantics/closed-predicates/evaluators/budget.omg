@@ -167,8 +167,7 @@ machine push_work(
     id: u32,
     depth: u64
 ) -> PushRes
-    requires sp <= stack.length
-{
+    requires sp <= stack.length {
     transition sp < stack.length && sp < remaining {
         true -> {
             stack[sp] = BudgetWorkItem { tag: tag, id: id, depth: depth };
@@ -188,8 +187,7 @@ machine push_children_rev(
     len: u64,
     depth: u64
 ) -> PushRes
-    requires sp <= stack.length
-{
+    requires sp <= stack.length {
     transition start <= children.length && len <= children.length - start {
         true -> loop_push(stack, sp, remaining, tag, children, start, depth, start + len),
         _ -> PushRes { ok: false, sp: sp }
@@ -206,8 +204,7 @@ machine push_children_rev(
         end_index: u64
     ) -> PushRes
         requires sp <= stack.length, start <= end_index, end_index <= children.length
-        terminates by end_index - start
-    {
+        terminates by end_index - start {
         transition end_index > start {
             true -> {
                 let child_index: u64 = end_index - 1u64;
@@ -253,8 +250,7 @@ public machine budget_charge_proposition(
         remaining_steps: u64
     ) -> bool
         requires sp <= stack.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition sp == 0u64 {
             true -> true,
             _ -> {
@@ -303,8 +299,7 @@ public machine budget_charge_proposition(
         sp: u64,
         item: BudgetWorkItem
     ) -> PushRes
-        requires sp <= stack.length, item.depth < MAX_BUDGET_DEPTH
-    {
+        requires sp <= stack.length, item.depth < MAX_BUDGET_DEPTH {
         let next_depth: u64 = item.depth + 1u64;
         let node_index: u64 = item.id as u64;
         transition item.tag == WORK_PROP {
@@ -332,8 +327,7 @@ public machine budget_charge_proposition(
         second_id: u32,
         next_depth: u64
     ) -> PushRes
-        requires sp <= stack.length
-    {
+        requires sp <= stack.length {
         let first_push: PushRes = push_work(stack, sp, budget.remaining, tag, second_id, next_depth);
         transition first_push.ok && first_push.sp <= stack.length {
             true -> push_work(stack, first_push.sp, budget.remaining, tag, first_id, next_depth),
@@ -350,8 +344,7 @@ public machine budget_charge_proposition(
         node_index: u64,
         next_depth: u64
     ) -> PushRes
-        requires sp <= stack.length
-    {
+        requires sp <= stack.length {
         transition node_index < props.length {
             true -> {
                 let prop_node: PropNode = props[node_index];
@@ -378,8 +371,7 @@ public machine budget_charge_proposition(
         prop_node: PropNode,
         next_depth: u64
     ) -> PushRes
-        requires sp <= stack.length
-    {
+        requires sp <= stack.length {
         let kind: u8 = prop_node.kind;
         transition kind == PROP_CONJUNCTION || kind == PROP_DISJUNCTION {
             true -> push_children_rev(stack, sp, budget.remaining, WORK_PROP, prop_children, prop_node.left as u64, prop_node.right as u64, next_depth),
@@ -418,8 +410,7 @@ public machine budget_charge_proposition(
         node_index: u64,
         next_depth: u64
     ) -> PushRes
-        requires sp <= stack.length
-    {
+        requires sp <= stack.length {
         transition node_index < scalars.length {
             true -> {
                 let scalar_node: ScalarNode = scalars[node_index];
@@ -453,8 +444,7 @@ public machine budget_charge_proposition(
         node_index: u64,
         next_depth: u64
     ) -> PushRes
-        requires sp <= stack.length
-    {
+        requires sp <= stack.length {
         transition node_index < maths.length {
             true -> {
                 let math_node: MathNode = maths[node_index];
@@ -481,8 +471,7 @@ public machine budget_charge_proposition(
         node_index: u64,
         next_depth: u64
     ) -> PushRes
-        requires sp <= stack.length
-    {
+        requires sp <= stack.length {
         transition node_index < contents.length {
             true -> {
                 let content_node: ContentNode = contents[node_index];

@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_boundary_declarations_arguments_and_providers()
     satisfies ScalarBoundaryContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let domains: [|sbc|::ScalarDomainRow; 2] = [
         |sbc|::ScalarDomainRow { id: 10u64, carrier_type: 64u64 },
         |sbc|::ScalarDomainRow { id: 20u64, carrier_type: 32u64 }

@@ -19,8 +19,7 @@ machine check(
     ok: bool
 )
     ensures ok
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -54,8 +53,7 @@ machine add(
     start: u64,
     name: @[u8]
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     let id: u32 = |symbols|::intern_name(@mutable product.names, name);
     let end: u64 = start +| name.length;
     let symbol: u32 = |symbols|::insert_symbol_raw(product, kind, parent, id, true, 0, start, end);
@@ -71,8 +69,7 @@ machine prepare(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
     files: @mutable Files
 )
-    crashes? Trap
-{
+    crashes? Trap {
     files.build.has_package_identity = true;
     files.build.package_identity.digest[0] = 1;
     files.build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
@@ -154,8 +151,7 @@ public machine test_parameter_answer_uses_the_selected_signature_and_live_formal
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryAnswerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: Files;
     mutable payload: [u8; 512];
     prepare(product, @mutable files);
@@ -193,8 +189,7 @@ public machine test_field_and_case_answers_preserve_their_own_member(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryAnswerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: Files;
     mutable payload: [u8; 512];
     prepare(product, @mutable files);
@@ -238,8 +233,7 @@ public machine test_stale_or_ambiguous_source_cannot_supply_a_member(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryAnswerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: Files;
     mutable payload: [u8; 512];
     prepare(product, @mutable files);

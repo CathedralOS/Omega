@@ -25,8 +25,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -49,8 +48,7 @@ machine file(
 
 public machine test_imported_calls_select_the_named_file()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(call("use other.omg as src; machine f() -> u32 { |src|::g() } machine g() -> bool { false }public machine g() -> u32 { 7u32 }", 85, true) in Result::Typed);
     check(call("use other.omg as src; machine f() -> u32 { | src | :: g() }machine g() -> u32 { 7u32 }", 59, false) in Result::Typed);
     check(call("use other.omg as src; machine f() -> u32 { |src|::g() }machine g() -> u32 { 7u32 }", 55, true) in Result::Unresolved);
@@ -62,8 +60,7 @@ public machine test_imported_calls_select_the_named_file()
 
 public machine test_explicit_call_types_use_the_selected_machine_and_caller_scope()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(call(
         "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
         87,
@@ -113,8 +110,7 @@ public machine test_explicit_call_types_use_the_selected_machine_and_caller_scop
 
 public machine test_imported_machine_type_arguments_obey_declared_multiplicity()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(call("use other.omg as src; machine direct() -> bool { |src|::take::<bool>(true) }public machine take<T [copy]>(v: T) -> T { v }", 76, true) in Result::Typed);
     check(call("use other.omg as src; machine direct() -> bool { |src|::take::<bool>(4u64) }public machine take<T [copy]>(v: T) -> T { v }", 76, true) in Result::Mismatch);
     check(call("use other.omg as src; machine direct() -> bool { |src|::take::<bool>(true) }public machine take<T [linear]>(v: T) -> T { v }", 76, true) in Result::Mismatch);
@@ -164,8 +160,7 @@ public machine test_imported_machine_type_arguments_obey_declared_multiplicity()
 
 public machine test_imported_constant_uses_the_selected_file()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(call(
         "use other.omg as src; data A {} const A::N: bool = false; machine f() -> u64 { | src | :: A :: N }public data A {} public const A::N: u64 = 42u64;",
         98,
@@ -185,8 +180,7 @@ public machine test_imported_constant_uses_the_selected_file()
 
 public machine test_imported_boundary_calls_apply_the_receiver_to_the_signature()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(call(
         "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
         91,
@@ -258,8 +252,7 @@ data Result [copy] {
 
 public machine test_build_demand_keeps_only_applicable_overload_arities()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(inspect(
         "use other.omg as src; machine f() -> u32 { |src|::g() }public machine g(x: u32) -> u32 { missing() } public machine g() -> u32 { 7u32 }",
         55,
@@ -294,8 +287,7 @@ public machine test_build_demand_keeps_only_applicable_overload_arities()
 
 public machine test_build_demand_follows_resolved_machine_bodies()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // g calls early, which precedes it in the imported page. Only
     // a later round can complete the earlier declaration.
     let unused: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { 5u32 } public machine g() -> u32 { early() } machine unused() -> u32 { missing() }";
@@ -325,8 +317,7 @@ public machine test_build_demand_follows_resolved_machine_bodies()
 
 public machine test_product_demand_checks_authored_bodies_and_follows_installed_calls()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let policy: |sources|::DeferredBodies = |sources|::DeferredBodies::Installed;
     let unused: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { 5u32 } machine unused() -> u32 { false } public machine g() -> u32 { early() }";
     check(run_import(unused, 55, true, policy, 3, 0) in Result::Typed);
@@ -337,8 +328,7 @@ public machine test_product_demand_checks_authored_bodies_and_follows_installed_
 
 public machine test_prepare_selected_imports_and_earlier_helpers()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Both overloads type check. The helper of each selected body lives
     // before its caller, so the first walk has already passed it.
     let integer: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
@@ -356,8 +346,7 @@ machine call(
     external: bool
 ) -> Result
     requires split <= bytes.length
-    crashes? Trap
-{
+    crashes? Trap {
     inspect(bytes, split, external, false)
 }
 
@@ -368,8 +357,7 @@ machine inspect(
     demand: bool
 ) -> Result
     requires split <= bytes.length
-    crashes? Trap
-{
+    crashes? Trap {
     let policy: |sources|::DeferredBodies = match demand {
         true -> |sources|::DeferredBodies::Imported,
         false -> |sources|::DeferredBodies::None
@@ -386,8 +374,7 @@ machine run_import(
     helper: u64
 ) -> Result
     requires split <= bytes.length
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     match external {
         true -> {
@@ -515,8 +502,7 @@ machine run_import(
 
 public machine test_inferred_imported_type_arguments_obey_declared_multiplicity()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(call(
         "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
         108,
@@ -563,8 +549,7 @@ public machine test_inferred_imported_type_arguments_obey_declared_multiplicity(
 
 public machine test_publication_uses_declaring_file_across_alias_changes()
     satisfies ImportedCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Capture order is fixed. Rename and reverse the imports while keeping
     // the first call bound to the left file and the second to the right.
     publish_pair(
@@ -583,8 +568,7 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
         first_id: u64,
         second_id: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable pool: [u8; 512];
         mutable used: u64 = 0;
         mutable files: [|custody|::SourceFile; 3];
@@ -731,8 +715,7 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
         path: @[u8],
         source: @[u8]
     ) -> |custody|::SourceFile
-        crashes? Trap
-    {
+        crashes? Trap {
         let start: u64 = $used;
         transition start <= pool.length {
             false -> {
@@ -757,8 +740,7 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
         expected: @[u8]
     )
         requires index < publication.input.machines.length
-        crashes? Trap
-    {
+        crashes? Trap {
         let start: u64 = publication.input.machines[index].name_start;
         let length: u64 = publication.input.machines[index].name_len;
         check(|source_text|::source_bytes_eq(

@@ -10,8 +10,7 @@ public trait DescriptorLifetimesIndexTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_sparse_type_slots()
     satisfies DescriptorLifetimesIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |sti|::TypeSlot = |sti|::type_slot_empty();
     let first: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot { type_id: 5u64, slot: |sti|::type_slot_record(empty, 3u64) };
     let first_match: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot {
@@ -84,8 +82,7 @@ public machine test_sparse_type_slots()
 
 public machine test_type_slot_and_borrow_flags()
     satisfies DescriptorLifetimesIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |sti|::TypeSlot = |sti|::type_slot_empty();
     let unique: |sti|::TypeSlot = |sti|::type_slot_record(empty, 3u64);
     let duplicate: |sti|::TypeSlot = |sti|::type_slot_record(unique, 7u64);
@@ -142,8 +139,7 @@ machine found_prefix(
 
 public machine test_view_element_descriptor_prefix()
     satisfies DescriptorLifetimesIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let index: |sti|::ViewPathStep = |sti|::ViewPathStep::ViewIndex;
     let through: |sti|::ViewPathStep = |sti|::ViewPathStep::PassThrough;
     let chained: [|sti|::ViewPathStep; 3] = [index, through, index];
@@ -202,8 +198,7 @@ public machine test_view_element_descriptor_prefix()
 
 public machine test_compact_location_coverage()
     satisfies DescriptorLifetimesIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segments: [u64; 8] = [1u64, 3u64, 7u64, 2u64, 5u64, 1u64, 3u64, 9u64];
     let whole: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 0u64 };
     let covered: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 5u64 };
@@ -237,8 +232,7 @@ public machine test_compact_location_coverage()
 
 public machine test_disjoint_location_paths()
     satisfies DescriptorLifetimesIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segments: [u64; 12] = [
         0u64,
         2u64,
@@ -282,8 +276,7 @@ public machine test_disjoint_location_paths()
 
 public machine test_invalid_location_coverage()
     satisfies DescriptorLifetimesIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segments: [u64; 2] = [1u64, 2u64];
     let whole: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 0u64 };
     let first: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 1u64 };
@@ -318,8 +311,7 @@ public machine test_invalid_location_coverage()
 
 public machine test_step_index_and_final_view_reborrow()
     satisfies DescriptorLifetimesIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|sir|::should_build_step_index(7u64, 7u64, 7u64, 7u64));
     assert_true(|sir|::should_build_step_index(0u64, 8u64, 0u64, 0u64));
     assert_true(|sir|::borrowed_successor_valid(1u64, true, 1u64));
@@ -337,8 +329,7 @@ public machine test_step_index_and_final_view_reborrow()
 
 public machine test_descriptor_index_fail_closed_soundness()
     satisfies DescriptorLifetimesIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. borrow_flag_record clears value_bit when overwriting true with false.
     let f_true: u64 = |sti|::borrow_flag_record(0u64, 1u64, 2u64, true);
     let f_false: u64 = |sti|::borrow_flag_record(f_true, 1u64, 2u64, false);
@@ -388,8 +379,7 @@ public machine test_descriptor_index_fail_closed_soundness()
 
 public machine test_wired_all_descriptor_lifetimes_index_entrypoints()
     satisfies DescriptorLifetimesIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // step_index_and_reborrow.omg through facade
     assert_true(|ep|::is_fresh_definition(false, true));
     assert_true(!|ep|::is_fresh_definition(true, true));

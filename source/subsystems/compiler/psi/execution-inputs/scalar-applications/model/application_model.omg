@@ -76,8 +76,7 @@ public machine build_completed_scalar_conditions_slices(
         src: @[u64],
         dst: @mutable [u64]
     )
-        requires src.length <= dst.length
-    {
+        requires src.length <= dst.length {
         copy_slice(src, dst, 0u64);
         match src.length > 1u64 && !is_sorted_u64(@dst[0u64..src.length], 1u64) {
             true -> sort_u64_heapsort(dst, src.length),
@@ -91,8 +90,7 @@ public machine build_completed_scalar_conditions_slices(
         element_index: u64
     )
         requires src.length <= dst.length && element_index <= src.length
-        terminates by src.length - element_index
-    {
+        terminates by src.length - element_index {
         transition element_index < src.length {
             true -> {
                 dst[element_index] = src[element_index];
@@ -107,8 +105,7 @@ public machine build_completed_scalar_conditions_slices(
         element_index: u64
     ) -> bool
         requires element_index <= items.length
-        terminates by items.length - element_index
-    {
+        terminates by items.length - element_index {
         transition element_index < items.length {
             true ->
                 match element_index > 0u64 && items[element_index - 1u64] > items[element_index] {
@@ -126,8 +123,7 @@ public machine build_completed_scalar_conditions_slices(
     )
         requires heap_count <= items.length
         requires root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -164,8 +160,7 @@ public machine build_completed_scalar_conditions_slices(
     )
         requires count <= items.length
         requires next_cursor <= count
-        terminates by next_cursor
-    {
+        terminates by next_cursor {
         match next_cursor == 0u64 {
             true -> {},
             false -> {
@@ -181,8 +176,7 @@ public machine build_completed_scalar_conditions_slices(
         heap_count: u64
     )
         requires heap_count <= items.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -200,8 +194,7 @@ public machine build_completed_scalar_conditions_slices(
         items: @mutable [u64],
         count: u64
     )
-        requires count <= items.length
-    {
+        requires count <= items.length {
         match count <= 1u64 {
             true -> {},
             false -> {
@@ -256,8 +249,7 @@ public machine find_entry_result_slice(
         result_index: u64
     ) -> EntryResult
         requires result_index <= results.length
-        terminates by results.length - result_index
-    {
+        terminates by results.length - result_index {
         transition result_index < results.length {
             true -> {
                 let entry_result: EntryResult = results[result_index];

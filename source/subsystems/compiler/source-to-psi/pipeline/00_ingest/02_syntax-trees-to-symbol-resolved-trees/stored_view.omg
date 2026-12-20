@@ -153,8 +153,7 @@ machine stored_field(
     previous: |ids|::Identifier,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u64 = handle.arena_index as u64;
     transition remaining > 0 && handle.generation == previous.source_gen && index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,

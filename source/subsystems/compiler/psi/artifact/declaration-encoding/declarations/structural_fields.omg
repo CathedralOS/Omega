@@ -104,8 +104,7 @@ public machine encode_canonical_structural_path(
     segments: @[CanonicalStructuralSegment],
     segment_count: u64
 ) -> u8
-    requires segment_count <= segments.length
-{
+    requires segment_count <= segments.length {
     let s0: u8 = |w|::write_len(writer, buf, segment_count);
     match s0 != |err|::CODEC_OK {
         true -> s0,
@@ -120,8 +119,7 @@ public machine encode_canonical_structural_path(
         segment_index: u64
     ) -> u8
         requires segment_count <= segments.length && segment_index <= segment_count
-        terminates by segment_count - segment_index
-    {
+        terminates by segment_count - segment_index {
         transition segment_index < segment_count {
             true -> {
                 let seg: CanonicalStructuralSegment = segments[segment_index];
@@ -208,8 +206,7 @@ public machine decode_canonical_structural_path(
         segment_index: u64
     ) -> u8
         requires segment_count <= out_segments.length && segment_index <= segment_count
-        terminates by segment_count - segment_index
-    {
+        terminates by segment_count - segment_index {
         transition segment_index < segment_count {
             true -> {
                 let tag_res: |w|::ReadU8Result = |w|::read_u8(reader, bytes);

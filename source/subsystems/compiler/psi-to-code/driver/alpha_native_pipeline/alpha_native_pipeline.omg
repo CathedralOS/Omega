@@ -91,8 +91,7 @@ machine batch_end(
     total: u64
 ) -> u64
     requires first <= total
-    ensures result <= total
-{
+    ensures result <= total {
     transition total - first <= 16u64 {
         true -> total,
         false -> first + 16u64
@@ -105,8 +104,7 @@ machine find_alpha_entry_address(
     index: u64
 ) -> u64
     requires index <= symbols.length
-    terminates by symbols.length - index
-{
+    terminates by symbols.length - index {
     transition index >= symbols.length {
         true -> 0u64,
         false -> {
@@ -125,8 +123,7 @@ machine copy_alpha_tape_bytes(
     index: u64
 )
     requires index <= src.length && src.length <= dst.length
-    terminates by src.length - index
-{
+    terminates by src.length - index {
     transition index < src.length {
         true -> {
             dst[index] = src[index];
@@ -145,8 +142,7 @@ machine finalize_alpha_tape(
     next_encoded: u64,
     entry_addr: u64
 ) -> AlphaNativeResult
-    requires |alpha_tape|::ENTRY_STUB_BYTES <= next_len && next_len <= text_store.length && next_len <= image_output.length
-{
+    requires |alpha_tape|::ENTRY_STUB_BYTES <= next_len && next_len <= text_store.length && next_len <= image_output.length {
     match |alpha|::encode_entry_stub(entry_addr, @mutable text_store[..|alpha_tape|::ENTRY_STUB_BYTES]) {
         |alpha|::Outcome::Ready { length } -> {
             transition length == |alpha_tape|::ENTRY_STUB_BYTES {
@@ -276,8 +272,7 @@ machine compile_alpha_batches(
     remaining: u64
 ) -> AlphaNativeResult
     requires first <= limit && limit <= total
-    terminates by remaining
-{
+    terminates by remaining {
     let select_status: u32 = |stage01_select|::select_range(@workspace.abstract_program, selections, @mutable workspace.selected_program, first, limit);
     transition select_status != |selected_ir|::SELECT_OK || !workspace.selected_program.admitted {
         true -> failed_alpha(STAGE_SELECT, select_status, workspace.selected_program.refusal_site),

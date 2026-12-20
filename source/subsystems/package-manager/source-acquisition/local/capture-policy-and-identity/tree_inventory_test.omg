@@ -8,8 +8,7 @@ public trait TreeInventoryTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         false -> {
             crash Trap;
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_full_paths_and_duplicate_rejection()
     satisfies TreeInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|inventory|::Entry; 4];
     entries[0] = |inventory|::Entry { start: 0, end: 3, directory: false };
     entries[1] = |inventory|::Entry { start: 3, end: 4, directory: false };
@@ -34,8 +32,7 @@ public machine test_full_paths_and_duplicate_rejection()
 
 public machine test_empty_and_invalid_spans()
     satisfies TreeInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|inventory|::Entry; 1];
     assert_true(|inventory|::sort(@mutable entries[0u64..0u64], ""));
     entries[0] = |inventory|::Entry { start: 0, end: 2, directory: true };

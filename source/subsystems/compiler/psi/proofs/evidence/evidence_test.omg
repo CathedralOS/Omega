@@ -13,8 +13,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine contract_write_formal_and_runtime_order_test()
     satisfies PsiProofsEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 2 structural params (ordinals 0, 1) + 3 scalar params [Bool, Integer, Float] (ordinals 2, 3, 4)
     mutable scalar_types: [u8; 3];
     scalar_types[0u64] = |ct|::SCALAR_TYPE_BOOL;
@@ -56,8 +54,7 @@ public machine contract_write_formal_and_runtime_order_test()
 
 public machine predicate_clause_body_and_scope_slot_test()
     satisfies PsiProofsEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tp: [u32; 3];
     tp[0u64] = 0u32;
     tp[1u64] = 2u32;
@@ -86,8 +83,7 @@ public machine predicate_clause_body_and_scope_slot_test()
 
 public machine float_sources_targets_and_recursion_test()
     satisfies PsiProofsEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s32: |vo|::FloatMeaningSource = |vo|::FloatMeaningSource {
         kind: |vo|::FLOAT_SRC_EXACT_F32_LITERAL,
         declared_format: |vo|::FLOAT_FMT_BINARY64,
@@ -137,8 +133,7 @@ public machine float_sources_targets_and_recursion_test()
 
 public machine test_wired_evidence_entrypoints()
     satisfies PsiProofsEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|eep|::pe_proof_declaration_slot(1u32, 4u64) == 0u64);
     require_true(|eep|::pe_proof_declaration_slot(0u32, 4u64) == |decl|::NO_SLOT);
     let empty_u8: [u8; 0] = [];

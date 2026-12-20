@@ -101,8 +101,7 @@ machine scan_constraints_for_single_policy(
     remaining_count: u64,
     existing_policy: u32
 ) -> u32
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     transition remaining_count == 0u64 {
         true -> existing_policy,
         false -> {
@@ -145,8 +144,7 @@ public machine resolve_arithmetic_result_carrier_into(
         idx: u64
     )
         requires limit <= visited.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx == limit {
             true -> {},
             false -> {
@@ -167,8 +165,7 @@ public machine resolve_arithmetic_result_carrier_into(
         rem_unvisited: u64
     ) -> ArithmeticCarrierResolution
         requires type_nodes.length <= visited.length
-        terminates by rem_unvisited
-    {
+        terminates by rem_unvisited {
         let current_slot: u64 = current_type_node as u64;
         transition current_slot >= type_nodes.length || rem_unvisited == 0u64 {
             true -> empty_arithmetic_resolution(),
@@ -248,8 +245,7 @@ public machine resolve_arithmetic_result_carrier(
         entry_index: u64
     ) -> bool
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index >= entry_count || entry_index >= entries.length {
             true -> false,
             false ->
@@ -271,8 +267,7 @@ public machine resolve_arithmetic_result_carrier(
         visited_count: u64
     ) -> ArithmeticCarrierResolution
         requires visited_count <= visited_nodes.length
-        terminates by visited_nodes.length - visited_count
-    {
+        terminates by visited_nodes.length - visited_count {
         let current_slot: u64 = current_type_node as u64;
         transition current_slot >= type_nodes.length || visited_count >= visited_nodes.length {
             true -> empty_arithmetic_resolution(),
@@ -423,8 +418,7 @@ public machine find_source_backed_path_bounds(
         member_index: u64
     ) -> u64
         requires member_index <= flags.length
-        terminates by flags.length - member_index
-    {
+        terminates by flags.length - member_index {
         transition member_index >= flags.length {
             true -> flags.length,
             false ->
@@ -441,8 +435,7 @@ public machine find_source_backed_path_bounds(
         fallback_index: u64
     ) -> u64
         requires remaining_count <= flags.length
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 {
             true -> fallback_index,
             false -> {

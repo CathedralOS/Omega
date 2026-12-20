@@ -90,8 +90,7 @@ machine bind_policy(
     index: u64,
     signatures: |policies|::Range
 )
-    requires index <= 1
-{
+    requires index <= 1 {
     let declaration: |ssw|::ByteSpan = input.interfaces.schemas[index].declaration;
     let application: |ssw|::ByteSpan = input.interfaces.schemas[index].application;
     input.interfaces.calling.request_count = index + 1;
@@ -111,6 +110,7 @@ machine bind_policy(
         ..
     };
 }
+
 public machine text(
     input: @mutable |canon|::CanonicalPublishInput,
     value: @[u8]
@@ -118,6 +118,7 @@ public machine text(
     let start: u64 = |canon|::push_name_bytes(input, value);
     |ssw|::ByteSpan { start: start, len: value.length }
 }
+
 public machine sample_digest(
     fill: u8
 ) -> [u8; 32] {

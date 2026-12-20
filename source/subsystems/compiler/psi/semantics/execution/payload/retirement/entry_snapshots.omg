@@ -75,8 +75,7 @@ machine ancestors_contains_loop(
 ) -> bool
     requires count <= ancestors.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             transition ancestors[idx] == target {
@@ -91,8 +90,7 @@ machine ancestors_contains_loop(
 machine dec_or_zero(
     n: u64
 ) -> u64
-    ensures result <= n
-{
+    ensures result <= n {
     transition n > 0u64 {
         true -> {
             n - 1u64
@@ -116,8 +114,7 @@ machine walk_snapshots_loop(
     requires sp <= stack.length
     requires anc_len <= ancestors.length
     requires out_len <= out.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition sp == 0u64 {
         true -> SnapshotWalkResult { ok: true, count: out_len },
         false -> {

@@ -161,8 +161,7 @@ machine find_inst_before_call_loop(
 ) -> u64
     requires call_position <= block_insts.length && idx <= call_position
     ensures result <= call_position
-    terminates by call_position - idx
-{
+    terminates by call_position - idx {
     transition idx < call_position {
         false -> call_position,
         true ->
@@ -183,8 +182,7 @@ machine trace_copy_chain_loop(
     steps_remaining: u64
 ) -> IndirectTraceResult
     requires call_position <= block_insts.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 {
         false -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 },
         true -> {
@@ -276,8 +274,7 @@ machine verify_direct_locations_loop(
     shape_byte_size: u32
 ) -> u64
     requires loc_idx <= locations.length
-    terminates by locations.length - loc_idx
-{
+    terminates by locations.length - loc_idx {
     transition loc_idx < locations.length {
         false -> pos,
         true -> {
@@ -402,8 +399,7 @@ machine find_durable_offset_loop(
     idx: u64
 ) -> u64
     requires idx <= offsets.length
-    terminates by offsets.length - idx
-{
+    terminates by offsets.length - idx {
     transition idx < offsets.length {
         false -> offsets.length,
         true ->

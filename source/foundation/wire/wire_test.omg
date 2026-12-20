@@ -35,8 +35,7 @@ public trait WireTests {
 public data WireTestFn = machine(bufs: @mutable WireTestBufs) crashes? Trap;
 
 public machine with_wire_bufs<const Test: WireTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: WireTestBufs;
     Test(@mutable bufs);
 }
@@ -44,17 +43,17 @@ public machine with_wire_bufs<const Test: WireTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -68,6 +67,7 @@ machine bytes_eq(
         true -> loop_cmp(left, right, left_length, 0u64),
         _ -> false
     }
+
     machine loop_cmp(
         left: @[u8],
         right: @[u8],
@@ -75,8 +75,7 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool
         requires length <= left.length && length <= right.length && byte_index <= length
-        terminates by length - byte_index
-    {
+        terminates by length - byte_index {
         transition byte_index < length {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -115,8 +114,7 @@ machine decode_hex(
     ) -> u64
         requires hex_index <= hex.length
         requires output_index <= output.length
-        terminates by hex.length - hex_index
-    {
+        terminates by hex.length - hex_index {
         transition hex_index < hex.length && output_index < output.length {
             true -> {
                 let next_hex_index: u64 = hex_index + 1u64;
@@ -139,8 +137,7 @@ public machine test_codec_header_and_cursor_roundtrip(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Legacy `codec.omg::u32_from_le_bytes` compatibility check
     require_true(|legacy_codec|::u32_from_le_bytes(1u8, 2u8, 3u8, 4u8) == 67305985u32);
 
@@ -180,8 +177,7 @@ public machine test_incomplete_read_does_not_consume_input(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let data: [u8; 3] = [1u8, 2u8, 3u8];
     mutable cursor: |cur|::Cursor = |cur|::cursor_new();
 
@@ -279,8 +275,7 @@ public machine test_fnv1a_vectors_and_framing(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_buf: [u8; 1] = [0u8];
     let h0: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     require_true(|fnv|::fnv1a_finish(h0) == 14695981039346656037u64);
@@ -322,8 +317,7 @@ public machine test_domain_digest_encoder_blake3_and_framing(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_dom: [u8; 1] = [0u8];
     let abc: [u8; 3] = "abc";
     |dde|::dde_init(@mutable bufs.dde_a, @empty_dom[0..0]);
@@ -370,8 +364,7 @@ public machine test_sha1_checked_fips_vectors_and_shambles_collision(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty input -> da39a3ee5e6b4b0d3255bfef95601890afd80709
     let empty_buf: [u8; 1] = [0u8];
     |sha1|::sha1_init(@mutable bufs.sha);
@@ -458,8 +451,7 @@ public machine test_sha256_fips_180_4_vectors_and_streaming(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty input -> e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
     let empty_buf: [u8; 1] = [0u8];
     let d0: [u8; 32] = |sha256|::sha256_digest(@mutable bufs.sha256, @empty_buf[0u64..0u64]);
@@ -532,8 +524,7 @@ public trait WireExtraTests {
 public data WireExtraTestFn = machine(bufs: @mutable WireExtraTestBufs) crashes? Trap;
 
 public machine with_wire_extra_bufs<const Test: WireExtraTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: WireExtraTestBufs;
     Test(@mutable bufs);
 }
@@ -543,8 +534,7 @@ machine fill_blake3_pattern_segment(
     start_global_index: u64,
     segment_length: u64
 )
-    requires start_global_index <= 1048576u64 && segment_length <= target.length && segment_length <= 4096u64
-{
+    requires start_global_index <= 1048576u64 && segment_length <= target.length && segment_length <= 4096u64 {
     fill_loop(target, start_global_index, segment_length, 0u64)
 
     machine fill_loop(
@@ -554,8 +544,7 @@ machine fill_blake3_pattern_segment(
         local_index: u64
     )
         requires base_global_index <= 1048576u64 && count <= output_bytes.length && count <= 4096u64 && local_index <= count
-        terminates by count - local_index
-    {
+        terminates by count - local_index {
         transition local_index < count {
             true -> {
                 output_bytes[local_index] = ((base_global_index + local_index) % 251u64) as u8;
@@ -563,6 +552,7 @@ machine fill_blake3_pattern_segment(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -574,8 +564,7 @@ machine stream_blake3_pattern(
     total_length: u64,
     step_size: u64
 )
-    requires total_length <= 1048576u64 && step_size > 0u64 && step_size <= 4096u64
-{
+    requires total_length <= 1048576u64 && step_size > 0u64 && step_size <= 4096u64 {
     feed_loop(hasher, scratch, step_size, 0u64, total_length)
 
     machine feed_loop(
@@ -587,8 +576,7 @@ machine stream_blake3_pattern(
     )
         requires chunk_step > 0u64 && chunk_step <= 4096u64
         requires fed_bytes <= 1048576u64 && remaining_bytes <= 1048576u64 - fed_bytes
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes > 0u64 {
             true ->
                 match remaining_bytes <= chunk_step {
@@ -605,6 +593,7 @@ machine stream_blake3_pattern(
                 },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -616,8 +605,7 @@ machine verify_blake3_one_shot_and_stream_vector(
     expected_hex: @[u8]
 )
     requires input_length <= 4096u64
-    crashes? Trap
-{
+    crashes? Trap {
     fill_blake3_pattern_segment(@mutable bufs.pattern_buf[..], 0u64, input_length);
     let one_shot_hash: |b3|::Hash = |b3|::hash(@bufs.pattern_buf[0u64..input_length]);
     let one_shot_hex: |b3|::HexDigest = |b3|::hash_to_hex(@one_shot_hash);
@@ -640,8 +628,7 @@ machine verify_blake3_large_stream_vector(
     expected_hex: @[u8]
 )
     requires input_length <= 1048576u64
-    crashes? Trap
-{
+    crashes? Trap {
     |b3|::hasher_init(@mutable bufs.blake3_hasher);
     stream_blake3_pattern(@mutable bufs.blake3_hasher, @mutable bufs.pattern_buf, input_length, 3333u64);
     let wide_hash: |b3|::Hash = |b3|::hasher_finalize(@bufs.blake3_hasher);
@@ -658,8 +645,7 @@ public machine test_blake3_official_vectors_and_streaming(
     bufs: @mutable WireExtraTestBufs
 )
     satisfies WireExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Official "abc" vector
     let abc_input: [u8; 3] = "abc";
     let abc_hash: |b3|::Hash = |b3|::hash(@abc_input[..]);
@@ -715,8 +701,7 @@ public machine test_blake3_keyed_derive_key_and_xof(
     bufs: @mutable WireExtraTestBufs
 )
     satisfies WireExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Official keyed_hash vectors with key = "whats the Elvish word for friend"
     let official_key: [u8; 32] = "whats the Elvish word for friend";
 
@@ -815,8 +800,7 @@ public machine test_record_views_schema_and_projections(
     bufs: @mutable WireExtraTestBufs
 )
     satisfies WireExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name_pool: [u8; 25] = "tagflagportcountidpayload";
     let descriptors: [|rv|::FieldViewDescriptor; 6] = [
         |rv|::FieldViewDescriptor {
@@ -952,8 +936,7 @@ public machine test_tagged_vocabulary_validation_and_lookup(
     bufs: @mutable WireExtraTestBufs
 )
     satisfies WireExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let label_pool: [u8; 18] = "alpha_betagamma_id";
     let variants: [|tv|::TaggedVariant; 3] = [
         |tv|::tagged_variant_new(1u8, 0u16, 0u64, 6u64),
@@ -1034,8 +1017,7 @@ public machine test_error_display_fixed_and_invalid_formatting(
     bufs: @mutable WireExtraTestBufs
 )
     satisfies WireExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fixed error display
     let fixed_message: [u8; 24] = "budget cannot be negated";
     require_true(|ed|::fixed_error_formatted_length(24u64) == 24u64);
@@ -1093,8 +1075,7 @@ public machine test_wired_all_wire_entrypoints(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. codec.omg & 2. codec_bytes.omg
     require_true(|we|::wire_legacy_u32_from_le_bytes(1u8, 0u8, 0u8, 0u8) == 1u32);
     require_true(|we|::wire_u16_from_le_bytes(2u8, 1u8) == 258u16);
@@ -1157,8 +1138,7 @@ public machine test_i128_fnv1a_usize_and_dde_strings(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. write_i128 / i128_at / cursor_i128 positive & negative twins.
     mutable encoded: [u8; 32];
     let w0: |cb|::WriteResult = |cb|::write_i128(@mutable encoded[..], 0u64, 18446744073709551615u64, -1i64);

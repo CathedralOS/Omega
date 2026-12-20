@@ -83,8 +83,7 @@ public machine local_slot_is_place_storage(
         i: u64
     ) -> bool
         requires i <= places.length
-        terminates by places.length - i
-    {
+        terminates by places.length - i {
         transition i < places.length {
             true -> {
                 let row: StructuralPlaceDecl = places[i];
@@ -148,8 +147,7 @@ public machine resolved_sequence_position(
         landed: u64
     ) -> OptU64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let elem: MemoryAccessExtent = rows[i];

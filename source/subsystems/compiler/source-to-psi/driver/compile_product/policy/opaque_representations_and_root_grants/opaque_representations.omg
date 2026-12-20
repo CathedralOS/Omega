@@ -54,8 +54,7 @@ public data CarrierTypeNode [copy] {
 public machine copy_disposition_for_opaque(
     opaque_multiplicity: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match opaque_multiplicity == MULTIPLICITY_UNRESTRICTED {
         true -> COPY_CHECKED_SEMANTIC,
         false -> COPY_PLACEMENT_ONLY
@@ -77,8 +76,7 @@ public machine validate_inert_carrier_with_scratch(
     checked_nodes: @mutable [u64],
     step_budget: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match pending_nodes.length == 0u64 || pending_leaving.length == 0u64 {
         true -> CARRIER_CAPACITY_EXCEEDED,
         false -> {
@@ -95,8 +93,7 @@ public machine validate_inert_carrier_with_scratch(
     ) -> bool
         reaches none
         requires remaining <= items.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> false,
             false -> {
@@ -124,8 +121,7 @@ public machine validate_inert_carrier_with_scratch(
         requires pending_len <= pending_leaving.length
         ensures result.pending_len <= pending_nodes.length
         ensures result.pending_len <= pending_leaving.length
-        terminates by bounded_children - child_index
-    {
+        terminates by bounded_children - child_index {
         match child_index == bounded_children {
             true -> PushChildrenResult { ok: true, pending_len: pending_len },
             false ->
@@ -157,8 +153,7 @@ public machine validate_inert_carrier_with_scratch(
         requires pending_len <= pending_leaving.length
         requires active_len <= active_nodes.length
         requires checked_len <= checked_nodes.length
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         match pending_len == 0u64 {
             true -> CARRIER_OK,
             false ->
@@ -355,8 +350,7 @@ public machine validate_inert_carrier(
     root_node_index: u64,
     copy_disposition: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     mutable pending_nodes: [u64; 32];
     mutable pending_leaving: [bool; 32];
     mutable active_nodes: [u64; 32];
@@ -405,8 +399,7 @@ public machine validate_inert_carrier_csr_with_scratch(
     visit_state: @mutable [u8],
     step_budget: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match pending_nodes.length == 0u64 || pending_leaving.length == 0u64 || visit_state.length < nodes.length {
         true -> CARRIER_CAPACITY_EXCEEDED,
         false -> {
@@ -424,8 +417,7 @@ public machine validate_inert_carrier_csr_with_scratch(
     )
         reaches none
         requires idx <= limit && limit <= visit_state.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -452,8 +444,7 @@ public machine validate_inert_carrier_csr_with_scratch(
         requires pending_len <= pending_leaving.length
         ensures result.pending_len <= pending_nodes.length
         ensures result.pending_len <= pending_leaving.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             false -> PushChildrenResult { ok: true, pending_len: pending_len },
             true ->
@@ -482,8 +473,7 @@ public machine validate_inert_carrier_csr_with_scratch(
         requires visit_state.length >= nodes.length
         requires pending_len <= pending_nodes.length
         requires pending_len <= pending_leaving.length
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition pending_len == 0u64 {
             true -> CARRIER_OK,
             false -> {

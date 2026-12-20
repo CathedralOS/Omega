@@ -80,8 +80,7 @@ machine bsearch_selection_loop(
     requires low_index <= selections.length
     requires remaining_span <= selections.length - low_index
     ensures result.found == false || result.index < selections.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -111,8 +110,7 @@ machine record_sources_nondecreasing_loop(
 ) -> bool
     requires pos >= 1u64
     requires pos <= record_sources.length
-    terminates by record_sources.length - pos
-{
+    terminates by record_sources.length - pos {
     match pos < record_sources.length {
         false -> true,
         true ->
@@ -132,8 +130,7 @@ machine lower_bound_record_source_loop(
     requires lo <= record_sources.length
     requires span <= record_sources.length - lo
     ensures result <= record_sources.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -164,8 +161,7 @@ machine find_record_source_decl_loop(
     pos: u64
 ) -> FoundIdx
     requires pos <= record_sources.length
-    terminates by record_sources.length - pos
-{
+    terminates by record_sources.length - pos {
     match pos == record_sources.length {
         true -> FoundIdx { found: false, index: 0u64 },
         false ->
@@ -219,8 +215,7 @@ machine prepare_opaque_loop(
     requires pos <= record_sources.length
     requires out_len <= out_carriers.length
     ensures result.carrier_count <= out_carriers.length
-    terminates by record_sources.length - pos
-{
+    terminates by record_sources.length - pos {
     match pos == record_sources.length {
         true -> PrepareOpaqueOutcome { status: OPAQUE_OK, carrier_count: out_len },
         false -> {
@@ -281,8 +276,7 @@ machine bsearch_u64_loop(
 ) -> bool
     requires low_index <= sorted.length
     requires remaining_span <= sorted.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -315,8 +309,7 @@ machine bsearch_type_decl_loop(
     requires low_index <= types.length
     requires remaining_span <= types.length - low_index
     ensures result.found == false || result.index < types.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -344,8 +337,7 @@ machine find_type_decl_idx(
     types: @[OpaqueTypeDeclRow],
     target_id: u64
 ) -> FoundIdx
-    ensures result.found == false || result.index < types.length
-{
+    ensures result.found == false || result.index < types.length {
     match target_id >= 1u64 && target_id - 1u64 < types.length {
         true -> {
             let dense: u64 = target_id - 1u64;
@@ -379,8 +371,7 @@ machine mint_fields_and_rebase_loop(
     requires offset <= count
     requires rebase_len <= rebase_out.length
     ensures result.rebase_len <= rebase_out.length
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> MintFieldsOutcome {
                 status: OPAQUE_OK,
@@ -435,8 +426,7 @@ machine publish_opaque_loop(
     requires pos <= carriers.length
     requires rebase_len <= rebase_out.length
     requires pub_len <= published_out.length
-    terminates by carriers.length - pos
-{
+    terminates by carriers.length - pos {
     match pos == carriers.length {
         true ->
             PublishOpaqueOutcome {
@@ -637,8 +627,7 @@ machine insert_opaque_carrier_down(
     insert_index: u64
 )
     requires insert_index < carriers.length
-    terminates by insert_index
-{
+    terminates by insert_index {
     match insert_index == 0u64 {
         true -> {
             carriers[0u64] = entry;
@@ -666,8 +655,7 @@ machine sort_opaque_carriers_loop(
 )
     requires count <= carriers.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     match cursor >= count {
         true -> {},
         false -> {
@@ -688,8 +676,7 @@ machine dedup_sorted_opaque_carriers_loop(
     requires read_index <= count
     requires write_count <= read_index
     ensures result <= count
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     match read_index >= count {
         true -> write_count,
         false -> {
@@ -717,8 +704,7 @@ machine opaque_carriers_nondecreasing_loop(
     requires count <= carriers.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -737,8 +723,7 @@ public machine sort_and_dedup_opaque_carriers(
     count: u64
 ) -> u64
     requires count <= carriers.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -760,8 +745,7 @@ machine init_opaque_order_indices(
 ) -> u64
     requires count <= order.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true -> {
@@ -777,8 +761,7 @@ machine opaque_carrier_index_lt(
     b_idx: u64
 ) -> bool
     requires a_idx < carriers.length
-    requires b_idx < carriers.length
-{
+    requires b_idx < carriers.length {
     let a_id: u64 = carriers[a_idx].opaque_type_id;
     let b_id: u64 = carriers[b_idx].opaque_type_id;
     match a_id != b_id {
@@ -795,8 +778,7 @@ machine sift_down_opaque_order(
 ) -> u64
     requires end <= order.length
     requires root <= end
-    terminates by end - root
-{
+    terminates by end - root {
     match end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
         false -> root,
         true -> {
@@ -845,8 +827,7 @@ machine heapify_opaque_order(
 ) -> u64
     requires count <= order.length
     requires remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> count,
         false -> {
@@ -863,8 +844,7 @@ machine drain_heap_opaque_order(
     end: u64
 ) -> u64
     requires end <= order.length
-    terminates by end
-{
+    terminates by end {
     match end <= 1u64 {
         true -> end,
         false -> {
@@ -891,8 +871,7 @@ machine gather_dedup_opaque_carriers_loop(
     requires read_idx <= count
     requires write_len <= read_idx
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx < count {
         false -> write_len,
         true -> {
@@ -927,8 +906,7 @@ machine copy_opaque_carriers_back_loop(
     requires count <= src.length
     requires count <= dst.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true -> {
@@ -950,8 +928,7 @@ public machine sort_and_dedup_opaque_carriers_with_scratch(
     requires count <= carriers.length
     requires count <= order_scratch.length
     requires count <= carriers_scratch.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false ->
@@ -987,8 +964,7 @@ machine publish_opaque_with_native_loop(
     requires carrier_has_native_layout.length == structural_types.length
     requires rebase_len <= rebase_out.length
     requires pub_len <= published_out.length
-    terminates by carriers.length - pos
-{
+    terminates by carriers.length - pos {
     match pos == carriers.length {
         true ->
             PublishOpaqueOutcome {
@@ -1162,8 +1138,7 @@ public machine publish_opaque_carriers_with_native_layouts(
     rebase_out: @mutable [FieldRebasePair],
     published_out: @mutable [PublishedOpaqueRow]
 ) -> PublishOpaqueOutcome
-    requires carrier_has_native_layout.length == structural_types.length
-{
+    requires carrier_has_native_layout.length == structural_types.length {
     match carriers.length == 0u64 {
         true ->
             PublishOpaqueOutcome {

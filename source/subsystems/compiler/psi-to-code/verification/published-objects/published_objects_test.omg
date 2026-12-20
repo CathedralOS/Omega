@@ -19,25 +19,24 @@ public trait PublishedObjectsTests {
 public data PublishedObjectsTestFn = machine() crashes? Trap;
 
 public machine run_published_objects_test<const Test: PublishedObjectsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -83,8 +82,7 @@ machine key32(
 
 public machine test_replay_archive_and_opt_policy()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k1: [u8; 32] = key32(1u8);
     let k2: [u8; 32] = key32(2u8);
     let k3: [u8; 32] = key32(3u8);
@@ -128,8 +126,7 @@ public machine test_replay_archive_and_opt_policy()
 
 public machine test_allocation_and_source_sites()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_roots: |al|::AllocationRootsCheck = |al|::AllocationRootsCheck {
         selected_matches: true,
         homes_matches: true,
@@ -194,8 +191,7 @@ public machine test_allocation_and_source_sites()
 
 public machine test_backing_geometry_and_cleanup_sites()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Source operation positions reject missing and duplicate identities (linear and sorted).
     let ops_ok: [|bg|::SourceOpRow; 3] = [
         |bg|::SourceOpRow {
@@ -425,8 +421,7 @@ public machine test_backing_geometry_and_cleanup_sites()
 
 public machine test_verify_published_objects_abis_and_gates()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Retained target join & object check.
     require_true(|vpo|::check_object_originals(false, 1u64, 1u64, true) == |vpo|::AUDIT_ERR_REPLAY_UNAVAILABLE);
     require_true(|vpo|::check_object_originals(true, 1u64, 2u64, true) == |vpo|::AUDIT_ERR_OBJECT_MISMATCH);
@@ -552,8 +547,7 @@ public machine test_verify_published_objects_abis_and_gates()
 
 public machine test_fact_transport_classification_and_exact_tokens()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Range and order classification.
     let expected_range: |ft|::SignedRange128 = |ft|::SignedRange128 { min_hi: 0i64, min_lo: 10u64, max_hi: 0i64, max_lo: 20u64 };
     let widened_range: |ft|::SignedRange128 = |ft|::SignedRange128 { min_hi: 0i64, min_lo: 5u64, max_hi: 0i64, max_lo: 20u64 };
@@ -717,8 +711,7 @@ public machine test_fact_transport_classification_and_exact_tokens()
 
 public machine test_fact_transport_provenance_and_sealed_index_orders()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Provenance obligations: dedup, retained, missing, and fabricated.
     mutable up_prov: [|ft|::ObligationProvenanceKey; 3] = [
         |ft|::ObligationProvenanceKey { machine_id: 2u64, obligation_id: 9u64 },
@@ -910,8 +903,7 @@ public machine test_fact_transport_provenance_and_sealed_index_orders()
 
 public machine test_fact_transport_reused_field_reads_and_slice_lengths()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Repeated direct field reads (`#18192`: `repeated_field_reads_stop_at_writes_and_do_not_cross_fields`).
     let field_0: |ft|::FieldReadInstruction = |ft|::FieldReadInstruction {
         is_primitive_scalar_read: true,
@@ -1093,8 +1085,7 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
 // plus end-to-end `collect_hoisted_entry_lengths` and `collect_widening_and_exact_cast_aliases`.
 public machine test_fact_transport_entry_lengths_and_widening()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `only_a_shared_whole_byte_length_is_an_entry_extent`
     let obs_ok: |ftew|::ObservedLengthInst = |ftew|::ObservedLengthInst {
         kind: |ftew|::LENGTH_KIND_BYTE_SEQUENCE,
@@ -1397,8 +1388,7 @@ public machine test_fact_transport_entry_lengths_and_widening()
 // Mirrors Rust `fact_transport.rs::exact_word_operations_preserve_signedness_when_recovering_results` (#18828).
 public machine test_exact_word_operations_preserve_signedness()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fact: [u8; 32] = key32(17u8);
     let other_fact: [u8; 32] = key32(19u8);
     let zero_viol: |ft|::FactTransportViolationRecord = |ft|::FactTransportViolationRecord {
@@ -1525,8 +1515,7 @@ public machine test_exact_word_operations_preserve_signedness()
         fact: @[u8; 32],
         zero_viol: |ft|::FactTransportViolationRecord
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         check_widths(64u16, operator_kind, signed_kind, unsigned_kind, fact, zero_viol);
         // Narrow unsigned values fit either sign. Only the arithmetic family
         // distinguishes these mutations from the accepted instruction.
@@ -1555,8 +1544,7 @@ public machine test_exact_word_operations_preserve_signedness()
         zero_viol: |ft|::FactTransportViolationRecord
     )
         crashes? Trap
-        terminates by width
-    {
+        terminates by width {
         transition width > 0u16 {
             true -> {
                 check_width(width, true, operator_kind, signed_kind, true, fact, zero_viol);
@@ -1578,8 +1566,7 @@ public machine test_exact_word_operations_preserve_signedness()
         fact: @[u8; 32],
         zero_viol: |ft|::FactTransportViolationRecord
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let defs: [|ft|::ExactDefinitionRecord; 1] = [|ft|::ExactDefinitionRecord { machine_id: 1u64, obligation_id: 2u64, accepted_fact: $fact, operator_kind: operator_kind, value_id: 3u64, scalar_type_id: 7u32, is_fixed_integer: true, is_signed: is_signed, bit_width: width }];
         let recovered: |ft|::TemporaryExactResult = |ft|::temporary_exact_result(@defs[..], 1u64, 1u64, 2u64, fact, operator_kind, selected_kind, 7u32);
         require_true(recovered.found == expected && (!expected || recovered.value_id == 3u64));
@@ -1613,8 +1600,7 @@ public machine test_exact_word_operations_preserve_signedness()
 
 public machine test_inlined_callee_inventory_requires_verified_stage04_evidence()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_viol: |ft|::FactTransportViolationRecord = |ft|::FactTransportViolationRecord {
         violation_kind: 0u8,
         stage_boundary: 0u8,
@@ -1912,8 +1898,7 @@ machine run_single_reconcile(
     strict: bool
 ) -> |ft|::FactTransportAuditReport
     requires backed_count <= 4u64 && backed_count <= backed_facts.length
-    requires constant_count <= 4u64 && constant_count <= constants.length
-{
+    requires constant_count <= 4u64 && constant_count <= constants.length {
     mutable up_buf: [|ft|::ExactOperationTokenRecord; 1] = [upstream_token];
     let up_count: u64 = match has_upstream {
         true -> 1u64,
@@ -1958,8 +1943,7 @@ machine run_single_reconcile(
         dst: @mutable [|ft|::BackedNonExactFact]
     )
         requires count <= src.length && count <= dst.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -1976,8 +1960,7 @@ machine run_single_reconcile(
         dst: @mutable [|ft|::IntegerConstantRecord]
     )
         requires count <= src.length && count <= dst.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -1990,8 +1973,7 @@ machine run_single_reconcile(
 
 public machine test_fact_transport_unambiguous_constants_and_reconciliation()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_backed: [|ft|::BackedNonExactFact; 1] = [|ft|::BackedNonExactFact { machine_id: 0u64, obligation_id: 0u64, accepted_fact: fill32(0u8), kind: 0u8, left_value_id: 0u64, right_value_id: 0u64 }];
     let empty_consts: [|ft|::IntegerConstantRecord; 1] = [make_constant_record(0u64, 0u64, 0i64, 0u64)];
 
@@ -2562,8 +2544,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
         requires conflicting_consts.length == 2u64
         requires other_machine_only.length == 1u64
         terminates by ops.length - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < ops.length {
             false -> {},
             true -> {
@@ -2661,8 +2642,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
 
 public machine test_wired_all_published_objects_entrypoints()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. allocation
     let sorted_homes: [u32; 2] = [1u32, 2u32];
     require_true(|poe|::po_validate_keyed_homes_roster(@sorted_homes[..], 2u64) == |al|::ALLOC_OK);
@@ -2717,8 +2697,7 @@ machine bg_init_80_nodes_step(
     nodes: @mutable [|bg|::OriginNodeKey]
 )
     requires 80u64 <= nodes.length && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx == 80u64 {
         true -> {},
         false -> {
@@ -2734,8 +2713,7 @@ machine bg_init_diamond_edges_step(
     edges: @mutable [|bg|::IncomingOriginEdgeU32]
 )
     requires 160u64 <= edges.length && layer <= 39u64
-    terminates by 39u64 - layer
-{
+    terminates by 39u64 - layer {
     transition layer == 39u64 {
         true -> {},
         false -> {
@@ -2771,8 +2749,7 @@ machine bg_init_diamond_edges_step(
 
 public machine test_backing_geometry_origin_closure_csr_u32_diamond_dag_and_fail_closed()
     satisfies PublishedObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40-layer diamond DAG (80 nodes, 158 edges, > 5e11 distinct paths) exceeding both
     // MAX_BG_WORK=32 and the legacy 256-step cap; 3-color CSR DFS verifies it in O(V+E)!
     mutable nodes: [|bg|::OriginNodeKey; 80];

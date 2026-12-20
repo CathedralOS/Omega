@@ -176,8 +176,7 @@ public machine match_8byte_store_pair(
 public machine bit_u64(
     idx: u64
 ) -> u64
-    requires idx < 64u64
-{
+    requires idx < 64u64 {
     1u64 << idx
 }
 
@@ -193,8 +192,7 @@ public machine match_4x4_store_group(
     barrier_mask: u64,
     is_arm64: bool
 ) -> QuadCoalesceMatch
-    requires count <= stores.length && start_pos < count && count <= 64u64
-{
+    requires count <= stores.length && start_pos < count && count <= 64u64 {
     let no_match: QuadCoalesceMatch = QuadCoalesceMatch {
         matched: false,
         slot0_idx: 0u64,
@@ -276,8 +274,7 @@ public machine match_4x4_store_group(
         s3: u64
     ) -> QuadCoalesceMatch
         requires count <= stores.length && pos <= count && count <= 64u64
-        terminates by count - pos
-    {
+        terminates by count - pos {
         let none: QuadCoalesceMatch = QuadCoalesceMatch {
             matched: false,
             slot0_idx: 0u64,
@@ -461,8 +458,7 @@ public machine can_coalesce_copy_half_vreg(
         idx: u64
     ) -> bool
         requires idx <= vregs.length
-        terminates by vregs.length - idx
-    {
+        terminates by vregs.length - idx {
         transition idx < vregs.length {
             false -> false,
             true ->
@@ -555,8 +551,7 @@ public machine propagate_vector_slot_mask_with_scratch(
     adj_masks: @mutable [u64],
     worklist: @mutable [u64]
 ) -> u64
-    requires quad_count <= src_slots.length && quad_count <= dst_slots.length && adj_masks.length >= 64u64 && worklist.length >= 64u64
-{
+    requires quad_count <= src_slots.length && quad_count <= dst_slots.length && adj_masks.length >= 64u64 && worklist.length >= 64u64 {
     clear_u64_prefix(adj_masks, 0u64, 64u64);
     build_adj_masks(src_slots, dst_slots, quad_count, 0u64, adj_masks);
     let seed_count: u64 = seed_initial_slots(initial_mask, 0u64, worklist, 0u64);
@@ -568,8 +563,7 @@ public machine propagate_vector_slot_mask_with_scratch(
         count: u64
     )
         requires count <= buf.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -587,8 +581,7 @@ public machine propagate_vector_slot_mask_with_scratch(
         adj: @mutable [u64]
     )
         requires count <= srcs.length && count <= dsts.length && quad_index <= count && adj.length >= 64u64
-        terminates by count - quad_index
-    {
+        terminates by count - quad_index {
         transition quad_index < count {
             false -> {},
             true -> {
@@ -614,8 +607,7 @@ public machine propagate_vector_slot_mask_with_scratch(
     ) -> u64
         requires slot_index <= 64u64 && seed_count <= 64u64 && wl.length >= 64u64
         ensures result <= 64u64
-        terminates by 64u64 - slot_index
-    {
+        terminates by 64u64 - slot_index {
         transition slot_index < 64u64 {
             false -> seed_count,
             true -> {
@@ -640,8 +632,7 @@ public machine propagate_vector_slot_mask_with_scratch(
     ) -> SlotBfsStep
         requires neighbor_index <= 64u64 && tail_index <= 64u64 && wl.length >= 64u64
         ensures result.tail_index <= 64u64
-        terminates by 64u64 - neighbor_index
-    {
+        terminates by 64u64 - neighbor_index {
         transition neighbor_index < 64u64 {
             false -> SlotBfsStep { tail_index: tail_index, visited_mask: visited_mask },
             true -> {
@@ -670,8 +661,7 @@ public machine propagate_vector_slot_mask_with_scratch(
         remaining_steps: u64
     ) -> u64
         requires head_index <= 64u64 && tail_index <= 64u64 && adj.length >= 64u64 && wl.length >= 64u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {
             false -> visited_mask,
             true -> {
@@ -692,8 +682,7 @@ public machine propagate_vector_slot_mask(
     quad_count: u64,
     initial_mask: u64
 ) -> u64
-    requires quad_count <= src_slots.length && quad_count <= dst_slots.length
-{
+    requires quad_count <= src_slots.length && quad_count <= dst_slots.length {
     mutable adj_masks: [u64; 64];
     mutable worklist: [u64; 64];
     propagate_vector_slot_mask_with_scratch(src_slots, dst_slots, quad_count, initial_mask, @mutable adj_masks[..], @mutable worklist[..])
@@ -722,8 +711,7 @@ machine lower_bound_u32_slot(
     slot_id: u32
 ) -> u64
     requires slot_count <= slots.length
-    ensures result <= slot_count
-{
+    ensures result <= slot_count {
     search_span(slots, slot_count, slot_id, 0u64, slot_count)
 
     machine search_span(
@@ -735,8 +723,7 @@ machine lower_bound_u32_slot(
     ) -> u64
         requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length
-    {
+        terminates by span_length {
         transition span_length > 0u64 {
             false -> low_index,
             true -> {
@@ -770,8 +757,7 @@ public machine insert_sorted_vec256_slot(
     slot_id: u32
 ) -> SortedSlotInsertResult
     requires slot_count <= slots.length
-    ensures result.slot_count <= slots.length
-{
+    ensures result.slot_count <= slots.length {
     match slot_count == 0u64 {
         true ->
             match slots.length > 0u64 {
@@ -821,8 +807,7 @@ public machine insert_sorted_vec256_slot(
         insert_index: u64
     )
         requires write_index < rows.length && insert_index <= write_index
-        terminates by write_index - insert_index
-    {
+        terminates by write_index - insert_index {
         transition write_index > insert_index {
             false -> {},
             true -> {
@@ -838,8 +823,7 @@ public machine contains_sorted_vec256_slot(
     slot_count: u64,
     slot_id: u32
 ) -> bool
-    requires slot_count <= slots.length
-{
+    requires slot_count <= slots.length {
     let found_index: u64 = lower_bound_u32_slot(slots, slot_count, slot_id);
     found_index < slot_count && slots[found_index] == slot_id
 }
@@ -868,8 +852,7 @@ machine lower_bound_vector_range(
     range_end: u32
 ) -> u64
     requires range_count <= ranges.length
-    ensures result <= range_count
-{
+    ensures result <= range_count {
     search_span(ranges, range_count, slot_id, range_start, range_end, 0u64, range_count)
 
     machine search_span(
@@ -883,8 +866,7 @@ machine lower_bound_vector_range(
     ) -> u64
         requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length
-    {
+        terminates by span_length {
         transition span_length > 0u64 {
             false -> low_index,
             true -> {
@@ -920,8 +902,7 @@ public machine add_sorted_vector_range(
     range_width: u32
 ) -> SortedRangeInsertResult
     requires range_count <= ranges.length
-    ensures result.range_count <= ranges.length
-{
+    ensures result.range_count <= ranges.length {
     let range_end: u32 = match range_start <= 4294967295u32 - range_width {
         true -> range_start + range_width,
         false -> 4294967295u32
@@ -954,8 +935,7 @@ public machine add_sorted_vector_range(
         insert_index: u64
     )
         requires write_index < rows.length && insert_index <= write_index
-        terminates by write_index - insert_index
-    {
+        terminates by write_index - insert_index {
         transition write_index > insert_index {
             false -> {},
             true -> {
@@ -973,8 +953,7 @@ public machine is_sorted_vector_range_overlap(
     query_start: u32,
     query_width: u32
 ) -> bool
-    requires range_count <= ranges.length
-{
+    requires range_count <= ranges.length {
     let query_end: u32 = match query_start <= 4294967295u32 - query_width {
         true -> query_start + query_width,
         false -> 4294967295u32
@@ -991,8 +970,7 @@ public machine is_sorted_vector_range_overlap(
         entry_index: u64
     ) -> bool
         requires limit_count <= rows.length && entry_index <= limit_count
-        terminates by limit_count - entry_index
-    {
+        terminates by limit_count - entry_index {
         transition entry_index < limit_count {
             false -> false,
             true -> {
@@ -1060,8 +1038,7 @@ public machine propagate_vector_ranges_csr_worklist(
     requires worklist.length >= slot_count + 1u64
     requires in_worklist.length >= slot_count
     requires pop_counts.length >= slot_count
-    ensures result.range_count <= vector_ranges.length
-{
+    ensures result.range_count <= vector_ranges.length {
     zero_u64_slice(slot_quad_offsets, slot_count + 1u64, 0u64);
     zero_bool_slice(in_worklist, slot_count, 0u64);
     zero_u32_slice(pop_counts, slot_count, 0u64);
@@ -1116,8 +1093,7 @@ public machine propagate_vector_ranges_csr_worklist(
         range_index: u64
     ) -> bool
         requires r_count <= ranges.length && range_index <= r_count
-        terminates by r_count - range_index
-    {
+        terminates by r_count - range_index {
         transition range_index < r_count {
             false -> true,
             true -> {
@@ -1136,8 +1112,7 @@ public machine propagate_vector_ranges_csr_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -1153,8 +1128,7 @@ public machine propagate_vector_ranges_csr_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -1170,8 +1144,7 @@ public machine propagate_vector_ranges_csr_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -1188,8 +1161,7 @@ public machine propagate_vector_ranges_csr_worklist(
         quad_index: u64
     ) -> bool
         requires s_count <= MAX_EXTERNAL_COALESCING_SLOTS && offsets.length >= s_count + 1u64 && quad_index <= copy_quads.length
-        terminates by copy_quads.length - quad_index
-    {
+        terminates by copy_quads.length - quad_index {
         transition quad_index < copy_quads.length {
             false -> true,
             true -> {
@@ -1250,8 +1222,7 @@ public machine propagate_vector_ranges_csr_worklist(
         csr_cap: u64
     ) -> bool
         requires s_count <= MAX_EXTERNAL_COALESCING_SLOTS && offsets.length >= s_count + 1u64 && slot_index <= s_count && running_sum <= csr_cap
-        terminates by s_count - slot_index
-    {
+        terminates by s_count - slot_index {
         transition slot_index < s_count {
             false -> {
                 offsets[s_count] = running_sum;
@@ -1279,8 +1250,7 @@ public machine propagate_vector_ranges_csr_worklist(
         quad_index: u64
     ) -> bool
         requires s_count <= MAX_EXTERNAL_COALESCING_SLOTS && write_cursors.length >= s_count + 1u64 && quad_index <= copy_quads.length
-        terminates by copy_quads.length - quad_index
-    {
+        terminates by copy_quads.length - quad_index {
         transition quad_index < copy_quads.length {
             false -> true,
             true -> {
@@ -1333,8 +1303,7 @@ public machine propagate_vector_ranges_csr_worklist(
         offsets: @mutable [u64],
         s_count: u64
     )
-        requires s_count <= MAX_EXTERNAL_COALESCING_SLOTS && offsets.length >= s_count + 1u64
-    {
+        requires s_count <= MAX_EXTERNAL_COALESCING_SLOTS && offsets.length >= s_count + 1u64 {
         shift_back(offsets, s_count)
 
         machine shift_back(
@@ -1342,8 +1311,7 @@ public machine propagate_vector_ranges_csr_worklist(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor
-        {
+            terminates by cursor {
             transition cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
@@ -1370,8 +1338,7 @@ public machine propagate_vector_ranges_csr_worklist(
         requires offsets.length >= s_count + 1u64 && wl.length >= s_count + 1u64 && in_wl.length >= s_count
         requires range_index <= r_count && tail_index <= s_count
         ensures result <= s_count
-        terminates by r_count - range_index
-    {
+        terminates by r_count - range_index {
         transition range_index < r_count {
             false -> tail_index,
             true -> {
@@ -1399,8 +1366,7 @@ public machine propagate_vector_ranges_csr_worklist(
         ring_capacity: u64
     ) -> u64
         requires ring_capacity > 0u64 && ring_index < ring_capacity
-        ensures result < ring_capacity
-    {
+        ensures result < ring_capacity {
         let next_index: u64 = ring_index + 1u64;
         match next_index < ring_capacity {
             true -> next_index,
@@ -1421,8 +1387,7 @@ public machine propagate_vector_ranges_csr_worklist(
         requires s_count <= MAX_EXTERNAL_COALESCING_SLOTS && offsets.length >= s_count + 1u64
         requires wl.length >= s_count + 1u64 && in_wl.length >= s_count && pops.length >= s_count
         requires ring_head < wl.length && ring_tail < wl.length
-        ensures result.ring_tail < wl.length
-    {
+        ensures result.ring_tail < wl.length {
         match slot_idx < s_count {
             false -> EnqueueSlotResult { ok: true, ring_tail: ring_tail },
             true ->
@@ -1472,8 +1437,7 @@ public machine propagate_vector_ranges_csr_worklist(
         requires quad_end <= csr_indices.length && quad_pos <= quad_end
         requires ring_head < wl.length && ring_tail < wl.length
         ensures result.range_count <= ranges.length && result.ring_tail < wl.length
-        terminates by quad_end - quad_pos
-    {
+        terminates by quad_end - quad_pos {
         transition quad_pos < quad_end {
             false -> RelaxQuadState { ok: true, range_count: r_count, ring_tail: ring_tail },
             true -> {
@@ -1590,8 +1554,7 @@ public machine propagate_vector_ranges_csr_worklist(
         requires in_wl.length >= s_count && pops.length >= s_count
         requires ring_head < wl.length && ring_tail < wl.length
         ensures result.range_count <= ranges.length
-        terminates by budget
-    {
+        terminates by budget {
         transition ring_head == ring_tail {
             true -> VectorRangeWorklistResult { ok: true, range_count: r_count },
             false -> {
@@ -1712,8 +1675,7 @@ machine u32_slice_contains(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition idx < items.length {
         false -> false,
         true ->
@@ -1746,8 +1708,7 @@ public machine collect_slot_ptrs_in_block_into(
     is_multi_def: @[bool],
     out_ptrs: @mutable [u32]
 ) -> CollectSlotPtrsResult
-    ensures result.count <= out_ptrs.length
-{
+    ensures result.count <= out_ptrs.length {
     let cap: u64 = out_ptrs.length;
     let seeded: CollectSlotPtrsResult = seed_frame_addrs(insts, slot, is_multi_def, out_ptrs, 0u64, 0u64);
     match seeded.ok {
@@ -1761,8 +1722,7 @@ public machine collect_slot_ptrs_in_block_into(
         vreg: u32
     ) -> SlotPtrAliasStep
         requires count <= out_ptrs.length
-        ensures result.count <= out_ptrs.length
-    {
+        ensures result.count <= out_ptrs.length {
         match u32_slice_contains(@out_ptrs[..count], vreg, 0u64) {
             true -> SlotPtrAliasStep { ok: true, grew: false, count: count },
             false ->
@@ -1786,8 +1746,7 @@ public machine collect_slot_ptrs_in_block_into(
     ) -> CollectSlotPtrsResult
         requires pos <= insts.length && count <= out_ptrs.length
         ensures result.count <= out_ptrs.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             false -> CollectSlotPtrsResult { ok: true, count: count },
             true -> {
@@ -1828,8 +1787,7 @@ public machine collect_slot_ptrs_in_block_into(
     ) -> SlotPtrAliasStep
         requires pos <= insts.length && count <= out_ptrs.length
         ensures result.count <= out_ptrs.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             false -> SlotPtrAliasStep { ok: true, grew: grew, count: count },
             true -> {
@@ -1873,8 +1831,7 @@ public machine collect_slot_ptrs_in_block_into(
     ) -> CollectSlotPtrsResult
         requires count <= out_ptrs.length
         ensures result.count <= out_ptrs.length
-        terminates by budget
-    {
+        terminates by budget {
         let step: SlotPtrAliasStep = propagate_round(insts, is_multi_def, out_ptrs, 0u64, count, false);
         transition !step.ok {
             true -> CollectSlotPtrsResult { ok: false, count: step.count },
@@ -1990,8 +1947,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         ptrs: @[u32]
     ) -> bool
         requires pos <= limit && limit <= rows.length
-        terminates by limit - pos
-    {
+        terminates by limit - pos {
         transition pos < limit {
             false -> false,
             true ->
@@ -2011,8 +1967,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         dst: u32
     ) -> bool
         requires pos <= limit && limit <= rows.length
-        terminates by limit - pos
-    {
+        terminates by limit - pos {
         transition pos < limit {
             false -> false,
             true -> {
@@ -2070,8 +2025,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         dead_regs: @[u32]
     ) -> bool
         requires pos <= limit && limit <= rows.length
-        terminates by limit - pos
-    {
+        terminates by limit - pos {
         transition pos < limit {
             false -> false,
             true ->
@@ -2108,8 +2062,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         dead_regs: @[u32]
     ) -> bool
         requires pos <= bindings.length
-        terminates by bindings.length - pos
-    {
+        terminates by bindings.length - pos {
         transition pos < bindings.length {
             false -> false,
             true -> {
@@ -2168,8 +2121,7 @@ public machine count_block_external_store_candidates(
         ext4: u64
     ) -> ExternalStoreCandidateCounts
         requires i <= rows.length && ext8 <= i && ext4 <= i
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> ExternalStoreCandidateCounts { ext8_count: ext8, ext4_count: ext4 },
             true -> {
@@ -2213,8 +2165,7 @@ public machine update_copy_quad_precheck_for_block(
         has_quad: u32
     ) -> CopyQuadPrecheckSummary
         requires i <= kinds.length && loads <= i && stores <= i
-        terminates by kinds.length - i
-    {
+        terminates by kinds.length - i {
         transition i < kinds.length {
             false -> CopyQuadPrecheckSummary { has_vector_op: has_vec, has_copy_quad_block: has_quad },
             true -> {

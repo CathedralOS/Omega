@@ -24,8 +24,7 @@ machine encode(
     written: u64,
     fuel: u64
 ) -> Conversion
-    terminates by fuel
-{
+    terminates by fuel {
     transition {
         pos == units.length -> {
             transition written <= output.length {
@@ -78,8 +77,7 @@ machine put_scalar(
     point: u32
 ) -> u64
     requires pos <= 18446744073709551611u64
-    ensures result >= 1 && result <= 4
-{
+    ensures result >= 1 && result <= 4 {
     transition {
         point < 128 -> {
             put_byte(output, pos, point);

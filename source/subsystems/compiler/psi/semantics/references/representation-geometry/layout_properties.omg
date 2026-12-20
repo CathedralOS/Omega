@@ -146,8 +146,7 @@ machine fields_have_direct_borrowed_bytes(
     requires start <= fields.length
     requires len <= fields.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> false,
         false -> {
@@ -190,8 +189,7 @@ machine seed_borrowed_flags(
 )
     requires slot <= types.length
     requires types.length <= out_flags.length
-    terminates by types.length - slot
-{
+    terminates by types.length - slot {
     match slot == types.length {
         true -> {},
         false -> {
@@ -218,8 +216,7 @@ machine any_direct_field_borrowed(
     requires start <= fields.length
     requires len <= fields.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> false,
         false -> {
@@ -238,8 +235,7 @@ machine any_direct_child_borrowed(
     type_count: u64,
     out_flags: @[u32]
 ) -> bool
-    requires type_count <= out_flags.length
-{
+    requires type_count <= out_flags.length {
     match decl.shape {
         3u8 -> decl.array_count > 0u64 && decl.child_type < type_count && (out_flags[decl.child_type] & TYF_HAS_BORROWED_STORAGE) != 0u32,
         4u8 -> decl.child_type < type_count && (out_flags[decl.child_type] & TYF_HAS_BORROWED_STORAGE) != 0u32,
@@ -293,8 +289,7 @@ machine propagate_borrowed_pass(
 ) -> bool
     requires slot <= types.length
     requires types.length <= out_flags.length
-    terminates by types.length - slot
-{
+    terminates by types.length - slot {
     match slot == types.length {
         true -> changed,
         false ->
@@ -319,8 +314,7 @@ machine propagate_borrowed_fixed_point(
     out_flags: @mutable [u32]
 )
     requires types.length <= out_flags.length
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     match rounds_left == 0u64 {
         true -> {},
         false -> {
@@ -351,8 +345,7 @@ machine eval_record_all_bits(
     requires start <= fields.length
     requires len <= fields.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true ->
             match any_unknown {
@@ -396,8 +389,7 @@ machine eval_decl_all_bits(
     type_count: u64,
     states: @[u8]
 ) -> u8
-    requires type_count <= states.length
-{
+    requires type_count <= states.length {
     match decl.shape == LPROP_SHAPE_SUM_ZERO_SENTINEL {
         true -> STATE_VALID,
         false ->
@@ -446,8 +438,7 @@ machine resolve_all_bits_pass(
 ) -> bool
     requires slot <= types.length
     requires types.length <= states.length
-    terminates by types.length - slot
-{
+    terminates by types.length - slot {
     match slot == types.length {
         true -> changed,
         false ->
@@ -474,8 +465,7 @@ machine resolve_all_bits_fixed_point(
     states: @mutable [u8]
 )
     requires types.length <= states.length
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     match rounds_left == 0u64 {
         true -> {},
         false -> {
@@ -496,8 +486,7 @@ machine commit_all_bits_flags(
 )
     requires count <= states.length && count <= out_flags.length
     requires slot <= count
-    terminates by count - slot
-{
+    terminates by count - slot {
     match slot == count {
         true -> {},
         false -> {
@@ -533,8 +522,7 @@ machine intervals_overlap_with(
 ) -> bool
     requires count <= starts.length && count <= ends.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index == count {
         true -> false,
         false -> {
@@ -561,8 +549,7 @@ machine field_closed_geom(
     requires type_count <= out_flags.length
     requires type_count <= out_byte_size.length
     requires type_count <= out_byte_align.length
-    requires type_count <= out_has_geom.length
-{
+    requires type_count <= out_has_geom.length {
     match field.kind == LPROP_FIELD_SCALAR_TOTAL || field.kind == LPROP_FIELD_SCALAR_NONTOTAL {
         true ->
             match field.has_closed_scalar_geometry && is_power_of_two_u64(field.scalar_byte_alignment) {
@@ -657,8 +644,7 @@ machine scan_packed_geom(
     requires start <= fields.length
     requires len <= fields.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true ->
             match align_up_ok(current_end, max_align) {
@@ -795,8 +781,7 @@ machine scan_authored_geom(
     requires start <= fields.length
     requires len <= fields.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true ->
             GeomStepOutcome {
@@ -922,8 +907,7 @@ machine eval_decl_geom(
     requires type_count <= out_byte_size.length
     requires type_count <= out_byte_align.length
     requires type_count <= out_has_geom.length
-    requires interval_starts.length == interval_ends.length
-{
+    requires interval_starts.length == interval_ends.length {
     match decl.shape {
         1u8 ->
             match decl.has_closed_geometry && is_power_of_two_u64(decl.byte_alignment) {
@@ -1142,8 +1126,7 @@ machine resolve_geom_pass(
     requires types.length <= out_byte_align.length
     requires types.length <= out_has_geom.length
     requires interval_starts.length == interval_ends.length
-    terminates by types.length - slot
-{
+    terminates by types.length - slot {
     match slot == types.length {
         true -> changed,
         false ->
@@ -1239,8 +1222,7 @@ machine resolve_geom_fixed_point(
     requires types.length <= out_byte_align.length
     requires types.length <= out_has_geom.length
     requires interval_starts.length == interval_ends.length
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     match rounds_left == 0u64 {
         true -> {},
         false -> {
@@ -1284,8 +1266,7 @@ machine clear_u8_slice(
 )
     requires count <= buf.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index == count {
         true -> {},
         false -> {
@@ -1310,8 +1291,7 @@ machine clear_precompute_buffers(
     requires count <= out_has_geom.length
     requires count <= visit_state.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index == count {
         true -> {},
         false -> {
@@ -1343,8 +1323,7 @@ public machine precompute_structural_layout_properties(
     requires types.length <= out_byte_align.length
     requires types.length <= out_has_geom.length
     requires types.length <= visit_state.length
-    requires interval_starts.length == interval_ends.length
-{
+    requires interval_starts.length == interval_ends.length {
     clear_precompute_buffers(0u64, types.length, out_flags, out_byte_size, out_byte_align, out_has_geom, visit_state);
     // Phase 1: Borrowed-storage closure (handles arbitrary cycles monotonically).
     seed_borrowed_flags(0u64, types, fields, out_flags);

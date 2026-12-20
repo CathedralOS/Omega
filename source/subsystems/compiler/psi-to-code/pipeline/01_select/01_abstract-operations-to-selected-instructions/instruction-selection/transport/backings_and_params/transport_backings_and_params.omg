@@ -205,8 +205,7 @@ machine push_pending_value(
     value: u64
 ) -> PushLenResult
     requires pending_len <= pending.length
-    ensures result.len <= pending.length
-{
+    ensures result.len <= pending.length {
     match pending_len < pending.length {
         true -> {
             pending[pending_len] = value;
@@ -223,8 +222,7 @@ machine push_dep_edge(
     source: u64
 ) -> PushLenResult
     requires edge_len <= edges.length
-    ensures result.len <= edges.length
-{
+    ensures result.len <= edges.length {
     match edge_len < edges.length {
         true -> {
             edges[edge_len] = ValueDepEdge { dependent: dependent, source: source };
@@ -242,8 +240,7 @@ machine seed_pinned_loop(
 ) -> PushLenResult
     requires idx <= pinned.length && pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by pinned.length - idx
-{
+    terminates by pinned.length - idx {
     match idx >= pinned.length {
         true -> PushLenResult { len: pending_len, overflow: false },
         false -> {
@@ -266,8 +263,7 @@ machine collect_inst_deps_loop(
 ) -> CollectCounts
     requires idx <= insts.length && pending_len <= pending.length && edge_len <= edges.length
     ensures result.pending_len <= pending.length && result.edge_len <= edges.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     match idx >= insts.length {
         true -> CollectCounts {
                 pending_len: pending_len,
@@ -334,8 +330,7 @@ machine collect_edge_bindings_loop(
 ) -> PushLenResult
     requires idx <= bindings.length && edge_len <= edges.length
     ensures result.len <= edges.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> PushLenResult { len: edge_len, overflow: false },
         false -> {
@@ -359,8 +354,7 @@ machine enqueue_matching_edges_loop(
 ) -> PushLenResult
     requires edge_len <= edges.length && idx <= edge_len && pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by edge_len - idx
-{
+    terminates by edge_len - idx {
     match idx >= edge_len {
         true -> PushLenResult { len: pending_len, overflow: false },
         false -> {
@@ -386,8 +380,7 @@ machine propagate_required_loop(
     rem_unvisited: u64
 ) -> RequiredValueSet
     requires edge_len <= edges.length && pending_len <= pending.length && pending.length <= 1048576u64 && rem_unvisited <= 256u64
-    terminates by 1048577u64 * rem_unvisited + pending_len
-{
+    terminates by 1048577u64 * rem_unvisited + pending_len {
     match pending_len == 0u64 {
         true -> required,
         false -> {
@@ -478,8 +471,7 @@ machine scan_referent_sites_loop(
     target_slot: u64
 ) -> bool
     requires idx <= sites.length
-    terminates by sites.length - idx
-{
+    terminates by sites.length - idx {
     match idx >= sites.length {
         true -> false,
         false ->
@@ -527,8 +519,7 @@ machine declares_match_loop(
     expected_arg1: u64
 ) -> bool
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx >= decls.length {
         true -> false,
         false -> {
@@ -567,8 +558,7 @@ machine collect_arrivals_loop(
     out_len: u64
 ) -> u64
     requires idx <= arrivals.length && out_len <= out_blocks.length
-    terminates by arrivals.length - idx
-{
+    terminates by arrivals.length - idx {
     match idx >= arrivals.length {
         true -> out_len,
         false -> {
@@ -674,8 +664,7 @@ machine find_existing_coord_loop(
     cand: BackingCoord
 ) -> LookupResult
     requires coord_len <= coords.length && idx <= coord_len
-    terminates by coord_len - idx
-{
+    terminates by coord_len - idx {
     match idx >= coord_len {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
@@ -693,8 +682,7 @@ machine has_strict_prefix_loop(
     cand: BackingCoord
 ) -> bool
     requires coord_len <= coords.length && idx <= coord_len
-    terminates by coord_len - idx
-{
+    terminates by coord_len - idx {
     match idx >= coord_len {
         true -> false,
         false ->
@@ -771,8 +759,7 @@ machine expand_calls_for_param_loop(
     found_call: bool
 ) -> ExpandState
     requires call_idx <= calls.length && coord_len <= coords.length && edge_len <= rev_edges.length
-    terminates by calls.length - call_idx
-{
+    terminates by calls.length - call_idx {
     match call_idx >= calls.length {
         true -> ExpandState {
                 ok: found_call,
@@ -869,8 +856,7 @@ machine expand_origins_loop(
     matched_any: bool
 ) -> ExpandState
     requires origin_idx <= origins.length && coord_len <= coords.length && cursor < coord_len && edge_len <= rev_edges.length
-    terminates by origins.length - origin_idx
-{
+    terminates by origins.length - origin_idx {
     match origin_idx >= origins.length {
         true -> ExpandState {
                 ok: matched_any,
@@ -994,8 +980,7 @@ machine explore_coords_loop(
     edge_len: u64
 ) -> ExpandState
     requires cursor <= coords.length && coord_len <= coords.length && edge_len <= rev_edges.length
-    terminates by coords.length - cursor
-{
+    terminates by coords.length - cursor {
     match cursor >= coord_len {
         true -> ExpandState {
                 ok: true,
@@ -1050,8 +1035,7 @@ machine seed_grounded_loop(
     work_len: u64
 ) -> u64
     requires coord_len <= coords.length && coord_len <= grounded.length && idx <= coord_len && work_len <= worklist.length
-    terminates by coord_len - idx
-{
+    terminates by coord_len - idx {
     match idx >= coord_len {
         true -> work_len,
         false -> {
@@ -1080,8 +1064,7 @@ machine propagate_reverse_edges_for_node(
 ) -> u64
     requires edge_len <= rev_edges.length && idx <= edge_len && work_len <= worklist.length
     ensures result >= work_len && result <= worklist.length
-    terminates by edge_len - idx
-{
+    terminates by edge_len - idx {
     match idx >= edge_len {
         true -> work_len,
         false -> {
@@ -1117,8 +1100,7 @@ machine propagate_grounded_worklist(
     rem_ungrounded: u64
 )
     requires edge_len <= rev_edges.length && work_len <= worklist.length && worklist.length <= 1048576u64 && rem_ungrounded <= 1048576u64
-    terminates by 2u64 * rem_ungrounded + work_len
-{
+    terminates by 2u64 * rem_ungrounded + work_len {
     match work_len == 0u64 {
         true -> {},
         false -> {
@@ -1146,8 +1128,7 @@ machine all_grounded_loop(
     idx: u64
 ) -> bool
     requires coord_len <= grounded.length && idx <= coord_len
-    terminates by coord_len - idx
-{
+    terminates by coord_len - idx {
     match idx >= coord_len {
         true -> true,
         false ->

@@ -25,8 +25,7 @@ public trait ServiceRequestTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -55,8 +54,7 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
 )
     satisfies ServiceRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |tickets|::Activation;
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 1, .. };
     let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 8 };
@@ -127,8 +125,7 @@ machine describe_issued_ticket(
     host: @mutable |tickets|::Activation,
     vm: @mutable |storage|::InterpreterState
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     vm.next_root_id = 3;
     vm.waiting.serial = 1;
     vm.waiting.summary.identity.program_fingerprint = host.owner.fingerprint;
@@ -177,8 +174,7 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
 )
     satisfies ServiceRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |tickets|::Activation;
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 1, .. };
     let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 8 };
@@ -233,8 +229,7 @@ machine extend_issued_service(
     vm: @mutable |storage|::InterpreterState,
     marker: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     vm.frame_depth = 1;
     vm.frames[0].place_base = 0;
     vm.frames[0].place_count = 0;
@@ -300,8 +295,7 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
 )
     satisfies ServiceRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |tickets|::Activation;
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 2, .. };
     let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 8 };

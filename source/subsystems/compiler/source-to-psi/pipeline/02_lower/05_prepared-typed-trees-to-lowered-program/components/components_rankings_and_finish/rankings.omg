@@ -245,8 +245,7 @@ machine pack_legacy_sig_params(
     out_params: @mutable [RankParam],
     base: u64
 ) -> RankSignatureSpan
-    requires out_params.length >= 4u64 && base <= out_params.length - 4u64
-{
+    requires out_params.length >= 4u64 && base <= out_params.length - 4u64 {
     let count: u64 = match sig.param_count <= 4u64 {
         true -> sig.param_count,
         false -> 4u64
@@ -378,8 +377,7 @@ machine shift_forwarded_right_slice(
     stop: u64
 )
     requires stop <= cursor && cursor < entries.length
-    terminates by cursor - stop
-{
+    terminates by cursor - stop {
     match cursor > stop {
         false -> {},
         true -> {
@@ -399,8 +397,7 @@ machine insert_forwarded_slice_loop(
 ) -> bool
     requires $count <= entries.length
     requires pos <= $count
-    terminates by $count - pos
-{
+    terminates by $count - pos {
     let cur_count: u64 = $count;
     match pos == cur_count {
         true ->
@@ -445,8 +442,7 @@ machine forwarded_bsearch_slice(
     span: u64
 ) -> u64
     requires low <= entries.length && span <= entries.length - low
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> 0u64,
         false -> {
@@ -508,8 +504,7 @@ machine forwarded_inputs_slice_loop(
     requires arg_count <= args.length
     requires position <= arg_count
     requires $out_count <= out_entries.length
-    terminates by arg_count - position
-{
+    terminates by arg_count - position {
     match position == arg_count {
         true -> true,
         false -> {
@@ -632,8 +627,7 @@ machine formal_place_slice_loop(
     caller: @RankSignatureSpan,
     remaining_depth: u64
 ) -> bool
-    terminates by remaining_depth
-{
+    terminates by remaining_depth {
     match remaining_depth == 0u64 {
         true -> false,
         false -> {
@@ -747,8 +741,7 @@ machine integer_input_slice_loop(
     remaining_steps: u64,
     max_place_depth: u64
 ) -> bool
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match $top == 0u64 {
         true -> true,
         false ->
@@ -827,8 +820,7 @@ machine unwind_place_fields_slice(
     depth: @mutable u64,
     remaining_steps: u64
 ) -> u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> 0u64,
         false -> {
@@ -860,8 +852,7 @@ machine rebuild_place_fields_slice(
     field_types: @[u64],
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     match (remaining > 0u64) && (remaining <= field_ids.length) && (remaining <= field_types.length) {
         false -> cur_id,
         true -> {
@@ -879,8 +870,7 @@ machine min_rank_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b
-{
+    ensures result <= a && result <= b {
     match a <= b {
         true -> a,
         false -> b
@@ -1263,8 +1253,7 @@ machine substitute_slice_loop(
     max_int_steps: u64,
     remaining_steps: u64
 ) -> u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match $work_top == 0u64 {
         true ->
             match ($val_top == 1u64) && (val_stack.length > 0u64) {
@@ -1474,8 +1463,7 @@ machine seed_pending_slice_loop(
     requires machine_count <= in_cycle.length
     requires machine_count <= signatures.length
     requires idx <= machine_count
-    terminates by machine_count - idx
-{
+    terminates by machine_count - idx {
     match idx == machine_count {
         true -> true,
         false -> {
@@ -1520,8 +1508,7 @@ machine try_carry_one_forward_slice(
     carried_count: @mutable u64
 ) -> bool
     requires machine_count <= component_ids.length
-    requires machine_count <= signatures.length
-{
+    requires machine_count <= signatures.length {
     let callee: u64 = site.callee;
     match (site.caller == caller) && (caller < machine_count) && (callee < machine_count) && (component_ids[caller] == component_ids[callee])
             && site.terminal && (!site.has_required_contract) {
@@ -1655,8 +1642,7 @@ machine try_carry_one_reverse_slice(
     carried_count: @mutable u64
 ) -> bool
     requires machine_count <= component_ids.length
-    requires machine_count <= signatures.length
-{
+    requires machine_count <= signatures.length {
     let caller: u64 = site.caller;
     match (site.callee == callee) && (caller < machine_count) && (callee < machine_count) && (component_ids[caller] == component_ids[callee])
             && site.terminal && (!site.has_required_contract) {
@@ -1779,8 +1765,7 @@ machine carry_forward_sites_slice(
     requires machine_count <= signatures.length
     requires site_count <= sites.length
     requires site_idx <= site_count
-    terminates by site_count - site_idx
-{
+    terminates by site_count - site_idx {
     match site_idx == site_count {
         true -> true,
         false ->
@@ -1864,8 +1849,7 @@ machine carry_reverse_sites_slice(
     requires machine_count <= signatures.length
     requires site_count <= sites.length
     requires site_idx <= site_count
-    terminates by site_count - site_idx
-{
+    terminates by site_count - site_idx {
     match site_idx == site_count {
         true -> true,
         false ->
@@ -1949,8 +1933,7 @@ machine carry_outer_loop_slice(
     requires machine_count <= component_ids.length
     requires machine_count <= signatures.length
     requires site_count <= sites.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match (forward < $pending_len) && (forward < pending.length) {
         true ->
             match remaining_steps == 0u64 {
@@ -2155,8 +2138,7 @@ machine pack_legacy_graph_sigs(
     requires out_params.length >= 16u64
     requires out_spans.length >= 4u64
     requires idx <= machine_count
-    terminates by machine_count - idx
-{
+    terminates by machine_count - idx {
     match idx == machine_count {
         true -> {},
         false -> {
@@ -2176,8 +2158,7 @@ machine unpack_legacy_graph_sigs(
     requires machine_count <= spans.length
     requires machine_count <= signatures.length
     requires idx <= machine_count
-    terminates by machine_count - idx
-{
+    terminates by machine_count - idx {
     match idx == machine_count {
         true -> {},
         false -> {
@@ -2209,8 +2190,7 @@ machine pack_legacy_sites(
     requires out_sites.length >= 4u64
     requires out_args.length >= 16u64
     requires idx <= site_count
-    terminates by site_count - idx
-{
+    terminates by site_count - idx {
     match idx == site_count {
         true -> {},
         false -> {

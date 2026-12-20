@@ -14,8 +14,7 @@ public trait CheckedProgramToPsiTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine require_ok(
 
 public machine test_stage07_publication_envelope()
     satisfies CheckedProgramToPsiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_res: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::validate_stage07_publication_envelope(42u64, 99u64, 42u64, 99u64, 1u32);
     require_ok(ok_res.status == |stage07|::STAGE07_OK);
     require_ok(ok_res.custody_matched);
@@ -43,8 +41,7 @@ public machine test_stage07_publication_envelope()
 
 public machine test_stage07_publication_closure_phases()
     satisfies CheckedProgramToPsiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |stage07|::Stage07PublicationSpec = |stage07|::default_stage07_publication_spec(42u64, 99u64, 42u64, 99u64, 1u32);
     let ok: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(base);
     require_ok(ok.status == |stage07|::STAGE07_OK);
@@ -79,8 +76,7 @@ public machine test_stage07_publication_closure_phases()
 
 public machine test_stage07_wired_subpackage_facades()
     satisfies CheckedProgramToPsiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. locator_shapes via build_companions_entrypoints (unique vs duplicate type ids)
     let unique_types: [|s7_shapes|::StructuralTypeDescriptor; 2] = [
         |s7_shapes|::StructuralTypeDescriptor {

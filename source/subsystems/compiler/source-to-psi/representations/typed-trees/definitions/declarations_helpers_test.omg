@@ -21,8 +21,7 @@ public trait DeclHelpersTests {
 public data DeclHelpersTestFn = machine(bufs: @mutable DeclHelpersTestBufs) crashes? Trap;
 
 public machine with_decl_helpers_bufs<const Test: DeclHelpersTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: DeclHelpersTestBufs;
     Test(@mutable bufs);
 }
@@ -31,8 +30,7 @@ machine assert_yes(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -45,8 +43,7 @@ public machine test_calling_vocabulary_pairing_ordering_and_refusals(
     bufs: @mutable DeclHelpersTestBufs
 )
     satisfies DeclHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // File 20 (out of order): valid Calling(10) + CallingPolicy(11) with Impl binder.
     bufs.traits[0u64] = |cv|::CallingTraitRow {
         symbol: 10u32,
@@ -161,8 +158,7 @@ public machine test_domain_alias_leaves_dedup_fast_path_and_cycles(
     bufs: @mutable DeclHelpersTestBufs
 )
     satisfies DeclHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Def 0: leaf domain A (sym=1, sem=101)
     bufs.graph.defs[0u64] = |da|::DomainDefRow {
         symbol: 1u32,
@@ -267,8 +263,7 @@ machine seed_unbounded_domain_leaves_and_members(
 )
     requires n <= 72u64 && i <= n && defs.length >= 73u64 && members.length >= 72u64
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let sym: u32 = (i + 1u64) as u32;
@@ -298,8 +293,7 @@ machine verify_unbounded_domain_leaves(
 )
     requires n <= 72u64 && n <= leaves.length && i <= n
     crashes? Trap
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             assert_yes(leaves[i].symbol == ((i + 1u64) as u32) && leaves[i].semantic_id == ((i + 1000u64) as u32));
@@ -317,8 +311,7 @@ machine seed_unbounded_scopes(
 )
     requires n <= 80u64 && i <= n && scopes.length >= 80u64 && params.length >= 82u64
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             // Scope 0 is outermost (no parent); scope i > 0 has parent (i - 1).
@@ -348,8 +341,7 @@ public machine test_domain_aliases_and_machine_scopes_unbounded_above_64(
     bufs: @mutable DeclHelpersTestBufs
 )
     satisfies DeclHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Domain alias resolution with 72 distinct leaf domains + 1 root alias (73 defs > 64 cap) + duplicate inherited edge.
     mutable defs: [|da|::DomainDefRow; 80] = zero_value::<[|da|::DomainDefRow; 80]>();
     mutable members: [|da|::DomainMemberEdge; 80] = zero_value::<[|da|::DomainMemberEdge; 80]>();
@@ -455,8 +447,7 @@ machine seed_unbounded_vocab_traits(
 )
     requires n <= 72u64 && i <= n && traits.length >= 146u64
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             // Insert in reverse source_id order so heapsort must reorder all 72 files.
@@ -504,8 +495,7 @@ machine verify_unbounded_vocab_pairs(
 )
     requires n <= 72u64 && n <= out.length && i <= n
     crashes? Trap
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             // Sorted ascending by source_id: sid = 929 + i (for 1000 - 71 .. 1000).
@@ -522,8 +512,7 @@ public machine test_calling_vocabulary_unbounded_heapsort_above_64(
     bufs: @mutable DeclHelpersTestBufs
 )
     satisfies DeclHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 distinct files (> 64 cap) with 144 traits + compact-on-full test using exact per_file capacity = 72.
     mutable traits: [|cv|::CallingTraitRow; 146] = zero_value::<[|cv|::CallingTraitRow; 146]>();
     seed_unbounded_vocab_traits(@mutable traits[..], 0u64, 72u64);

@@ -18,8 +18,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -30,8 +29,7 @@ machine require_true(
 
 public machine test_network_source_and_package_selection()
     satisfies TransactionPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "https://a" -> network; "file://a" and "FILE://a" -> local; "git@h:r" -> network; "./local" -> local
     let https_src: [u8; 9] = [104u8, 116u8, 116u8, 112u8, 115u8, 58u8, 47u8, 47u8, 97u8];
     let file_src: [u8; 8] = [102u8, 105u8, 108u8, 101u8, 58u8, 47u8, 47u8, 97u8];
@@ -118,8 +116,7 @@ public machine test_network_source_and_package_selection()
 
 public machine test_proposal_target_and_resume_validation()
     satisfies TransactionPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ordered_targets: [u64; 3] = [1u64, 2u64, 5u64];
     let v_ok: |pv|::TargetValidationStatus = |pv|::validate_targets(@ordered_targets[..], 3u64, 1u64);
     let is_ok: bool = match v_ok {
@@ -221,8 +218,7 @@ public machine test_proposal_target_and_resume_validation()
 
 public machine test_wired_transaction_subpackages()
     satisfies TransactionPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. planning-and-proposal (`pm_transaction_planning_and_proposal`)
     let net_src: [u8; 9] = [104u8, 116u8, 116u8, 112u8, 115u8, 58u8, 47u8, 47u8, 120u8];
     let file_src: [u8; 9] = [102u8, 105u8, 108u8, 101u8, 58u8, 47u8, 47u8, 47u8, 97u8];
@@ -374,8 +370,7 @@ machine fill_digest_32(
     byte_index: u64
 )
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         false -> {},
         true -> {
@@ -430,8 +425,7 @@ machine check_encode_error(
 
 public machine test_proposal_encode_golden_and_positive_cases()
     satisfies TransactionPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Bit-exact golden vector matching Rust `proposal.rs::tests::a_proposal_keeps_its_canonical_bytes_and_framing_refusals`.
     let header: |pe|::ProposalEncodeHeader = |pe|::ProposalEncodeHeader {
         command_kind: |pe|::COMMAND_UPDATE,
@@ -533,8 +527,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
 
 public machine test_proposal_encode_negative_twins()
     satisfies TransactionPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_header: |pe|::ProposalEncodeHeader = |pe|::ProposalEncodeHeader {
         command_kind: |pe|::COMMAND_UPDATE,
         before_build: make_digest_32(1u8),
@@ -717,8 +710,7 @@ public machine test_proposal_encode_negative_twins()
 
 public machine test_command_lifecycle_admission_and_target_merge()
     satisfies TransactionPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |cl|::CommandAdmissionInput = |cl|::CommandAdmissionInput {
         command: |cl|::CMD_RESUME_UPDATE,
         has_build_inputs: false,
@@ -794,8 +786,7 @@ public machine test_command_lifecycle_admission_and_target_merge()
 
 public machine test_unified_transaction_direct_entrypoints()
     satisfies TransactionPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // proposal_validation: strictly increasing keys & target validation positive + fail-closed.
     let asc: [u64; 3] = [1u64, 5u64, 9u64];
     let dup: [u64; 3] = [1u64, 5u64, 5u64];
@@ -835,8 +826,7 @@ public machine test_unified_transaction_direct_entrypoints()
 
 public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
     satisfies TransactionPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 270 prefix-sharing build inputs ("a", "a-", "a--", ..., len 270) reach prefix-stack depth 270 > 256.
     //    '-' (45) < '/' (47) keeps every prior path live on the stack simultaneously.
     mutable path_pool: [u8; 272];
@@ -1016,8 +1006,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         idx: u64
     )
         requires pool.length == 272u64 && idx <= 272u64
-        terminates by 272u64 - idx
-    {
+        terminates by 272u64 - idx {
         transition idx < 272u64 {
             false -> {},
             true -> {
@@ -1035,8 +1024,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         idx: u64
     )
         requires inputs.length == 270u64 && idx <= 270u64
-        terminates by 270u64 - idx
-    {
+        terminates by 270u64 - idx {
         transition idx < 270u64 {
             false -> {},
             true -> {
@@ -1054,8 +1042,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         idx: u64
     )
         requires req.length == 64u64 && idx <= 64u64
-        terminates by 64u64 - idx
-    {
+        terminates by 64u64 - idx {
         transition idx < 64u64 {
             false -> {},
             true -> {
@@ -1070,8 +1057,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         idx: u64
     )
         requires acc.length == 128u64 && idx <= 128u64
-        terminates by 128u64 - idx
-    {
+        terminates by 128u64 - idx {
         transition idx < 128u64 {
             false -> {},
             true -> {
@@ -1094,8 +1080,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         idx: u64
     )
         requires idx <= flags.length
-        terminates by flags.length - idx
-    {
+        terminates by flags.length - idx {
         transition idx < flags.length {
             false -> {},
             true -> {
@@ -1110,8 +1095,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -1127,8 +1111,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         idx: u64
     ) -> bool
         requires a.length == b.length && idx <= a.length
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition idx < a.length {
             false -> true,
             true ->

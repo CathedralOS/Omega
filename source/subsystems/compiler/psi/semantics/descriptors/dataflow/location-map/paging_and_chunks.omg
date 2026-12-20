@@ -20,8 +20,7 @@ public machine chunk_target(
 public machine page_for_root(
     root: u64
 ) -> u64
-    requires root >= 1u64
-{
+    requires root >= 1u64 {
     (root - 1u64) / 4u64
 }
 
@@ -35,8 +34,7 @@ public machine plan_split_chunks(
     total: u64
 ) -> ChunkPlan
     requires total <= 1000000u64
-    ensures result.base_size <= 1000000u64
-{
+    ensures result.base_size <= 1000000u64 {
     transition (total == 0u64) {
         true -> ChunkPlan { chunk_count: 0u64, base_size: 0u64, remainder: 0u64 },
         false -> {
@@ -57,8 +55,7 @@ public machine chunk_len_at(
     plan: ChunkPlan,
     idx: u64
 ) -> u64
-    requires plan.base_size <= 1000000u64
-{
+    requires plan.base_size <= 1000000u64 {
     transition (idx < plan.remainder) {
         true -> {
             plan.base_size + 1u64
@@ -80,8 +77,7 @@ machine partition_point_le_slice(
 ) -> u64
     requires lo <= first_keys.length && span <= first_keys.length - lo
     ensures result <= first_keys.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -106,8 +102,7 @@ machine first_keys_strictly_sorted_slice_step(
     idx: u64
 ) -> bool
     requires 1u64 <= idx && idx <= first_keys.length
-    terminates by first_keys.length - idx
-{
+    terminates by first_keys.length - idx {
     transition idx < first_keys.length {
         true ->
             match first_keys[idx - 1u64] < first_keys[idx] {
@@ -151,7 +146,6 @@ public machine lookup_chunk_for_key(
     count: u64,
     key: u64
 ) -> ChunkLookup
-    requires count <= 8u64
-{
+    requires count <= 8u64 {
     lookup_chunk_for_key_slice(@first_keys[0u64..count], key)
 }

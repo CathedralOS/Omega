@@ -62,8 +62,7 @@ public machine encode_u32(
         remaining_value: u32,
         remaining_bytes: u64
     ) -> EncodeResult
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> EncodeResult { status: CODEC_ERR_OVERLONG_LEB128, next_cursor: write_cursor },
             _ ->
@@ -117,8 +116,7 @@ public machine encode_u64(
         remaining_value: u64,
         remaining_bytes: u64
     ) -> EncodeResult
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> EncodeResult { status: CODEC_ERR_OVERLONG_LEB128, next_cursor: write_cursor },
             _ ->
@@ -160,8 +158,7 @@ public machine encode_i32_bits(
         remaining_bits: u32,
         remaining_bytes: u64
     ) -> EncodeResult
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> EncodeResult { status: CODEC_ERR_OVERLONG_LEB128, next_cursor: write_cursor },
             _ ->
@@ -208,8 +205,7 @@ public machine encode_i64_bits(
         remaining_bits: u64,
         remaining_bytes: u64
     ) -> EncodeResult
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> EncodeResult { status: CODEC_ERR_OVERLONG_LEB128, next_cursor: write_cursor },
             _ ->
@@ -270,8 +266,7 @@ machine copy_bytes_slice(
         requires base_offset <= buf.length
         requires (buf.length - base_offset) >= src.length
         requires byte_index <= src.length
-        terminates by src.length - byte_index
-    {
+        terminates by src.length - byte_index {
         transition byte_index >= src.length {
             true -> EncodeResult { status: CODEC_OK, next_cursor: base_offset + src.length },
             _ -> {
@@ -331,8 +326,7 @@ machine place_leb_byte_u32(
     low_seven: u8,
     byte_index: u32
 ) -> u32
-    requires low_seven <= 0x7Fu8
-{
+    requires low_seven <= 0x7Fu8 {
     match byte_index {
         0u32 -> low_seven as u32,
         1u32 -> (low_seven as u32) << 7u32,
@@ -359,8 +353,7 @@ machine place_leb_byte_u64(
     low_seven: u8,
     byte_index: u32
 ) -> u64
-    requires low_seven <= 0x7Fu8
-{
+    requires low_seven <= 0x7Fu8 {
     match byte_index {
         0u32 -> low_seven as u64,
         1u32 -> (low_seven as u64) << 7u64,
@@ -424,8 +417,7 @@ public machine decode_u32(
         remaining_bytes: u64
     ) -> DecodeU32Result
         requires byte_index <= 4u32
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> DecodeU32Result {
                     status: CODEC_ERR_OVERLONG_LEB128,
@@ -506,8 +498,7 @@ public machine decode_u64(
         remaining_bytes: u64
     ) -> DecodeU64Result
         requires byte_index <= 9u32
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> DecodeU64Result {
                     status: CODEC_ERR_OVERLONG_LEB128,
@@ -571,8 +562,7 @@ public machine decode_i32_bits(
         remaining_bytes: u64
     ) -> DecodeU32Result
         requires byte_index <= 4u32
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> DecodeU32Result {
                     status: CODEC_ERR_OVERLONG_LEB128,
@@ -651,8 +641,7 @@ public machine decode_i64_bits(
         remaining_bytes: u64
     ) -> DecodeU64Result
         requires byte_index <= 9u32
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> DecodeU64Result {
                     status: CODEC_ERR_OVERLONG_LEB128,
@@ -731,8 +720,7 @@ public machine decode_i33_bits(
         remaining_bytes: u64
     ) -> DecodeU64Result
         requires byte_index <= 4u32
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> DecodeU64Result {
                     status: CODEC_ERR_OVERLONG_LEB128,
@@ -808,8 +796,7 @@ public machine validate_utf8_bytes(
         byte_index: u64
     ) -> bool
         requires byte_index <= buf.length
-        terminates by buf.length - byte_index
-    {
+        terminates by buf.length - byte_index {
         transition byte_index >= buf.length {
             true -> true,
             _ -> {

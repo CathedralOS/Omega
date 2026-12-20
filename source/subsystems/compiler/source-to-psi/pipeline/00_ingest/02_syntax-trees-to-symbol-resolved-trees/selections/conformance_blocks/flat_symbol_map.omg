@@ -33,16 +33,14 @@ public data FlatSymbolInsertOutcome [copy] {
 
 public machine invalid_symbol_handle(
 ) -> SymbolHandle
-    reaches none
-{
+    reaches none {
     SymbolHandle { arena_index: 0u32, generation: 0u32 }
 }
 
 public machine symbol_handle_is_valid(
     symbol_handle: SymbolHandle
 ) -> bool
-    reaches none
-{
+    reaches none {
     symbol_handle.generation != 0u32
 }
 
@@ -50,16 +48,14 @@ public machine symbol_handles_equal(
     left_symbol: SymbolHandle,
     right_symbol: SymbolHandle
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_symbol.arena_index == right_symbol.arena_index && left_symbol.generation == right_symbol.generation
 }
 
 public machine hash_symbol_handle(
     symbol_handle: SymbolHandle
 ) -> u64
-    reaches none
-{
+    reaches none {
     let packed: u64 = (symbol_handle.arena_index as u64) | ((symbol_handle.generation as u64) << 32u64);
     let mixed: u64 = packed *% 11400714819323198485u64;
     mixed ^ (mixed >> 32u64)
@@ -71,8 +67,7 @@ machine clear_buckets_loop(
 )
     requires bucket_index <= buckets.length
     reaches none
-    terminates by buckets.length - bucket_index
-{
+    terminates by buckets.length - bucket_index {
     match bucket_index < buckets.length {
         true -> {
             buckets[bucket_index] = EMPTY_BUCKET_SLOT;
@@ -86,8 +81,7 @@ public machine flat_symbol_map_clear(
     buckets: @mutable [u32]
 ) -> u64
     ensures result == 0u64
-    reaches none
-{
+    reaches none {
     clear_buckets_loop(buckets, 0u64);
     0u64
 }
@@ -102,8 +96,7 @@ machine probe_lookup_loop(
 ) -> FlatSymbolLookup
     requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = buckets[bucket_index];
@@ -141,8 +134,7 @@ public machine flat_symbol_map_lookup(
     target_symbol: SymbolHandle
 ) -> FlatSymbolLookup
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     let bucket_capacity: u64 = buckets.length;
     match bucket_capacity == 0u64 {
         true -> FlatSymbolLookup { found: false, mapped_value: 0u64 },
@@ -166,8 +158,7 @@ machine probe_insert_loop(
     requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     ensures result.entry_count <= entries.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = buckets[bucket_index];
@@ -233,8 +224,7 @@ public machine flat_symbol_map_insert(
 ) -> FlatSymbolInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     let bucket_capacity: u64 = buckets.length;
     match bucket_capacity == 0u64 {
         true -> FlatSymbolInsertOutcome { inserted: false, entry_count: entry_count },
@@ -254,8 +244,7 @@ public machine flat_symbol_map_insert_if_absent(
 ) -> FlatSymbolInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     let bucket_capacity: u64 = buckets.length;
     match bucket_capacity == 0u64 {
         true -> FlatSymbolInsertOutcome { inserted: false, entry_count: entry_count },

@@ -170,8 +170,7 @@ machine clear_ancestor_marks_loop(
 )
     requires mark_cursor <= type_count
     requires type_count <= active_ancestors.length
-    terminates by type_count - mark_cursor
-{
+    terminates by type_count - mark_cursor {
     transition mark_cursor == type_count {
         true -> {},
         false -> {
@@ -189,8 +188,7 @@ machine lookup_type_unique_loop(
     found_idx: u64
 ) -> TypeLookup
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx < types.length {
         false ->
             match found_any {
@@ -217,8 +215,7 @@ machine copy_segs_loop(
     off: u64
 ) -> bool
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true ->
@@ -337,8 +334,7 @@ machine replicate_template_leaves_loop(
     pool_len: u64
 ) -> LeavesResult
     requires off <= per_elem
-    terminates by per_elem - off
-{
+    terminates by per_elem - off {
     match off < per_elem {
         false -> LeavesResult { status: BRL_OK, leaves_len: leaves_len, pool_len: pool_len },
         true ->
@@ -389,8 +385,7 @@ machine replicate_array_elements_loop(
     pool_len: u64
 ) -> LeavesResult
     requires elem_idx <= array_len
-    terminates by array_len - elem_idx
-{
+    terminates by array_len - elem_idx {
     match elem_idx < array_len {
         false -> LeavesResult { status: BRL_OK, leaves_len: leaves_len, pool_len: pool_len },
         true -> {
@@ -408,8 +403,7 @@ machine bounded_rev_index(
     cur: u64,
     limit: u64
 ) -> u64
-    requires cur > 0u64
-{
+    requires cur > 0u64 {
     match start <= limit && cur <= limit - start {
         false -> limit,
         true -> (start + cur) - 1u64
@@ -432,8 +426,7 @@ machine push_fields_rev_loop(
     pool: @mutable [PathSeg],
     pool_len: u64
 ) -> PushRes
-    terminates by f_cur
-{
+    terminates by f_cur {
     match f_cur == 0u64 {
         true -> PushRes {
                 status: BRL_OK,
@@ -638,8 +631,7 @@ machine push_cases_rev_loop(
     pool: @mutable [PathSeg],
     pool_len: u64
 ) -> PushRes
-    terminates by c_cur
-{
+    terminates by c_cur {
     match c_cur == 0u64 {
         true -> PushRes {
                 status: BRL_OK,
@@ -721,8 +713,7 @@ machine borrowed_leaves_dfs(
     requires stack_len <= stack.length
     requires pool.length <= MAX_UNBOUNDED_BRL_POOL
     requires pool_len <= pool.length
-    terminates by stack_stride * (pool.length - pool_len) + stack_len
-{
+    terminates by stack_stride * (pool.length - pool_len) + stack_len {
     match stack_len == 0u64 {
         true -> LeavesResult { status: BRL_OK, leaves_len: leaves_len, pool_len: pool_len },
         false -> {
@@ -1365,8 +1356,7 @@ machine inv_push_fields_rev(
     pool: @mutable [PathSeg],
     pool_len: u64
 ) -> InvPushRes
-    terminates by f_cur
-{
+    terminates by f_cur {
     match f_cur == 0u64 {
         true -> InvPushRes { ok: true, stack_len: stack_len, pool_len: pool_len },
         false -> {
@@ -1499,8 +1489,7 @@ machine inv_push_cases_rev(
     pool: @mutable [PathSeg],
     pool_len: u64
 ) -> InvPushRes
-    terminates by c_cur
-{
+    terminates by c_cur {
     match c_cur == 0u64 {
         true -> InvPushRes { ok: true, stack_len: stack_len, pool_len: pool_len },
         false -> {
@@ -1561,8 +1550,7 @@ machine inv_push_array_rev(
     pool: @mutable [PathSeg],
     pool_len: u64
 ) -> InvPushRes
-    terminates by cur
-{
+    terminates by cur {
     match cur == 0u64 {
         true -> InvPushRes { ok: true, stack_len: stack_len, pool_len: pool_len },
         false -> {
@@ -1610,8 +1598,7 @@ machine ref_inventory_dfs(
     requires stack_len <= stack.length
     requires pool.length <= MAX_UNBOUNDED_BRL_POOL
     requires pool_len <= pool.length
-    terminates by stack_stride * (pool.length - pool_len) + stack_len
-{
+    terminates by stack_stride * (pool.length - pool_len) + stack_len {
     match stack_len == 0u64 {
         true -> InventoryResult {
                 ok: true,

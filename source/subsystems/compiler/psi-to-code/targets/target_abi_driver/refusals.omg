@@ -45,8 +45,7 @@ public machine digest32_is_nonzero(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             false -> false,
             _ ->

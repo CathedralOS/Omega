@@ -44,8 +44,7 @@ machine push_pair(
     vb: u64
 ) -> u64
     requires top <= a.length && top <= b.length
-    ensures result <= a.length && result <= b.length
-{
+    ensures result <= a.length && result <= b.length {
     match top < a.length && top < b.length {
         true -> {
             a[top] = va;
@@ -72,8 +71,7 @@ public machine count_published_flag_units(
         target: u64
     ) -> bool
         requires idx <= limit && limit <= xs.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> false,
             _ ->
@@ -90,8 +88,7 @@ public machine count_published_flag_units(
         acc: u64
     ) -> u64
         requires idx <= defs.length && acc <= idx
-        terminates by defs.length - idx
-    {
+        terminates by defs.length - idx {
         transition idx < defs.length {
             false -> acc,
             _ -> {
@@ -112,8 +109,7 @@ public machine count_published_flag_units(
         acc: u64
     ) -> u64
         requires idx <= clobs.length
-        terminates by clobs.length - idx
-    {
+        terminates by clobs.length - idx {
         transition idx < clobs.length {
             false -> acc,
             _ -> {
@@ -142,8 +138,7 @@ public machine audit_dead_unit(
     frontier_start: @mutable [u64]
 ) -> bool
     requires
-    blocks.length <= 64u64
-{
+    blocks.length <= 64u64 {
     let valid_unit_bit: bool = unit_bit != 0u64 && (unit_bit & (unit_bit - 1u64)) == 0u64;
     match !valid_unit_bit || block_idx >= blocks.length || frontier_block.length == 0u64 || frontier_start.length == 0u64 || frontier_block.length > 1048576u64 {
         true -> false,
@@ -170,8 +165,7 @@ public machine audit_dead_unit(
         unit_bit: u64
     ) -> u8
         requires base <= insts.length && count <= insts.length - base && pos <= count
-        terminates by count - pos
-    {
+        terminates by count - pos {
         transition pos < count {
             false -> 0u8,
             _ -> {
@@ -201,8 +195,7 @@ public machine audit_dead_unit(
     ) -> bool
         requires
         blocks.length <= 64u64 && top <= frontier_block.length && top <= frontier_start.length && frontier_block.length <= 1048576u64 && rem_unvisited <= 65u64
-        terminates by 1048577u64 * rem_unvisited + top
-    {
+        terminates by 1048577u64 * rem_unvisited + top {
         transition top > 0u64 {
             false -> true,
             _ -> {
@@ -342,8 +335,7 @@ public machine audit_stable_paths(
         site_index: u64
     ) -> bool
         requires site_index <= sites.length
-        terminates by sites.length - site_index
-    {
+        terminates by sites.length - site_index {
         transition site_index < sites.length {
             false -> true,
             _ -> {
@@ -380,8 +372,7 @@ public machine audit_stable_paths(
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             _ -> {
@@ -399,8 +390,7 @@ public machine audit_stable_paths(
         span: u64
     ) -> bool
         requires lo <= sites.length && span <= sites.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> false,
             _ -> {
@@ -439,8 +429,7 @@ public machine audit_stable_paths(
         rem_unvisited: u64
     ) -> bool
         requires top <= frontier_block.length && top <= frontier_pos.length && frontier_block.length <= 1048576u64 && rem_unvisited <= 1048576u64
-        terminates by 1048577u64 * rem_unvisited + top
-    {
+        terminates by 1048577u64 * rem_unvisited + top {
         transition top > 0u64 {
             false -> true,
             _ -> {
@@ -655,8 +644,7 @@ machine scan_block_tail_csr(
     unit_bit: u64
 ) -> u8
     requires base <= insts.length && count <= insts.length - base && pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     transition pos < count {
         false -> 0u8,
         _ -> {
@@ -679,8 +667,7 @@ machine clear_u8_prefix(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         _ -> {
@@ -736,8 +723,7 @@ public machine audit_dead_unit_csr(
         requires succ_start <= succ_targets.length && succ_count <= succ_targets.length - succ_start && offset <= succ_count
         requires top <= frontier_block.length && top <= frontier_start.length
         ensures result.next_top <= frontier_block.length && result.next_top <= frontier_start.length
-        terminates by succ_count - offset
-    {
+        terminates by succ_count - offset {
         transition offset < succ_count {
             false -> PushEdgesResult { ok: true, next_top: top },
             _ -> {
@@ -769,8 +755,7 @@ public machine audit_dead_unit_csr(
         blocks.length <= visited_from_start.length &&
         blocks.length <= 1048575u64
         requires top <= frontier_block.length && top <= frontier_start.length && frontier_block.length <= 1048576u64 && rem_unvisited <= 1048576u64
-        terminates by 1048577u64 * rem_unvisited + top
-    {
+        terminates by 1048577u64 * rem_unvisited + top {
         transition top > 0u64 {
             false -> true,
             _ -> {
@@ -932,8 +917,7 @@ public machine audit_stable_paths_csr(
         site_index: u64
     ) -> bool
         requires site_index <= sites.length
-        terminates by sites.length - site_index
-    {
+        terminates by sites.length - site_index {
         transition site_index < sites.length {
             false -> true,
             _ -> {
@@ -973,8 +957,7 @@ public machine audit_stable_paths_csr(
         span: u64
     ) -> bool
         requires lo <= sites.length && span <= sites.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> false,
             _ -> {
@@ -1012,8 +995,7 @@ public machine audit_stable_paths_csr(
         requires pred_start <= pred_sources.length && pred_count <= pred_sources.length - pred_start && offset <= pred_count
         requires top <= frontier_block.length && top <= frontier_pos.length
         ensures result.next_top <= frontier_block.length && result.next_top <= frontier_pos.length
-        terminates by pred_count - offset
-    {
+        terminates by pred_count - offset {
         transition offset < pred_count {
             false -> PushEdgesResult { ok: true, next_top: top },
             _ -> {
@@ -1050,8 +1032,7 @@ public machine audit_stable_paths_csr(
         rem_unvisited: u64
     ) -> bool
         requires top <= frontier_block.length && top <= frontier_pos.length && frontier_block.length <= 1048576u64 && rem_unvisited <= 1048576u64
-        terminates by 1048577u64 * rem_unvisited + top
-    {
+        terminates by 1048577u64 * rem_unvisited + top {
         transition top > 0u64 {
             false -> true,
             _ -> {

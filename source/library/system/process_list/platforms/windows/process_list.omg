@@ -9,8 +9,7 @@ const GW_HWNDNEXT: u32 = 2;
 public WindowsProcessList satisfies |listing|::ProcessListHost {
     machine current_id(
     ) -> u32
-        reaches |listing|::ProcessListHost
-    {
+        reaches |listing|::ProcessListHost {
         |tool_help|::get_current_process_id()
     }
 
@@ -18,8 +17,7 @@ public WindowsProcessList satisfies |listing|::ProcessListHost {
         entries: @mutable [|listing|::ProcessEntry],
         names: @mutable [u8]
     ) -> |listing|::ProcessListResult
-        reaches |listing|::ProcessListHost
-    {
+        reaches |listing|::ProcessListHost {
         |tool_help|::read_processes(entries, names)
     }
 }
@@ -29,8 +27,7 @@ public DesktopWindowOwners satisfies |listing|::ProcessWindowHost {
         entries: @mutable [|listing|::ProcessEntry],
         visit_limit: u64
     ) -> bool
-        reaches |presentation|::WindowManagement
-    {
+        reaches |presentation|::WindowManagement {
         reset(entries, 0);
         walk(entries, |window_management|::WindowsAndMessaging::get_top_window(0), visit_limit)
     }
@@ -40,8 +37,7 @@ machine reset(
     entries: @mutable [|listing|::ProcessEntry],
     index: u64
 )
-    terminates by (index, entries.length) -> |nat|::Nat::BoundedDistance
-{
+    terminates by (index, entries.length) -> |nat|::Nat::BoundedDistance {
     transition index < entries.length {
         true -> {
             entries[index].has_visible_window = false;
@@ -60,8 +56,7 @@ machine walk(
     remaining: u64
 ) -> bool
     reaches |presentation|::WindowManagement
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         window == 0 -> true,
         remaining == 0 -> false,
@@ -87,8 +82,7 @@ machine walk(
         process_id: u32,
         index: u64
     )
-        terminates by (index, entries.length) -> |nat|::Nat::BoundedDistance
-    {
+        terminates by (index, entries.length) -> |nat|::Nat::BoundedDistance {
         transition index < entries.length {
             true -> {
                 transition entries[index].process_id == process_id {

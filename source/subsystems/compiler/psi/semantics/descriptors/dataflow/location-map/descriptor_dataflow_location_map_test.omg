@@ -10,8 +10,7 @@ public trait DescriptorDataflowLocationMapTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_page_addressing_and_chunk_splitting()
     satisfies DescriptorDataflowLocationMapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|pc|::page_for_root(1u64) == 0u64);
     assert_true(|pc|::page_for_root(4u64) == 0u64);
     assert_true(|pc|::page_for_root(5u64) == 1u64);
@@ -85,8 +83,7 @@ machine insufficient_space(
 
 public machine test_sorted_page_merge_and_intersect()
     satisfies DescriptorDataflowLocationMapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let left: [|smr|::RowEntry; 3] = [
         |smr|::row_entry(1u64, 10u64),
         |smr|::row_entry(3u64, 30u64),
@@ -125,8 +122,7 @@ machine subtree_result(
     write: |smr|::SubtreeWrite,
     expected: u64
 ) -> |smr|::SubtreeCoverage
-    crashes? Trap
-{
+    crashes? Trap {
     match write {
         |smr|::SubtreeWrite::Written { count as written, coverage as next } -> {
             transition written == expected {
@@ -144,8 +140,7 @@ machine subtree_result(
 
 public machine test_replacement_coverage_crosses_chunks()
     satisfies DescriptorDataflowLocationMapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|smr|::RowEntry; 8] = [
         |smr|::row_entry(1u64, 10u64),
         |smr|::row_entry(2u64, 20u64),
@@ -206,8 +201,7 @@ public machine test_replacement_coverage_crosses_chunks()
 
 public machine test_replacement_bounds_and_zero_key()
     satisfies DescriptorDataflowLocationMapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|smr|::RowEntry; 2] = [|smr|::row_entry(0u64, 7u64), |smr|::row_entry(1u64, 8u64)];
     mutable replacements: [|smr|::SubtreeReplacement; 1] = [|smr|::SubtreeReplacement { row: |smr|::row_entry(0u64, 99u64), last_key: 18446744073709551615u64 }];
     mutable empty: |smr|::SubtreeCoverage;
@@ -232,8 +226,7 @@ public machine test_replacement_bounds_and_zero_key()
 
 public machine test_sixteen_distinct_rows()
     satisfies DescriptorDataflowLocationMapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable left: [|smr|::RowEntry; 8];
     mutable right: [|smr|::RowEntry; 8];
     seed_rows(@mutable left[..], 0u64, 1u64);
@@ -253,8 +246,7 @@ public machine test_sixteen_distinct_rows()
         first: u64
     )
         requires position <= rows.length && rows.length <= 8u64 && first <= 9u64
-        terminates by rows.length - position
-    {
+        terminates by rows.length - position {
         transition position < rows.length {
             true -> {
                 rows[position] = |smr|::row_entry(first + position, first + position);
@@ -270,8 +262,7 @@ public machine test_sixteen_distinct_rows()
     )
         requires position <= rows.length
         crashes? Trap
-        terminates by rows.length - position
-    {
+        terminates by rows.length - position {
         transition position < rows.length {
             true -> {
                 assert_true(rows[position].key == position + 1u64 && rows[position].value == position + 1u64);
@@ -284,8 +275,7 @@ public machine test_sixteen_distinct_rows()
 
 public machine test_strictly_sorted_roots_fast_path()
     satisfies DescriptorDataflowLocationMapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sorted: [u64; 8] = [1u64, 4u64, 9u64, 15u64, 0u64, 0u64, 0u64, 0u64];
     let dup: [u64; 8] = [1u64, 4u64, 4u64, 15u64, 0u64, 0u64, 0u64, 0u64];
     let unsorted: [u64; 8] = [1u64, 9u64, 4u64, 15u64, 0u64, 0u64, 0u64, 0u64];
@@ -299,8 +289,7 @@ public machine test_strictly_sorted_roots_fast_path()
 
 public machine test_directory_diff_skips_shared_subtrees_and_handles_all_branch_shapes()
     satisfies DescriptorDataflowLocationMapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pages table:
     // [0..2]: shared left leaf: (1 -> id 10), (3 -> id 30)
     // [2..4]: right leaf A:     (10 -> id 100), (12 -> id 120)
@@ -511,8 +500,7 @@ public machine test_directory_diff_skips_shared_subtrees_and_handles_all_branch_
 
 public machine test_wired_all_location_map_entrypoints()
     satisfies DescriptorDataflowLocationMapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // paging_and_chunks through facade
     assert_true(|ep|::roots_per_page() > 0u64);
     assert_true(|ep|::page_for_root(1u64) == 0u64);
@@ -551,8 +539,7 @@ public machine test_wired_all_location_map_entrypoints()
 
 public machine test_unbounded_location_map_slices_and_deep_directory_diff()
     satisfies DescriptorDataflowLocationMapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. lookup_chunk_for_key_slice & roots_are_strictly_sorted_slice past 8 entries (24 entries).
     mutable keys: [u64; 24];
     fill_sorted_keys(@mutable keys[..], 0u64, 24u64);
@@ -688,8 +675,7 @@ public machine test_unbounded_location_map_slices_and_deep_directory_diff()
         limit: u64
     )
         requires idx <= limit && limit <= buf.length && limit <= 24u64
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx == limit {
             true -> {},
             false -> {
@@ -705,8 +691,7 @@ public machine test_unbounded_location_map_slices_and_deep_directory_diff()
         limit: u64
     )
         requires idx <= limit && limit <= buf.length && limit <= 71u64
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx == limit {
             true -> {},
             false -> {
@@ -722,8 +707,7 @@ public machine test_unbounded_location_map_slices_and_deep_directory_diff()
         limit: u64
     )
         requires idx <= limit && limit <= buf.length && limit <= 73u64
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx == limit {
             true -> {},
             false -> {
@@ -746,8 +730,7 @@ public machine test_unbounded_location_map_slices_and_deep_directory_diff()
         limit: u64
     )
         requires k <= limit && limit == 70u64 && buf.length == 214u64
-        terminates by limit - k
-    {
+        terminates by limit - k {
         transition k == limit {
             true -> {},
             false -> {
@@ -774,8 +757,7 @@ public machine test_unbounded_location_map_slices_and_deep_directory_diff()
         limit: u64
     )
         requires k <= limit && limit == 70u64 && buf.length == 214u64
-        terminates by limit - k
-    {
+        terminates by limit - k {
         transition k == limit {
             true -> {},
             false -> {

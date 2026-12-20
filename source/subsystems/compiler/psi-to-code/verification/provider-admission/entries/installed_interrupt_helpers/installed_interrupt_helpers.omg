@@ -136,8 +136,7 @@ machine validate_ops_loop(
     operation_index: u64
 ) -> bool
     requires operation_count <= operations.length && operation_index <= operation_count
-    terminates by operation_count - operation_index
-{
+    terminates by operation_count - operation_index {
     transition operation_index < operation_count {
         true ->
             match operations[operation_index].kind > OP_BOUNDARY_CALL {
@@ -154,8 +153,7 @@ machine validate_callbacks_loop(
     callback_index: u64
 ) -> bool
     requires callback_count <= callbacks.length && callback_index <= callback_count
-    terminates by callback_count - callback_index
-{
+    terminates by callback_count - callback_index {
     transition callback_index < callback_count {
         true ->
             match callbacks[callback_index].entry_admitted > 1 {
@@ -172,8 +170,7 @@ machine validate_helpers_loop(
     helper_index: u64
 ) -> bool
     requires helper_count <= helpers.length && helper_index <= helper_count
-    terminates by helper_count - helper_index
-{
+    terminates by helper_count - helper_index {
     transition helper_index < helper_count {
         true ->
             match helpers[helper_index].has_thunk_placement > 1 {
@@ -228,8 +225,7 @@ machine find_unique_operation(
 ) -> u64
     requires operation_count <= operations.length && scan_index <= operation_count && found_index <= operations.length && match_count <= scan_index
     ensures result <= operations.length
-    terminates by operation_count - scan_index
-{
+    terminates by operation_count - scan_index {
     transition scan_index < operation_count {
         true ->
             match operations[scan_index].machine_id == machine_id && operations[scan_index].op_id == op_id {
@@ -259,8 +255,7 @@ machine find_unique_registration(
 ) -> u64
     requires registration_count <= registrations.length && scan_index <= registration_count && found_index <= registrations.length && match_count <= scan_index
     ensures result <= registrations.length
-    terminates by registration_count - scan_index
-{
+    terminates by registration_count - scan_index {
     transition scan_index < registration_count {
         true ->
             match registrations[scan_index].machine_id == machine_id && registrations[scan_index].op_id == op_id {
@@ -291,8 +286,7 @@ machine find_unique_callback(
 ) -> u64
     requires callback_count <= callbacks.length && scan_index <= callback_count && found_index <= callbacks.length && match_count <= scan_index
     ensures result <= callbacks.length
-    terminates by callback_count - scan_index
-{
+    terminates by callback_count - scan_index {
     transition scan_index < callback_count {
         true ->
             match callbacks[scan_index].machine_id == machine_id && callbacks[scan_index].op_id == op_id && callbacks[scan_index].application_index == application_index {
@@ -321,8 +315,7 @@ machine verify_single_helper(
     callbacks: @[InterruptCallback],
     callback_count: u64
 ) -> u64
-    requires operation_count <= operations.length && registration_count <= registrations.length && callback_count <= callbacks.length
-{
+    requires operation_count <= operations.length && registration_count <= registrations.length && callback_count <= callbacks.length {
     let operation_index: u64 = find_unique_operation(operations, operation_count, helper.site_machine, helper.site_op, 0, operations.length, 0);
     match operation_index < operation_count {
         true -> {
@@ -419,8 +412,7 @@ machine prepare_helpers_loop(
         && registration_count <= registrations.length
         && callback_count <= callbacks.length
         && helper_index <= helper_count
-    terminates by helper_count - helper_index
-{
+    terminates by helper_count - helper_index {
     transition helper_index < helper_count {
         true -> {
             let helper: CohortHelper = helpers[helper_index];
@@ -523,8 +515,7 @@ machine lookup_answer_loop(
     answer_index: u64
 ) -> u64
     requires answer_count <= answers.length && answer_index <= answer_count
-    terminates by answer_count - answer_index
-{
+    terminates by answer_count - answer_index {
     transition answer_index < answer_count {
         true ->
             match answers[answer_index].machine_id == machine_id && answers[answer_index].op_id == op_id {
@@ -570,8 +561,7 @@ machine copy_sites_loop(
     site_index: u64
 )
     requires site_count <= source_sites.length && site_count <= dest_sites.length && site_index <= site_count
-    terminates by site_count - site_index
-{
+    terminates by site_count - site_index {
     transition site_index < site_count {
         true -> {
             dest_sites[site_index] = source_sites[site_index];
@@ -587,8 +577,7 @@ machine sites_are_sorted(
     site_index: u64
 ) -> bool
     requires site_count <= sites.length && site_index <= site_count
-    terminates by site_count - site_index
-{
+    terminates by site_count - site_index {
     transition site_index < site_count && site_index + 1 < site_count {
         true ->
             match site_less_or_equal(sites[site_index], sites[site_index + 1]) {
@@ -607,8 +596,7 @@ machine dedup_sites_loop(
 ) -> u64
     requires site_count <= sites.length && read_index <= site_count && write_index <= read_index
     ensures result <= site_count
-    terminates by site_count - read_index
-{
+    terminates by site_count - read_index {
     transition read_index < site_count {
         true -> {
             let current_site: OperationSite = sites[read_index];
@@ -674,8 +662,7 @@ machine contains_u64(
     value_index: u64
 ) -> bool
     requires value_count <= values.length && value_index <= value_count
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     transition value_index < value_count {
         true ->
             match values[value_index] == target {
@@ -705,8 +692,7 @@ machine check_members_and_filter_loop(
         && call_index <= installed_count
         && out_count <= call_index
     ensures result <= MAX_CALLS + 1
-    terminates by installed_count - call_index
-{
+    terminates by installed_count - call_index {
     transition call_index < installed_count {
         true -> {
             let pair: BoundaryCallPair = installed[call_index];
@@ -882,8 +868,7 @@ machine init_index_sequence(
     item_index: u64
 )
     requires item_count <= order.length && item_index <= item_count
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             order[item_index] = item_index;
@@ -918,8 +903,7 @@ machine op_order_is_sorted(
     order_index: u64
 ) -> bool
     requires operation_count <= order.length && order_index <= operation_count
-    terminates by operation_count - order_index
-{
+    terminates by operation_count - order_index {
     transition operation_count > 1u64 && order_index < operation_count - 1u64 {
         true -> {
             let left_slot: u64 = order[order_index];
@@ -945,8 +929,7 @@ machine sift_down_op_order(
     heap_count: u64
 )
     requires heap_count <= order.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -997,8 +980,7 @@ machine build_op_order_heap(
     operation_count: u64
 )
     requires operation_count <= order.length && remaining_roots <= operation_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -1015,8 +997,7 @@ machine drain_op_order_heap(
     heap_count: u64
 )
     requires heap_count <= order.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -1040,8 +1021,7 @@ machine lower_bound_op_order(
 ) -> u64
     requires high_index <= order.length && low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -1067,8 +1047,7 @@ machine find_unique_operation_indexed(
     op_id: u64
 ) -> u64
     requires operations.length <= order.length
-    ensures result <= operations.length
-{
+    ensures result <= operations.length {
     let operation_count: u64 = operations.length;
     let found_pos: u64 = lower_bound_op_order(operations, order, 0u64, operation_count, machine_id, op_id);
     match found_pos < operation_count {
@@ -1102,8 +1081,7 @@ machine reg_order_is_sorted(
     order_index: u64
 ) -> bool
     requires registration_count <= order.length && order_index <= registration_count
-    terminates by registration_count - order_index
-{
+    terminates by registration_count - order_index {
     transition registration_count > 1u64 && order_index < registration_count - 1u64 {
         true -> {
             let left_slot: u64 = order[order_index];
@@ -1129,8 +1107,7 @@ machine sift_down_reg_order(
     heap_count: u64
 )
     requires heap_count <= order.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -1181,8 +1158,7 @@ machine build_reg_order_heap(
     registration_count: u64
 )
     requires registration_count <= order.length && remaining_roots <= registration_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -1199,8 +1175,7 @@ machine drain_reg_order_heap(
     heap_count: u64
 )
     requires heap_count <= order.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -1224,8 +1199,7 @@ machine lower_bound_reg_order(
 ) -> u64
     requires high_index <= order.length && low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -1251,8 +1225,7 @@ machine find_unique_registration_indexed(
     op_id: u64
 ) -> u64
     requires registrations.length <= order.length
-    ensures result <= registrations.length
-{
+    ensures result <= registrations.length {
     let registration_count: u64 = registrations.length;
     let found_pos: u64 = lower_bound_reg_order(registrations, order, 0u64, registration_count, machine_id, op_id);
     match found_pos < registration_count {
@@ -1286,8 +1259,7 @@ machine callback_order_is_sorted(
     order_index: u64
 ) -> bool
     requires callback_count <= order.length && order_index <= callback_count
-    terminates by callback_count - order_index
-{
+    terminates by callback_count - order_index {
     transition callback_count > 1u64 && order_index < callback_count - 1u64 {
         true -> {
             let left_slot: u64 = order[order_index];
@@ -1308,8 +1280,7 @@ machine sift_down_callback_order(
     heap_count: u64
 )
     requires heap_count <= order.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -1350,8 +1321,7 @@ machine build_callback_order_heap(
     callback_count: u64
 )
     requires callback_count <= order.length && remaining_roots <= callback_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -1368,8 +1338,7 @@ machine drain_callback_order_heap(
     heap_count: u64
 )
     requires heap_count <= order.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -1394,8 +1363,7 @@ machine lower_bound_callback_order(
 ) -> u64
     requires high_index <= order.length && low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -1430,8 +1398,7 @@ machine find_unique_callback_indexed(
     application_index: u64
 ) -> u64
     requires callbacks.length <= order.length
-    ensures result <= callbacks.length
-{
+    ensures result <= callbacks.length {
     let callback_count: u64 = callbacks.length;
     let found_pos: u64 = lower_bound_callback_order(callbacks, order, 0u64, callback_count, machine_id, op_id, application_index);
     match found_pos < callback_count {
@@ -1465,8 +1432,7 @@ machine answers_are_sorted(
     answer_index: u64
 ) -> bool
     requires answer_count <= answers.length && answer_index <= answer_count
-    terminates by answer_count - answer_index
-{
+    terminates by answer_count - answer_index {
     transition answer_count > 1u64 && answer_index < answer_count - 1u64 {
         true ->
             match !operation_pair_less(
@@ -1488,8 +1454,7 @@ machine sift_down_answers(
     heap_count: u64
 )
     requires heap_count <= answers.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -1535,8 +1500,7 @@ machine build_answers_heap(
     answer_count: u64
 )
     requires answer_count <= answers.length && remaining_roots <= answer_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -1552,8 +1516,7 @@ machine drain_answers_heap(
     heap_count: u64
 )
     requires heap_count <= answers.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -1577,8 +1540,7 @@ machine verify_single_helper_indexed(
     callbacks: @[InterruptCallback],
     cb_order: @[u64]
 ) -> u64
-    requires operations.length <= op_order.length && registrations.length <= reg_order.length && callbacks.length <= cb_order.length
-{
+    requires operations.length <= op_order.length && registrations.length <= reg_order.length && callbacks.length <= cb_order.length {
     let operation_index: u64 = find_unique_operation_indexed(operations, op_order, helper.site_machine, helper.site_op);
     match operation_index < operations.length {
         false -> ERR_NO_UNIQUE_OPERATION,
@@ -1654,8 +1616,7 @@ machine prepare_helpers_unbounded_loop(
         && callbacks.length <= cb_order.length
         && helpers.length <= out_answers.length
         && helper_index <= helpers.length
-    terminates by helpers.length - helper_index
-{
+    terminates by helpers.length - helper_index {
     transition helper_index < helpers.length {
         true -> {
             let helper: CohortHelper = helpers[helper_index];
@@ -1786,8 +1747,7 @@ machine lower_bound_answer(
 ) -> u64
     requires high_index <= answers.length && low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -1844,8 +1804,7 @@ machine sift_down_sites(
     heap_count: u64
 )
     requires heap_count <= sites.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -1881,8 +1840,7 @@ machine build_sites_heap(
     site_count: u64
 )
     requires site_count <= sites.length && remaining_roots <= site_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -1898,8 +1856,7 @@ machine drain_sites_heap(
     heap_count: u64
 )
     requires heap_count <= sites.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -1949,8 +1906,7 @@ machine copy_u64_slice(
     value_index: u64
 )
     requires value_count <= source_values.length && value_count <= dest_values.length && value_index <= value_count
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     transition value_index < value_count {
         true -> {
             dest_values[value_index] = source_values[value_index];
@@ -1966,8 +1922,7 @@ machine u64_slice_is_sorted(
     value_index: u64
 ) -> bool
     requires value_count <= values.length && value_index <= value_count
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     transition value_count > 1u64 && value_index < value_count - 1u64 {
         true ->
             match values[value_index] <= values[value_index + 1u64] {
@@ -1984,8 +1939,7 @@ machine sift_down_u64(
     heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -2021,8 +1975,7 @@ machine build_u64_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -2038,8 +1991,7 @@ machine drain_u64_heap(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -2061,8 +2013,7 @@ machine lower_bound_u64(
 ) -> u64
     requires high_index <= values.length && low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -2084,8 +2035,7 @@ machine sorted_u64_contains(
     value_count: u64,
     target: u64
 ) -> bool
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     let found_index: u64 = lower_bound_u64(values, 0u64, value_count, target);
     found_index < value_count && values[found_index] == target
 }
@@ -2103,8 +2053,7 @@ machine filter_installed_calls_unbounded(
 ) -> UnboundedSyncCallGraphResult
     requires target_count <= sorted_targets.length && call_index <= installed.length && out_count <= out_calls.length
     ensures result.call_count <= out_calls.length
-    terminates by installed.length - call_index
-{
+    terminates by installed.length - call_index {
     transition call_index < installed.length {
         true -> {
             let pair: BoundaryCallPair = installed[call_index];

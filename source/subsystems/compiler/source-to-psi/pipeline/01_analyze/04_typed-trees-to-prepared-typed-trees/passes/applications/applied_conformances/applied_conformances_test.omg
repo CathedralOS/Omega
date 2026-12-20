@@ -11,8 +11,7 @@ public trait Stage04AppliedConformancesTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_collect_declared_application_roots_and_eligibility()
     satisfies Stage04AppliedConformancesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_refs: [|ac|::TypeRefSummary; 5] = [
         // 0: named type -> ignored
         |ac|::TypeRefSummary {
@@ -142,8 +140,7 @@ public machine test_collect_declared_application_roots_and_eligibility()
 
 public machine test_lookup_copied_member_deduplicates_shared_realizations()
     satisfies Stage04AppliedConformancesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let records: [|ac|::CopiedMemberRecord; 2] = [
         |ac|::CopiedMemberRecord {
             original_machine: 100u64,
@@ -167,8 +164,7 @@ public machine test_lookup_copied_member_deduplicates_shared_realizations()
 
 public machine test_conformance_specialization_borrowed_probe_and_empty_args_gating()
     satisfies Stage04AppliedConformancesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Cache hit skips identity-key cloning and all specialization work.
     let hit: |ac|::ConformanceSpecWorkPlan = |ac|::classify_conformance_specialization_work(true, 3u64, true, 10u64, 20u64);
     assert_true(!hit.needs_key_clone && !hit.needs_template_arg_substitution);
@@ -187,8 +183,7 @@ public machine test_conformance_specialization_borrowed_probe_and_empty_args_gat
 
 public machine test_applied_impl_header_empty_span_skip_and_filtering()
     satisfies Stage04AppliedConformancesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let headers: [|ac|::AppliedImplHeaderSpec; 4] = [
         |ac|::AppliedImplHeaderSpec {
             argument_count: 0u64,
@@ -222,8 +217,7 @@ public machine test_applied_impl_header_empty_span_skip_and_filtering()
 
 public machine test_declared_application_gate_and_receiver_kind_dispatch()
     satisfies Stage04AppliedConformancesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let non_generic_conformances: [|ac|::ConformanceTemplateRow; 2] = [
         |ac|::ConformanceTemplateRow { type_parameter_count: 0u64, lifetime_parameter_count: 0u64 },
         |ac|::ConformanceTemplateRow { type_parameter_count: 1u64, lifetime_parameter_count: 1u64 }
@@ -275,8 +269,7 @@ machine init_applied_impl_headers_4200(
     idx: u64
 )
     requires headers.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -308,8 +301,7 @@ machine init_applied_impl_headers_4200(
 
 public machine test_count_applied_impl_target_candidates_above_4096()
     satisfies Stage04AppliedConformancesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable headers: [|ac|::AppliedImplHeaderSpec; 4200];
     init_applied_impl_headers_4200(@mutable headers[..], 0u64);
     let sum: |ac|::AppliedImplScanSummary = |ac|::count_applied_impl_target_candidates(@headers[..]);

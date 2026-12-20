@@ -62,8 +62,7 @@ machine bsearch_binder(
     target: SymbolKey
 ) -> u64
     requires lo <= hi, hi <= rows.length, span == hi - lo
-    terminates by span
-{
+    terminates by span {
     transition lo < hi {
         false -> lo,
         true -> {
@@ -96,8 +95,7 @@ machine shift_right_from(
     target_slot: u64
 )
     requires target_slot <= pos, pos < rows.length
-    terminates by pos - target_slot
-{
+    terminates by pos - target_slot {
     transition pos > target_slot {
         true -> {
             let prev: u64 = pos - 1u64;
@@ -272,8 +270,7 @@ machine find_inline_local_row_loop(
 ) -> u64
     requires row_count <= rows.length && row_index <= row_count
     ensures result <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index < row_count {
         false -> row_count,
         true ->
@@ -294,8 +291,7 @@ machine find_open_local_row_loop(
 ) -> u64
     requires row_count <= rows.length && slots.length > 0u64 && slot_index < slots.length
     ensures result <= row_count
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> row_count,
         false -> {
@@ -325,8 +321,7 @@ machine local_type_position_open(
     symbol: SymbolKey
 ) -> u64
     requires slots.length > 0u64
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     let limit: u64 = match table.row_count <= rows.length {
         true -> table.row_count,
         false -> rows.length
@@ -348,8 +343,7 @@ machine insert_local_slot_open_loop(
     remaining_probes: u64
 ) -> bool
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> false,
         false ->
@@ -376,8 +370,7 @@ machine spill_local_rows_to_slots_loop(
     row_index: u64
 ) -> bool
     requires row_count <= rows.length && slots.length > 0u64 && row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index < row_count {
         false -> true,
         true -> {
@@ -397,8 +390,7 @@ public machine declare_block_local_open(
     slots: @mutable [LocalTypeSlot],
     symbol: SymbolKey
 ) -> u8
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     match !symbol.valid {
         true -> LT_OK,
         false -> {
@@ -460,8 +452,7 @@ public machine publish_local_type_open(
     symbol: SymbolKey,
     type_ref: u32
 ) -> u8
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     match !symbol.valid {
         true -> LT_OK,
         false -> {
@@ -493,8 +484,7 @@ public machine lookup_local_type_open(
     slots: @[LocalTypeSlot],
     symbol: SymbolKey
 ) -> LookupTypeResult
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     match !symbol.valid {
         true -> LookupTypeResult { found: false, type_ref: 0u32 },
         false -> {
@@ -532,8 +522,7 @@ machine check_sites_sorted_loop(
     i: u64
 ) -> bool
     requires i <= count, count <= sites.length
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             let next: u64 = i + 1u64;

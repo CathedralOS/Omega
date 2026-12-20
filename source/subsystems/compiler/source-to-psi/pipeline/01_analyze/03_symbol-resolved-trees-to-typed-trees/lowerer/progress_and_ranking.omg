@@ -32,8 +32,7 @@ public machine lookup_sorted_update(
     updates: @[SymbolUpdateRow],
     symbol: u32
 ) -> u64
-    ensures result <= updates.length
-{
+    ensures result <= updates.length {
     search(updates, symbol, 0u64, updates.length)
 
     machine search(
@@ -44,8 +43,7 @@ public machine lookup_sorted_update(
     ) -> u64
         requires low_index <= updates.length && remaining_span <= updates.length - low_index
         ensures result <= updates.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> updates.length,
             false -> {
@@ -77,8 +75,7 @@ public machine apply_sorted_machine_progress_updates(
     machines: @mutable [MachineProgressRow],
     frontier: u64
 ) -> ProgressApplyResult
-    requires frontier <= machines.length
-{
+    requires frontier <= machines.length {
     walk(updates, machines, frontier, 0u64, 0u64)
 
     machine walk(
@@ -89,8 +86,7 @@ public machine apply_sorted_machine_progress_updates(
         skipped: u64
     ) -> ProgressApplyResult
         requires pos <= machines.length
-        terminates by machines.length - pos
-    {
+        terminates by machines.length - pos {
         transition pos < machines.length {
             true -> {
                 let m: MachineProgressRow = machines[pos];
@@ -141,8 +137,7 @@ machine find_param_pos(
 ) -> u64
     requires idx <= params.length
     ensures result <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx < params.length {
         true ->
             match params[idx] == needle {
@@ -169,8 +164,7 @@ public machine rebind_inherited_premises(
         idx: u64
     ) -> u8
         requires idx <= premises.length
-        terminates by premises.length - idx
-    {
+        terminates by premises.length - idx {
         transition idx < premises.length {
             true -> {
                 let p: ProgressPremiseRow = premises[idx];
@@ -255,8 +249,7 @@ public machine resolve_subject_root_parameter(
     path_symbol: u32,
     path_name: u32
 ) -> u32
-    requires param_symbols.length == param_names.length
-{
+    requires param_symbols.length == param_names.length {
     transition path_symbol != 0u32 {
         true -> {
             let by_sym: u64 = find_param_pos(param_symbols, path_symbol, 0u64);

@@ -93,8 +93,7 @@ machine parse_psi_inspect_loop(
     state: @mutable InspectParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
     transition next {
         |argv|::ArgumentRead::End -> finalize_psi_inspect(state, args.verbose),
@@ -266,8 +265,7 @@ machine parse_psi_inspect(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     mutable scratch: [u8; 4096];
     mutable state: InspectParseState = InspectParseState {
         help: false,
@@ -296,8 +294,7 @@ public machine psi_command(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let action: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
     transition action {
         |argv|::ArgumentRead::End -> |request|::Invocation::MissingPsi,

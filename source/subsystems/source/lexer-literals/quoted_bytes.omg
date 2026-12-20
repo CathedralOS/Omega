@@ -33,8 +33,7 @@ public machine character_end(
     source: @[u8],
     offset: u64
 ) -> u64
-    requires offset < source.length
-{
+    requires offset < source.length {
     let byte: u8 = source[offset];
     let width: u64 = match {
         (byte & 128u8) == 0u8 -> 1u64,
@@ -60,8 +59,7 @@ machine read_escape(
     start: u64,
     slash: u64
 ) -> Escape
-    requires slash < source.length
-{
+    requires slash < source.length {
     let position: u64 = slash + 1u64;
     transition position < source.length {
         false -> Escape {
@@ -109,8 +107,7 @@ machine read_hex(
     remaining: u8,
     value: u8
 ) -> Escape
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0u8 -> Escape {
                 status: QUOTED_OK,
@@ -144,8 +141,7 @@ public machine scan_quoted_validate(
     source: @[u8],
     start: u64
 ) -> ScannedQuotedLiteral
-    requires start < source.length
-{
+    requires start < source.length {
     mutable empty: [u8; 0] = [];
     scan_quoted(source, start, @mutable empty[..])
 }
@@ -158,8 +154,7 @@ public machine scan_quoted(
     start: u64,
     out: @mutable [u8]
 ) -> ScannedQuotedLiteral
-    requires start < source.length
-{
+    requires start < source.length {
     scan(source, start, start + 1u64, out, 0u64)
 
     machine emit(
@@ -183,8 +178,7 @@ public machine scan_quoted(
         count: u64
     ) -> ScannedQuotedLiteral
         requires offset <= source.length, count <= offset
-        terminates by source.length - count
-    {
+        terminates by source.length - count {
         transition {
             offset >= source.length -> ScannedQuotedLiteral {
                     status: QUOTED_ERR_UNTERMINATED_STRING,

@@ -199,8 +199,7 @@ machine accumulate_receipt_loop(
     acc_frags: u64
 ) -> LiveRangeFunctionCounts
     requires idx <= fresh.length
-    terminates by fresh.length - idx
-{
+    terminates by fresh.length - idx {
     transition (idx >= fn_len || idx >= fresh.length) {
         true -> LiveRangeFunctionCounts {
                 virtual_register_count: acc_regs,
@@ -233,8 +232,7 @@ machine pick_function_counts(
     previous: @[LiveRangeFunctionCounts],
     idx: u64
 ) -> LiveRangeFunctionCounts
-    requires idx < fresh.length
-{
+    requires idx < fresh.length {
     transition (idx < carried.length && idx < previous.length && carried[idx]) {
         true -> previous[idx],
         false -> fresh[idx]
@@ -263,8 +261,7 @@ machine slice_contains_unit_loop(
     cursor_index: u64
 ) -> bool
     requires limit_count <= units.length && cursor_index <= limit_count
-    terminates by limit_count - cursor_index
-{
+    terminates by limit_count - cursor_index {
     transition (cursor_index >= limit_count) {
         true -> false,
         false -> {
@@ -285,8 +282,7 @@ machine build_unit_mask_loop(
     has_high: bool
 ) -> UnitLowMask128
     requires unit_count <= units.length && cursor_index <= unit_count
-    terminates by unit_count - cursor_index
-{
+    terminates by unit_count - cursor_index {
     transition (cursor_index >= unit_count) {
         true -> UnitLowMask128 { low_bits: low_bits, mid_bits: mid_bits, has_high: has_high },
         false -> {
@@ -315,8 +311,7 @@ public machine unit_set_low_mask(
     units: @[u16],
     unit_count: u64
 ) -> UnitLowMask128
-    requires unit_count <= units.length
-{
+    requires unit_count <= units.length {
     build_unit_mask_loop(units, unit_count, 0u64, 0u64, 0u64, false)
 }
 
@@ -326,8 +321,7 @@ public machine unit_in_mask_or_slice(
     unit_count: u64,
     mask: UnitLowMask128
 ) -> bool
-    requires unit_count <= units.length
-{
+    requires unit_count <= units.length {
     match unit_id < 64u16 {
         true -> (mask.low_bits & (1u64 << (unit_id as u64))) != 0u64,
         false -> {
@@ -358,8 +352,7 @@ machine dedup_unit_list_loop(
 ) -> u64
     requires unit_count <= units.length && cursor_index <= unit_count && out_count <= out_units.length
     ensures result <= out_units.length
-    terminates by unit_count - cursor_index
-{
+    terminates by unit_count - cursor_index {
     transition (cursor_index >= unit_count) {
         true -> out_count,
         false -> {
@@ -449,8 +442,7 @@ public machine dedup_unit_list_bitmask(
     out_units: @mutable [u16]
 ) -> u64
     requires unit_count <= units.length
-    ensures result <= out_units.length
-{
+    ensures result <= out_units.length {
     dedup_unit_list_loop(units, unit_count, 0u64, 0u64, 0u64, out_units, 0u64)
 }
 
@@ -497,8 +489,7 @@ machine fill_fixed_u32_loop(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -578,8 +569,7 @@ machine materialize_fixed_chain_loop(
 ) -> FixedMaterializeOutcome
     requires node_count <= fixed_nodes.length && written <= out_items.length
     ensures result.count <= out_items.length
-    terminates by budget
-{
+    terminates by budget {
     transition (cursor == EMPTY_FIXED_NODE_U32) {
         true -> FixedMaterializeOutcome { ok: true, count: written },
         false -> {

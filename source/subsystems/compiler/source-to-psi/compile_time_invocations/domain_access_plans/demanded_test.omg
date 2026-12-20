@@ -26,8 +26,7 @@ machine assert_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -40,8 +39,7 @@ machine default_symbol_meta(
     symbol: |reflection|::SymbolKey,
     kind: u8
 ) -> |demanded|::SymbolMeta
-    reaches none
-{
+    reaches none {
     |demanded|::SymbolMeta {
         symbol: symbol,
         kind: kind,
@@ -62,8 +60,7 @@ machine default_symbol_meta(
 machine default_expr_node(
     kind: u8
 ) -> |demanded|::ExpressionNodeRecord
-    reaches none
-{
+    reaches none {
     |demanded|::ExpressionNodeRecord {
         kind: kind,
         symbol: |reflection|::invalid_symbol_key(),
@@ -100,8 +97,7 @@ machine default_expr_node(
 machine default_stmt_node(
     kind: u8
 ) -> |demanded|::StatementNodeRecord
-    reaches none
-{
+    reaches none {
     |demanded|::StatementNodeRecord {
         kind: kind,
         local_symbol: |reflection|::invalid_symbol_key(),
@@ -128,8 +124,7 @@ machine default_domain_entry(
     symbol: |reflection|::SymbolKey,
     target_type: u32
 ) -> |demanded|::DomainArenaEntry
-    reaches none
-{
+    reaches none {
     |demanded|::DomainArenaEntry {
         handle_index: handle_index,
         symbol: symbol,
@@ -153,8 +148,7 @@ machine default_domain_entry(
 // Tests A1 + A2: signature-only record domain & unreferenced provider stay unevaluated;
 // scalar domain, LayoutStorage domain, cast/field use, and Run custody type arg ARE demanded.
 public machine test_signature_only_vs_scalar_layout_and_run_custody()
-    crashes? Trap
-{
+    crashes? Trap {
     check_candidate_capacity(5u64);
     check_candidate_capacity(4u64);
 }
@@ -163,8 +157,7 @@ machine check_candidate_capacity(
     capacity: u64
 )
     crashes? Trap
-    requires capacity <= 5u64
-{
+    requires capacity <= 5u64 {
     let sym_u32: |reflection|::SymbolKey = |reflection|::make_symbol_key(1u32, 1u32);
     let sym_box: |reflection|::SymbolKey = |reflection|::make_symbol_key(2u32, 1u32);
     let sym_layout_storage: |reflection|::SymbolKey = |reflection|::make_symbol_key(3u32, 1u32);
@@ -514,8 +507,7 @@ machine check_candidate_capacity(
 // - StatementNode::Call & TransitionTargetNode::Named read `statement_arg_pool` beyond `expression_arg_pool.length` (A7),
 // - Superseded arena copies under same domain symbol do not hide live root handles, prelude & deferred refusals excluded (A8).
 public machine test_zero_init_patterns_statement_arena_and_superseded_copies()
-    crashes? Trap
-{
+    crashes? Trap {
     let sym_outer: |reflection|::SymbolKey = |reflection|::make_symbol_key(1u32, 1u32);
     let sym_inner: |reflection|::SymbolKey = |reflection|::make_symbol_key(2u32, 1u32);
     let sym_zero_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(10u32, 1u32);
@@ -776,8 +768,7 @@ public machine test_zero_init_patterns_statement_arena_and_superseded_copies()
 // - `only_described` dependency edges are skipped so mutual `reflect::callable` policies do not pull each other (A9),
 // - `declaration_metadata` alias expansion error propagates `DEMAND_ERR_ALIAS_EXPANSION`.
 public machine test_boundary_entry_bindings_only_described_and_alias_error()
-    crashes? Trap
-{
+    crashes? Trap {
     let sym_packet: |reflection|::SymbolKey = |reflection|::make_symbol_key(1u32, 1u32);
     let sym_extent: |reflection|::SymbolKey = |reflection|::make_symbol_key(2u32, 1u32);
     let sym_packet_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(10u32, 1u32);
@@ -1192,8 +1183,7 @@ public machine test_boundary_entry_bindings_only_described_and_alias_error()
 }
 
 machine test_epoch_rollover_clears_tables_and_avoids_zero_collision()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable single_epochs: [u32; 3] = [1u32, 4294967295u32, 7u32];
     mutable counter_a: u32 = 4294967294u32;
     let at_max: u32 = |demanded|::advance_epoch_single(@mutable single_epochs[..], @mutable counter_a);
@@ -1221,8 +1211,7 @@ machine test_epoch_rollover_clears_tables_and_avoids_zero_collision()
 
 public machine run_all_demanded_policy_domain_tests()
     satisfies DemandedPolicyDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_signature_only_vs_scalar_layout_and_run_custody();
     test_zero_init_patterns_statement_arena_and_superseded_copies();
     test_boundary_entry_bindings_only_described_and_alias_error();

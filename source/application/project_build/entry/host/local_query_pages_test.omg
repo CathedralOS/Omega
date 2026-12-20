@@ -12,8 +12,7 @@ public trait LocalQueryPageTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine check(
 
 public machine test_local_query_relocates_the_issuing_file_without_replacing_the_product()
     satisfies LocalQueryPageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inputs: @[u8] = "build.omguse entry.omg as app;";
     mutable pool: [u8; 55];
     check(|codec|::write_bytes(@mutable pool[..], 0, "entry.omgpublic data X {}").ok);

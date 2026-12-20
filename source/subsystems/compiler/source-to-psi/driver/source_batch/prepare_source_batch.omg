@@ -41,8 +41,7 @@ public machine prepare_file_headers(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires roots.count <= roots.items.length
-{
+    requires roots.count <= roots.items.length {
     |stage04_prepare|::init_prepared_side_table(prepared);
     let empty_syms: [u32; 0] = [];
     prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Declarations, prepared);
@@ -57,8 +56,7 @@ public machine prepare_file_headers(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index <= roots.count && roots.count <= roots.items.length
-        terminates by roots.count - index
-    {
+        terminates by roots.count - index {
         transition index < roots.count && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
@@ -116,8 +114,7 @@ machine prepare_page(
     phase: Pass,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires roots.count <= roots.items.length
-{
+    requires roots.count <= roots.items.length {
     transition phase {
         Pass::Declarations -> {
             mutable initializers: [|rel|::PageHandle; |rside|::MAX_SYMBOLS];
@@ -146,8 +143,7 @@ machine prepare_page(
         fuel: u64
     )
         requires roots.count <= roots.items.length
-        terminates by fuel
-    {
+        terminates by fuel {
         let prior: u64 = prepared.prepared_bodies;
         prepare_roots(roots, resolved, typed, symbols, phase, initializers, 0, prepared);
         match fuel > 0 && prepared.pending_bodies > 0 && prepared.prepared_bodies > prior && |pside|::is_ok(prepared) {
@@ -164,8 +160,7 @@ machine prepare_page(
         initializers: @mutable [|rel|::PageHandle]
     )
         requires index <= roots.count && roots.count <= roots.items.length
-        terminates by roots.count - index
-    {
+        terminates by roots.count - index {
         transition index < roots.count {
             false -> {},
             true -> {
@@ -200,8 +195,7 @@ machine prepare_roots(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires index <= roots.count && roots.count <= roots.items.length
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition index < roots.count && |pside|::is_ok(prepared) {
         false -> {},
         true -> {
@@ -301,6 +295,7 @@ machine prepare_roots(
             prepare_roots(roots, resolved, typed, symbols, phase, initializers, index + 1, prepared)
         }
     }
+
     machine lookup(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         symbols: @[u32],
@@ -308,8 +303,7 @@ machine prepare_roots(
         kind: u8,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> u32
-        requires index < |parser|::ROOT_ITEM_CAPACITY
-    {
+        requires index < |parser|::ROOT_ITEM_CAPACITY {
         let sym: u32 = |typing|::lookup_root(resolved, symbols, index, kind);
         match sym == |rside|::SYMBOL_NONE {
             true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -330,8 +324,7 @@ machine prepare_roots(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= signatures.count
-        terminates by signatures.count - offset
-    {
+        terminates by signatures.count - offset {
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         let slot: u64 = at -| 1;
         transition {
@@ -381,8 +374,7 @@ machine prepare_roots(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= members.count
-        terminates by members.count - offset
-    {
+        terminates by members.count - offset {
         let at: u64 = (members.start.arena_index as u64) + (offset as u64);
         transition {
             offset == members.count || !|pside|::is_ok(prepared) -> {},
@@ -466,8 +458,7 @@ machine check_callback_premises(
     remaining: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         !|pside|::is_ok(prepared) || remaining <= start -> {},
         remaining as u64 > prepared.open_calls.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, caller),
@@ -572,8 +563,7 @@ machine covers_memberships(
     caller: |rel|::PageHandleSpan,
     remaining: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> true,
         false -> {
@@ -603,8 +593,7 @@ machine covers_memberships(
         facts: |rel|::PageHandleSpan,
         remaining: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let slot: u64 = ((facts.start.arena_index as u64) + (remaining as u64)) -| 2;
         transition {
             remaining == 0 -> true,
@@ -677,6 +666,7 @@ machine covers_memberships(
             _ -> false
         }
     }
+
     machine direct_name(
         roots: @|parser|::ParsedRootItems,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -701,8 +691,7 @@ machine covers_memberships(
         domain: u32,
         symbol: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let index: u64 = ((span.start.arena_index as u64) + (remaining as u64)) -| 2;
         transition {
             remaining == 0 || index >= roots.clauses.items.length -> false,
@@ -725,8 +714,7 @@ machine covers_memberships(
         domain: u32,
         symbol: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let index: u64 = ((facts.start.arena_index as u64) + (remaining as u64)) -| 2;
         transition {
             remaining == 0 || index >= roots.clauses.facts.length || index >= resolved.fact_syms.length -> false,
@@ -888,8 +876,7 @@ public machine prepare_forwarding_call(
     output: @mutable [PreparedPage],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool
-    requires 3 <= output.length
-{
+    requires 3 <= output.length {
     let call: u64 = site.arena_index as u64;
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> false,
@@ -986,8 +973,7 @@ public machine prepare_with_entry(
         fuel: u64
     ) -> ModuleResult
         requires additional.length == bindings.length && additional.length < output.length && additional.length < pages.length
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel > 0 {
             false -> ModuleResult::Capacity,
             true -> {
@@ -1019,8 +1005,7 @@ public machine prepare_with_entry(
         index: u64
     ) -> ModuleResult
         requires index <= additional.length && additional.length == bindings.length && additional.length < output.length && additional.length < pages.length
-        terminates by additional.length - index
-    {
+        terminates by additional.length - index {
         let result: ModuleResult = match index == 0 {
             true -> visit(roots, entry, @pages[0], phase, resolved, typed, prepared, @mutable output[0]),
             false -> {

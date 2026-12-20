@@ -17,8 +17,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length != b.length {
         true -> false,
         _ -> cmp(a, b, 0u64)
@@ -31,8 +30,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length, idx <= a.length
         reaches none
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition {
             idx >= a.length -> true,
             a[idx] != b[idx] -> false,
@@ -44,8 +42,7 @@ machine bytes_eq(
 public machine float_operation_name(
     index: u64
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match index {
         0u64 -> "Float::add",
         1u64 -> "Float::subtract",
@@ -158,8 +155,7 @@ public machine float_operation_name(
 public machine float_operation_at(
     index: u64
 ) -> FloatOperationEntry
-    reaches none
-{
+    reaches none {
     transition index >= CANONICAL_FLOAT_OPERATION_COUNT {
         true -> FloatOperationEntry {
                 found: false,
@@ -182,8 +178,7 @@ public machine float_operation_at(
 machine lookup_owner_float(
     op: @[u8]
 ) -> FloatOperationEntry
-    reaches none
-{
+    reaches none {
     transition {
         bytes_eq(op, "add") -> float_operation_at(0u64),
         bytes_eq(op, "subtract") -> float_operation_at(1u64),
@@ -208,8 +203,7 @@ machine lookup_owner_f32_or_f64(
     is_f64: bool,
     op: @[u8]
 ) -> FloatOperationEntry
-    reaches none
-{
+    reaches none {
     let off: u64 = match is_f64 {
         true -> 1u64,
         _ -> 0u64
@@ -272,8 +266,7 @@ machine lookup_owner_int(
     owner: @[u8],
     op: @[u8]
 ) -> FloatOperationEntry
-    reaches none
-{
+    reaches none {
     let base: u64 = match bytes_eq(op, "from_f32") {
         true -> 40u64,
         _ ->
@@ -314,8 +307,7 @@ machine lookup_owner_and_op(
     owner: @[u8],
     op: @[u8]
 ) -> FloatOperationEntry
-    reaches none
-{
+    reaches none {
     transition {
         bytes_eq(owner, "Float") -> lookup_owner_float(op),
         bytes_eq(owner, "F32") -> lookup_owner_f32_or_f64(false, op),
@@ -327,8 +319,7 @@ machine lookup_owner_and_op(
 public machine float_declaration_lookup(
     name: @[u8]
 ) -> FloatOperationEntry
-    reaches none
-{
+    reaches none {
     let sep: u64 = find_sep(name, 0u64);
     transition sep >= name.length || name.length - sep < 2u64 {
         true -> FloatOperationEntry {
@@ -346,8 +337,7 @@ public machine float_declaration_lookup(
     ) -> u64
         requires idx <= s.length
         reaches none
-        terminates by s.length - idx
-    {
+        terminates by s.length - idx {
         transition idx >= s.length {
             true -> s.length,
             _ -> {
@@ -369,8 +359,7 @@ public machine float_declaration_lookup(
 machine is_ascii_ident_byte(
     b: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
 }
 
@@ -379,8 +368,7 @@ machine is_ascii_ident_byte(
 public machine canonical_float_operation_name(
     requirement: @[u8]
 ) -> FloatOperationEntry
-    reaches none
-{
+    reaches none {
     let empty: FloatOperationEntry = FloatOperationEntry {
         found: false,
         index: 0u64,
@@ -395,8 +383,7 @@ public machine canonical_float_operation_name(
     ) -> u64
         requires pos <= s.length
         reaches none
-        terminates by pos
-    {
+        terminates by pos {
         transition {
             pos == 0u64 -> 0u64,
             is_ascii_ident_byte(s[pos - 1u64]) -> expand_left(s, pos - 1u64),
@@ -410,8 +397,7 @@ public machine canonical_float_operation_name(
     ) -> u64
         requires pos <= s.length
         reaches none
-        terminates by s.length - pos
-    {
+        terminates by s.length - pos {
         transition {
             pos >= s.length -> s.length,
             is_ascii_ident_byte(s[pos]) -> expand_right(s, pos + 1u64),
@@ -426,8 +412,7 @@ public machine canonical_float_operation_name(
     ) -> FloatOperationEntry
         requires idx <= s.length
         reaches none
-        terminates by s.length - idx
-    {
+        terminates by s.length - idx {
         transition idx >= s.length {
             true -> best,
             _ -> {

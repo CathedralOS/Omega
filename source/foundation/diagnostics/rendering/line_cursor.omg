@@ -12,8 +12,7 @@ public machine resolve_scalar_batch(
     count: u64,
     out_positions: @mutable [|st|::SourcePosition]
 )
-    requires count <= offsets.length && count <= out_positions.length
-{
+    requires count <= offsets.length && count <= out_positions.length {
     mutable cursor: |st|::LineCursor = |st|::line_cursor_new();
     resolve_step(@mutable cursor, source, offsets, 0u64, count, out_positions);
 
@@ -26,8 +25,7 @@ public machine resolve_scalar_batch(
         out_positions: @mutable [|st|::SourcePosition]
     )
         requires query_index <= limit && limit <= offsets.length && limit <= out_positions.length
-        terminates by limit - query_index
-    {
+        terminates by limit - query_index {
         transition query_index < limit {
             true -> {
                 out_positions[query_index] = |st|::line_cursor_advance_to(cursor, source, offsets[query_index]);
@@ -135,8 +133,7 @@ public machine line_cursor_advance_to(
     ) -> LineCursor
         requires byte_index <= limit && limit <= source_bytes.length && line_start <= byte_index
         ensures result.line_start_offset <= limit
-        terminates by limit - byte_index
-    {
+        terminates by limit - byte_index {
         transition byte_index >= limit {
             true -> LineCursor {
                     byte_offset: byte_index,
@@ -159,8 +156,7 @@ machine collapse_crlf(
     clamped_target: u64,
     line_start: u64
 ) -> u64
-    requires line_start <= clamped_target && clamped_target <= source_bytes.length
-{
+    requires line_start <= clamped_target && clamped_target <= source_bytes.length {
     transition clamped_target > line_start && clamped_target < source_bytes.length {
         true ->
             match source_bytes[clamped_target] == 10u8 && source_bytes[clamped_target - 1u64] == 13u8 {
@@ -195,8 +191,7 @@ public machine line_cursor_current_line_span(
     ) -> u64
         requires index <= source_bytes.length
         ensures result >= index && result <= source_bytes.length
-        terminates by source_bytes.length - index
-    {
+        terminates by source_bytes.length - index {
         transition index >= source_bytes.length {
             true -> source_bytes.length,
             false ->
@@ -222,8 +217,7 @@ public machine line_cursor_resolve_batch(
     count: u64,
     out_columns: @mutable [LineColumn]
 )
-    requires count <= offsets.length && count <= out_columns.length
-{
+    requires count <= offsets.length && count <= out_columns.length {
     mutable cursor: LineCursor = line_cursor_new();
     resolve_step(@mutable cursor, source, offsets, 0u64, count, out_columns);
 
@@ -236,8 +230,7 @@ public machine line_cursor_resolve_batch(
         out_columns: @mutable [LineColumn]
     )
         requires query_index <= limit && limit <= offsets.length && limit <= out_columns.length
-        terminates by limit - query_index
-    {
+        terminates by limit - query_index {
         transition query_index < limit {
             true -> {
                 out_columns[query_index] = line_cursor_advance_to(cursor, source, offsets[query_index]);

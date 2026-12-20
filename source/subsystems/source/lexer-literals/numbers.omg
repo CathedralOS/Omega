@@ -21,8 +21,7 @@ public machine digit_value(
 public machine prefix_radix(
     p: u8
 ) -> u64
-    ensures result <= 16
-{
+    ensures result <= 16 {
     transition {
         p == 120 || p == 88 -> 16,
         p == 98 || p == 66 -> 2,
@@ -47,8 +46,7 @@ public machine scan_number(
     src: @[u8],
     start: u64
 ) -> NumericSpan
-    requires start < src.length
-{
+    requires start < src.length {
     let first: u8 = src[start];
     transition {
         first == 46 -> number_digits(src, start + 1, 10, NUMBER_FRACTION, false),
@@ -72,8 +70,7 @@ public machine scan_number(
         seen: bool
     ) -> NumericSpan
         requires i <= src.length, radix <= 16
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition {
             i < src.length && digit_value(src[i]) < radix -> number_digits(src, i + 1, radix, part, true),
             i < src.length && src[i] == 95 -> number_digits(src, i + 1, radix, part, seen),

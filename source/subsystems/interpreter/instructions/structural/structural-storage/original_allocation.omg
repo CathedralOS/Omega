@@ -43,8 +43,7 @@ machine find_allocation_loop(
 ) -> OriginalAllocationResult
     requires row_len <= rows.length
     requires idx <= row_len
-    terminates by row_len - idx
-{
+    terminates by row_len - idx {
     transition (idx >= row_len) {
         true -> {
             transition (competing) {
@@ -155,7 +154,6 @@ public machine owned_allocation_at(
     target_seg0: u64,
     target_seg1: u64
 ) -> OriginalAllocationResult
-    requires row_len <= rows.length
-{
+    requires row_len <= rows.length {
     find_allocation_loop(rows, row_len, 0u64, target_id, target_len, target_seg0, target_seg1, false, 0u64, 0u64, 0u64, 0u64, false)
 }

@@ -9,8 +9,7 @@ public trait PsiProofsTheoremsTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine expect(
 
 public machine theorem_parameters_and_invariants_test()
     satisfies PsiProofsTheoremsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_subjects: [|th|::TheoremDataSubject; 2] = [
         |th|::TheoremDataSubject { place: 1u64, structural_type: 10u64 },
         |th|::TheoremDataSubject { place: 2u64, structural_type: 20u64 }
@@ -132,8 +130,7 @@ public machine theorem_parameters_and_invariants_test()
 
 public machine proof_application_scope_lookup_test()
     satisfies PsiProofsTheoremsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let decls: [|pas|::ProofScopeDeclarationRow; 5] = [
         |pas|::ProofScopeDeclarationRow { kind: |pas|::SCOPE_DECL_NOMINAL, identity_or_machine: 100u64 },
         |pas|::ProofScopeDeclarationRow {
@@ -223,8 +220,7 @@ public machine proof_application_scope_lookup_test()
 
 public machine test_wired_theorems_entrypoints()
     satisfies PsiProofsTheoremsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ready: |pas|::ProofCallableHeaderRow = |pas|::ProofCallableHeaderRow {
         declaration_id: 1u32,
         has_callable: true,

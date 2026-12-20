@@ -12,8 +12,7 @@ public machine sc_service_has_unique_declaration(
     len: u64,
     id: u64
 ) -> bool
-    requires len <= services.length
-{
+    requires len <= services.length {
     |svc|::service_has_unique_declaration(services, len, id)
 }
 
@@ -39,8 +38,7 @@ public machine sc_requires_checked_non_observation_slice(
 ) -> bool
     requires params_len <= params.length
     requires types_len <= types.length
-    reaches none
-{
+    reaches none {
     |nonobs|::requires_checked_non_observation_slice(params, params_len, types, types_len, cases, fields, pending, visited_dense, visited_sparse)
 }
 
@@ -54,8 +52,7 @@ public machine sc_join_service_schemas(
     requires existing_len <= existing.length
     requires incoming_len <= incoming.length
     requires existing_len <= 16u64
-    requires incoming_len <= 16u64
-{
+    requires incoming_len <= 16u64 {
     |sch|::join_service_schemas(existing, existing_len, incoming, incoming_len)
 }
 
@@ -69,8 +66,7 @@ public machine sc_join_service_schemas_slice(
 ) -> |sch|::JoinSchemasSliceResult
     requires existing_len <= existing.length
     requires incoming_len <= incoming.length
-    reaches none
-{
+    reaches none {
     |sch|::join_service_schemas_slice(existing, existing_len, incoming, incoming_len, sorted_scratch, output)
 }
 

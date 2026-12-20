@@ -32,8 +32,7 @@ public machine loc_set_eq(
 public machine bit_mask_u64(
     shift: u64
 ) -> u64
-    requires shift < 64u64
-{
+    requires shift < 64u64 {
     1u64 << shift
 }
 
@@ -41,8 +40,7 @@ public machine loc_set_contains(
     set: LocSet128,
     id: u64
 ) -> bool
-    requires id < 128u64
-{
+    requires id < 128u64 {
     transition (id < 64u64) {
         true -> {
             let bit: u64 = bit_mask_u64(id);
@@ -59,8 +57,7 @@ public machine loc_set_insert(
     set: LocSet128,
     id: u64
 ) -> LocSetInsertResult
-    requires id < 128u64
-{
+    requires id < 128u64 {
     transition (id < 64u64) {
         true -> {
             let bit: u64 = bit_mask_u64(id);
@@ -186,8 +183,7 @@ machine stop_at(
     table: DeadTailCutoffTable,
     idx: u64
 ) -> DeadTailStop
-    requires idx < 4u64
-{
+    requires idx < 4u64 {
     transition (idx) {
         0u64 -> table.p0,
         1u64 -> table.p1,
@@ -203,8 +199,7 @@ public machine dead_tail_stops_after(
     at_block: u64,
     at_ordinal: u64
 ) -> bool
-    requires table.len <= 4u64
-{
+    requires table.len <= 4u64 {
     transition (!table.acyclic || place_id == 0u64 || place_id > table.len) {
         true -> false,
         false -> {

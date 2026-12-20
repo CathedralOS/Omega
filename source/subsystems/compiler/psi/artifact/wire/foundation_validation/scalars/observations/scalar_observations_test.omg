@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_returned_stored_scalar_matching()
     satisfies ScalarObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let struct_params: [|so|::StructuralParamSpec; 2] = [
         |so|::StructuralParamSpec {
             place_id: 1u64,
@@ -73,8 +71,7 @@ public machine test_returned_stored_scalar_matching()
 
 public machine test_observation_terms_and_selector_checks()
     satisfies ScalarObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let scalar_params: [|so|::ScalarParamSpec; 1] = [|so|::ScalarParamSpec { id: 1u64, scalar_type_id: 64u32 }];
     let struct_params: [|so|::StructuralParamSpec; 2] = [
         |so|::StructuralParamSpec {
@@ -314,8 +311,7 @@ public machine test_observation_terms_and_selector_checks()
 
 public machine test_validate_observation_terms_into_unbounded()
     satisfies ScalarObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a 600-node right-nested binary DAG (> 512 nodes and stack depth 600 > 64):
     // each node i in 0..598 has children [599, i + 1], pushing 599 below i + 1 so
     // DFS stack depth grows to 600 before visiting leaf 599.
@@ -415,8 +411,7 @@ public machine test_validate_observation_terms_into_unbounded()
         idx: u64
     )
         requires nodes_out.length == 600u64 && children_out.length == 1198u64 && idx <= 599u64
-        terminates by 599u64 - idx
-    {
+        terminates by 599u64 - idx {
         transition idx < 599u64 {
             false -> {},
             true -> {

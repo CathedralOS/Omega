@@ -101,8 +101,7 @@ public machine wrap_shl_u64(
     x: u64,
     shift: u32
 ) -> u64
-    terminates by shift
-{
+    terminates by shift {
     match shift == 0u32 {
         true -> x,
         false ->
@@ -336,8 +335,7 @@ public machine kb_shr(
 public machine trailing_zeros_u64(
     x: u64
 ) -> u32
-    ensures result <= 64u32
-{
+    ensures result <= 64u32 {
     match x == 0u64 {
         true -> 64u32,
         false -> {
@@ -405,8 +403,7 @@ public machine eval_all_nodes(
     requires i <= node_count
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
-    terminates by node_count - i
-{
+    terminates by node_count - i {
     match i >= node_count {
         true -> {},
         false -> {
@@ -492,8 +489,7 @@ machine clear_node_targets(
     requires i <= node_count
     requires node_count <= nodes.length
     requires node_count <= node_targets.length
-    terminates by node_count - i
-{
+    terminates by node_count - i {
     match i >= node_count {
         true -> {},
         false -> {
@@ -536,8 +532,7 @@ machine seed_eq_targets(
     requires eq_count <= eqs.length
     requires node_count <= node_bits.length
     requires node_count <= node_targets.length
-    terminates by eq_count - i
-{
+    terminates by eq_count - i {
     match i >= eq_count {
         true -> true,
         false -> {
@@ -576,8 +571,7 @@ machine backward_pass_nodes(
     requires rem <= nodes.length
     requires rem <= node_bits.length
     requires rem <= node_targets.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> StepStatus { ok: true, changed: changed },
         false -> {
@@ -731,8 +725,7 @@ machine propagate_fixpoint(
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
     requires node_count <= node_targets.length
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     match rounds_left == 0u64 {
         true -> {
             eval_all_nodes(0u64, node_count, nodes, values, node_bits);
@@ -773,8 +766,7 @@ public machine propagate_equalities(
     requires eq_count <= eqs.length
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
-    requires node_count <= node_targets.length
-{
+    requires node_count <= node_targets.length {
     match eq_count == 0u64 {
         true -> {
             eval_all_nodes(0u64, node_count, nodes, values, node_bits);
@@ -792,8 +784,7 @@ public machine conflicting_bit(
     node_bits: @[KnownBits]
 ) -> BitConflict
     requires node_count <= nodes.length
-    requires node_count <= node_bits.length
-{
+    requires node_count <= node_bits.length {
     match goal.left_node >= node_count || goal.right_node >= node_count {
         true -> BitConflict {
                 found: false,
@@ -883,8 +874,7 @@ machine enqueue_value_watchers(
     requires watch_pos <= watch_end
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by watch_end - watch_pos
-{
+    terminates by watch_end - watch_pos {
     match watch_pos >= watch_end {
         true -> queue_len,
         false -> {
@@ -959,8 +949,7 @@ machine backward_pass_watch_nodes(
     requires eq_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> WatchWorklistStep { ok: true, queue_len: queue_len },
         false -> {
@@ -1257,8 +1246,7 @@ machine seed_eq_worklist(
     requires eq_count <= in_worklist.length
     requires eq_count <= worklist.length
     requires eq_index <= eq_count
-    terminates by eq_count - eq_index
-{
+    terminates by eq_count - eq_index {
     match eq_index >= eq_count {
         true -> {},
         false -> {
@@ -1298,8 +1286,7 @@ machine drain_eq_worklist(
     requires eq_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by fuel
-{
+    terminates by fuel {
     match queue_len == 0u64 || fuel == 0u64 {
         true -> true,
         false -> {
@@ -1462,8 +1449,7 @@ public machine propagate_equalities_worklist(
     requires node_count <= node_targets.length
     requires eq_count <= eval_counts.length
     requires eq_count <= in_worklist.length
-    requires eq_count <= worklist.length
-{
+    requires eq_count <= worklist.length {
     match eq_count == 0u64 {
         true -> {
             eval_all_nodes(0u64, node_count, nodes, values, node_bits);

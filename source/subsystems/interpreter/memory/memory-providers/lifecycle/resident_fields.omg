@@ -287,8 +287,7 @@ machine set_path_segment(
     index: u64,
     value: PathSegment
 ) -> [PathSegment; 8]
-    requires index < MAX_PATH_SEGMENTS
-{
+    requires index < MAX_PATH_SEGMENTS {
     [
         pick_path_segment(index == 0u64, value, segments[0u64]),
         pick_path_segment(index == 1u64, value, segments[1u64]),
@@ -330,8 +329,7 @@ machine path_prefix_equal_slice_loop(
     requires prefix_len <= left.length
     requires prefix_len <= right.length
     requires segment_index <= prefix_len
-    terminates by prefix_len - segment_index
-{
+    terminates by prefix_len - segment_index {
     transition (segment_index == prefix_len) {
         true -> true,
         false -> {
@@ -350,8 +348,7 @@ public machine structural_paths_equal_slices(
     right_length: u64
 ) -> bool
     requires left_length <= left.length
-    requires right_length <= right.length
-{
+    requires right_length <= right.length {
     transition (left_length != right_length) {
         true -> false,
         false -> path_prefix_equal_slice_loop(left, right, left_length, 0u64)
@@ -377,8 +374,7 @@ public machine structural_paths_may_overlap_slices(
     right_length: u64
 ) -> bool
     requires left_length <= left.length
-    requires right_length <= right.length
-{
+    requires right_length <= right.length {
     let shared_len: u64 = match (left_length <= right_length) {
         true -> left_length,
         false -> right_length
@@ -418,8 +414,7 @@ machine scan_vacancy_overlaps_slice_loop(
 ) -> OverlapScan
     requires vacancy_count <= vacancies.length
     requires vacancy_index <= vacancy_count
-    terminates by vacancy_count - vacancy_index
-{
+    terminates by vacancy_count - vacancy_index {
     transition (vacancy_index == vacancy_count) {
         true -> OverlapScan { overlap_count: overlap_count, first_index: first_index },
         false -> {
@@ -449,8 +444,7 @@ public machine prepare_occupancy_change_slice(
     path: StructuralPath,
     accessor_kind: u8
 ) -> OccupancyPrepareResult
-    requires vacancy_count <= vacancies.length
-{
+    requires vacancy_count <= vacancies.length {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
     transition (path.length <= MAX_PATH_SEGMENTS && accessor_kind <= ACCESSOR_SWAP) {
         false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
@@ -519,8 +513,7 @@ public machine commit_occupancy_change_slice(
     path: StructuralPath
 ) -> SliceVacancyCommitResult
     requires vacancy_count <= vacancies.length
-    ensures result.count <= vacancies.length
-{
+    ensures result.count <= vacancies.length {
     transition (change.kind == OCCUPANCY_PRESERVE) {
         true -> SliceVacancyCommitResult { status: RESIDENT_OK, count: vacancy_count },
         false -> {
@@ -647,8 +640,7 @@ machine rebase_field_window_slice_loop(
     requires source_index <= source_count
     requires out_count <= out_entries.length
     ensures result.entry_count <= out_entries.length
-    terminates by source_count - source_index
-{
+    terminates by source_count - source_index {
     transition (source_index == source_count) {
         true -> {
             transition (out_count == 0u64) {
@@ -738,8 +730,7 @@ public machine rebase_field_window_entries_into(
     out_entries: @mutable [FieldWindowEntry]
 ) -> FieldWindowSliceRebaseResult
     requires layout_count <= layout_entries.length
-    ensures result.entry_count <= out_entries.length
-{
+    ensures result.entry_count <= out_entries.length {
     rebase_field_window_slice_loop(layout_entries, layout_count, target_field_id, base_offset, window_length, 0u64, out_entries, 0u64)
 }
 
@@ -785,8 +776,7 @@ machine validate_resident_window_geometry(
     vacancies: @[StructuralPath],
     vacancy_count: u64
 ) -> ResidentFieldWindowResult
-    requires vacancy_count <= vacancies.length
-{
+    requires vacancy_count <= vacancies.length {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
     let transfer_unit_bytes: u64 = (request.region_transfer_width_bits / 8u16) as u64;
     let size: u64 = request.value_layout_size;
@@ -886,8 +876,7 @@ machine validate_resident_window_auth(
     offset: u64,
     size: u64
 ) -> ResidentFieldWindowResult
-    requires vacancy_count <= vacancies.length
-{
+    requires vacancy_count <= vacancies.length {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
     let valid_borrow: bool = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
     transition (!valid_borrow || request.accessor_kind > ACCESSOR_SWAP) {
@@ -964,8 +953,7 @@ public machine validate_resident_field_window_slices(
     vacancy_count: u64,
     request: ResidentFieldWindowRequest
 ) -> ResidentFieldWindowResult
-    requires vacancy_count <= vacancies.length
-{
+    requires vacancy_count <= vacancies.length {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
     let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base_slices(allocations, residents, request.binding);
     transition (!request.binding.has_resident || !live_check.live || !request.lifecycle_matches || !request.schema_matches) {
@@ -1285,8 +1273,7 @@ machine check_stable_read_supply_loop(
 ) -> bool
     requires region_count <= regions.length
     requires region_index <= region_count
-    terminates by region_count - region_index
-{
+    terminates by region_count - region_index {
     transition (covered == required_bytes) {
         true -> true,
         false -> {
@@ -1324,8 +1311,7 @@ public machine check_complete_stable_read_supply_slice(
     region_count: u64,
     required_bytes: u64
 ) -> bool
-    requires region_count <= regions.length
-{
+    requires region_count <= regions.length {
     check_stable_read_supply_loop(regions, region_count, required_bytes, 0u64, 0u64)
 }
 
@@ -1378,8 +1364,7 @@ machine complete_extraction_transfer_slices(
     extent_domain_count: u64,
     request: ResidentExtractionRequest
 ) -> ResidentExtractionSliceResult
-    requires extent_domain_count <= extent_domains.length
-{
+    requires extent_domain_count <= extent_domains.length {
     let read_res: |backing|::BackingReadResult = |backing|::read_backing_slice(backing_state, request.binding.offset, request.required_bytes);
     transition (!read_res.ok) {
         true -> fail_extraction_slice(RESIDENT_ERR_MALFORMED, extent_domain_count, request.binding),
@@ -1441,8 +1426,7 @@ public machine execute_resident_extraction_slices(
 ) -> ResidentExtractionSliceResult
     requires owner_domain_count <= owner_domains.length
     requires extent_domain_count <= extent_domains.length
-    requires region_count <= regions.length
-{
+    requires region_count <= regions.length {
     let owner_has_resident: bool = |life|::domain_slice_contains(owner_domains, owner_domain_count, request.resident_domain);
     transition (request.owner_claim_count == 0u64 || !request.owner_claims_match_expected || !owner_has_resident) {
         true -> fail_extraction_slice(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
@@ -1614,8 +1598,7 @@ machine copy_segments_loop(
     requires src_start <= src.length && len <= src.length - src_start
     requires dst_start <= dst.length && len <= dst.length - dst_start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -1785,8 +1768,7 @@ public machine flat_spans_swap_remove(
     ) -> u64
         requires count <= sp.length
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> acc,
             true -> {
@@ -1813,8 +1795,7 @@ public machine flat_spans_swap_remove(
         requires seg_limit <= src_segs.length
         requires idx <= count
         requires cursor <= dst_scratch.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> cursor,
             true -> {
@@ -1910,8 +1891,7 @@ public machine prepare_occupancy_change_csr(
         requires count <= sp.length
         requires seg_limit <= segs.length
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> OverlapScan { overlap_count: overlap_count, first_index: first_index },
             true -> {

@@ -33,8 +33,7 @@ machine field(
     name: @[u8],
     ty: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let field: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_FIELD, owner, name);
     let slot: u64 = program.field_count;
     |fixtures|::require_ok(field != 0 && (field as u64) <= typed.sym_types.length && slot < program.fields.length);
@@ -83,8 +82,7 @@ machine prepare(
     typed: @mutable |types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |symbols|::init_side_table(resolved);
     |types|::init_typed_side_table(typed);
     |ir|::init_lowered_program(program);
@@ -189,8 +187,7 @@ machine publish(
 
 public machine test_nullary_calls_retain_independent_product_origins()
     satisfies ProductQueryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -238,8 +235,7 @@ public machine test_nullary_calls_retain_independent_product_origins()
 
 public machine test_wrong_author_or_core_role_cannot_publish_a_query()
     satisfies ProductQueryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -264,8 +260,7 @@ public machine test_wrong_author_or_core_role_cannot_publish_a_query()
 
 public machine test_imported_description_keeps_the_installed_result_owner()
     satisfies ProductQueryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;

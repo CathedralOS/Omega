@@ -84,8 +84,7 @@ machine check_parents_sorted(
     service_count: u64
 ) -> u8
     requires offset <= parent_count
-    terminates by parent_count - offset
-{
+    terminates by parent_count - offset {
     match offset == parent_count {
         true -> DAG_OK,
         false ->
@@ -120,8 +119,7 @@ machine check_all_service_parents(
     steps: u64
 ) -> CheckedParents
     requires slot <= services.length
-    terminates by services.length - slot
-{
+    terminates by services.length - slot {
     transition slot < services.length {
         true -> {
             let node: ServiceNode = services[slot];
@@ -152,8 +150,7 @@ machine enter_service(
     slot: u64
 ) -> PathStep
     requires depth <= stack.length
-    ensures result.depth <= stack.length
-{
+    ensures result.depth <= stack.length {
     match slot < colors.length {
         false -> PathStep { status: DAG_ERR_CAPACITY, depth: depth },
         true ->
@@ -184,8 +181,7 @@ machine check_service_path(
     remaining: u64
 ) -> u8
     requires services.length <= colors.length && depth <= stack.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition depth > 0u64 && remaining > 0u64 {
         true -> {
             let top: u64 = depth - 1u64;
@@ -231,8 +227,7 @@ machine clear_service_colors(
     count: u64
 ) -> u64
     requires count <= colors.length
-    terminates by count
-{
+    terminates by count {
     transition count > 0u64 {
         true -> {
             colors[count - 1u64] = 0u8;
@@ -251,8 +246,7 @@ machine check_dag_roots(
     steps: u64
 ) -> u8
     requires services.length <= colors.length && root <= services.length
-    terminates by services.length - root
-{
+    terminates by services.length - root {
     transition root < services.length {
         true -> {
             let step: PathStep = enter_service(colors, stack, 0u64, root);
@@ -297,8 +291,7 @@ machine search_middle(
     end: u64
 ) -> u64
     requires start <= end
-    ensures result == end || (start <= result && result < end && result - start < end - start && end - (result + 1u64) < end - start)
-{
+    ensures result == end || (start <= result && result < end && result - start < end - start && end - (result + 1u64) < end - start) {
     let middle: u64 = start + ((end - start) / 2u64);
     match start <= middle && middle < end && middle - start < end - start && end - (middle + 1u64) < end - start {
         true -> middle,
@@ -313,8 +306,7 @@ machine find_service_pos(
     end: u64
 ) -> u64
     requires start <= end && end <= services.length
-    terminates by end - start
-{
+    terminates by end - start {
     let middle: u64 = search_middle(start, end);
     transition middle < end {
         true -> {
@@ -351,8 +343,7 @@ machine find_id_position(
     end: u64
 ) -> u64
     requires start <= end && end <= items.length
-    terminates by end - start
-{
+    terminates by end - start {
     let middle: u64 = search_middle(start, end);
     transition middle < end {
         true -> {
@@ -411,8 +402,7 @@ machine advance_to_service(
 ) -> u64
     requires position <= services.length
     ensures result <= services.length
-    terminates by services.length - position
-{
+    terminates by services.length - position {
     transition position < services.length && services[position] < service {
         true -> advance_to_service(services, position + 1u64, service),
         _ -> position
@@ -428,8 +418,7 @@ machine missing_service_count(
     matches: u64
 ) -> u64
     requires position <= services.length && matches <= source_index && source_index <= source.length
-    terminates by source.length - source_index
-{
+    terminates by source.length - source_index {
     transition position < services.length && source_index < source.length {
         true -> {
             let service: u64 = source[source_index];
@@ -455,8 +444,7 @@ machine merge_service_tail(
     output_end: u64
 ) -> u64
     requires target_end <= output_end && output_end <= services.length && source_end <= source.length
-    terminates by output_end
-{
+    terminates by output_end {
     transition output_end > target_end && source_end > 0u64 {
         true -> {
             let service: u64 = source[source_end - 1u64];
@@ -487,8 +475,7 @@ public machine union_sorted_u64(
     source: @[u64]
 ) -> UnionResult
     requires target_len <= services.length
-    ensures result.new_len <= services.length
-{
+    ensures result.new_len <= services.length {
     let missing: u64 = match target_len == 0u64 || (source.length > 0u64 && services[target_len - 1u64] < source[0u64]) {
         true -> source.length,
         false -> missing_service_count(@services[0u64..target_len], source, 0u64, 0u64, 0u64)
@@ -516,8 +503,7 @@ machine check_row_parents_present(
     start: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && start < parent_pool.length {
         true -> {
             let parent: u64 = parent_pool[start];
@@ -545,8 +531,7 @@ machine check_row_membership(
     index: u64
 ) -> u8
     requires index <= row.length
-    terminates by row.length - index
-{
+    terminates by row.length - index {
     transition index < row.length {
         true -> {
             let slot: u64 = lookup_service_pos(services, row[index]);
@@ -570,8 +555,7 @@ machine row_is_canonical(
     remaining: u64
 ) -> bool
     requires remaining <= row.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         true -> {
             transition row[remaining - 2u64] < row[remaining - 1u64] {
@@ -610,8 +594,7 @@ machine push_new_parents(
     requires service_count <= marks.length && service_count <= pending.length
     requires depth <= pending.length
     ensures result <= pending.length
-    terminates by count
-{
+    terminates by count {
     transition count > 0u64 && start < parents.length {
         true -> {
             let parent: u64 = parents[start];
@@ -641,8 +624,7 @@ machine expand_service_parents(
 ) -> u64
     requires services.length <= marks.length && services.length <= pending.length
     requires depth <= pending.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition depth > 0u64 && remaining > 0u64 {
         true -> {
             let slot: u64 = pending[depth - 1u64];
@@ -709,8 +691,7 @@ machine enqueue_caller(
     queue: CallerQueue,
     caller: u64
 ) -> CallerQueue
-    requires caller < next.length
-{
+    requires caller < next.length {
     let handle: u64 = caller + 1u64;
     match queue.last == handle || next[caller] != 0u64 {
         true -> queue,
@@ -733,8 +714,7 @@ machine seed_caller_queue(
     queue: CallerQueue
 ) -> CallerQueue
     requires rows.length <= predecessors.length && rows.length <= next.length && slot <= rows.length
-    terminates by rows.length - slot
-{
+    terminates by rows.length - slot {
     transition slot < rows.length {
         true -> {
             next[slot] = 0u64;
@@ -759,8 +739,7 @@ machine relax_callers(
     queue: CallerQueue
 ) -> CallerQueue
     requires rows.length <= predecessors.length && rows.length <= next.length
-    terminates by count
-{
+    terminates by count {
     transition count > 0u64 && start < callers.length {
         true -> {
             let caller: u64 = callers[start];
@@ -796,8 +775,7 @@ machine propagate_pending_services(
     remaining: u64
 ) -> u64
     requires rows.length <= predecessors.length && rows.length <= next.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition queue.first > 0u64 && queue.first <= rows.length && remaining > 0u64 {
         true -> {
             let callee: u64 = queue.first - 1u64;
@@ -827,8 +805,7 @@ public machine propagate_body_service_reaches(
     next: @mutable [u64]
 ) -> u64
     requires rows.length <= predecessors.length && rows.length <= next.length
-    requires rows.length <= 18446744073709551615u64 / 64u64
-{
+    requires rows.length <= 18446744073709551615u64 / 64u64 {
     let empty: CallerQueue = CallerQueue { first: 0u64, last: 0u64 };
     let queue: CallerQueue = seed_caller_queue(predecessors, @rows[..], next, 0u64, empty);
     let budget: u64 = rows.length * 64u64;
@@ -845,8 +822,7 @@ machine emit_row_mask_services_loop(
     requires service_slot <= services.length
     requires write_index <= row_services.length
     ensures result <= row_services.length
-    terminates by services.length - service_slot
-{
+    terminates by services.length - service_slot {
     transition service_slot >= services.length || service_slot >= 64u64 {
         true -> write_index,
         false -> {
@@ -874,8 +850,7 @@ machine materialize_service_reaches_csr_loop(
     requires row_masks.length < row_offsets.length
     requires write_index <= row_services.length
     ensures result <= row_services.length
-    terminates by row_masks.length - machine_slot
-{
+    terminates by row_masks.length - machine_slot {
     transition machine_slot >= row_masks.length {
         true -> write_index,
         false -> {
@@ -895,8 +870,7 @@ public machine materialize_service_reaches_csr(
     row_services: @mutable [u64]
 ) -> u64
     requires row_masks.length < row_offsets.length
-    ensures result <= row_services.length
-{
+    ensures result <= row_services.length {
     row_offsets[0u64] = 0u64;
     materialize_service_reaches_csr_loop(services, row_masks, 0u64, row_offsets, row_services, 0u64)
 }
@@ -910,8 +884,7 @@ machine closed_conformance_loop(
     idx: u64
 ) -> bool
     requires idx <= conformances.length
-    terminates by conformances.length - idx
-{
+    terminates by conformances.length - idx {
     match idx == conformances.length {
         true -> false,
         false -> {
@@ -934,8 +907,7 @@ machine provider_candidate_loop(
     idx: u64
 ) -> bool
     requires idx <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     match idx == candidates.length {
         true -> false,
         false -> {
@@ -990,8 +962,7 @@ machine excludes_machine_loop(
     idx: u64
 ) -> bool
     requires idx <= routes.length
-    terminates by routes.length - idx
-{
+    terminates by routes.length - idx {
     match idx == routes.length {
         true -> true,
         false ->

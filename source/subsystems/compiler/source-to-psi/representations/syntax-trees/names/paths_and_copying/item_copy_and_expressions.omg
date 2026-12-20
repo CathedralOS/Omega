@@ -40,8 +40,7 @@ machine find_exact_lifetime_substitution(
     index: u64
 ) -> LifetimeCopyDecision
     requires index <= substitutions.length
-    terminates by substitutions.length - index
-{
+    terminates by substitutions.length - index {
     match index >= substitutions.length {
         true -> LifetimeCopyDecision { .. },
         false -> {
@@ -63,8 +62,7 @@ machine find_scoped_lifetime(
     index: u64
 ) -> LifetimeCopyDecision
     requires index <= scoped.length
-    terminates by scoped.length - index
-{
+    terminates by scoped.length - index {
     match index >= scoped.length {
         true -> LifetimeCopyDecision { .. },
         false -> {

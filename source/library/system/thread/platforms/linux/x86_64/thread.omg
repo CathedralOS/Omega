@@ -29,8 +29,7 @@ public LinuxWorkerPoolEntry satisfies LinuxThreadEntry {
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         blocks? |pool_state|::worker_pool_run_loop(pool);
         0u64
     }
@@ -44,8 +43,7 @@ public LinuxTaskWorkerEntry satisfies LinuxThreadEntry {
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         blocks? |pool_state|::worker_pool_run_task_loop(pool);
         0u64
     }
@@ -70,8 +68,7 @@ public LinuxFloatSliceWorkerEntry satisfies LinuxFloatSliceThreadEntry {
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         blocks? |pool|::worker_pool_run_float_slice_loop(pool);
         0u64
     }
@@ -121,8 +118,7 @@ public LinuxThreadHost satisfies |thread|::ThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let raw: i64 = LinuxThreadIo::sysconf(84i32);
         transition raw > 0i64 {
             true -> raw as u64,
@@ -135,8 +131,7 @@ public LinuxThreadHost satisfies |thread|::ThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         mutable handle: u64 = 0u64;
         let rc: i32 = LinuxThreadIo::pthread_create::<LinuxWorkerPoolEntry::run>(@mutable handle, 0u64, pool);
         transition rc == 0i32 {
@@ -151,8 +146,7 @@ public LinuxThreadHost satisfies |thread|::ThreadHost {
         reaches |core_wait|::WaitWake
         blocks?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         transition handle == 0u64 {
             true -> noop(),
             false -> blocks? do_join(handle)
@@ -164,14 +158,12 @@ public LinuxThreadHost satisfies |thread|::ThreadHost {
             reaches |core_wait|::WaitWake
             blocks?
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let _rc: i32 = blocks? LinuxThreadIo::pthread_join(handle, 0u64);
         }
 
         machine noop()
-            reaches none
-        {
+            reaches none {
         }
     }
 
@@ -179,8 +171,7 @@ public LinuxThreadHost satisfies |thread|::ThreadHost {
     ) -> bool
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         true
     }
 }
@@ -191,8 +182,7 @@ public LinuxTaskThreadHost satisfies |thread|::TaskThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         mutable handle: u64 = 0u64;
         let rc: i32 = LinuxThreadIo::pthread_create::<LinuxTaskWorkerEntry::run>(@mutable handle, 0u64, pool);
         transition rc == 0i32 {
@@ -208,8 +198,7 @@ public LinuxFloatSliceThreadHost satisfies |thread|::FloatSliceThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         mutable handle: u64 = 0u64;
         let create_status: i32 = LinuxThreadIo::pthread_create_slice_worker::<LinuxFloatSliceWorkerEntry::run>(@mutable handle, 0u64, pool);
         transition create_status == 0i32 {
@@ -232,8 +221,7 @@ public LinuxStripWorkerEntry satisfies LinuxStripThreadEntry {
         slot: @mutable |strip_state|::StripWorkerSlot
     ) -> u64
         reaches none
-        terminates?
-    {
+        terminates? {
         |strip_state|::run_strip_worker(slot);
         0u64
     }
@@ -257,8 +245,7 @@ public LinuxStripThreadHost satisfies |thread|::StripThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         mutable handle: u64 = 0u64;
         let rc: i32 = LinuxStripThreadIo::pthread_create_strip::<LinuxStripWorkerEntry::run>(@mutable handle, 0u64, slot);
         transition rc == 0i32 {

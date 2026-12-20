@@ -9,8 +9,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -37,8 +35,7 @@ machine assert_eq_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -50,8 +47,7 @@ machine assert_eq_u8(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -62,8 +58,7 @@ machine assert_true(
 
 public machine test_definition_classification()
     satisfies KnowledgeIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let origins: [|ki|::ValueOriginInfo; 4] = [
         |ki|::ValueOriginInfo { is_operation: false, op_id: 0u64 },
         |ki|::ValueOriginInfo { is_operation: true, op_id: 10u64 },
@@ -122,8 +117,7 @@ public machine test_definition_classification()
 
 public machine test_cone_of_influence_construction()
     satisfies KnowledgeIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 4 dense values (0, 1, 2, 3), 4 knowledge rows:
     //   row 0: v1 = v0 + 1  (defines 1, uses {0, 1}, not constraint)
     //   row 1: v2 = v1 + 1  (defines 2, uses {1, 2}, not constraint)
@@ -243,8 +237,7 @@ public machine test_cone_of_influence_construction()
 
 public machine test_stamped_bfs_narrowed_and_cone()
     satisfies KnowledgeIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3-block dominance tree:
     //   slot 0 [0..2, idom=NONE] -> slot 1 [1..1, idom=0], slot 2 [2..2, idom=0]
     // 5 rows:
@@ -387,8 +380,7 @@ public machine test_stamped_bfs_narrowed_and_cone()
 
 public machine test_strict_dom_counts_and_edge_cleanup_counting()
     satisfies KnowledgeIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3-block chain: slot 0 -> slot 1 -> slot 2
     //   slot 0 has 2 block rows (pos 0, pos 2) and 0 edge-target rows
     //   slot 1 has 2 block rows (pos 0, pos 3) and 1 edge-target row (row 4, edge 7)
@@ -577,8 +569,7 @@ machine fill_reverse_kept_rows_step(
     requires locs.length == 24u64
     requires always_kept.length == 24u64
     requires row_val_offsets.length == 25u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> {},
         true -> {
@@ -602,8 +593,7 @@ machine verify_sorted_u32_rows_step(
 ) -> bool
     requires idx <= 24u64
     requires kept.length == 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> true,
         true ->
@@ -616,8 +606,7 @@ machine verify_sorted_u32_rows_step(
 
 public machine test_narrowed_bfs_reverse_kept_rows_heapsort()
     satisfies KnowledgeIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let doms: [|ki|::DominanceInterval; 1] = [|ki|::DominanceInterval { start: 0u64, end: 0u64, idom_slot: |ki|::NO_IDOM }];
     mutable locs: [|ki|::RowLocation; 24];
     mutable always_kept: [u32; 24];

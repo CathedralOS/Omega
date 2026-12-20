@@ -101,8 +101,7 @@ machine find_inst_by_id(
     inst_index: u64
 ) -> u64
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> insts.length,
         _ -> {
@@ -121,8 +120,7 @@ machine find_vreg_by_id(
     vreg_index: u64
 ) -> u64
     requires vreg_index <= vregs.length
-    terminates by vregs.length - vreg_index
-{
+    terminates by vregs.length - vreg_index {
     transition vreg_index >= vregs.length {
         true -> vregs.length,
         _ -> {
@@ -142,8 +140,7 @@ machine other_origin_mentions(
     vreg_index: u64
 ) -> bool
     requires vreg_index <= vregs.length
-    terminates by vregs.length - vreg_index
-{
+    terminates by vregs.length - vreg_index {
     transition vreg_index >= vregs.length {
         true -> false,
         _ -> {
@@ -164,8 +161,7 @@ machine any_spill_slot_mentions(
     slot_index: u64
 ) -> bool
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index >= slots.length {
         true -> false,
         _ -> {
@@ -183,8 +179,7 @@ machine any_successor_mentions(
     binding_index: u64
 ) -> bool
     requires binding_index <= bindings.length
-    terminates by bindings.length - binding_index
-{
+    terminates by bindings.length - binding_index {
     transition binding_index >= bindings.length {
         true -> false,
         _ -> {
@@ -228,8 +223,7 @@ machine scan_inst_operands_for_output(
 ) -> CollectUsesResult
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> CollectUsesResult { ok: true, uses_len: uses_len, last_position: last_pos },
         _ -> {
@@ -304,8 +298,7 @@ machine collect_copy_uses(
     last_pos: u32
 ) -> CollectUsesResult
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> CollectUsesResult { ok: true, uses_len: uses_len, last_position: last_pos },
         _ -> {
@@ -383,8 +376,7 @@ machine operand_redefines_vreg(
 ) -> bool
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> false,
         _ -> {
@@ -407,8 +399,7 @@ machine intervening_redefinition(
     inst_index: u64
 ) -> bool
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> false,
         _ -> {
@@ -441,8 +432,7 @@ machine operand_has_any_write(
 ) -> bool
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> false,
         _ -> {
@@ -463,8 +453,7 @@ machine has_any_intervening_def(
     inst_index: u64
 ) -> bool
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> false,
         _ -> {
@@ -495,8 +484,7 @@ machine bindings_have_same_home_edge(
     index: u64
 ) -> bool
     requires index <= bindings.length
-    terminates by bindings.length - index
-{
+    terminates by bindings.length - index {
     transition index >= bindings.length {
         true -> false,
         _ -> {
@@ -514,8 +502,7 @@ machine operands_have_tied_edge(
     index: u64
 ) -> bool
     requires index <= operands.length
-    terminates by operands.length - index
-{
+    terminates by operands.length - index {
     transition index >= operands.length {
         true -> false,
         _ -> {
@@ -541,8 +528,7 @@ machine propagate_binding_edges(
 ) -> SameHomePassResult
     requires vregs.length <= in_home.length
     requires index <= bindings.length
-    terminates by bindings.length - index
-{
+    terminates by bindings.length - index {
     transition index >= bindings.length {
         true -> SameHomePassResult { failed_closed: false, changed: changed },
         _ -> {
@@ -583,8 +569,7 @@ machine propagate_inst_tied_edges(
 ) -> SameHomePassResult
     requires vregs.length <= in_home.length
     requires offset <= inst_ops.length
-    terminates by inst_ops.length - offset
-{
+    terminates by inst_ops.length - offset {
     transition offset >= inst_ops.length {
         true -> SameHomePassResult { failed_closed: false, changed: changed },
         _ -> {
@@ -633,8 +618,7 @@ machine propagate_all_tied_edges(
 ) -> SameHomePassResult
     requires vregs.length <= in_home.length
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> SameHomePassResult { failed_closed: false, changed: changed },
         _ -> {
@@ -664,8 +648,7 @@ machine expand_input_home_class(
     remaining_passes: u64
 ) -> bool
     requires vregs.length <= in_home.length
-    terminates by remaining_passes
-{
+    terminates by remaining_passes {
     transition remaining_passes == 0u64 {
         true -> true,
         _ -> {
@@ -699,8 +682,7 @@ machine operand_redefines_home(
     requires vregs.length <= in_home.length
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> false,
         _ -> {
@@ -736,8 +718,7 @@ machine intervening_home_redefinition_scan(
 ) -> bool
     requires vregs.length <= in_home.length
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> false,
         _ -> {
@@ -832,8 +813,7 @@ machine intervening_same_home_redefinition_into(
         index: u64
     )
         requires count <= flags.length && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
@@ -1162,8 +1142,7 @@ machine rewrite_copy_uses_loop(
 ) -> bool
     requires uses_len <= uses.length
     requires use_index <= uses_len
-    terminates by uses_len - use_index
-{
+    terminates by uses_len - use_index {
     transition use_index >= uses_len {
         true -> true,
         _ -> {
@@ -1187,8 +1166,7 @@ machine redensify_operands_loop(
     op_index: u64
 ) -> bool
     requires op_index <= operands.length
-    terminates by operands.length - op_index
-{
+    terminates by operands.length - op_index {
     transition op_index >= operands.length {
         true -> true,
         _ -> {
@@ -1215,8 +1193,7 @@ machine redensify_slots_loop(
     slot_index: u64
 ) -> bool
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index >= slots.length {
         true -> true,
         _ -> {
@@ -1280,8 +1257,7 @@ machine redensify_successor_bindings_loop(
     binding_index: u64
 ) -> bool
     requires binding_index <= bindings.length
-    terminates by bindings.length - binding_index
-{
+    terminates by bindings.length - binding_index {
     transition binding_index >= bindings.length {
         true -> true,
         _ -> {

@@ -104,8 +104,7 @@ machine validate_private_ram_loop(
     recipe_index: u64
 ) -> u8
     requires recipe_index <= recipes.length
-    terminates by recipes.length - recipe_index
-{
+    terminates by recipes.length - recipe_index {
     transition recipe_index < recipes.length {
         true -> {
             let row: PrivateEntryRamRecipeRow = recipes[recipe_index];
@@ -155,8 +154,7 @@ machine find_structural_geometry_unique(
     first_slot: u64
 ) -> u64
     requires row_index <= table.length
-    terminates by table.length - row_index
-{
+    terminates by table.length - row_index {
     transition row_index < table.length {
         true -> {
             let row: StructuralGeometryRow = table[row_index];
@@ -225,8 +223,7 @@ machine find_block_summary_unique(
     ensures result == PREHEADER_NONE || result <
     blocks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         true -> {
             transition blocks[block_index].block_identifier == block_identifier {
@@ -266,8 +263,7 @@ machine find_block_summary_index(
     requires block_index <=
     blocks.length
     ensures result == PREHEADER_NONE || result <
-    blocks.length
-{
+    blocks.length {
     find_block_summary_unique(blocks, block_identifier, block_index, 0u64, 0u64)
 }
 
@@ -288,8 +284,7 @@ machine verify_latch_paths_loop(
     requires pending_count <= pending.length
     requires
     blocks.length <= visited.length
-    terminates by step_budget
-{
+    terminates by step_budget {
     transition pending_count == 0u64 {
         true -> {
             reached_header
@@ -404,8 +399,7 @@ machine clear_bool_prefix_loop(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -656,8 +650,7 @@ public machine bind_native_scalar_applications(
         idx: u64
     ) -> bool
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> true,
             true -> {
@@ -675,8 +668,7 @@ public machine bind_native_scalar_applications(
         idx: u64
     ) -> u8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> SCALAR_CLOSURE_OK,
             true -> {
@@ -722,8 +714,7 @@ public machine bind_native_scalar_applications(
         idx: u64
     ) -> bool
         requires idx <= haystack.length
-        terminates by haystack.length - idx
-    {
+        terminates by haystack.length - idx {
         transition idx < haystack.length {
             false -> false,
             true -> {
@@ -741,8 +732,7 @@ public machine bind_native_scalar_applications(
         idx: u64
     ) -> bool
         requires idx <= needles.length
-        terminates by needles.length - idx
-    {
+        terminates by needles.length - idx {
         transition idx < needles.length {
             false -> true,
             true -> {

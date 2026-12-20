@@ -260,8 +260,7 @@ machine find_ptr_loop(
     place: u64
 ) -> RdVregResult
     requires len <= ptrs.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
         false -> {
@@ -281,8 +280,7 @@ machine has_slot_loop(
     place: u64
 ) -> bool
     requires len <= slots.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> false,
         false -> {
@@ -303,8 +301,7 @@ machine find_off_cache_loop(
     off: u32
 ) -> RdVregResult
     requires len <= cache.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
         false -> {
@@ -326,8 +323,7 @@ machine find_scaled_cache_loop(
     stride: u64
 ) -> RdVregResult
     requires len <= cache.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
         false -> {
@@ -990,8 +986,7 @@ machine scale_range_loop(
     work_is_empty: bool
 ) -> RdVregResult
     requires start <= end && end <= indices.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start >= end {
         true -> RdVregResult { status: RD_OK, vreg: address },
         false -> {
@@ -1042,8 +1037,7 @@ machine emit_indexed_fps_loop(
     written_value: u64
 ) -> u8
     requires start <= end && end <= indices.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start >= end {
         true -> RD_OK,
         false -> {
@@ -1212,8 +1206,7 @@ machine cross_refs_range_loop(
     work_is_empty: bool
 ) -> RdCrossResult
     requires slot_idx <= slot_end && slot_end <= slots.length
-    terminates by slot_end - slot_idx
-{
+    terminates by slot_end - slot_idx {
     transition slot_idx >= slot_end {
         true -> RdCrossResult { status: RD_OK, pointer_vreg: pointer, leaf_index: leaf_index },
         false -> {

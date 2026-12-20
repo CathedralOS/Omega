@@ -8,8 +8,7 @@ public trait SlpTests {
 public data SlpTestFn = machine() crashes? Trap;
 
 public machine run_slp_test<const Test: SlpTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -44,8 +43,7 @@ machine add(
 
 public machine alternating_four_lanes()
     satisfies SlpTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|slp|::TreeNode; 12] = [
         load(0u32),
         load(16u32),
@@ -102,8 +100,7 @@ machine prepare_facts(
     i: u64
 )
     requires i <= facts.length
-    terminates by facts.length - i
-{
+    terminates by facts.length - i {
     transition i < facts.length {
         true -> {
             facts[i] = |slp|::NodeFacts {
@@ -122,8 +119,7 @@ machine prepare_facts(
 machine require_cond(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -166,8 +162,7 @@ machine load_from(
 
 public machine slp_fail_closed_guards()
     satisfies SlpTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // encodable_offset boundaries: unscaled <= 255 or 16-byte aligned <= 65520.
     require_cond(|slp|::encodable_offset(255u32));
     require_cond(|slp|::encodable_offset(256u32));
@@ -333,8 +328,7 @@ machine fill_byte_lanes(
     lane: u64
 )
     requires nodes.length == 64u64 && stores.length == 16u64 && lane <= 16u64
-    terminates by 16u64 - lane
-{
+    terminates by 16u64 - lane {
     transition lane < 16u64 {
         true -> {
             let stride: u64 = match with_bridge {
@@ -375,8 +369,7 @@ machine fill_deep_byte_chain(
     lane: u64
 )
     requires nodes.length == 144u64 && stores.length == 16u64 && lane <= 16u64
-    terminates by 16u64 - lane
-{
+    terminates by 16u64 - lane {
     transition lane < 16u64 {
         true -> {
             let base_idx: u64 = lane * 9u64;
@@ -410,8 +403,7 @@ machine fill_deep_byte_chain(
 
 public machine byte_packs_bitwise_bridges_and_unbounded_window()
     satisfies SlpTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 16-lane byte ADD with BYTE_EXTEND_BRIDGE and commutative swaps.
     mutable nodes64: [|slp|::TreeNode; 64];
     mutable stores16: [|slp|::Store; 16];
@@ -557,8 +549,7 @@ machine fill_half_bridge_lanes(
     lane: u64
 )
     requires nodes.length == 32u64 && stores.length == 8u64 && lane <= 8u64
-    terminates by 8u64 - lane
-{
+    terminates by 8u64 - lane {
     transition lane < 8u64 {
         true -> {
             let base_idx: u64 = lane * 4u64;

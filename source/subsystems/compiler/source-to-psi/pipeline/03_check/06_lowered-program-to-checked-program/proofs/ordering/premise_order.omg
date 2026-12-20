@@ -285,8 +285,7 @@ machine zero_u64_slice(
 )
     requires len <= buf.length
     requires pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos < len {
         false -> {},
         true -> {
@@ -303,8 +302,7 @@ machine zero_bool_slice(
 )
     requires len <= buf.length
     requires pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos < len {
         false -> {},
         true -> {
@@ -322,8 +320,7 @@ machine fill_u64_slice(
 )
     requires len <= buf.length
     requires pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos < len {
         false -> {},
         true -> {
@@ -350,8 +347,7 @@ machine count_csr_degrees(
     requires node_count <= in_counts.length
     requires pos_start_count <= pos_starts.length
     ensures result <= pos_starts.length
-    terminates by edge_count - pos
-{
+    terminates by edge_count - pos {
     match pos < edge_count {
         false -> pos_start_count,
         true -> {
@@ -450,8 +446,7 @@ machine prefix_sum_offsets(
     requires node_count < offsets.length
     requires pos <= node_count
     requires running <= max_total
-    terminates by node_count - pos
-{
+    terminates by node_count - pos {
     match pos < node_count {
         false -> {
             offsets[node_count] = running;
@@ -484,8 +479,7 @@ machine scatter_csr_edges(
     requires pos <= edge_count
     requires node_count <= out_write.length
     requires node_count <= in_write.length
-    terminates by edge_count - pos
-{
+    terminates by edge_count - pos {
     match pos < edge_count {
         false -> {},
         true -> {
@@ -601,8 +595,7 @@ machine collect_active_subjects(
     requires pos <= node_count
     requires count <= active_out.length
     ensures result <= active_out.length
-    terminates by node_count - pos
-{
+    terminates by node_count - pos {
     match pos < node_count {
         false -> count,
         true -> {
@@ -649,8 +642,7 @@ public machine build_order_graph(
     requires node_count < out_offsets.length
     requires node_count < in_offsets.length
     ensures result.positive_start_count <= pos_starts.length
-    ensures result.active_subject_count <= active_subjects.length
-{
+    ensures result.active_subject_count <= active_subjects.length {
     zero_u64_slice(out_counts, 0u64, node_count);
     zero_u64_slice(in_counts, 0u64, node_count);
     let ps_count: u64 = count_csr_degrees(edges, edge_count, 0u64, node_count, out_counts, in_counts, pos_starts, 0u64);
@@ -676,8 +668,7 @@ machine collect_parent_chain(
 ) -> u64
     requires step_count <= steps.length
     requires written <= out_steps.length
-    terminates by out_steps.length - written
-{
+    terminates by out_steps.length - written {
     match cur < step_count {
         false -> written,
         true ->
@@ -702,8 +693,7 @@ machine reverse_steps(
 )
     requires hi <= buf.length
     requires lo <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo < hi {
         false -> {},
         true ->
@@ -726,8 +716,7 @@ public machine extract_forward_path(
     index: u64,
     out_steps: @mutable [Step]
 ) -> u64
-    requires step_count <= steps.length
-{
+    requires step_count <= steps.length {
     let n: u64 = collect_parent_chain(steps, step_count, index, out_steps, 0u64);
     match n <= out_steps.length {
         true -> {
@@ -744,8 +733,7 @@ public machine extract_backward_path(
     index: u64,
     out_steps: @mutable [Step]
 ) -> u64
-    requires step_count <= steps.length
-{
+    requires step_count <= steps.length {
     collect_parent_chain(steps, step_count, index, out_steps, 0u64)
 }
 
@@ -757,8 +745,7 @@ machine shift_steps_down(
 )
     requires src <= buf.length
     requires dst <= src
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> {},
         false ->
@@ -783,8 +770,7 @@ machine find_cycle_slice(
     requires n <= out_steps.length
     requires node_count <= first_pos.length
     requires pos <= n
-    terminates by n - pos
-{
+    terminates by n - pos {
     let subj: u64 = match pos < n {
         true -> out_steps[pos].from,
         false -> end_subject
@@ -826,8 +812,7 @@ machine extract_cycle(
     node_count: u64
 ) -> u64
     requires step_count <= steps.length
-    requires node_count <= first_pos.length
-{
+    requires node_count <= first_pos.length {
     let n: u64 = match is_backward {
         true -> extract_backward_path(steps, step_count, index, out_steps),
         false -> extract_forward_path(steps, step_count, index, out_steps)
@@ -850,8 +835,7 @@ machine push_next_frontier(
 ) -> u64
     requires node_count <= next_slot.length
     requires next_len <= next_frontier.length
-    ensures result <= next_frontier.length
-{
+    ensures result <= next_frontier.length {
     match subject < node_count {
         false -> next_len,
         true -> {
@@ -885,8 +869,7 @@ machine clear_next_slots(
     requires next_len <= next_frontier.length
     requires pos <= next_len
     requires node_count <= next_slot.length
-    terminates by next_len - pos
-{
+    terminates by next_len - pos {
     match pos < next_len {
         false -> {},
         true -> {
@@ -911,8 +894,7 @@ machine copy_frontier(
     requires len <= src.length
     requires len <= dst.length
     requires pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos < len {
         false -> {},
         true -> {
@@ -949,8 +931,7 @@ machine relax_forward_edges(
     requires node_count <= next_slot.length
     requires st.step_count <= steps.length
     requires st.next_len <= next_frontier.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos < edge_end {
         false -> st,
         true -> {
@@ -1248,8 +1229,7 @@ machine expand_forward_frontier(
     requires frontier_pos <= frontier_len
     requires st.step_count <= steps.length
     requires st.next_len <= next_frontier.length
-    terminates by frontier_len - frontier_pos
-{
+    terminates by frontier_len - frontier_pos {
     match frontier_pos < frontier_len {
         false -> st,
         true -> {
@@ -1481,8 +1461,7 @@ machine forward_rounds(
     requires frontier.length == next_frontier.length
     requires st.step_count <= steps.length
     requires depth <= max_rounds
-    terminates by max_rounds - depth
-{
+    terminates by max_rounds - depth {
     match depth >= max_rounds {
         true -> st,
         false ->
@@ -1596,8 +1575,7 @@ public machine forward_search(
     requires node_count <= next_slot.length
     requires node_count <= cycle_scratch.length
     requires frontier.length == next_frontier.length
-    requires frontier.length >= 1u64
-{
+    requires frontier.length >= 1u64 {
     match start >= node_count {
         true -> SearchResult {
                 kind: SEARCH_UNREACHABLE,
@@ -1777,8 +1755,7 @@ machine relax_backward_edges(
     requires node_count <= next_slot.length
     requires st.step_count <= steps.length
     requires st.next_len <= next_frontier.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos < edge_end {
         false -> st,
         true -> {
@@ -1987,8 +1964,7 @@ machine expand_backward_frontier(
     requires frontier_pos <= frontier_len
     requires st.step_count <= steps.length
     requires st.next_len <= next_frontier.length
-    terminates by frontier_len - frontier_pos
-{
+    terminates by frontier_len - frontier_pos {
     match frontier_pos < frontier_len {
         false -> st,
         true -> {
@@ -2183,8 +2159,7 @@ machine backward_rounds(
     requires frontier.length == next_frontier.length
     requires st.step_count <= steps.length
     requires depth <= max_rounds
-    terminates by max_rounds - depth
-{
+    terminates by max_rounds - depth {
     match depth >= max_rounds {
         true -> st,
         false ->
@@ -2286,8 +2261,7 @@ public machine backward_search(
     requires node_count <= next_slot.length
     requires node_count <= cycle_scratch.length
     requires frontier.length == next_frontier.length
-    requires frontier.length >= 1u64
-{
+    requires frontier.length >= 1u64 {
     match target >= node_count {
         true -> SearchResult {
                 kind: SEARCH_UNREACHABLE,
@@ -2426,8 +2400,7 @@ machine append_steps(
     requires pos <= len
     requires dst_offset <= dst.length
     requires len <= dst.length - dst_offset
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos < len {
         false -> {},
         true -> {
@@ -2465,8 +2438,7 @@ public machine meet_at_zero_search(
     requires node_count <= next_slot.length
     requires node_count <= cycle_scratch.length
     requires frontier.length == next_frontier.length
-    requires frontier.length >= 1u64
-{
+    requires frontier.length >= 1u64 {
     let req: OptI64 = edge_required(goal);
     match req.present {
         false -> SearchResult {
@@ -2826,8 +2798,7 @@ machine seed_positive_starts(
     requires node_count <= has_best.length
     requires node_count <= best_dist.length
     requires frontier_len <= frontier.length
-    terminates by pos_start_count - pos
-{
+    terminates by pos_start_count - pos {
     match pos < pos_start_count {
         false -> frontier_len,
         true -> {
@@ -2885,8 +2856,7 @@ machine relax_contradiction_edges(
     requires node_count <= next_slot.length
     requires st.step_count <= steps.length
     requires st.next_len <= next_frontier.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos < edge_end {
         false -> st,
         true -> {
@@ -3069,8 +3039,7 @@ machine relax_zero_carriers(
     requires node_count <= next_slot.length
     requires st.step_count <= steps.length
     requires st.next_len <= next_frontier.length
-    terminates by active_count - pos
-{
+    terminates by active_count - pos {
     match pos < active_count {
         false -> st,
         true -> {
@@ -3286,8 +3255,7 @@ machine expand_contradiction_frontier(
     requires frontier_pos <= frontier_len
     requires st.step_count <= steps.length
     requires st.next_len <= next_frontier.length
-    terminates by frontier_len - frontier_pos
-{
+    terminates by frontier_len - frontier_pos {
     match frontier_pos < frontier_len {
         false -> st,
         true -> {
@@ -3528,8 +3496,7 @@ machine contradiction_rounds(
     requires frontier.length == next_frontier.length
     requires st.step_count <= steps.length
     requires depth <= max_rounds
-    terminates by max_rounds - depth
-{
+    terminates by max_rounds - depth {
     match depth >= max_rounds {
         true -> st,
         false ->
@@ -3636,8 +3603,7 @@ public machine contradiction_search(
     requires node_count <= best_dist.length
     requires node_count <= next_slot.length
     requires node_count <= cycle_scratch.length
-    requires frontier.length == next_frontier.length
-{
+    requires frontier.length == next_frontier.length {
     match pos_start_count == 0u64 {
         true -> SearchResult {
                 kind: SEARCH_UNREACHABLE,
@@ -3770,8 +3736,7 @@ machine insert_overflow_dir_edge_stable(
     cursor: u64
 )
     requires cursor < rows.length
-    terminates by cursor
-{
+    terminates by cursor {
     match cursor == 0u64 {
         true -> {
             rows[0u64] = row;
@@ -3799,8 +3764,7 @@ machine sort_overflow_dir_edges_loop(
 )
     requires row_count <= rows.length
     requires next_index <= row_count
-    terminates by row_count - next_index
-{
+    terminates by row_count - next_index {
     match next_index < row_count {
         false -> {},
         true -> {
@@ -3829,8 +3793,7 @@ machine pack_overflow_dir_edges_loop(
     ensures result.key_count <= overflow_keys.length
     ensures result.key_count < overflow_offsets.length
     ensures result.edge_count <= overflow_edges.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index < row_count {
         false -> {
             overflow_offsets[key_count] = edge_count;
@@ -3896,8 +3859,7 @@ machine overflow_dir_edges_sorted_loop(
     pos: u64
 ) -> bool
     requires row_count <= rows.length && pos <= row_count
-    terminates by row_count - pos
-{
+    terminates by row_count - pos {
     transition pos < row_count {
         false -> true,
         true ->
@@ -3923,8 +3885,7 @@ public machine build_overflow_dir_edges_csr(
     requires overflow_offsets.length > 0u64
     ensures result.key_count <= overflow_keys.length
     ensures result.key_count < overflow_offsets.length
-    ensures result.edge_count <= overflow_edges.length
-{
+    ensures result.edge_count <= overflow_edges.length {
     match row_count == 0u64 {
         true -> {
             overflow_offsets[0u64] = 0u64;
@@ -3949,8 +3910,7 @@ machine copy_overflow_edges_range(
     end: u64
 )
     requires pos <= end && end <= src.length && end <= dst.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> {},
         true -> {
@@ -3971,8 +3931,7 @@ machine merge_overflow_edges_run(
 )
     requires mid <= right && right <= src.length && right <= dst.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
-    terminates by right - out
-{
+    terminates by right - out {
     transition out < right {
         false -> {},
         true ->
@@ -4016,8 +3975,7 @@ machine merge_overflow_edges_pass(
 )
     requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     let remaining_after_pos: u64 = len - pos;
     transition remaining_after_pos <= width {
         true -> copy_overflow_edges_range(src, dst, pos, len),
@@ -4056,8 +4014,7 @@ machine mergesort_overflow_edges_rounds(
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
-    terminates by len - width
-{
+    terminates by len - width {
     transition width >= len {
         true ->
             match in_b {
@@ -4097,8 +4054,7 @@ public machine build_overflow_dir_edges_csr_with_scratch(
     requires overflow_offsets.length > 0u64
     ensures result.key_count <= overflow_keys.length
     ensures result.key_count < overflow_offsets.length
-    ensures result.edge_count <= overflow_edges.length
-{
+    ensures result.edge_count <= overflow_edges.length {
     match row_count == 0u64 {
         true -> {
             overflow_offsets[0u64] = 0u64;
@@ -4125,8 +4081,7 @@ machine find_overflow_dir_edge_key_loop(
     requires low_index <= key_count
     requires remaining_span <= key_count - low_index
     ensures result <= key_count
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -4152,8 +4107,7 @@ public machine lookup_overflow_dir_edges_range(
     target_value: u64
 ) -> SliceRangeU64
     requires key_count <= overflow_keys.length
-    requires key_count < overflow_offsets.length
-{
+    requires key_count < overflow_offsets.length {
     let key_index: u64 = find_overflow_dir_edge_key_loop(overflow_keys, key_count, target_value, 0u64, key_count);
     match key_index < key_count && overflow_keys[key_index] == target_value {
         true -> SliceRangeU64 {
@@ -4236,8 +4190,7 @@ machine find_inline_distance_loop(
 ) -> u64
     requires count <= entries.length && entry_index <= count
     ensures result <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> count,
         true ->
@@ -4256,8 +4209,7 @@ machine relax_open_distance_slot_loop(
     remaining_probes: u64
 ) -> DistanceRelaxOutcome
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> DistanceRelaxOutcome { was_new: false, improved: false, overflow: true },
         false -> {
@@ -4295,8 +4247,7 @@ machine relax_open_distance_slot(
     subject: u64,
     distance: i64
 ) -> DistanceRelaxOutcome
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let slot_count: u64 = slots.length;
     let start_slot: u64 = subject_distance_hash(subject) % slot_count;
     relax_open_distance_slot_loop(slots, subject, distance, start_slot, slot_count)
@@ -4309,8 +4260,7 @@ machine spill_inline_distances_loop(
     entry_index: u64
 ) -> bool
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true -> {
@@ -4330,8 +4280,7 @@ public machine small_distance_relax(
     subject: u64,
     distance: i64
 ) -> DistanceRelaxOutcome
-    requires overflow_slots.length > 0u64
-{
+    requires overflow_slots.length > 0u64 {
     match table.spilled {
         false -> {
             let current_inline: u64 = match table.inline_count <= INLINE_DISTANCE_LIMIT {

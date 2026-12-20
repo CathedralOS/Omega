@@ -59,8 +59,7 @@ machine find_last_substitution_loop(
     remaining: u64
 ) -> u64
     requires remaining <= substitutions.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> INVALID_U64,
         false -> {
@@ -80,8 +79,7 @@ machine partition_point_le_loop(
     remaining_span: u64
 ) -> u64
     requires low_index <= starts.length && remaining_span <= starts.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -148,8 +146,7 @@ machine build_flat_scopes_loop(
     limit: u64
 ) -> u64
     requires idx <= limit && limit <= regions.length && limit <= scope_starts.length && limit <= out_scopes.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> limit,
         true -> {
@@ -201,8 +198,7 @@ machine count_machine_prefix_loop(
     idx: u64
 ) -> u64
     requires idx <= regions.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     match idx < regions.length {
         false -> idx,
         true ->
@@ -218,8 +214,7 @@ machine suffix_lifetimes_empty_loop(
     idx: u64
 ) -> bool
     requires idx <= regions.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     match idx < regions.length {
         false -> true,
         true ->
@@ -280,8 +275,7 @@ machine find_lifetime_owner_frame_loop(
     remaining: u64
 ) -> u64
     requires remaining <= frame_owners.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> INVALID_U64,
         false -> {

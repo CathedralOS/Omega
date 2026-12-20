@@ -13,8 +13,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_true(
 
 public machine test_retained_regions_root_fast_path_and_nested_traversal()
     satisfies Stage05SourceRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: region-free leaf
     // Node 1: Generic<'a>(node 2, node 0) -> 1 named lifetime (id 77), 2 children [2, 0]
     // Node 2: Reference(elided, node 0) -> 1 elided lifetime, 1 child [0]
@@ -202,8 +199,7 @@ public machine test_retained_regions_root_fast_path_and_nested_traversal()
 
 public machine test_bind_elided_member_regions_fast_paths_and_ordinals()
     satisfies Stage05SourceRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|ar|::TypeRefNodeRow; 2] = [
         |ar|::TypeRefNodeRow {
             kind: |ar|::TYPE_NODE_REGION_FREE,
@@ -322,8 +318,7 @@ public machine test_bind_elided_member_regions_fast_paths_and_ordinals()
 
 public machine test_prepare_opaque_carriers_and_owner_validation()
     satisfies Stage05SourceRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let selections: [|op|::OpaqueSelectionRow; 1] = [|op|::OpaqueSelectionRow { opaque_decl_symbol: 10u64, carrier_decl_symbol: 20u64, carrier_type_id: 2u64 }];
     let sources: [|op|::RecordSourceRow; 2] = [
         |op|::RecordSourceRow { structural_type_id: 1u64, decl_symbol: 10u64 },
@@ -347,8 +342,7 @@ public machine test_prepare_opaque_carriers_and_owner_validation()
 
 public machine test_publish_opaque_carriers_demand_and_layout_rebase()
     satisfies Stage05SourceRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Carriers: (1 -> 2, plain), (3 -> 4, TargetLayout), (5 -> 2, undemanded).
     let carriers: [|op|::OpaqueCarrierEntry; 3] = [
         |op|::OpaqueCarrierEntry { opaque_type_id: 1u64, carrier_type_id: 2u64 },
@@ -477,8 +471,7 @@ public machine test_publish_opaque_carriers_demand_and_layout_rebase()
 
 public machine test_source_records_entrypoints_wiring()
     satisfies Stage05SourceRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|ar|::TypeRefNodeRow; 1];
     let lifetimes: [u64; 1] = [0u64];
     let children: [u64; 1] = [0u64];
@@ -510,8 +503,7 @@ public machine test_source_records_entrypoints_wiring()
 
 public machine test_opaque_carrier_sort_dedup_and_native_layout_remap()
     satisfies Stage05SourceRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted + duplicate opaque selections: (3 -> 4), (1 -> 2), (1 -> 99).
     mutable carriers: [|op|::OpaqueCarrierEntry; 3] = [
         |op|::OpaqueCarrierEntry { opaque_type_id: 3u64, carrier_type_id: 4u64 },
@@ -624,8 +616,7 @@ public machine test_opaque_carrier_sort_dedup_and_native_layout_remap()
 
 public machine test_opaque_sorted_bsearch_and_stable_heapsort()
     satisfies Stage05SourceRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 32 reverse+duplicate opaque carriers: trailing 8 duplicates carry sentinel carrier 9999.
     // Stable index heapsort must preserve first-occurrence carrier IDs.
     mutable carriers: [|op|::OpaqueCarrierEntry; 32];
@@ -649,8 +640,16 @@ public machine test_opaque_sorted_bsearch_and_stable_heapsort()
 
     // Sparse sorted record_sources (exercises binary-search fallback) + unsorted fallback.
     let sels: [|op|::OpaqueSelectionRow; 2] = [
-        |op|::OpaqueSelectionRow { opaque_decl_symbol: 10u64, carrier_decl_symbol: 20u64, carrier_type_id: 200u64 },
-        |op|::OpaqueSelectionRow { opaque_decl_symbol: 30u64, carrier_decl_symbol: 40u64, carrier_type_id: 400u64 }
+        |op|::OpaqueSelectionRow {
+            opaque_decl_symbol: 10u64,
+            carrier_decl_symbol: 20u64,
+            carrier_type_id: 200u64
+        },
+        |op|::OpaqueSelectionRow {
+            opaque_decl_symbol: 30u64,
+            carrier_decl_symbol: 40u64,
+            carrier_type_id: 400u64
+        }
     ];
     let sorted_srcs: [|op|::RecordSourceRow; 4] = [
         |op|::RecordSourceRow { structural_type_id: 100u64, decl_symbol: 10u64 },
@@ -689,8 +688,7 @@ public machine test_opaque_sorted_bsearch_and_stable_heapsort()
     )
         requires out.length == 32u64
         requires idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         match idx < 32u64 {
             false -> {},
             true -> {

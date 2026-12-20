@@ -239,8 +239,7 @@ machine arm_end(
     stream: @|tokens|::CompactTokenStream,
     end: u64
 ) -> u64
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 || end > stream.kinds.length -> 0,
         |tokens|::compact_is_trivia(stream.kinds[end - 1]) -> arm_end(stream, end - 1),
@@ -274,8 +273,7 @@ machine publish_rows(
     offset: u64
 ) -> bool
     requires offset <= rows.length
-    terminates by rows.length - offset
-{
+    terminates by rows.length - offset {
     transition |row_publication|::placement(rows.length, published, pending, base, offset) {
         |row_publication|::Placement::Invalid -> false,
         |row_publication|::Placement::Done -> true,

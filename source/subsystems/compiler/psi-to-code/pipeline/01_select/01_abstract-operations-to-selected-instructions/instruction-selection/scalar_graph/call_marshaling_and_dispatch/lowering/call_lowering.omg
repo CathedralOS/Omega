@@ -618,8 +618,7 @@ machine copy_operands_to_inst_loop(
     row: @mutable CallInst
 )
     requires idx <= src_len && src_len <= 6u64 && src_len <= src_regs.length
-    terminates by src_len - idx
-{
+    terminates by src_len - idx {
     match idx >= src_len {
         true -> {},
         false -> {
@@ -1236,8 +1235,7 @@ machine retain_direct_fragments_loop(
     fragments: @mutable [CallFragment]
 ) -> CallStatus
     requires idx <= req.location_count && req.location_count <= locs.length && req.location_count <= res_regs.length
-    terminates by req.location_count - idx
-{
+    terminates by req.location_count - idx {
     match idx >= req.location_count {
         true -> CallStatus::Ok,
         false -> {
@@ -1379,8 +1377,7 @@ machine retain_store_locations_loop(
     mem_accesses: @mutable [CallMemAccess]
 ) -> CallStatus
     requires idx <= req.location_count && req.location_count <= locs.length && req.location_count <= res_regs.length
-    terminates by req.location_count - idx
-{
+    terminates by req.location_count - idx {
     match idx >= req.location_count {
         true -> CallStatus::Ok,
         false -> {
@@ -1854,8 +1851,7 @@ machine alloc_inline_result_regs_loop(
     vregs: @mutable [CallVreg]
 ) -> CallStatus
     requires idx <= loc_count && loc_count <= locs.length
-    terminates by loc_count - idx
-{
+    terminates by loc_count - idx {
     match idx >= loc_count {
         true -> CallStatus::Ok,
         false -> {
@@ -2387,8 +2383,7 @@ machine foreign_op_index_less(
     left_index: u64,
     right_index: u64
 ) -> bool
-    requires left_index < arr.length && right_index < arr.length
-{
+    requires left_index < arr.length && right_index < arr.length {
     let left_item: ForeignSortedOperand = arr[left_index];
     let right_item: ForeignSortedOperand = arr[right_index];
     match foreign_op_less(left_item, right_item) {
@@ -2403,8 +2398,7 @@ machine init_foreign_op_order(
     index: u64
 )
     requires len <= order.length && index <= len
-    terminates by len - index
-{
+    terminates by len - index {
     transition index < len {
         false -> {},
         true -> {
@@ -2421,8 +2415,7 @@ machine sift_foreign_op_order_down(
     root_index: u64
 )
     requires heap_size <= arr.length && heap_size <= order.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -2466,8 +2459,7 @@ machine build_foreign_op_order_heap(
     parent_index: u64
 )
     requires heap_size <= arr.length && heap_size <= order.length && parent_index < heap_size
-    terminates by parent_index
-{
+    terminates by parent_index {
     sift_foreign_op_order_down(arr, order, heap_size, parent_index);
     transition parent_index == 0u64 {
         true -> {},
@@ -2481,8 +2473,7 @@ machine drain_foreign_op_order_heap(
     remaining_size: u64
 )
     requires remaining_size <= arr.length && remaining_size <= order.length
-    terminates by remaining_size
-{
+    terminates by remaining_size {
     transition remaining_size <= 1u64 {
         true -> {},
         false -> {
@@ -2508,8 +2499,7 @@ machine chase_foreign_op_cycle(
     requires len <= arr.length && len <= order.length
     requires start_slot < len && current_slot < len
     ensures result <= unplaced_count
-    terminates by unplaced_count
-{
+    terminates by unplaced_count {
     transition unplaced_count == 0u64 {
         true -> 0u64,
         false -> {
@@ -2537,8 +2527,7 @@ machine apply_foreign_op_permutation(
     unplaced_count: u64
 )
     requires len <= arr.length && len <= order.length && scan_index <= len
-    terminates by len - scan_index
-{
+    terminates by len - scan_index {
     transition scan_index < len {
         false -> {},
         true -> {
@@ -2571,8 +2560,7 @@ machine sort_foreign_ops_stable_using_order(
     order: @mutable [u64],
     len: u64
 )
-    requires len <= arr.length && len <= order.length
-{
+    requires len <= arr.length && len <= order.length {
     transition len > 1u64 {
         false -> {},
         true -> {
@@ -2591,8 +2579,7 @@ machine foreign_ops_sorted_loop(
     pos: u64
 ) -> bool
     requires len <= arr.length && pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     transition pos < len {
         false -> true,
         true ->
@@ -2632,8 +2619,7 @@ machine copy_foreign_ops_range(
     end: u64
 )
     requires pos <= end && end <= src.length && end <= dst.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> {},
         true -> {
@@ -2654,8 +2640,7 @@ machine merge_foreign_ops_run(
 )
     requires mid <= right && right <= src.length && right <= dst.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
-    terminates by right - out
-{
+    terminates by right - out {
     transition out < right {
         false -> {},
         true ->
@@ -2699,8 +2684,7 @@ machine merge_foreign_ops_pass(
 )
     requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     let rem_after_pos: u64 = len - pos;
     transition rem_after_pos <= width {
         true -> copy_foreign_ops_range(src, dst, pos, len),
@@ -2737,8 +2721,7 @@ machine mergesort_foreign_ops_rounds(
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
-    terminates by len - width
-{
+    terminates by len - width {
     transition width >= len {
         true ->
             match in_b {
@@ -2799,8 +2782,7 @@ machine copy_sorted_foreign_regs_loop(
     out_regs: @mutable [u64]
 )
     requires idx <= len && len <= arr.length && len <= out_regs.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> {},
         false -> {
@@ -2821,8 +2803,7 @@ machine emit_callback_slots_loop(
     outgoing_slots: @mutable [CallOutgoingSlot]
 ) -> CallStatus
     requires idx <= cb_len && cb_len <= callbacks.length
-    terminates by cb_len - idx
-{
+    terminates by cb_len - idx {
     match idx >= cb_len {
         true -> CallStatus::Ok,
         false -> {
@@ -3366,8 +3347,7 @@ machine contains_provenance_id(
     limit: u64
 ) -> bool
     requires idx <= limit && limit <= 4u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> false,
         false ->
@@ -3386,8 +3366,7 @@ machine work_has_duplicate_after_loop(
     limit: u64
 ) -> bool
     requires idx <= limit && limit <= 4u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> false,
         false -> {
@@ -3408,8 +3387,7 @@ machine check_work_claimed_loop(
     idx: u64
 ) -> bool
     requires op_limit <= 4u64 && edge_limit <= 4u64 && idx <= work_limit && work_limit <= 4u64
-    terminates by work_limit - idx
-{
+    terminates by work_limit - idx {
     match idx >= work_limit {
         true -> true,
         false -> {
@@ -3513,8 +3491,7 @@ machine merge_extra_edges_loop(
     tail: @mutable CallProv
 ) -> bool
     requires idx <= limit && limit <= 4u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> true,
         false ->
@@ -3533,8 +3510,7 @@ machine merge_extra_ops_loop(
     out: @mutable PartitionedTailProv
 ) -> bool
     requires idx <= limit && limit <= 4u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> true,
         false -> {
@@ -3565,8 +3541,7 @@ machine merge_extra_work_loop(
     out: @mutable PartitionedTailProv
 ) -> bool
     requires idx <= limit && limit <= 4u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> true,
         false -> {
@@ -3639,8 +3614,7 @@ machine merge_extras_slice_loop(
     out: @mutable PartitionedTailProv
 ) -> bool
     requires idx <= extra_count && extra_count <= extras.length
-    terminates by extra_count - idx
-{
+    terminates by extra_count - idx {
     match idx >= extra_count {
         true -> true,
         false ->
@@ -3692,8 +3666,7 @@ machine attach_ops_loop(
     dst: @mutable CallProv
 ) -> bool
     requires idx <= limit && limit <= 4u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> true,
         false ->
@@ -3711,8 +3684,7 @@ machine attach_work_loop(
     dst: @mutable CallProv
 ) -> bool
     requires idx <= limit && limit <= 4u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> true,
         false ->
@@ -3824,8 +3796,7 @@ machine bump_inst_uses_loop(
     use_counts: @mutable [u32]
 )
     requires op_idx <= op_limit && op_limit <= 6u64
-    terminates by op_limit - op_idx
-{
+    terminates by op_limit - op_idx {
     match op_idx >= op_limit {
         true -> {},
         false -> {
@@ -3855,8 +3826,7 @@ machine count_block_inst_uses_loop(
     use_counts: @mutable [u32]
 )
     requires offset <= len && start <= insts.length && len <= insts.length - start
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset >= len {
         true -> {},
         false -> {
@@ -3880,8 +3850,7 @@ machine count_all_blocks_uses_loop(
 )
     requires b_idx <= block_count && block_count <=
     blocks.length
-    terminates by block_count - b_idx
-{
+    terminates by block_count - b_idx {
     match b_idx >= block_count {
         true -> {},
         false -> {
@@ -3906,8 +3875,7 @@ machine zero_u32_loop(
     idx: u64
 )
     requires idx <= limit && limit <= buf.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> {},
         false -> {
@@ -3942,8 +3910,7 @@ machine inst_has_mem_access_loop(
     idx: u64
 ) -> bool
     requires idx <= count && count <= mem_accesses.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> false,
         false -> {
@@ -3964,8 +3931,7 @@ machine has_settlement_at_or_after_loop(
     idx: u64
 ) -> bool
     requires idx <= count && count <= settlements.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> false,
         false -> {
@@ -3985,8 +3951,7 @@ machine find_contract_by_inst_loop(
     idx: u64
 ) -> u64
     requires idx <= count && count <= contracts.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> count,
         false -> {
@@ -4011,8 +3976,7 @@ machine strip_copy_chain_loop(
 ) -> u64
     requires start <= insts.length && cursor <= insts.length - start && mem_count <= mem_accesses.length
     ensures result <= cursor
-    terminates by cursor
-{
+    terminates by cursor {
     match cursor == 0u64 {
         true -> 0u64,
         false -> {
@@ -4061,8 +4025,7 @@ machine op_matches_foreign_insts_loop(
     idx: u64
 ) -> bool
     requires idx <= inst_limit && inst_limit <= insts.length
-    terminates by inst_limit - idx
-{
+    terminates by inst_limit - idx {
     match idx >= inst_limit {
         true -> false,
         false -> {
@@ -4115,8 +4078,7 @@ machine prev_shares_foreign_op_loop(
     inst_limit: u64
 ) -> bool
     requires op_idx <= op_lim && op_lim <= 4u64 && inst_limit <= insts.length
-    terminates by op_lim - op_idx
-{
+    terminates by op_lim - op_idx {
     match op_idx >= op_lim {
         true -> false,
         false ->
@@ -4136,8 +4098,7 @@ machine collect_trailing_provs_loop(
     out_len: u64
 ) -> u64
     requires from_idx <= end_idx && start <= insts.length && end_idx <= insts.length - start && out_len <= extras.length
-    terminates by end_idx - from_idx
-{
+    terminates by end_idx - from_idx {
     match from_idx >= end_idx {
         true -> out_len,
         false ->
@@ -4170,8 +4131,7 @@ machine promote_blocks_loop(
         && cfg.contract_count <= contracts.length
         && cfg.mem_access_count <= mem_accesses.length
         && cfg.boundary_settlement_count <= settlements.length
-    terminates by cfg.block_count - b_idx
-{
+    terminates by cfg.block_count - b_idx {
     match b_idx >= cfg.block_count {
         true -> promoted_count,
         false -> {

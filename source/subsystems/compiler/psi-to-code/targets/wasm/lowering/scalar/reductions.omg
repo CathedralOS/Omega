@@ -158,8 +158,7 @@ machine term_pair(
 machine no_word(
     start: u64
 ) -> WordMatch
-    ensures !result.found && result.next_index == start
-{
+    ensures !result.found && result.next_index == start {
     WordMatch {
         found: false,
         input: input_local(0u32),
@@ -171,8 +170,7 @@ machine no_word(
 machine no_term(
     start: u64
 ) -> TermMatch
-    ensures !result.found && result.next_index == start
-{
+    ensures !result.found && result.next_index == start {
     TermMatch {
         found: false,
         term: term_plain(input_local(0u32)),
@@ -184,8 +182,7 @@ machine no_term(
 machine no_reduction(
     start: u64
 ) -> ReductionMatch
-    ensures !result.found && result.end_index == start && result.term_count == 0u64
-{
+    ensures !result.found && result.end_index == start && result.term_count == 0u64 {
     ReductionMatch {
         found: false,
         end_index: start,
@@ -201,8 +198,7 @@ machine push_out_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition !state.ok {
         true -> |am|::EmitStreamResult { ok: false, count: state.count },
         false -> {
@@ -226,8 +222,7 @@ machine copy_ops_range(
 ) -> |am|::EmitStreamResult
     requires start <= end && end <= src.length && state.count <= out_ops.length
     ensures result.count <= out_ops.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition !state.ok {
         true -> state,
         false -> {
@@ -248,8 +243,7 @@ machine emit_input(
     state: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match input.kind == INPUT_WORD {
         true -> {
             let s1: |am|::EmitStreamResult = push_out_op(out_ops, state, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, input.local));
@@ -265,8 +259,7 @@ machine emit_term(
     state: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match term.kind == TERM_PRODUCT {
         true -> {
             let s1: |am|::EmitStreamResult = emit_input(term.left, out_ops, state);
@@ -295,8 +288,7 @@ machine emit_balanced_tree(
 ) -> |am|::EmitStreamResult
     requires count >= 1u64 && count <= MAX_REDUCTION_TERMS && count <= terms.length
     requires state.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     mutable stack: [TreeFrame; 32] = zero_value::<[TreeFrame; 32]>();
     stack[0u64] = TreeFrame { start: 0u64, count: count, is_combine: false };
     let budget: u64 = 3u64 * count;
@@ -313,8 +305,7 @@ machine emit_balanced_tree(
     ) -> |am|::EmitStreamResult
         requires sp <= frames.length && cur.count <= dst.length
         ensures result.count <= dst.length
-        terminates by rem_steps
-    {
+        terminates by rem_steps {
         transition !cur.ok {
             true -> cur,
             false -> {
@@ -420,8 +411,7 @@ machine emit_square_column(
 ) -> |am|::EmitStreamResult
     requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS && term_count <= terms.length
     requires state.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let half: u64 = term_count / 2u64;
     let add_op: |am|::WasmOp = |am|::wasm_op_simple(|am|::OP_I64_ADD);
     transition half >= 1u64 && half < term_count {
@@ -446,8 +436,7 @@ machine is_square_column(
     term_count: u64,
     op_kind: u8
 ) -> bool
-    requires term_count <= terms.length
-{
+    requires term_count <= terms.length {
     transition op_kind == |am|::OP_I64_ADD {
         false -> false,
         true -> {
@@ -471,8 +460,7 @@ machine is_square_column(
         half: u64
     ) -> bool
         requires total >= 2u64 && total <= items.length && half <= total && idx <= half
-        terminates by half - idx
-    {
+        terminates by half - idx {
         transition idx < half {
             false -> true,
             true -> {
@@ -497,8 +485,7 @@ machine pack_contiguous_loads(
     term_count: u64
 ) -> PackOutcome
     requires term_count <= terms.length && term_count <= MAX_REDUCTION_TERMS
-    ensures result.term_count <= term_count
-{
+    ensures result.term_count <= term_count {
     transition term_count >= 8u64 {
         false -> PackOutcome { packed: false, term_count: term_count },
         true -> {
@@ -542,8 +529,7 @@ machine pack_contiguous_loads(
         idx: u64
     ) -> bool
         requires count <= items.length && count <= MAX_REDUCTION_TERMS && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> true,
             true -> {
@@ -576,8 +562,7 @@ machine pack_contiguous_loads(
         idx: u64
     ) -> bool
         requires half <= items.length && half <= MAX_REDUCTION_TERMS && idx <= half
-        terminates by half - idx
-    {
+        terminates by half - idx {
         transition idx < half {
             false -> true,
             true -> {
@@ -617,8 +602,7 @@ machine match_word(
 ) -> WordMatch
     requires op_count <= ops.length && start <= op_count
     ensures result.next_index <= op_count
-    ensures !result.found || result.next_index > start
-{
+    ensures !result.found || result.next_index > start {
     transition private_memory {
         false -> no_word(start),
         true -> {
@@ -672,8 +656,7 @@ machine match_term(
 ) -> TermMatch
     requires op_count <= ops.length && start <= op_count
     ensures result.next_index <= op_count
-    ensures !result.found || result.next_index > start
-{
+    ensures !result.found || result.next_index > start {
     transition op_count >= 4u64 {
         false -> match_word_term(ops, reads, start, op_count, private_memory),
         true -> {
@@ -709,8 +692,7 @@ machine match_term(
     ) -> TermMatch
         requires limit <= items.length && pos <= limit
         ensures result.next_index <= limit
-        ensures !result.found || result.next_index > pos
-    {
+        ensures !result.found || result.next_index > pos {
         let left_word: WordMatch = match_word(items, rc, pos, limit, priv_mem);
         transition !left_word.found {
             true -> no_term(pos),
@@ -775,8 +757,7 @@ machine find_next_step(
 ) -> StepCandidate
     requires op_count <= ops.length && index <= op_count
     ensures result.combine_pos <= op_count
-    ensures result.combine_pos >= index
-{
+    ensures result.combine_pos >= index {
     let next_term: TermMatch = match_term(ops, reads, index, op_count, private_memory);
     transition next_term.found {
         true -> StepCandidate {
@@ -825,8 +806,7 @@ machine finish_reduction(
     op_kind: u8
 ) -> ReductionMatch
     requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS
-    ensures result.end_index == end_index && result.term_count == term_count
-{
+    ensures result.end_index == end_index && result.term_count == term_count {
     ReductionMatch {
         found: term_count >= 4u64 || first_kind == TERM_PRODUCT,
         end_index: end_index,
@@ -852,8 +832,7 @@ machine extend_reduction_loop(
     requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS && terms.length >= MAX_REDUCTION_TERMS
     ensures result.end_index <= op_count
     ensures result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS
-    terminates by MAX_REDUCTION_TERMS - term_count
-{
+    terminates by MAX_REDUCTION_TERMS - term_count {
     let first_kind: u8 = terms[0u64].kind;
     transition term_count < MAX_REDUCTION_TERMS {
         false -> finish_reduction(first_kind, term_count, index, accumulator, op_kind),
@@ -915,8 +894,7 @@ machine match_reduction(
 ) -> ReductionMatch
     requires op_count <= ops.length && start <= op_count && terms.length >= MAX_REDUCTION_TERMS
     ensures result.end_index <= op_count
-    ensures !result.found || (result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS)
-{
+    ensures !result.found || (result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS) {
     transition op_count >= 4u64 {
         false -> no_reduction(start),
         true -> {
@@ -950,8 +928,7 @@ machine match_reduction(
     ) -> ReductionMatch
         requires limit <= items.length && pos <= limit && term_buf.length >= MAX_REDUCTION_TERMS
         ensures result.end_index <= limit
-        ensures !result.found || (result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS)
-    {
+        ensures !result.found || (result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS) {
         let first: TermMatch = match_term(items, rc, pos, limit, priv_mem);
         transition !first.found {
             true -> no_reduction(pos),
@@ -997,8 +974,7 @@ machine zero_reads_loop(
     count: u64
 )
     requires count <= reads.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {},
         false -> {
@@ -1016,8 +992,7 @@ machine count_reads_loop(
     reads: @mutable [u8]
 )
     requires op_count <= ops.length && idx <= op_count && (local_count as u64) <= reads.length
-    terminates by op_count - idx
-{
+    terminates by op_count - idx {
     transition idx >= op_count {
         true -> {},
         false -> {
@@ -1044,8 +1019,7 @@ machine has_reduction_window_loop(
     op_count: u64
 ) -> bool
     requires op_count <= ops.length && idx <= op_count
-    terminates by op_count - idx
-{
+    terminates by op_count - idx {
     transition op_count >= 4u64 {
         false -> false,
         true -> {
@@ -1085,8 +1059,7 @@ machine emit_matched_reduction(
 ) -> EmitReductionStep
     requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS && terms.length >= MAX_REDUCTION_TERMS
     requires state.count <= out_ops.length
-    ensures result.state.count <= out_ops.length
-{
+    ensures result.state.count <= out_ops.length {
     transition is_square_column(@terms[..], term_count, op_kind) {
         true -> {
             let s_sq: |am|::EmitStreamResult = emit_square_column(@terms[..], term_count, out_ops, state);
@@ -1135,8 +1108,7 @@ machine rewrite_loop(
     requires terms.length >= MAX_REDUCTION_TERMS
     requires state.count <= out_ops.length
     ensures result.written <= out_ops.length
-    terminates by op_count - index
-{
+    terminates by op_count - index {
     transition !state.ok {
         true ->
             ReductionLowerOutcome {
@@ -1292,8 +1264,7 @@ public machine lower_reductions_into(
     requires op_count <= ops.length
     requires (local_count as u64) <= read_counts.length
     requires terms.length >= MAX_REDUCTION_TERMS
-    ensures result.written <= out_ops.length
-{
+    ensures result.written <= out_ops.length {
     transition op_count < 12u64 || !has_reduction_window_loop(ops, 0u64, op_count) {
         true -> ReductionLowerOutcome {
                 ok: true,

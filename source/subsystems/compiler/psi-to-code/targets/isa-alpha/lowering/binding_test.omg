@@ -17,16 +17,14 @@ public trait AlphaBindingTests {
 public data AlphaBindingTestFn = machine() crashes? Trap;
 
 public machine run_alpha_binding_test<const Test: AlphaBindingTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -36,8 +34,7 @@ machine require_true(
 }
 
 public machine test_alpha_binding_frame_spills_arithmetic_and_guards()
-    crashes? Trap
-{
+    crashes? Trap {
     // Frame size 32 bytes: saved R24 @ 24, R25 @ 16; spill slot 0 @ 8; local 0 @ 0.
     mutable saved: [|ab|::SavedRegEntry; 2];
     saved[0u64] = |ab|::SavedRegEntry { reg_num: 24u8, offset: 24u64 };
@@ -182,8 +179,7 @@ public machine test_alpha_binding_frame_spills_arithmetic_and_guards()
 }
 
 public machine test_alpha_operand_description_and_staging_elision()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable code: [|ab|::AlphaInst; 11];
     // 0: EnterFrame -> ignored
     code[0u64] = |ab|::inst_op0(|ab|::INST_ENTER_FRAME);
@@ -238,8 +234,7 @@ public machine test_alpha_operand_description_and_staging_elision()
 }
 
 public machine test_wired_all_isa_alpha_entrypoints()
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. binding.omg
     let r16: |ab|::AlphaReg = |iae|::alpha_reg_fixed(16u8);
     require_true(!r16.is_value && r16.reg_num == 16u8);
@@ -298,8 +293,7 @@ public machine test_wired_all_isa_alpha_entrypoints()
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_alpha_binding_cases()
     satisfies AlphaBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_alpha_binding_frame_spills_arithmetic_and_guards();
     test_alpha_operand_description_and_staging_elision();
     test_wired_all_isa_alpha_entrypoints();

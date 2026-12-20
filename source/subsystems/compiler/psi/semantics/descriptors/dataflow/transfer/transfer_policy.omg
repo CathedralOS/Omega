@@ -96,8 +96,7 @@ public machine validate_cleanup_sequence(
     calls: @[CleanupCallMeta],
     target_edge: u64
 ) -> CleanupValidationResult
-    requires target_edge != 0u64
-{
+    requires target_edge != 0u64 {
     scan(calls, target_edge, 0u64)
 
     machine scan(
@@ -106,8 +105,7 @@ public machine validate_cleanup_sequence(
         index: u64
     ) -> CleanupValidationResult
         requires index <= calls.length
-        terminates by calls.length - index
-    {
+        terminates by calls.length - index {
         transition index == calls.length {
             true -> CleanupValidationResult { valid: true, applied_count: index },
             false -> {

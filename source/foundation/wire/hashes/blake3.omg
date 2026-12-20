@@ -117,8 +117,7 @@ machine wrapping_shl_u32(
     value: u32,
     shift_bits: u8
 ) -> u32
-    requires shift_bits < 32u8
-{
+    requires shift_bits < 32u8 {
     let value_wrapping: u32 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
     let shifted_wrapping: u32 in |numeric_policy|::Wrapping = value_wrapping << shift_bits;
     shifted_wrapping as - |numeric_policy|::Wrapping
@@ -128,8 +127,7 @@ machine rotate_right_u32(
     value: u32,
     shift_bits: u8
 ) -> u32
-    requires shift_bits > 0u8 && shift_bits < 32u8
-{
+    requires shift_bits > 0u8 && shift_bits < 32u8 {
     (value >> shift_bits) | wrapping_shl_u32(value, 32u8 - shift_bits)
 }
 
@@ -155,8 +153,7 @@ machine words_from_le_bytes_64(
         word_index: u64
     )
         requires word_index <= 16u64
-        terminates by 16u64 - word_index
-    {
+        terminates by 16u64 - word_index {
         transition word_index < 16u64 {
             true -> {
                 let byte_offset: u64 = word_index * 4u64;
@@ -170,6 +167,7 @@ machine words_from_le_bytes_64(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -179,8 +177,7 @@ machine words_from_le_bytes_slice_64(
     input_bytes: @[u8],
     start_offset: u64
 ) -> [u32; 16]
-    requires start_offset <= input_bytes.length && input_bytes.length - start_offset >= 64u64
-{
+    requires start_offset <= input_bytes.length && input_bytes.length - start_offset >= 64u64 {
     let block_slice: @[u8] = @input_bytes[start_offset..start_offset + 64u64];
     mutable output_words: [u32; 16];
     load_slice_loop(block_slice, @mutable output_words, 0u64);
@@ -193,8 +190,7 @@ machine words_from_le_bytes_slice_64(
     )
         requires source_block.length == 64u64
         requires word_index <= 16u64
-        terminates by 16u64 - word_index
-    {
+        terminates by 16u64 - word_index {
         transition word_index < 16u64 {
             true -> {
                 let byte_offset: u64 = word_index * 4u64;
@@ -208,6 +204,7 @@ machine words_from_le_bytes_slice_64(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -226,8 +223,7 @@ machine words_from_le_bytes_32(
         word_index: u64
     )
         requires word_index <= 8u64
-        terminates by 8u64 - word_index
-    {
+        terminates by 8u64 - word_index {
         transition word_index < 8u64 {
             true -> {
                 let byte_offset: u64 = word_index * 4u64;
@@ -241,6 +237,7 @@ machine words_from_le_bytes_32(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -259,8 +256,7 @@ machine le_bytes_from_words_8(
         word_index: u64
     )
         requires word_index <= 8u64
-        terminates by 8u64 - word_index
-    {
+        terminates by 8u64 - word_index {
         transition word_index < 8u64 {
             true -> {
                 let word_value: u32 = source_words[word_index];
@@ -273,6 +269,7 @@ machine le_bytes_from_words_8(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -291,8 +288,7 @@ machine le_bytes_from_words_16(
         word_index: u64
     )
         requires word_index <= 16u64
-        terminates by 16u64 - word_index
-    {
+        terminates by 16u64 - word_index {
         transition word_index < 16u64 {
             true -> {
                 let word_value: u32 = source_words[word_index];
@@ -305,6 +301,7 @@ machine le_bytes_from_words_16(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -319,8 +316,7 @@ machine quarter_round_g(
     message_first: u32,
     message_second: u32
 )
-    requires index_a < 16u64 && index_b < 16u64 && index_c < 16u64 && index_d < 16u64
-{
+    requires index_a < 16u64 && index_b < 16u64 && index_c < 16u64 && index_d < 16u64 {
     mutable a: u32 = state [index_a];
     mutable b: u32 = state [index_b];
     mutable c: u32 = state [index_c];
@@ -522,8 +518,7 @@ public machine output_reader_fill(
         requires copied_index <= byte_count
         requires source_offset <= 64u64 && byte_count <= 64u64 - source_offset
         requires target_offset <= target_bytes.length && byte_count <= target_bytes.length - target_offset
-        terminates by byte_count - copied_index
-    {
+        terminates by byte_count - copied_index {
         transition copied_index < byte_count {
             true -> {
                 target_bytes[target_offset + copied_index] = source_block[source_offset + copied_index];
@@ -531,6 +526,7 @@ public machine output_reader_fill(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -542,8 +538,7 @@ public machine output_reader_fill(
         remaining_output: u64
     )
         requires write_offset <= target_bytes.length
-        terminates by remaining_output
-    {
+        terminates by remaining_output {
         transition remaining_output > 0u64 {
             true -> {
                 match active_reader.has_current_block {
@@ -589,6 +584,7 @@ public machine output_reader_fill(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -668,8 +664,7 @@ machine copy_slice_to_block(
     byte_count: u64
 )
     requires source_offset <= source_bytes.length && byte_count <= source_bytes.length - source_offset
-    requires target_offset <= 64u64 && byte_count <= 64u64 - target_offset
-{
+    requires target_offset <= 64u64 && byte_count <= 64u64 - target_offset {
     copy_loop(source_bytes, source_offset, target_block, target_offset, byte_count, 0u64)
 
     machine copy_loop(
@@ -683,8 +678,7 @@ machine copy_slice_to_block(
         requires byte_index <= count
         requires input_base <= input_slice.length && count <= input_slice.length - input_base
         requires output_base <= 64u64 && count <= 64u64 - output_base
-        terminates by count - byte_index
-    {
+        terminates by count - byte_index {
         transition byte_index < count {
             true -> {
                 output_block[output_base + byte_index] = input_slice[input_base + byte_index];
@@ -692,6 +686,7 @@ machine copy_slice_to_block(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -731,8 +726,7 @@ public machine chunk_state_init(
         byte_index: u64
     )
         requires byte_index <= 64u64
-        terminates by 64u64 - byte_index
-    {
+        terminates by 64u64 - byte_index {
         transition byte_index < 64u64 {
             true -> {
                 target_block[byte_index] = 0u8;
@@ -740,6 +734,7 @@ public machine chunk_state_init(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -820,8 +815,7 @@ public machine chunk_state_update(
         source_bytes: @[u8],
         start_offset: u64
     )
-        requires start_offset <= source_bytes.length
-    {
+        requires start_offset <= source_bytes.length {
         let tail_offset: u64 = compress_full_blocks(active_state, source_bytes, start_offset);
         match tail_offset <= source_bytes.length {
             true -> {
@@ -844,8 +838,7 @@ public machine chunk_state_update(
         input_offset: u64
     ) -> u64
         requires input_offset <= source_bytes.length
-        terminates by source_bytes.length - input_offset
-    {
+        terminates by source_bytes.length - input_offset {
         transition source_bytes.length - input_offset > BLOCK_LEN {
             true -> {
                 let block_words: [u32; 16] = words_from_le_bytes_slice_64(source_bytes, input_offset);
@@ -895,8 +888,7 @@ public machine chunk_state_output(
         byte_index: u64
     )
         requires byte_count <= 64u64 && byte_index <= byte_count
-        terminates by byte_count - byte_index
-    {
+        terminates by byte_count - byte_index {
         transition byte_index < byte_count {
             true -> {
                 target_block[byte_index] = source_block[byte_index];
@@ -904,6 +896,7 @@ public machine chunk_state_output(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -916,8 +909,7 @@ machine hash_full_chunk_direct(
     chunk_counter: u64,
     mode_flags: u32
 ) -> [u32; 8]
-    requires chunk_offset <= input_bytes.length && input_bytes.length - chunk_offset >= CHUNK_LEN
-{
+    requires chunk_offset <= input_bytes.length && input_bytes.length - chunk_offset >= CHUNK_LEN {
     let chunk_slice: @[u8] = @input_bytes[chunk_offset..chunk_offset + CHUNK_LEN];
     let initial_cv: [u32; 8] = [
         key_words[0u64],
@@ -940,8 +932,7 @@ machine hash_full_chunk_direct(
     ) -> [u32; 8]
         requires source_chunk.length == CHUNK_LEN
         requires block_index <= 16u64
-        terminates by 16u64 - block_index
-    {
+        terminates by 16u64 - block_index {
         transition block_index < 16u64 {
             true -> {
                 let start_flag: u32 = match block_index == 0u64 {
@@ -965,8 +956,7 @@ machine load_stack_cv(
     hasher: @Hasher,
     slot_index: u64
 ) -> [u32; 8]
-    requires slot_index < MAX_STACK_DEPTH
-{
+    requires slot_index < MAX_STACK_DEPTH {
     let word_base: u64 = slot_index * 8u64;
     [
         hasher.cv_stack[word_base],
@@ -985,8 +975,7 @@ machine store_stack_cv(
     slot_index: u64,
     chaining_value: @[u32; 8]
 )
-    requires slot_index < MAX_STACK_DEPTH
-{
+    requires slot_index < MAX_STACK_DEPTH {
     let word_base: u64 = slot_index * 8u64;
     hasher.cv_stack[word_base] = chaining_value[0u64];
     hasher.cv_stack[word_base + 1u64] = chaining_value[1u64];
@@ -1034,8 +1023,7 @@ machine hasher_add_chunk_chaining_value(
         stack_depth: u64
     ) -> [u32; 8]
         requires stack_depth <= MAX_STACK_DEPTH
-        terminates by stack_depth
-    {
+        terminates by stack_depth {
         transition (remaining_chunks & 1u64) == 0u64 && stack_depth > 0u64 {
             true -> {
                 let top_slot: u64 = stack_depth - 1u64;
@@ -1122,8 +1110,7 @@ public machine hasher_update(
         remaining_input: u64
     )
         requires input_offset <= source_bytes.length
-        terminates by remaining_input
-    {
+        terminates by remaining_input {
         transition remaining_input > 0u64 {
             true -> {
                 let current_chunk_length: u64 = chunk_state_len(@active_hasher.chunk_state);
@@ -1195,6 +1182,7 @@ public machine hasher_update(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -1216,8 +1204,7 @@ public machine hasher_finalize_output(
         parent_nodes_remaining: u64
     ) -> Output
         requires parent_nodes_remaining <= MAX_STACK_DEPTH
-        terminates by parent_nodes_remaining
-    {
+        terminates by parent_nodes_remaining {
         transition parent_nodes_remaining > 0u64 {
             true -> {
                 let parent_slot: u64 = parent_nodes_remaining - 1u64;
@@ -1276,8 +1263,7 @@ public machine hash(
         source_bytes: @[u8],
         initial_cv: [u32; 8]
     ) -> Hash
-        requires source_bytes.length > BLOCK_LEN && source_bytes.length <= CHUNK_LEN
-    {
+        requires source_bytes.length > BLOCK_LEN && source_bytes.length <= CHUNK_LEN {
         compress_prefix(source_bytes, initial_cv, 0u64, CHUNK_START)
 
         machine compress_prefix(
@@ -1287,8 +1273,7 @@ public machine hash(
             start_flag: u32
         ) -> Hash
             requires byte_offset <= chunk_bytes.length
-            terminates by chunk_bytes.length - byte_offset
-        {
+            terminates by chunk_bytes.length - byte_offset {
             transition chunk_bytes.length - byte_offset > BLOCK_LEN {
                 true -> {
                     let block_words: [u32; 16] = words_from_le_bytes_slice_64(chunk_bytes, byte_offset);
@@ -1370,8 +1355,7 @@ public machine hash_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match left_bytes[byte_index] == right_bytes[byte_index] {
@@ -1386,8 +1370,7 @@ public machine hash_eq(
 machine hex_digit(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8
-{
+    requires nibble < 16u8 {
     match nibble < 10u8 {
         true -> 48u8 + nibble,
         _ -> 87u8 + nibble
@@ -1407,8 +1390,7 @@ public machine hash_to_hex(
         byte_index: u64
     )
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 let current_byte: u8 = digest_bytes[byte_index];
@@ -1419,6 +1401,7 @@ public machine hash_to_hex(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }

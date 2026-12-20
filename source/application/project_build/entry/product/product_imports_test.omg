@@ -28,8 +28,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -57,8 +56,7 @@ machine name(
 
 public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     satisfies ProductImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "use old.omg; use src/main.omg as app; bind";
     mutable roots: |executed|::Executed;
     mutable output: |authored|::EntryImports;
@@ -137,16 +135,14 @@ machine refused(
     roots: @|executed|::Executed,
     output: @mutable |authored|::EntryImports
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check(|product|::select_local(source, 0, 1, items, members, roots, output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
 }
 
 public machine test_query_uses_the_exact_spelling_and_issuing_page()
     satisfies ProductImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "use old.omg; use src/main.omg as app; |reflect|::parameter(|app|::Ops::run::this)";
     mutable names: |symbols|::NamePool;
     mutable output: |authored|::EntryImports;
@@ -259,8 +255,7 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
 
 public machine test_child_uses_installed_path_from_the_issuing_import()
     satisfies ProductImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "use old.omg; use {omega}/language/core/process/process_exit.omg as proc;";
     mutable output: |authored|::EntryImports;
     let members: [|ids|::Identifier; 5] = [
@@ -308,8 +303,7 @@ public machine test_child_uses_installed_path_from_the_issuing_import()
 
 public machine test_service_import_belongs_to_the_returning_build()
     satisfies ProductImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "use {sys}/clock.omg as s;";
     let members: [|ids|::Identifier; 1] = [name(10, 15)];
     mutable items: [|imports|::UseItem; 1];

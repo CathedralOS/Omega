@@ -99,8 +99,7 @@ machine collect_fields(
     count: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     let id: u64 = child as u64;
     transition {
         id == 0 -> count,

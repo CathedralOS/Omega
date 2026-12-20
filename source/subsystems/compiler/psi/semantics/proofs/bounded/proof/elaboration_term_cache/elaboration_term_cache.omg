@@ -51,8 +51,7 @@ public machine hash_scoped_key(
     scope_id: u64,
     node_identity: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let mixed: u64 = (scope_id *% 11400714819323198485u64) ^ (node_identity *% 14029467366897019727u64);
     mixed ^ (mixed >> 32u64)
 }
@@ -60,8 +59,7 @@ public machine hash_scoped_key(
 public machine hash_node_identity(
     node_identity: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let mixed: u64 = node_identity *% 11400714819323198485u64;
     mixed ^ (mixed >> 32u64)
 }
@@ -72,8 +70,7 @@ machine clear_cache_buckets_loop(
 )
     requires bucket_index <= buckets.length
     reaches none
-    terminates by buckets.length - bucket_index
-{
+    terminates by buckets.length - bucket_index {
     match bucket_index < buckets.length {
         true -> {
             buckets[bucket_index] = EMPTY_CACHE_BUCKET;
@@ -87,8 +84,7 @@ public machine elaboration_cache_clear_buckets(
     buckets: @mutable [u32]
 ) -> u64
     ensures result == 0u64
-    reaches none
-{
+    reaches none {
     clear_cache_buckets_loop(buckets, 0u64);
     0u64
 }
@@ -104,8 +100,7 @@ machine probe_scoped_lookup_loop(
 ) -> CachedTermLookup
     requires scoped_entry_count <= scoped_entries.length && scoped_buckets.length > 0u64 && bucket_index < scoped_buckets.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = scoped_buckets[bucket_index];
@@ -176,8 +171,7 @@ machine probe_ambient_lookup_loop(
 ) -> CachedTermLookup
     requires ambient_entry_count <= ambient_entries.length && ambient_buckets.length > 0u64 && bucket_index < ambient_buckets.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = ambient_buckets[bucket_index];
@@ -262,8 +256,7 @@ public machine elaboration_term_cache_lookup(
     current_depth: u32
 ) -> CachedTermLookup
     requires scoped_entry_count <= scoped_entries.length && ambient_entry_count <= ambient_entries.length
-    reaches none
-{
+    reaches none {
     let scoped_capacity: u64 = scoped_buckets.length;
     let scoped_hit: CachedTermLookup = match scoped_entry_count == 0u64 || scoped_capacity == 0u64 {
         true -> CachedTermLookup {
@@ -319,8 +312,7 @@ machine probe_scoped_insert_loop(
     requires scoped_entry_count <= scoped_entries.length && scoped_buckets.length > 0u64 && bucket_index < scoped_buckets.length
     ensures result.entry_count <= scoped_entries.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = scoped_buckets[bucket_index];
@@ -392,8 +384,7 @@ machine probe_ambient_record_loop(
     requires ambient_entry_count <= ambient_entries.length && ambient_buckets.length > 0u64 && bucket_index < ambient_buckets.length
     ensures result.entry_count <= ambient_entries.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = ambient_buckets[bucket_index];
@@ -466,8 +457,7 @@ public machine elaboration_term_cache_insert_scoped(
 ) -> CacheCountOutcome
     requires scoped_entry_count <= scoped_entries.length
     ensures result.entry_count <= scoped_entries.length
-    reaches none
-{
+    reaches none {
     let bucket_capacity: u64 = scoped_buckets.length;
     match bucket_capacity == 0u64 {
         true -> CacheCountOutcome { inserted: false, entry_count: scoped_entry_count },
@@ -506,8 +496,7 @@ public machine elaboration_term_cache_record(
 ) -> CacheRecordOutcome
     requires scoped_entry_count <= scoped_entries.length && ambient_entry_count <= ambient_entries.length
     ensures result.scoped_entry_count <= scoped_entries.length && result.ambient_entry_count <= ambient_entries.length
-    reaches none
-{
+    reaches none {
     let scoped_outcome: CacheCountOutcome = elaboration_term_cache_insert_scoped(
         scoped_entries,
         scoped_entry_count,

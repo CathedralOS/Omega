@@ -70,8 +70,7 @@ machine find_decl_identity_for_type(
 ) -> |ordering|::CheckedU32
     requires decl_count <= declarations.length
     requires cursor <= decl_count
-    terminates by decl_count - cursor
-{
+    terminates by decl_count - cursor {
     transition cursor == decl_count {
         true -> |ordering|::CheckedU32 { ok: false, value: 0u32 },
         false -> {
@@ -96,8 +95,7 @@ machine path_in_unique_list(
 ) -> bool
     requires unique_count <= unique_paths.length
     requires cursor <= unique_count
-    terminates by unique_count - cursor
-{
+    terminates by unique_count - cursor {
     transition cursor == unique_count {
         true -> false,
         false -> {
@@ -122,8 +120,7 @@ machine find_machine_dedup_meta(
 ) -> MachineMetaLookup
     requires machine_count <= machines.length
     requires cursor <= machine_count
-    terminates by machine_count - cursor
-{
+    terminates by machine_count - cursor {
     transition cursor == machine_count {
         true ->
             MachineMetaLookup {
@@ -161,8 +158,7 @@ public machine findings_are_duplicate(
 ) -> bool
     requires decl_count <= declarations.length
     requires unique_path_count <= unique_source_paths.length
-    requires machine_meta_count <= machine_metas.length
-{
+    requires machine_meta_count <= machine_metas.length {
     transition |model|::findings_equal(
             text_pool,
             padding_fields,
@@ -228,8 +224,7 @@ machine findings_non_decreasing_loop(
 ) -> bool
     requires finding_count <= findings.length
     requires index <= finding_count
-    terminates by finding_count - index
-{
+    terminates by finding_count - index {
     transition index < finding_count {
         false -> true,
         true -> {
@@ -259,8 +254,7 @@ machine sift_down_findings_loop(
 )
     requires heap_size <= findings.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -315,8 +309,7 @@ machine build_findings_heap_loop(
 )
     requires finding_count <= findings.length
     requires next_start <= finding_count
-    terminates by next_start
-{
+    terminates by next_start {
     transition next_start == 0u64 {
         true -> {},
         false -> {
@@ -336,8 +329,7 @@ machine drain_findings_heap_loop(
     heap_size: u64
 )
     requires heap_size <= findings.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -361,8 +353,7 @@ public machine sort_findings_display_order(
     finding_count: u64
 )
     requires finding_count <= findings.length
-    requires cursor <= finding_count
-{
+    requires cursor <= finding_count {
     let _unused_cursor: u64 = cursor;
     transition finding_count > 1u64 && !findings_non_decreasing_loop(
             text_pool,
@@ -404,8 +395,7 @@ public machine dedup_sorted_findings(
     requires read_cursor <= total_count
     requires write_count <= read_cursor
     ensures result <= total_count
-    terminates by total_count - read_cursor
-{
+    terminates by total_count - read_cursor {
     transition read_cursor == total_count {
         true -> write_count,
         false -> {
@@ -509,8 +499,7 @@ public machine analyze_padding_module(
     requires decl_count <= visited_scratch.length
     requires identity_count <= constrained_scratch.length
     requires unique_path_count <= unique_source_paths.length
-    requires machine_meta_count <= machine_metas.length
-{
+    requires machine_meta_count <= machine_metas.length {
     mutable times: |timings|::Timings = |timings|::timings_default();
     transition |model|::config_validate(config) != |model|::CONFIG_OK {
         true ->
@@ -697,8 +686,7 @@ public machine analysis_decode_report(
     padding_orders_out: @mutable [u32],
     sparse_fields_out: @mutable [|model|::TextSlice]
 ) -> |sa_dec|::DecodeOutcome
-    requires input_length <= input.length
-{
+    requires input_length <= input.length {
     |sa_dec|::decode_report(
         input,
         input_length,

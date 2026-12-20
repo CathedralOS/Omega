@@ -125,8 +125,7 @@ machine find_reaching_write_index(
 ) -> u64
     requires low_index <= reached.length && span_length <= reached.length - low_index
     ensures result <= reached.length
-    terminates by span_length
-{
+    terminates by span_length {
     transition span_length == 0u64 {
         true -> reached.length,
         false -> {
@@ -161,8 +160,7 @@ machine writes_strictly_sorted(
     entry_index: u64
 ) -> bool
     requires count <= buf.length && entry_index >= 1u64 && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true ->
@@ -179,8 +177,7 @@ machine write_heap_sift_down(
     heap_len: u64
 )
     requires heap_len <= buf.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -216,8 +213,7 @@ machine write_heap_build(
     remaining_parents: u64
 )
     requires count <= buf.length && remaining_parents <= count
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -233,8 +229,7 @@ machine write_heap_extract(
     heap_len: u64
 )
     requires heap_len <= buf.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -256,8 +251,7 @@ machine dedup_sorted_writes(
 ) -> u64
     requires count <= buf.length && write_index >= 1u64 && write_index <= read_index && read_index <= count
     ensures result <= count && result <= buf.length
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     match read_index < count {
         false -> write_index,
         true -> {
@@ -278,8 +272,7 @@ public machine sort_dedup_writes(
     count: u64
 ) -> u64
     requires count <= buf.length
-    ensures result <= count && result <= buf.length
-{
+    ensures result <= count && result <= buf.length {
     match count <= 1u64 {
         true -> count,
         false ->
@@ -306,8 +299,7 @@ machine append_write_compacting_checked(
     overflowed: @mutable bool
 ) -> u64
     requires len <= buf.length
-    ensures result <= buf.length
-{
+    ensures result <= buf.length {
     match len < buf.length {
         true -> {
             buf[len] = value;
@@ -341,8 +333,7 @@ machine clear_visited_loop(
     idx: u64
 ) -> u64
     requires count <= visited.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             visited[idx] = false;
@@ -358,8 +349,7 @@ machine clear_covered_loop(
     idx: u64
 )
     requires count <= covered.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             covered[idx] = 0u8;
@@ -382,8 +372,7 @@ machine scan_block_backward(
     cursor: u64
 ) -> BlockScanHit
     requires op_start <= ops.length && cursor <= ops.length - op_start
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0u64 {
         true -> {
             let pos: u64 = cursor - 1u64;
@@ -449,8 +438,7 @@ machine push_predecessors_slices(
 ) -> u64
     requires block_count <= visited_block.length && tail <= pending_block.length
     ensures result >= tail && result <= pending_block.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0u64 -> tail,
         start >= predecessors.length -> {
@@ -499,8 +487,7 @@ machine reaching_writes_loop_slices(
     requires
     blocks.length <= visited_block.length && head <= tail && tail <= pending_block.length && reached_count <= reached_out.length
     ensures result <= reached_out.length
-    terminates by pending_block.length - head
-{
+    terminates by pending_block.length - head {
     transition head < tail {
         true -> {
             let block_index: u64 = pending_block[head];
@@ -653,8 +640,7 @@ public machine compute_reaching_writes_with_scratch(
     pending_block: @mutable [u64],
     reached_out: @mutable [ReachingWrite]
 ) -> ReachingWritesOutcome
-    ensures result.count <= reached_out.length
-{
+    ensures result.count <= reached_out.length {
     transition blocks.length > visited_block.length || blocks.length >= pending_block.length || reached_out.length == 0u64 || blocks.length > 4294967295u64 {
         true -> ReachingWritesOutcome { count: 0u64, capacity_exceeded: true },
         false -> {
@@ -710,8 +696,7 @@ public machine compute_reaching_writes(
 ) -> u64
     requires
     blocks.length <= MAX_BLOCKS
-    ensures result <= MAX_REACHED
-{
+    ensures result <= MAX_REACHED {
     workspace.initial_end = operation_index;
     workspace.unresolved_predecessor = false;
     let outcome: ReachingWritesOutcome = compute_reaching_writes_with_scratch(
@@ -767,8 +752,7 @@ machine find_unique_event(
         ordered: bool
     ) -> EventCursor
         requires index <= events.length
-        terminates by events.length - index
-    {
+        terminates by events.length - index {
         transition index < events.length {
             true -> {
                 let operation: u32 = events[index].psi_operation;
@@ -805,8 +789,7 @@ machine resolve_claimed_write(
     reached: @[ReachingWrite],
     reached_count: u64
 ) -> ClaimedWriteResult
-    requires reached_count <= reached.length
-{
+    requires reached_count <= reached.length {
     match handle != 0u64 && handle <= events.length {
         true -> {
             let event: AtomicEventInfo = events[handle - 1u64];
@@ -838,8 +821,7 @@ machine sources_strictly_sorted(
     index: u64
 ) -> bool
     requires index <= sources.length
-    terminates by sources.length - index
-{
+    terminates by sources.length - index {
     transition index < sources.length {
         true -> {
             let source: AtomicResidencySource = sources[index];
@@ -867,8 +849,7 @@ machine check_path_alternatives_slices(
     reached_invalid: bool,
     covered_scratch: @mutable [u8]
 ) -> u32
-    requires reached_count <= reached.length
-{
+    requires reached_count <= reached.length {
     transition sources.length >= 2u64 && sources_strictly_sorted(sources, 0u64) {
         true -> {
             let clear_len: u64 = match reached_count <= covered_scratch.length {
@@ -896,8 +877,7 @@ machine check_path_alternatives_slices(
         has_extra: bool
     ) -> u32
         requires index <= sources.length && reached_count <= reached.length
-        terminates by sources.length - index
-    {
+        terminates by sources.length - index {
         transition index < sources.length {
             true -> {
                 let source: AtomicResidencySource = sources[index];
@@ -968,8 +948,7 @@ machine reached_is_singleton(
     reached_len: u64,
     expected: ReachingWrite
 ) -> bool
-    requires reached_len <= reached.length
-{
+    requires reached_len <= reached.length {
     reached_len == 1u64 && write_eq(reached[0u64], expected)
 }
 
@@ -992,8 +971,7 @@ public machine residency_edge_violation_with_scratch(
     reached_capacity_exceeded: bool,
     covered_scratch: @mutable [u8]
 ) -> u32
-    requires reached_count <= reached.length
-{
+    requires reached_count <= reached.length {
     let reached_invalid: bool = reached_capacity_exceeded || (reached_count > 1u64 && !writes_strictly_sorted(reached, reached_count, 1u64));
     transition {
         !is_member && edge.kind != EDGE_NONE -> VIOL_NON_MEMBER_EDGE,
@@ -1076,8 +1054,7 @@ public machine residency_edge_violation(
     workspace: @AtomicWorkspace,
     reached_count: u64
 ) -> u32
-    requires reached_count <= MAX_REACHED && block_count <= MAX_BLOCKS
-{
+    requires reached_count <= MAX_REACHED && block_count <= MAX_BLOCKS {
     mutable covered: [u8; 32];
     residency_edge_violation_with_scratch(
         is_member,
@@ -1148,8 +1125,7 @@ machine lower_bound_trace_span(
 ) -> u64
     requires low_index <= trace.length && span_length <= trace.length - low_index
     ensures result <= trace.length
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> low_index,
         false -> {
@@ -1181,8 +1157,7 @@ machine trace_is_sorted(
     index: u64
 ) -> bool
     requires index <= trace.length
-    terminates by trace.length - index
-{
+    terminates by trace.length - index {
     transition {
         index == trace.length -> true,
         index > 0u64 && trace[index - 1u64].operation_id > trace[index].operation_id -> false,
@@ -1196,8 +1171,7 @@ machine find_trace_index(
     sorted: bool,
     operation_id: u32
 ) -> u64
-    ensures result <= trace.length
-{
+    ensures result <= trace.length {
     transition sorted {
         true -> {
             let index: u64 = lower_bound_trace_span(trace, operation_id, 0u64, trace.length);
@@ -1216,8 +1190,7 @@ machine find_trace_index(
     ) -> u64
         requires index <= trace.length
         ensures result <= trace.length
-        terminates by trace.length - index
-    {
+        terminates by trace.length - index {
         transition {
             index == trace.length -> index,
             trace[index].operation_id == operation_id -> index,
@@ -1238,8 +1211,7 @@ machine walk_publication_chain(
     steps: u64
 ) -> bool
     requires steps <= trace.length
-    terminates by trace.length - steps
-{
+    terminates by trace.length - steps {
     transition {
         current_id == 0u32 || current_id == checkpoint || steps == trace.length -> false,
         _ -> {
@@ -1274,8 +1246,7 @@ public machine publication_synchronizes_with(
     publisher_id: u32,
     observer_id: u32
 ) -> bool
-    requires trace_count <= trace.length
-{
+    requires trace_count <= trace.length {
     let active: @[PublicationTraceRow] = @trace[0u64..trace_count];
     let sorted: bool = trace_is_sorted(active, 0u64);
     let index: u64 = find_trace_index(active, sorted, observer_id);

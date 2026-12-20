@@ -11,16 +11,14 @@ public trait ReferenceAndRecordInputsTests {
 public data ReferenceAndRecordInputsTestFn = machine() crashes? Trap;
 
 public machine run_reference_and_record_inputs_test<const Test: ReferenceAndRecordInputsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -31,8 +29,7 @@ machine assert_true(
 
 public machine test_record_field_layout_and_descriptor_readability()
     satisfies ReferenceAndRecordInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Field 0: 1 byte at offset 0 -> next_cursor = 1.
     let f0: |rri|::FieldStepResult = |rri|::place_record_field_offset(0u64, |rri|::FieldLayoutMode::NaturalAligned, 0u64, 1u64, 1u64, 16u64);
     assert_true(f0.valid && f0.field_offset == 0u64 && f0.next_cursor == 1u64);
@@ -62,8 +59,7 @@ public machine test_record_field_layout_and_descriptor_readability()
 
 public machine test_address_joins_owner_loans_and_codec_lattice()
     satisfies ReferenceAndRecordInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sc: |rri|::CarrierShape = |rri|::address_join_carrier_shape(true);
     assert_true(sc.byte_size == 16u64 && sc.alignment == 8u64);
     let st: |rri|::CarrierShape = |rri|::address_join_carrier_shape(false);
@@ -100,8 +96,7 @@ public machine test_address_joins_owner_loans_and_codec_lattice()
 
 public machine test_reference_input_establishment_and_borrowed_arguments()
     satisfies ReferenceAndRecordInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Source access unwrapping for owned descriptor parameter vs non-descriptor operation result.
     let desc_param: |ref_in|::SourceAccessResult = |ref_in|::resolve_source_access(
         |ref_in|::SOURCE_ORIGIN_PARAMETER,
@@ -304,8 +299,7 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
 
 public machine test_address_join_base_root_and_projection()
     satisfies ReferenceAndRecordInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // carrier_shape: 16 bytes for scalar storage, 8 bytes otherwise.
     let cs_scalar: |aj|::CarrierShape = |aj|::carrier_shape(true);
     let cs_agg: |aj|::CarrierShape = |aj|::carrier_shape(false);
@@ -505,8 +499,7 @@ public machine test_address_join_base_root_and_projection()
 
 public machine test_wired_all_reference_and_record_inputs_entrypoints()
     satisfies ReferenceAndRecordInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. reference_and_record_inputs.omg (positive 16B slot vs fail-closed 8B slot)
     assert_true(|rrie|::rri_package_reference_slot_compatible(16u64, 8u64, 8u64, 8u64));
     assert_true(!|rrie|::rri_package_reference_slot_compatible(8u64, 8u64, 8u64, 8u64));

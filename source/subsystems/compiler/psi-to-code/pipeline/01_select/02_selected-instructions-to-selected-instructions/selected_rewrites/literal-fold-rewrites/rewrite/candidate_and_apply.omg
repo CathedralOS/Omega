@@ -374,8 +374,7 @@ machine inst_defs_vreg_loop(
     vreg: u32
 ) -> bool
     requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> false,
         false -> {
@@ -398,8 +397,7 @@ machine auxiliary_zero_defined_loop(
     saw_def: bool
 ) -> bool
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx >= insts.length {
         true -> saw_def,
         false -> {
@@ -457,8 +455,7 @@ machine tail_custody_loop(
     summaries: @[|ar|::RegUseSummary]
 ) -> bool
     requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         false -> {
@@ -496,8 +493,7 @@ public machine tail_custody_admits(
     insts: @[InstRecord],
     summaries: @[|ar|::RegUseSummary]
 ) -> bool
-    requires tail_start <= tail_end && tail_end <= ops.length
-{
+    requires tail_start <= tail_end && tail_end <= ops.length {
     transition tail_kind == |prc|::TAIL_BARE {
         true -> tail_start == tail_end,
         false -> tail_custody_loop(tail_kind, ops, tail_start, tail_end, tail_start, insts, summaries)
@@ -512,8 +508,7 @@ machine producer_ops_admitted_loop(
     idx: u64
 ) -> bool
     requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         false -> {
@@ -535,8 +530,7 @@ machine consumer_ops_admitted_loop(
     idx: u64
 ) -> bool
     requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         false -> {
@@ -558,8 +552,7 @@ machine any_inst_uses_unit_mask_loop(
     idx: u64
 ) -> bool
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx >= insts.length {
         true -> false,
         false -> {
@@ -601,8 +594,7 @@ machine check_swapped_unit_bits_loop(
     requires bit_idx <= 64u64
     requires cfg_blocks.length <= visited.length
     requires cfg_blocks.length <= frontier.length
-    terminates by 64u64 - bit_idx
-{
+    terminates by 64u64 - bit_idx {
     transition bit_idx >= 64u64 {
         true -> true,
         false -> {
@@ -664,8 +656,7 @@ public machine admits_swapped_condition_defs(
     frontier: @mutable [u32]
 ) -> bool
     requires cfg_blocks.length <= visited.length
-    requires cfg_blocks.length <= frontier.length
-{
+    requires cfg_blocks.length <= frontier.length {
     transition unit_defs != |prc|::UNIT_DEFS_OPERAND_SWAPPED {
         true -> true,
         false -> {
@@ -705,8 +696,7 @@ machine row_operands_sequential_loop(
     idx: u64
 ) -> bool
     requires start <= row_ops.length && count <= row_ops.length - start && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false -> {
@@ -741,8 +731,7 @@ public machine admit_candidate(
 ) -> AdmitCandidateResult
     requires pair_count <= pairs.length
     requires cfg_blocks.length <= visited.length
-    requires cfg_blocks.length <= frontier.length
-{
+    requires cfg_blocks.length <= frontier.length {
     transition literal_inst_idx >= insts.length || consumer_inst_idx >= insts.length {
         true -> AdmitCandidateResult { admitted: false, action: empty_action() },
         false -> {
@@ -929,8 +918,7 @@ public machine rewritten_consumer(
     rows: @[|drv|::TargetConstraintRow],
     row_ops: @[|pp|::RowOperand]
 ) -> RewrittenConsumerResult
-    requires pair_count <= pairs.length
-{
+    requires pair_count <= pairs.length {
     let lit_idx: u64 = action.literal_inst_idx as u64;
     let con_idx: u64 = action.consumer_inst_idx as u64;
     transition lit_idx >= insts.length || con_idx >= insts.length {
@@ -1060,8 +1048,7 @@ machine actions_has_consumer_loop(
     idx: u64
 ) -> bool
     requires count <= actions.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> false,
         false -> {
@@ -1080,8 +1067,7 @@ machine find_inst_in_block_loop(
     idx: u64
 ) -> OptionalU32
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx >= insts.length {
         true -> OptionalU32 { some: false, value: 0u32 },
         false -> {
@@ -1117,8 +1103,7 @@ machine derive_actions_loop(
     requires out_count <= out_actions.length
     requires cfg_blocks.length <= visited.length
     requires cfg_blocks.length <= frontier.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx >= insts.length {
         true -> DeriveActionsResult { count: out_count, truncated: false },
         false -> {
@@ -1366,8 +1351,7 @@ machine sift_down_u32(
     heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1403,8 +1387,7 @@ machine heapify_u32(
     remaining: u64
 )
     requires len <= values.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let root_index: u64 = remaining - 1u64;
@@ -1420,8 +1403,7 @@ machine extract_u32(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -1441,8 +1423,7 @@ machine sort_and_validate_unique_u32(
     buf: @mutable [u32],
     count: u64
 ) -> bool
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     transition count <= 1u64 {
         true -> true,
         false -> {
@@ -1469,8 +1450,7 @@ machine collect_removed_ids_loop(
     requires action_count <= removed_insts.length
     requires action_count <= removed_vregs.length
     requires idx <= action_count
-    terminates by action_count - idx
-{
+    terminates by action_count - idx {
     transition idx >= action_count {
         true -> {},
         false -> {
@@ -1526,8 +1506,7 @@ machine apply_actions_rewrite_loop(
     requires action_count <= actions.length
     requires pair_count <= pairs.length
     requires idx <= action_count
-    terminates by action_count - idx
-{
+    terminates by action_count - idx {
     transition idx >= action_count {
         true -> true,
         false -> {
@@ -1580,8 +1559,7 @@ machine count_removed_before_in_block(
     acc: u32
 ) -> u32
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx >= insts.length {
         true -> acc,
         false -> {
@@ -1602,8 +1580,7 @@ machine shift_settlements_loop(
     idx: u64
 ) -> bool
     requires idx <= settlements.length
-    terminates by settlements.length - idx
-{
+    terminates by settlements.length - idx {
     transition idx >= settlements.length {
         true -> true,
         false -> {
@@ -1628,8 +1605,7 @@ machine redensify_ops_range_loop(
     removed_vregs: @[u32]
 ) -> bool
     requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         false -> {
@@ -1653,8 +1629,7 @@ machine redensify_insts_loop(
     idx: u64
 ) -> bool
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx >= insts.length {
         true -> true,
         false -> {
@@ -1688,8 +1663,7 @@ machine redensify_vregs_loop(
     idx: u64
 ) -> bool
     requires idx <= vregs.length
-    terminates by vregs.length - idx
-{
+    terminates by vregs.length - idx {
     transition idx >= vregs.length {
         true -> true,
         false -> {

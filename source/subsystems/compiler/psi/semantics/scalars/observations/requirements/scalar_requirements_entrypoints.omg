@@ -22,8 +22,7 @@ public machine scalar_requirements_finalize_sorted_block_roots(
     entries: @mutable [|arr|::BlockRootPair],
     entry_count: u64
 )
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     |arr|::finalize_sorted_block_roots(entries, entry_count);
 }
 
@@ -36,8 +35,7 @@ public machine scalar_requirements_collect_condition_applications(
     out_apps: @mutable [u32]
 ) -> |sc|::CollectCountResult
     requires ranges_len <= ranges.length
-    requires comps_len <= comps.length
-{
+    requires comps_len <= comps.length {
     |sc|::collect_condition_applications(ranges, ranges_len, obs, comps, comps_len, out_apps)
 }
 

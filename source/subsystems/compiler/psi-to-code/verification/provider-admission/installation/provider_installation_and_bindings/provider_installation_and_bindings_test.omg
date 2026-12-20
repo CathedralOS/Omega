@@ -10,8 +10,7 @@ public data ProviderInstallationAndBindingsTestFn = machine() crashes? Trap reac
 
 public machine run_provider_installation_and_bindings_test<const Test: ProviderInstallationAndBindingsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,28 +18,26 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
 
 machine make_valid_install_input(
 ) -> |pib|::InstallInput
-    reaches none
-{
+    reaches none {
     mutable inp: |pib|::InstallInput;
     inp.plan_psi = 900;
     inp.artifact_psi = 900;
@@ -91,8 +88,7 @@ machine make_valid_install_input(
 
 machine make_valid_nb_input(
 ) -> |pib|::NativeBindingInput
-    reaches none
-{
+    reaches none {
     mutable inp: |pib|::NativeBindingInput;
     inp.target_native_policy = 7;
     inp.syscall_target_supported = true;
@@ -185,8 +181,7 @@ machine make_valid_nb_input(
 public machine test_provider_installation()
     satisfies ProviderInstallationAndBindingsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Empty candidates fast path
     mutable empty: |pib|::InstallInput;
     empty.plan_psi = 1;
@@ -250,8 +245,7 @@ public machine test_provider_installation()
 public machine test_native_binding_settlements()
     satisfies ProviderInstallationAndBindingsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Empty rows fast path
     mutable empty: |pib|::NativeBindingInput;
     let r_e: |pib|::NativeBindingResult = |pib|::settle_native_bindings(@empty);
@@ -331,8 +325,7 @@ machine fill_unbounded_install_sorted(
     n_boundaries: u64
 )
     requires b <= n_boundaries && n_boundaries <= 1000 && n_boundaries * 2 <= cands.length && n_boundaries <= sel.length
-    terminates by n_boundaries - b
-{
+    terminates by n_boundaries - b {
     transition b < n_boundaries {
         true -> {
             let bid: u64 = (b + 1) * 10;
@@ -381,8 +374,7 @@ machine reverse_cands_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let rev: u64 = n - 1 - i;
@@ -400,8 +392,7 @@ machine reverse_sel_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let rev: u64 = n - 1 - i;
@@ -420,8 +411,7 @@ machine verify_unbounded_selections(
     requires b <= n_boundaries && n_boundaries <= 1000 && n_boundaries <= out.length
     crashes? Trap
     reaches none
-    terminates by n_boundaries - b
-{
+    terminates by n_boundaries - b {
     transition b < n_boundaries {
         true -> {
             let bid: u64 = (b + 1) * 10;
@@ -436,8 +426,7 @@ machine verify_unbounded_selections(
 public machine test_provider_installation_unbounded()
     satisfies ProviderInstallationAndBindingsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Empty fast path with empty scratch slices
     mutable empty_cands: [|pib|::CandidateRow; 0];
     mutable empty_cands_scratch: [|pib|::CandidateRow; 0];
@@ -559,8 +548,7 @@ machine fill_ambig_sel_copy(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -577,8 +565,7 @@ machine fill_unbounded_nb_sorted(
     n_rows: u64
 )
     requires i <= n_rows && n_rows <= 1000 && n_rows <= rows.length && n_rows <= calling.length
-    terminates by n_rows - i
-{
+    terminates by n_rows - i {
     transition i < n_rows {
         true -> {
             let phase: u64 = i % 4;
@@ -626,8 +613,7 @@ machine reverse_rows_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let rev: u64 = n - 1 - i;
@@ -645,8 +631,7 @@ machine reverse_calling_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let rev: u64 = n - 1 - i;
@@ -660,8 +645,7 @@ machine reverse_calling_loop(
 public machine test_native_binding_settlements_unbounded()
     satisfies ProviderInstallationAndBindingsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Empty fast path
     mutable empty_rows: [|pib|::RetainedNativeBindingRow; 0];
     mutable empty_calling: [|pib|::InstalledCallingApp; 0];

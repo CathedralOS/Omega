@@ -43,8 +43,7 @@ public machine trailing_zeros_u64(
     value: u64
 ) -> u64
     requires value != 0u64
-    ensures result < 64u64
-{
+    ensures result < 64u64 {
     let step32_shift: u64 = match (value & 4294967295u64) == 0u64 {
         true -> 32u64,
         false -> 0u64
@@ -82,8 +81,7 @@ public machine bit_range(
     low_bit_offset: u64,
     end_bit_offset: u64
 ) -> u64
-    requires low_bit_offset <= end_bit_offset, end_bit_offset <= 64u64
-{
+    requires low_bit_offset <= end_bit_offset, end_bit_offset <= 64u64 {
     let bit_length: u64 = end_bit_offset - low_bit_offset;
     match {
         bit_length == 0u64 -> 0u64,
@@ -105,8 +103,7 @@ public machine clear_range_in_chunk(
     starts_mask: u64,
     pending_end: u64
 ) -> ClearRangeResult
-    requires chunk_start <= chunk_end, chunk_end - chunk_start <= 64u64
-{
+    requires chunk_start <= chunk_end, chunk_end - chunk_start <= 64u64 {
     let clipped_start: u64 = match clear_from >= chunk_start {
         true -> clear_from,
         false -> chunk_start
@@ -136,8 +133,7 @@ machine scan_next_nonempty_chunk_loop(
 ) -> OffsetPopResult
     requires chunk_index <= masks.length, masks.length <= 288230376151711743u64
     ensures result.next_chunk_index <= masks.length
-    terminates by masks.length - chunk_index
-{
+    terminates by masks.length - chunk_index {
     transition chunk_index < masks.length {
         false -> OffsetPopResult {
                 found: false,
@@ -171,8 +167,7 @@ public machine pop_next_token_byte_offset(
     current_mask: u64
 ) -> OffsetPopResult
     requires next_chunk_index <= masks.length, masks.length <= 288230376151711743u64
-    ensures result.next_chunk_index <= masks.length
-{
+    ensures result.next_chunk_index <= masks.length {
     match current_mask != 0u64 && next_chunk_index > 0u64 {
         true -> {
             let bit_offset: u64 = trailing_zeros_u64(current_mask);
@@ -193,8 +188,7 @@ public machine init_bitmask_cursor(
     masks: @[u64]
 ) -> BitmaskCursorState
     requires masks.length <= 288230376151711743u64
-    ensures result.next_chunk_index <= masks.length
-{
+    ensures result.next_chunk_index <= masks.length {
     let first_pop: OffsetPopResult = pop_next_token_byte_offset(masks, 0u64, 0u64);
     match first_pop.found {
         false -> BitmaskCursorState {
@@ -220,8 +214,7 @@ public machine next_token_span(
     cursor: BitmaskCursorState
 ) -> TokenSpanStep
     requires cursor.next_chunk_index <= masks.length, masks.length <= 288230376151711743u64
-    ensures result.cursor.next_chunk_index <= masks.length
-{
+    ensures result.cursor.next_chunk_index <= masks.length {
     match cursor.has_next_token {
         false -> TokenSpanStep {
                 has_token: false,
@@ -265,8 +258,7 @@ public machine next_token_span(
 machine weighted_source_bytes(
     byte_length: u64
 ) -> u64
-    ensures result >= 1u64
-{
+    ensures result >= 1u64 {
     match byte_length > 0u64 {
         true -> byte_length,
         false -> 1u64
@@ -279,8 +271,7 @@ machine sum_weighted_bytes_loop(
     accumulated: u64
 ) -> u64
     requires source_index <= source_lengths.length
-    terminates by source_lengths.length - source_index
-{
+    terminates by source_lengths.length - source_index {
     transition source_index < source_lengths.length {
         false -> accumulated,
         true -> {
@@ -301,8 +292,7 @@ machine scan_worker_batch_loop(
 ) -> BatchScanResult
     requires first_source_index <= end_source_index, end_source_index <= max_end_source_index, max_end_source_index <= source_lengths.length
     ensures result.end_source_index >= first_source_index, result.end_source_index <= max_end_source_index
-    terminates by max_end_source_index - end_source_index
-{
+    terminates by max_end_source_index - end_source_index {
     let batch: BatchScanResult = BatchScanResult {
         end_source_index: end_source_index,
         batch_byte_count: batch_byte_count
@@ -334,8 +324,7 @@ machine partition_workers_loop(
 ) -> u64
     requires workers > 0u64, workers <= source_lengths.length, workers <= output_ranges.length, worker_index <= workers, first_source_index <= source_lengths.length
     ensures result <= output_ranges.length
-    terminates by workers - worker_index
-{
+    terminates by workers - worker_index {
     transition worker_index < workers {
         false -> worker_index,
         true -> {
@@ -384,8 +373,7 @@ public machine compute_byte_balanced_ranges(
     worker_count: u64,
     output_ranges: @mutable [SourceRange]
 ) -> u64
-    ensures result <= output_ranges.length
-{
+    ensures result <= output_ranges.length {
     let source_count: u64 = source_lengths.length;
     match source_count == 0u64 || output_ranges.length == 0u64 {
         true -> 0u64,

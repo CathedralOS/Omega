@@ -8,8 +8,7 @@ public trait LeafOperationsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,8 +18,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -64,8 +62,7 @@ machine ty_float(
 
 public machine test_schema_and_dense_sparse_value_types()
     satisfies LeafOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // BooleanConstant -> FACT_RESULT_EQUATION; BooleanEqual -> FACT_BOOLEAN_EQUATION_AND_POLARITY.
     let s_bconst: |lo|::ScalarLeafSchema = |lo|::goal_free_scalar_leaf(|lo|::RESULT_BOOLEAN, |lo|::OPERANDS_BOOLEAN_LITERAL, |lo|::DENOT_BOOLEAN_CONSTANT);
     require_true(s_bconst.fact == |lo|::FACT_RESULT_EQUATION);
@@ -118,8 +115,7 @@ public machine test_schema_and_dense_sparse_value_types()
 
 public machine test_leaf_operation_validation_matrix()
     satisfies LeafOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense value table:
     // 1: bool, 2: u32, 3: i64, 4: usize (address), 5: u8
     let rows: [|lo|::ValueTypeRow; 5] = [
@@ -212,8 +208,7 @@ public machine test_leaf_operation_validation_matrix()
 
 public machine test_fail_closed_widths_tables_and_schema_tags()
     satisfies LeafOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Zero-bit integer descriptors must never widen.
     require_true(!|lo|::integer_can_widen_to(ty_int(0u16, false, false), ty_int(32u16, false, false)));
     require_true(!|lo|::integer_can_widen_to(ty_int(0u16, false, false), ty_int(0u16, false, false)));

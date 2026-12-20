@@ -380,8 +380,7 @@ public machine validate_cohort_refinement_and_escapes(
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> bool
-    requires machine_frontier <= total_machines
-{
+    requires machine_frontier <= total_machines {
     typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
     let cohort_plan: |decl_cohort|::CohortMachineDispatchPlan = |decl_cohort|::plan_cohort_machine_dispatch(total_machines, machine_frontier, completed_count);
     let progress_eligibility: |decl_prog|::InheritProgressEligibility = |decl_prog|::machine_may_inherit_progress(true, false, false);
@@ -455,8 +454,7 @@ public machine validate_operator_and_equality_selection(
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    requires synthesized_fields.length <= 1048576u64
-{
+    requires synthesized_fields.length <= 1048576u64 {
     let core_meaning: u32 = |sel_op|::classify_core_binary_meaning(core_binary_input);
 
     let operator_ok: bool = match check_operator {

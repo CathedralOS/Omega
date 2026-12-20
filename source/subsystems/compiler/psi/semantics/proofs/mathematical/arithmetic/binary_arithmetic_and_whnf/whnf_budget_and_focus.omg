@@ -88,8 +88,7 @@ machine whnf_step(
     pot: u64
 ) -> WhnfResult
     requires cap <= frames.length && cap <= 65536u64 && sp <= cap && budget <= 4294967295u64 && pot <= 131073u64
-    terminates by 131074u64 * budget + pot
-{
+    terminates by 131074u64 * budget + pot {
     match focusing {
         true -> {
             let c64: u64 = current as u64;

@@ -77,8 +77,7 @@ public machine forward_visit_enter_active(
     symbol_key: |th|::ForwardSymbolKey,
     instance: u64
 ) -> bool
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     |th|::forward_visit_enter_active(table, rows, slots, symbol_key, instance)
 }
 
@@ -88,8 +87,7 @@ public machine forward_visit_leave_active(
     slots: @[u64],
     symbol_key: |th|::ForwardSymbolKey
 ) -> bool
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     |th|::forward_visit_leave_active(table, rows, slots, symbol_key)
 }
 
@@ -100,7 +98,6 @@ public machine forward_visit_admit(
     callee_key: |th|::ForwardSymbolKey,
     mapping_hash: u64
 ) -> u8
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     |th|::forward_visit_admit(table, rows, slots, callee_key, mapping_hash)
 }

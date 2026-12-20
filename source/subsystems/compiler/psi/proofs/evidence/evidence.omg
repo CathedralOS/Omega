@@ -29,8 +29,7 @@ public machine pe_resolve_write_formal(
     scalar_len: u64,
     ordinal: u64
 ) -> |ct|::WriteFormalResult
-    requires scalar_len <= scalar_types.length
-{
+    requires scalar_len <= scalar_types.length {
     |ct|::resolve_write_formal(structural_len, scalar_types, scalar_len, ordinal)
 }
 

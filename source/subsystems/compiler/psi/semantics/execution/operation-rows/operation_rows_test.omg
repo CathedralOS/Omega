@@ -11,8 +11,7 @@ public trait PsiSemanticsOperationRowsTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine expect(
 
 public machine operation_semantic_row_o1_and_uniqueness_test()
     satisfies PsiSemanticsOperationRowsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: [|ops|::OperationSemanticRow; 4];
     table[0u64] = |ops|::OperationSemanticRow {
         tag: |ops|::TAG_READ_SCALAR_APP,
@@ -67,8 +65,7 @@ public machine operation_semantic_row_o1_and_uniqueness_test()
 
 public machine all_byte_predicate_pairs()
     satisfies PsiSemanticsOperationRowsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_pair(0)
 
     machine check_pair(
@@ -76,8 +73,7 @@ public machine all_byte_predicate_pairs()
     )
         crashes? Trap
         requires pair <= 256
-        terminates by 256u64 - pair
-    {
+        terminates by 256u64 - pair {
         transition pair < 256 {
             false -> {},
             true -> {
@@ -98,8 +94,7 @@ public machine all_byte_predicate_pairs()
 
 public machine byte_predicate_implication_and_carrier_test()
     satisfies PsiSemanticsOperationRowsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect(|bsp|::byte_predicates_implied(|predicates|::BP_VALID_UTF8, |predicates|::BP_ASCII_ONLY));
     expect(!|bsp|::byte_predicates_implied(|predicates|::BP_ASCII_ONLY, |predicates|::BP_VALID_UTF8));
 
@@ -140,8 +135,7 @@ public machine byte_predicate_implication_and_carrier_test()
 
 public machine test_wired_all_operation_rows_entrypoints()
     satisfies PsiSemanticsOperationRowsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect(|entrypoints|::operation_rows_byte_predicate_missing_mask(3u8, 1u8) == 2u8);
     expect(|entrypoints|::operation_rows_byte_predicates_implied(1u8, 3u8));
     expect(!|entrypoints|::operation_rows_byte_predicates_implied(3u8, 1u8));

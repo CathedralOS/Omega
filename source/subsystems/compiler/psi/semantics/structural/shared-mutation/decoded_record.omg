@@ -47,8 +47,7 @@ machine is_strictly_ascending_fields(
 ) -> bool
     requires row_count <= rows.length
     requires row_index >= 1u64 && row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index < row_count {
         false -> true,
         true ->
@@ -66,8 +65,7 @@ machine sift_down_field_row(
 )
     requires heap_count <= rows.length
     requires root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -104,8 +102,7 @@ machine heapify_field_rows(
 )
     requires row_count <= rows.length
     requires next_cursor <= row_count
-    terminates by next_cursor
-{
+    terminates by next_cursor {
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -121,8 +118,7 @@ machine extract_field_rows(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -140,8 +136,7 @@ machine sort_unique_fields_heapsort(
     rows: @mutable [DecodedFieldRow],
     row_count: u64
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> true,
         false ->
@@ -162,8 +157,7 @@ machine bsearch_field_step(
     span: u64,
     field_id: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> rows.length,
         false -> {
@@ -204,8 +198,7 @@ machine resolve_operand(
     rows_len: u64,
     op: DecodedOperand
 ) -> ResolvedVal
-    requires rows_len <= rows.length
-{
+    requires rows_len <= rows.length {
     transition op.kind == OPERAND_LITERAL {
         true -> ResolvedVal { ok: true, value: op.literal_value },
         false -> {
@@ -305,8 +298,7 @@ machine eval_requirements_step(
     requires idx <= reqs_len
     requires reqs_len <= reqs.length
     requires rows_len <= rows.length
-    terminates by reqs_len - idx
-{
+    terminates by reqs_len - idx {
     transition idx == reqs_len {
         true -> DECODED_OK,
         false -> {
@@ -340,8 +332,7 @@ machine row_has_duplicate_after(
 ) -> bool
     requires j <= rows_len
     requires rows_len <= rows.length
-    terminates by rows_len - j
-{
+    terminates by rows_len - j {
     transition j == rows_len {
         true -> false,
         false -> {
@@ -360,8 +351,7 @@ machine has_duplicate_field_id(
 ) -> bool
     requires i <= rows_len
     requires rows_len <= rows.length
-    terminates by rows_len - i
-{
+    terminates by rows_len - i {
     transition i == rows_len {
         true -> false,
         false -> {
@@ -381,8 +371,7 @@ public machine check_decoded_record_requirements(
     rows_len: u64
 ) -> u8
     requires reqs_len <= reqs.length
-    requires rows_len <= rows.length
-{
+    requires rows_len <= rows.length {
     transition reqs_len == 0u64 {
         true -> DECODED_OK,
         false -> {

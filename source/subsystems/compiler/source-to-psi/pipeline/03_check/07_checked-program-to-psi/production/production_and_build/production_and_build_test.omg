@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_equal_u64(
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -50,8 +47,7 @@ machine assert_true(
 
 public machine test_invocation_site_and_portable_custody()
     satisfies Stage07ProductionAndBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_custody: |production_verification|::ProducedProgramCustody = |production_verification|::ProducedProgramCustody {
         artifact_custody_identity: 9001u64,
         has_source_selections: true,
@@ -199,8 +195,7 @@ public machine test_invocation_site_and_portable_custody()
 
 public machine test_generic_service_reach_and_boundary_requirements()
     satisfies Stage07ProductionAndBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable required_machines: [u32; 3];
     required_machines[0u64] = 20u32;
     required_machines[1u64] = 21u32;
@@ -382,8 +377,7 @@ public machine test_generic_service_reach_and_boundary_requirements()
 
 public machine test_requirement_review_unsafe_services_and_build_backing()
     satisfies Stage07ProductionAndBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable reviews: [|production_verification|::RequirementReviewRow; 3];
     reviews[0u64] = |production_verification|::RequirementReviewRow {
         declaration_arena_index: 5u32,
@@ -481,8 +475,7 @@ public machine test_requirement_review_unsafe_services_and_build_backing()
 
 public machine test_build_receiver_and_companion_validation()
     satisfies Stage07ProductionAndBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source_entry: |build_custody|::SourceBuildEntrySummary = |build_custody|::SourceBuildEntrySummary {
         parent_valid: true,
         parent_kind: |build_custody|::SYMBOL_PARENT_ROOT,
@@ -649,8 +642,7 @@ public machine test_build_receiver_and_companion_validation()
 
 public machine test_wired_all_production_and_build_entrypoints()
     satisfies Stage07ProductionAndBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // build_custody.omg through facade
     assert_equal_u32(|ep|::build_query_declaration_operation(|build_custody|::QUERY_OP_PARAMETER), |build_custody|::DECLARATION_OP_PARAMETER_DESCRIPTION);
     assert_equal_u32(|ep|::build_query_declaration_operation(|build_custody|::QUERY_OP_ENTRY), |build_custody|::DECLARATION_OP_NONE);

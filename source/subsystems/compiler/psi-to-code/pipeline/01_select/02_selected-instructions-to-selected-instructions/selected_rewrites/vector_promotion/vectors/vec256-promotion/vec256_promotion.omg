@@ -165,8 +165,7 @@ machine collect_eligible_mask(
     acc: u32
 ) -> u32
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition (idx < slots.length) {
         false -> acc,
         true -> {
@@ -220,8 +219,7 @@ machine collect_block_escapes(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition (idx < blocks.length) {
         false -> acc,
         true -> {
@@ -237,8 +235,7 @@ machine init_u32_slice(
     val: u32
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition (idx < buf.length) {
         false -> {},
         true -> {
@@ -254,8 +251,7 @@ machine init_u64_slice(
     val: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition (idx < buf.length) {
         false -> {},
         true -> {
@@ -272,8 +268,7 @@ machine collect_escape_uses(
     escaped_mask: u32
 ) -> u32
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx < insts.length {
         false -> escaped_mask,
         true -> {
@@ -316,8 +311,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b
-{
+    ensures result <= a && result <= b {
     match a <= b {
         true -> a,
         false -> b
@@ -330,8 +324,7 @@ machine clear_u64_prefix(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -401,8 +394,7 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
     ) -> WideRelaxResult
         requires idx <= rows.length && vreg_limit <= slots.length && vreg_limit <= offs.length && vreg_limit <= wl.length && root_count <= wl.length
         ensures result.tail <= wl.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> WideRelaxResult { tail: root_count, escaped: escaped_mask },
             true -> {
@@ -456,8 +448,7 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
         ec: @mutable [u64]
     )
         requires idx <= rows.length && vreg_limit <= ec.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> {},
             true -> {
@@ -492,8 +483,7 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
     )
         requires vreg_limit <= ec.length && vreg_limit < eo.length && vreg_limit <= wc.length
         requires vreg_index <= vreg_limit && running_offset <= edge_cap
-        terminates by vreg_limit - vreg_index
-    {
+        terminates by vreg_limit - vreg_index {
         transition vreg_index < vreg_limit {
             false -> {
                 eo[vreg_index] = running_offset;
@@ -521,8 +511,7 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
         deltas: @mutable [u32]
     )
         requires idx <= rows.length && vreg_limit <= wc.length && edge_cap <= dsts.length && edge_cap <= deltas.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> {},
             true -> {
@@ -566,8 +555,7 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
     ) -> WideRelaxResult
         requires edge_end <= dsts.length && edge_end <= deltas.length && edge_index <= edge_end && tail_index <= wl.length
         ensures result.tail <= wl.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
             true -> {
@@ -627,8 +615,7 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
         requires vreg_limit < eo.length && vreg_limit <= slots.length && vreg_limit <= offs.length
         requires edge_cap <= dsts.length && edge_cap <= deltas.length
         requires head_index <= wl.length && tail_index <= wl.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition head_index < tail_index {
             false -> escaped_mask,
             true -> {
@@ -771,8 +758,7 @@ machine apply_inst_liveness_chunks(
     kill_mask: u64
 ) -> u64
     requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx
-{
+    terminates by chunks.length - c_idx {
     // Returns updated use_mask; kill_mask updates written_masks in place.
     transition (c_idx < chunks.length) {
         false -> use_mask,
@@ -828,8 +814,7 @@ machine scan_block_use_kill(
 ) -> u64
     requires cur <= end_idx
     requires end_idx <= insts.length
-    terminates by end_idx - cur
-{
+    terminates by end_idx - cur {
     transition (cur < end_idx) {
         false -> use_mask,
         true -> {
@@ -848,8 +833,7 @@ machine collect_full_kill_mask(
 ) -> u64
     requires c_idx <= chunk_count
     requires chunk_count <= written_masks.length
-    terminates by chunk_count - c_idx
-{
+    terminates by chunk_count - c_idx {
     transition (c_idx < chunk_count) {
         false -> acc,
         true -> {
@@ -874,8 +858,7 @@ machine compute_block_summaries(
     requires b_idx <=
     blocks.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     transition (b_idx < blocks.length) {
         false -> {},
         true -> {
@@ -917,8 +900,7 @@ machine count_predecessor_in_degrees(
 )
     requires block_count <=
     blocks.length && block_count <= pred_counts.length && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> {},
         true -> {
@@ -973,8 +955,7 @@ machine prefix_sum_pred_offsets(
 )
     requires block_count <= pred_counts.length && block_count < pred_offsets.length && block_count <= write_cursors.length
     requires block_index <= block_count && running_offset <= edge_cap
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> {
             pred_offsets[block_index] = running_offset;
@@ -1002,8 +983,7 @@ machine fill_predecessor_targets(
 )
     requires block_count <=
     blocks.length && block_count <= write_cursors.length && edge_cap <= pred_targets.length && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> {},
         true -> {
@@ -1058,8 +1038,7 @@ machine seed_vec256_worklist(
     in_worklist: @mutable [bool]
 )
     requires block_count <= worklist.length && block_count <= in_worklist.length && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> {},
         true -> {
@@ -1081,8 +1060,7 @@ machine enqueue_csr_predecessors(
 ) -> u64
     requires block_count <= in_worklist.length && edge_end <= pred_targets.length && edge_index <= edge_end && worklist_len <= worklist.length
     ensures result <= worklist.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index < edge_end {
         false -> worklist_len,
         true -> {
@@ -1111,8 +1089,7 @@ machine cfg_blocks_valid_loop(
 ) -> bool
     requires block_count <=
     blocks.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> true,
         true -> {
@@ -1143,8 +1120,7 @@ machine drain_vec256_liveness_worklist(
     requires block_count <=
     blocks.length && block_count < pred_offsets.length
     requires block_count <= in_worklist.length && worklist_len <= worklist.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition worklist_len == 0u64 {
         true -> true,
         false -> {
@@ -1324,8 +1300,7 @@ machine find_chunk(
     idx: u64
 ) -> u64
     requires idx <= chunks.length
-    terminates by chunks.length - idx
-{
+    terminates by chunks.length - idx {
     transition (idx < chunks.length) {
         false -> chunks.length,
         true -> {
@@ -1350,8 +1325,7 @@ machine invalidate_overlapping_chunks(
     flushes_count: u32
 ) -> u64
     requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx
-{
+    terminates by chunks.length - c_idx {
     // Returns updated pending_flush_mask (clears flushed overlapping chunks).
     transition (c_idx < chunks.length) {
         false -> pending_flush_mask,
@@ -1388,8 +1362,7 @@ machine count_overlapping_pending(
     acc: u32
 ) -> u32
     requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx
-{
+    terminates by chunks.length - c_idx {
     transition (c_idx < chunks.length) {
         false -> acc,
         true -> {
@@ -1420,8 +1393,7 @@ machine count_all_pending(
     acc: u32
 ) -> u32
     requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx
-{
+    terminates by chunks.length - c_idx {
     transition (c_idx < chunks.length) {
         false -> acc,
         true -> {
@@ -1441,8 +1413,7 @@ machine invalidate_all_chunks(
     qword_valid_mask: @mutable [u32]
 )
     requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx
-{
+    terminates by chunks.length - c_idx {
     transition (c_idx < chunks.length) {
         false -> {},
         true -> {
@@ -1473,8 +1444,7 @@ machine step_block_promo(
     dead_stores_removed: u32
 ) -> BlockPromoSummary
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition (idx < insts.length) {
         false ->
             BlockPromoSummary {
@@ -1820,8 +1790,7 @@ machine slot_vectors_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires entry_count <= entries.length && idx >= 1u64 && idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         false -> true,
         true ->
@@ -1836,8 +1805,7 @@ machine slot_vectors_strictly_sorted(
     entries: @[SortedSlotVectorEntry],
     entry_count: u64
 ) -> bool
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match entry_count <= 1u64 {
         true -> true,
         false -> slot_vectors_strictly_sorted_loop(entries, entry_count, 1u64)
@@ -1851,8 +1819,7 @@ machine lower_bound_slot_vector(
     min_chunk_offset: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     search_span(entries, entry_count, slot_id, min_chunk_offset, 0u64, entry_count)
 
     machine search_span(
@@ -1865,8 +1832,7 @@ machine lower_bound_slot_vector(
     ) -> u64
         requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length
-    {
+        terminates by span_length {
         transition span_length > 0u64 {
             false -> low_index,
             true -> {
@@ -1901,8 +1867,7 @@ public machine find_covering_slot_vector_qword(
     total_offset: u32,
     vector_bytes: u32
 ) -> CoveringVectorQwordMatch
-    requires entry_count <= entries.length && vector_bytes >= 8u32 && vector_bytes <= 64u32
-{
+    requires entry_count <= entries.length && vector_bytes >= 8u32 && vector_bytes <= 64u32 {
     match slot_vectors_strictly_sorted(entries, entry_count) {
         false -> CoveringVectorQwordMatch { matched: false, vector_vreg: 0u32, qword_index: 0u8 },
         true -> {
@@ -1925,8 +1890,7 @@ public machine find_covering_slot_vector_qword(
         entry_index: u64
     ) -> CoveringVectorQwordMatch
         requires limit_count <= rows.length && entry_index <= limit_count && vector_bytes <= 64u32
-        terminates by limit_count - entry_index
-    {
+        terminates by limit_count - entry_index {
         transition entry_index < limit_count {
             false -> CoveringVectorQwordMatch { matched: false, vector_vreg: 0u32, qword_index: 0u8 },
             true -> {

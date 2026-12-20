@@ -69,8 +69,7 @@ public machine collect_checked_adapter_bindings(
     out: @mutable [|fe|::BodyBindingPair]
 ) -> u64
     requires rows.length <= out.length
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     collect(rows, out, 0, 0)
 
     machine collect(
@@ -81,8 +80,7 @@ public machine collect_checked_adapter_bindings(
     ) -> u64
         requires i <= rows.length && rows.length <= out.length && count <= i
         ensures result <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i == rows.length || count == 18446744073709551615u64 {
             true -> count,
             false -> {
@@ -108,8 +106,7 @@ machine has_later_boundary(
     scan_index: u64
 ) -> bool
     requires scan_index <= selected_bodies.length
-    terminates by (selected_bodies.length - scan_index) -> |nat|::Nat::Descending
-{
+    terminates by (selected_bodies.length - scan_index) -> |nat|::Nat::Descending {
     transition scan_index >= selected_bodies.length {
         true -> {
             false
@@ -133,8 +130,7 @@ machine verify_body_agreement_loop(
     body_index: u64
 ) -> BodyAgreementSummary
     requires body_index <= selected_bodies.length
-    terminates by (selected_bodies.length - body_index) -> |nat|::Nat::Descending
-{
+    terminates by (selected_bodies.length - body_index) -> |nat|::Nat::Descending {
     transition body_index >= selected_bodies.length {
         true -> {
             transition selected_bodies.length != logical_bodies.length {

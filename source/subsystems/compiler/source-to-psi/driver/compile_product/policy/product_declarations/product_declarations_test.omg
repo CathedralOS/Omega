@@ -9,8 +9,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_request_alignment_and_service_audit_admission()
     satisfies CompilerDriverProductDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formations: [|decls|::AuthoredFormationRow; 2] = [
         |decls|::AuthoredFormationRow {
             occurrence: |decls|::DeclarationOccurrenceKey { source_id: 0u64, span_start: 10u64, span_end: 20u64 },
@@ -126,8 +124,7 @@ public machine test_request_alignment_and_service_audit_admission()
 
 public machine test_deferred_service_parent_graph_expansion()
     satisfies CompilerDriverProductDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two routes to the same ancestor, a cycle, and two equivalent identities.
     let nodes: [|decls|::ServiceReachNode; 4] = [
         |decls|::ServiceReachNode {
@@ -203,8 +200,7 @@ public machine test_deferred_service_parent_graph_expansion()
 
 public machine test_deferred_service_rejects_invalid_reach_data()
     satisfies CompilerDriverProductDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|decls|::ServiceReachNode; 3] = [
         |decls|::ServiceReachNode {
             service_symbol_id: 1,
@@ -238,8 +234,7 @@ public machine test_deferred_service_rejects_invalid_reach_data()
         parents: @[u64],
         symbol: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable seen: [bool; 3];
         mutable ids: [u64; 3];
         let out: |decls|::DeferredServiceIdentities = |decls|::expand_deferred_service_identities(
@@ -256,8 +251,7 @@ public machine test_deferred_service_rejects_invalid_reach_data()
 
 public machine test_dense_parent_graph_visits_each_service_once()
     satisfies CompilerDriverProductDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|decls|::ServiceReachNode; 40];
     mutable parents: [u64; 40];
     mutable seen: [bool; 40];
@@ -280,8 +274,7 @@ public machine test_dense_parent_graph_visits_each_service_once()
         index: u64
     )
         requires index <= nodes.length, nodes.length == parents.length
-        terminates by nodes.length - index
-    {
+        terminates by nodes.length - index {
         transition index < nodes.length {
             false -> {},
             true -> {
@@ -303,8 +296,7 @@ public machine test_dense_parent_graph_visits_each_service_once()
     )
         crashes? Trap
         requires index <= ids.length
-        terminates by ids.length - index
-    {
+        terminates by ids.length - index {
         transition index < ids.length {
             false -> {},
             true -> {
@@ -317,8 +309,7 @@ public machine test_dense_parent_graph_visits_each_service_once()
 
 public machine test_group_admission_closed_requirements_and_duplicate_refusal()
     satisfies CompilerDriverProductDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formations: [|decls|::AuthoredFormationRow; 2] = [
         |decls|::AuthoredFormationRow {
             occurrence: |decls|::DeclarationOccurrenceKey { source_id: 1u64, span_start: 10u64, span_end: 25u64 },
@@ -404,8 +395,7 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
 
 public machine test_interleaved_declarations_past_sixteen()
     satisfies CompilerDriverProductDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable formations: [|decls|::AuthoredFormationRow; 40];
     mutable events: [|decls|::ExecutedDeclarationEvent; 40];
     mutable services: [u64; 20];
@@ -427,8 +417,7 @@ public machine test_interleaved_declarations_past_sixteen()
         index: u64
     )
         requires index <= formations.length, formations.length == events.length
-        terminates by formations.length - index
-    {
+        terminates by formations.length - index {
         transition index < formations.length {
             false -> {},
             true -> {
@@ -471,8 +460,7 @@ public machine test_interleaved_declarations_past_sixteen()
     )
         crashes? Trap
         requires index <= services.length, services.length == groups.length, services.length == 20
-        terminates by services.length - index
-    {
+        terminates by services.length - index {
         transition index < services.length {
             false -> {},
             true -> {
@@ -486,8 +474,7 @@ public machine test_interleaved_declarations_past_sixteen()
 
 public machine test_service_audit_buffered_duplicate_compaction()
     satisfies CompilerDriverProductDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 4 distinct audit formations exercised by 12 events with duplicates so a
     // tight 4-slot output slice triggers mid-stream sort-and-dedup compaction.
     mutable formations: [|decls|::AuthoredFormationRow; 4];
@@ -513,8 +500,7 @@ public machine test_service_audit_buffered_duplicate_compaction()
         idx: u64
     )
         requires formations.length == 4, events.length == 12, idx <= 12
-        terminates by 12 - idx
-    {
+        terminates by 12 - idx {
         transition idx < 12 {
             false -> {},
             true -> {

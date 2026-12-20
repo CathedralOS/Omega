@@ -69,8 +69,7 @@ machine project_member_scan_slice_loop(
     overflowed: bool
 ) -> MemberProjectionResult
     requires idx <= entries.length && projected_count <= idx
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> {
             transition (found_dir) {

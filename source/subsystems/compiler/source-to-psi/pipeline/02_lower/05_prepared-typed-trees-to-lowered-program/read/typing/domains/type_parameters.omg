@@ -173,8 +173,7 @@ machine same_type_arguments_loop(
 ) -> bool
     requires pos <= left.length
     requires left.length == right.length
-    terminates by left.length - pos
-{
+    terminates by left.length - pos {
     match pos >= left.length {
         true -> true,
         false -> {
@@ -218,8 +217,7 @@ machine verify_storage_bindings_loop(
 ) -> u64
     requires pos <= slots.length
     requires emitted <= pos
-    terminates by slots.length - pos
-{
+    terminates by slots.length - pos {
     match pos >= slots.length {
         true -> STATUS_OK,
         false -> {

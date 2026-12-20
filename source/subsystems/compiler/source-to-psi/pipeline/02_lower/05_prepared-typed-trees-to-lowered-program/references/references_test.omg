@@ -12,8 +12,7 @@ public trait Stage05ReferencesTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_refusal_span_priority_and_classification()
     satisfies Stage05ReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable edge_origins: [|re|::SourceOriginSpec; 2];
     edge_origins[0u64] = |re|::SourceOriginSpec {
         is_authored: true,
@@ -131,8 +129,7 @@ public machine test_refusal_span_priority_and_classification()
 
 public machine test_reference_ends_insertion_and_inplace_relocation()
     satisfies Stage05ReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two blocks:
     //   Block 10 (untouched, 1 op: id=1) — should hit the per-block skip fast path!
     //   Block 20 (2 ops: id=2, id=3) — receives 2 ReleaseReference ends:
@@ -318,8 +315,7 @@ public machine test_reference_ends_insertion_and_inplace_relocation()
 
 public machine test_referent_read_path_classification()
     satisfies Stage05ReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable segments: [|re|::PathSegment; 3];
     segments[0u64] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: 1u64 };
     segments[1u64] = |re|::PathSegment { kind: |re|::SEG_REFERENT, value: 0u64 };
@@ -390,8 +386,7 @@ public machine test_referent_read_path_classification()
 
 public machine test_default_obligations_installation_and_lazy_content_bitset()
     satisfies Stage05ReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Place table:
     //   0: root
     //   1: child (parent=0, FIELD 1) — already interned AND named in values!
@@ -548,8 +543,7 @@ public machine test_default_obligations_installation_and_lazy_content_bitset()
 
 public machine test_reference_ends_active_gate_and_unique_formation_loan()
     satisfies Stage05ReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(!|re|::should_plan_reference_ends(0u64));
     require_true(|re|::should_plan_reference_ends(3u64));
 
@@ -583,8 +577,7 @@ public machine test_reference_ends_active_gate_and_unique_formation_loan()
 
 public machine test_dense_id_bitset_and_operation_position_table()
     satisfies Stage05ReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense 64-bit word bitset for callers and view_reborrows across multiple words.
     mutable words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable bitset_state: |re|::DenseIdBitsetState = |re|::new_dense_id_bitset_state();
@@ -682,8 +675,7 @@ public machine test_dense_id_bitset_and_operation_position_table()
 
 public machine test_references_entrypoints_wiring()
     satisfies Stage05ReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p: |re|::ProgramPoint = |re|::ProgramPoint { kind: |re|::POINT_BLOCK_ENTRY, id: 2u64 };
     require_true(|entry|::point_eq(p, p));
     require_true(|entry|::should_plan_reference_ends(1u64) && !|entry|::should_plan_reference_ends(0u64));
@@ -704,8 +696,7 @@ machine init_many_ops_and_ends_step(
     requires count <= in_ops.length
     requires count <= ends.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -730,8 +721,7 @@ machine init_many_ops_and_ends_step(
 
 public machine test_reference_ends_unbounded_relocations_and_capacity_refusal()
     satisfies Stage05ReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable blocks: [|re|::BlockSpan; 1];
     blocks[0u64] = |re|::BlockSpan { block_id: 20u64, op_start: 0u64, op_count: 70u64 };
 
@@ -826,8 +816,7 @@ machine init_many_places_step(
 )
     requires count <= places.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -851,8 +840,7 @@ machine init_long_referent_segments_step(
 )
     requires count <= segments.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -871,8 +859,7 @@ machine fill_bools_step(
     idx: u64
 )
     requires idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     match idx == dst.length {
         true -> {},
         false -> {
@@ -884,8 +871,7 @@ machine fill_bools_step(
 
 public machine test_default_obligations_unbounded_path_and_places_slices()
     satisfies Stage05ReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 places (>64): place 70 is named in values; place 71 is interned but unnamed.
     mutable places: [|re|::PlaceNode; 72];
     init_many_places_step(@mutable places[..], 72u64, 0u64);

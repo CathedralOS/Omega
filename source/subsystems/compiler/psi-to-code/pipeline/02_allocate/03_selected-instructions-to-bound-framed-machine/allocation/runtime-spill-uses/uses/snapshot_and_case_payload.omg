@@ -81,8 +81,7 @@ machine index_in_bounds(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit
-{
+    ensures result <= limit {
     match start <= limit {
         true ->
             match offset < limit - start {
@@ -109,8 +108,7 @@ machine inst_defines_reg_loop(
     offset: u64
 ) -> bool
     requires offset <= olen
-    terminates by olen - offset
-{
+    terminates by olen - offset {
     transition offset < olen {
         true -> {
             let pos: u64 = index_in_bounds(ostart, offset, operands.length);
@@ -145,8 +143,7 @@ machine find_definition_budgeted_loop(
     ceiling: u64
 ) -> DefWalkResult
     requires remaining <= insts.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true ->
             match $steps == 18446744073709551615u64 {
@@ -333,8 +330,7 @@ machine find_load_memory_access_loop(
     acc: AccessFindResult
 ) -> AccessFindResult
     requires access_index <= accesses.length
-    terminates by accesses.length - access_index
-{
+    terminates by accesses.length - access_index {
     transition access_index < accesses.length {
         true -> {
             let next_acc: AccessFindResult = match accesses[access_index].inst_id == load_inst_id {
@@ -371,8 +367,7 @@ machine find_last_def_unbudgeted_loop(
 ) -> UnbudgetedDefResult
     requires limit <= insts.length && remaining <= limit
     ensures result.def_index <= limit
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let idx: u64 = remaining - 1u64;
@@ -404,8 +399,7 @@ machine walk_case_payload_address_loop(
     offset: u32
 ) -> bool
     requires position <= insts.length
-    terminates by position
-{
+    terminates by position {
     let def_res: UnbudgetedDefResult = find_last_def_unbudgeted_loop(insts, operands, position, pointer, position);
     match def_res.ok {
         false -> false,

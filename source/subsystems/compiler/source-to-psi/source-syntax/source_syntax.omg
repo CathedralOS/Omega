@@ -22,8 +22,7 @@ public machine parse_text(
     text: @[u8],
     parsed: @mutable ParsedText
 ) -> ParseResult
-    crashes? Trap
-{
+    crashes? Trap {
     // A standalone text has no admitted file, as in Rust Input::file = None.
     parse_page(text, 0u32, 1u32, true, parsed)
 }
@@ -37,8 +36,7 @@ public machine parse_page(
     allow_primitives: bool,
     parsed: @mutable ParsedText
 ) -> ParseResult
-    crashes? Trap
-{
+    crashes? Trap {
     |parser|::clear(@mutable parsed.roots);
     let lexed: |lexer|::LexResult = |lexer|::lex_unit_reusing(text, @mutable parsed.tokens);
     transition lexed.status {

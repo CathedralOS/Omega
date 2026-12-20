@@ -13,8 +13,7 @@ public data PreparedTestBufs {
 public data PreparedTestFn = machine(bufs: @mutable PreparedTestBufs) crashes? Trap;
 
 public machine with_prepared_bufs<const Test: PreparedTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PreparedTestBufs;
     Test(@mutable bufs);
 }
@@ -29,8 +28,7 @@ public trait PreparedSourceTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -81,8 +79,7 @@ public machine test_entry_application_and_prepared_snapshot(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let issuer: |ps|::PreparationIssuer = |ps|::PreparationIssuer { seal: 1u8 };
     let view: |val|::ProgramValidationView = make_view(42u64);
     let e_app: |ps|::EntryApplication = |ps|::entry_application_new(42u64, 7u32);
@@ -138,8 +135,7 @@ public machine test_constant_inputs_streaming_dedup_and_order(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let view: |val|::ProgramValidationView = make_view(77u64);
     let decls: [|val|::ConstDeclEntry; 4] = [
         |val|::ConstDeclEntry { handle: 40u32, symbol: sym(40u32, 1u32) },
@@ -192,8 +188,7 @@ public machine test_constant_reads_toolchain_literal_filter(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _p: u64 = bufs.prepared.source_identity;
     let tc_file: |cr|::SourceFileMeta = |cr|::SourceFileMeta {
         origin: |cr|::ORIGIN_TOOLCHAIN,
@@ -295,8 +290,7 @@ public machine test_default_specialization_distinguishes_identical_provider_argu
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let actual: [u32; 1] = [12u32];
     let empty_flags: [bool; 0] = [];
     let empty_values: [u64; 0] = [];
@@ -325,8 +319,7 @@ public machine test_spec_table_o1_index_collisions_epoch_reset_and_fallback(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ZII side table activates O(1) indexing on first registration without explicit init.
     let zii_mono: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 11u32, 3u32, false);
     require_ok(zii_mono == 1u32);
@@ -391,8 +384,7 @@ public machine test_closed_call_o1_index_epoch_and_fallback(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     let s1: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 10u32, 0u32, false);
     let s2: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 20u32, 1u32, false);
@@ -464,8 +456,7 @@ public machine test_open_call_per_caller_index_epoch_and_fallback(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(|pst|::open_call_index_ready(@bufs.side_table));
 
@@ -520,8 +511,7 @@ public machine test_wired_finite_family_roster_membership_and_refusals(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(bufs.prepared.entry_count <= |ps|::MAX_ENTRIES);
 
     // 1. Positive: valid 3-entry roster admits present values and rejects absent or past-count values.
@@ -552,8 +542,7 @@ public machine test_wired_all_prepared_source_entrypoints(
     _bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let meta: |cr|::SourceFileMeta = |cr|::SourceFileMeta {
         origin: |cr|::ORIGIN_TOOLCHAIN,
         has_package_identity: false,
@@ -613,8 +602,7 @@ machine fill_pure_literal_leaves(
     leaf_count: u64
 )
     requires exprs.length >= 1u64 && leaf_count <= exprs.length - 1u64 && leaf_count <= children.length && leaf_index <= leaf_count
-    terminates by leaf_count - leaf_index
-{
+    terminates by leaf_count - leaf_index {
     transition leaf_index < leaf_count {
         false -> {},
         true -> {
@@ -639,8 +627,7 @@ machine poison_visited_scratch(
     expr_index: u64
 )
     requires expr_index <= visited.length
-    terminates by visited.length - expr_index
-{
+    terminates by visited.length - expr_index {
     transition expr_index < visited.length {
         false -> {},
         true -> {
@@ -654,8 +641,7 @@ public machine test_constant_reads_unbounded_scratch_exceeds_legacy_cap(
     _bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 expressions: root array literal (0) referencing 71 literal leaves (1..71) (> legacy 64 cap).
     mutable exprs: [|cr|::ExprNodeDesc; 72];
     mutable children: [u64; 71];
@@ -730,8 +716,7 @@ machine fill_reverse_const_inputs(
     source_id: u64
 )
     requires item_count <= 1024u64 && item_count <= values.length && item_count <= const_decls.length && item_index <= item_count
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         false -> {},
         true -> {
@@ -764,8 +749,7 @@ machine fill_entries_and_schemas(
     source_id: u64
 )
     requires entry_count <= 1024u64 && entry_count <= entries.length && entry_count <= schemas.length && entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         false -> {},
         true -> {
@@ -793,8 +777,7 @@ machine verify_sorted_constant_handles(
 )
     requires handle_count <= 1024u64 && handle_count <= handles.length && handle_index <= handle_count
     terminates by handle_count - handle_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition handle_index < handle_count {
         false -> {},
         true -> {
@@ -809,8 +792,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let issuer: |ps|::PreparationIssuer = |ps|::PreparationIssuer { seal: 1u8 };
     let view: |val|::ProgramValidationView = make_view(88u64);
 

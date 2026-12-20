@@ -76,8 +76,7 @@ public machine cf_admit_block_invariant(
     requires predicate_value_count <= predicate_values.length
     requires incoming_count <= incoming_edges.length
     requires arrival_count <= arrivals.length
-    requires arrival_count <= scratch_edges.length
-{
+    requires arrival_count <= scratch_edges.length {
     |arr|::admit_block_invariant(
         header_block,
         entry_block,
@@ -115,8 +114,7 @@ public machine cf_build_csr_topology(
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
     requires block_count <= succ_cursor.length
-    requires block_count <= pred_cursor.length
-{
+    requires block_count <= pred_cursor.length {
     |gr|::build_csr_topology(block_count, edge_count, edges, succ_offsets, succ_targets, pred_offsets, pred_sources, incoming_edges, succ_cursor, pred_cursor)
 }
 
@@ -127,7 +125,6 @@ public machine cf_admit_pure_callee(
     machines: @[|rnk|::CalleeContractSummary],
     machine_count: u64
 ) -> u8
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     |rnk|::admit_pure_callee(owner_machine, callee_id, machines, machine_count)
 }

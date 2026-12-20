@@ -128,8 +128,7 @@ public machine finish_dispatch_row(
         index: u64
     ) -> bool
         requires index <= components.length
-        terminates by components.length - index
-    {
+        terminates by components.length - index {
         transition index < subjects && index < components.length {
             false -> false,
             true -> {
@@ -155,8 +154,7 @@ public machine finish_match_row(
     used: u32,
     generation: u32
 ) -> ParsedRow
-    requires (used as u64) <= page.length
-{
+    requires (used as u64) <= page.length {
     let row: ParsedRow = finish_dispatch_row(source, kinds, subject_count, components, bindings, guard, used, generation);
     match row {
         ParsedRow::Parsed { patterns,.. } -> {
@@ -178,8 +176,7 @@ public machine finish_match_row(
         index: u64
     )
         requires index <= patterns.length, patterns.length <= output.length
-        terminates by patterns.length - index
-    {
+        terminates by patterns.length - index {
         transition index < patterns.length {
             true -> {
                 output[index] = patterns[index].pattern;
@@ -280,8 +277,7 @@ public machine record_binding_subject(
     candidate: BindingSubjectEntry
 ) -> RecordSubjectResult
     requires entry_count <= entries.length, candidate.subject.arena_index != 0u32, candidate.name.start < candidate.name.end
-        && (candidate.name.end as u64) <= source.length
-{
+        && (candidate.name.end as u64) <= source.length {
     let found_index: u64 = find_subject_entry(source, entries, entry_count, 0u64, candidate.name);
     match {
         found_index < entry_count -> RecordSubjectResult::Duplicate { existing_subject: entries[found_index].subject },
@@ -302,8 +298,7 @@ machine find_subject_entry(
 ) -> u64
     requires scan_index <= entry_count, entry_count <= entries.length
     ensures result <= entry_count
-    terminates by entry_count - scan_index
-{
+    terminates by entry_count - scan_index {
     transition scan_index < entry_count {
         false -> entry_count,
         true -> {
@@ -341,8 +336,7 @@ public machine validate_arm_bindings(
         index: u64
     ) -> BindingCheck
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition index < fields.length {
             false -> BindingCheck::Valid,
             true -> {
@@ -382,8 +376,7 @@ public machine validate_tuple_destructure_bindings(
         subject_start: u64
     ) -> BindingCheck
         requires subject_start < index && index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index < entries.length {
             false -> BindingCheck::Valid,
             true -> {

@@ -63,8 +63,7 @@ machine release_distance(
         place: u64,
         prior: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             place == 0 || remaining == 0 || offset >= semantic.length -> 0,
             _ -> {

@@ -36,15 +36,13 @@ public data EmitTestBuffers {
 public data EmitTestFn = machine(bufs: @mutable EmitTestBuffers) crashes? Trap;
 
 public machine with_emit_bufs<const Test: EmitTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: EmitTestBuffers;
     Test(@mutable bufs);
 }
 
 machine run_emit_subtest<const Test: EmitTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: EmitTestBuffers;
     Test(@mutable bufs);
 }
@@ -60,8 +58,7 @@ machine require_ok(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -167,8 +164,7 @@ machine seed_bound_add_constants(
 public machine test_pending_batches_keep_the_admitted_entry(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let profile: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     mutable entry: |publication|::PublishedEntry = |publication|::PublishedEntry {
@@ -337,8 +333,7 @@ public machine test_pending_batches_keep_the_admitted_entry(
 public machine test_emit_integer_word_extensions(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instruction_count = 1;
     bufs.bound.blocks[0].instructions_len = 1;
@@ -383,8 +378,7 @@ public machine test_emit_integer_word_extensions(
 public machine test_emit_x86_64_elf_and_pe_images(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
 
     // 1. Linux x86-64 ELF64 static executable.
@@ -416,8 +410,7 @@ public machine test_emit_x86_64_elf_and_pe_images(
 public machine test_emit_crash_terminator_ud2_and_brk0(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_crash_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     let x64_res: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
@@ -478,8 +471,7 @@ public machine test_emit_crash_terminator_ud2_and_brk0(
 public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_small(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Linux x86-64 unit entry: emits `xor eax, eax` (31 c0) followed by 11-byte `exit_group(eax)` (13 bytes total).
     seed_unit_program(|bound_ir|::BOUND_ARCH_X86_64, true, @mutable bufs.bound);
     let x64_entry: |emitter|::EmittedNativeImage = emit_image(
@@ -601,8 +593,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
 public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_sext_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     let x64_res: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
@@ -699,8 +690,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
 public machine test_emit_aarch64_elf_and_signed_macho_images(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
 
     // 1. Linux ARM64 ELF64 executable.
@@ -730,8 +720,7 @@ public machine test_emit_aarch64_elf_and_signed_macho_images(
 public machine test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
 
     // 1. Unadmitted bound program fails closed.
@@ -849,8 +838,7 @@ machine seed_three_block_branch_cfg(
 public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64 Linux ELF64 with 3-block conditional branch + backpatched rel32 offsets.
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     let x64_img: |emitter|::EmittedNativeImage = emit_image(
@@ -1008,8 +996,7 @@ machine seed_rich_scalar_program(
 public machine test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64 Linux ELF64 with immediate ALU, arithmetic/variable shifts, CMP_RI, MAT_BOOL, and DIV.
     seed_rich_scalar_program(|bound_ir|::BOUND_ARCH_X86_64, false, @mutable bufs.bound);
     let x64_img: |emitter|::EmittedNativeImage = emit_image(
@@ -1125,8 +1112,7 @@ machine seed_two_function_call_program(
 public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Linux x86-64 ELF64: entry calls helper via CALL rel32 with 16-byte stack frame prologue/epilogue.
     seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     let x64_img: |emitter|::EmittedNativeImage = emit_image(
@@ -1281,8 +1267,7 @@ machine seed_spill_and_mem_program(
 public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Linux x86-64 ELF64 with spilled destination, spilled source reload, AND_MASK, and LOAD_MEM/STORE_MEM.
     seed_spill_and_mem_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     let x64_img: |emitter|::EmittedNativeImage = emit_image(
@@ -1321,8 +1306,7 @@ public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
 public machine test_packed_memory_spilled_pointer_value_and_result(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check_target(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
     check_target(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64);
 
@@ -1331,8 +1315,7 @@ public machine test_packed_memory_spilled_pointer_value_and_result(
         arch: u8,
         profile: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         seed_spill_and_mem_program(arch, @mutable bufs.bound);
         bufs.bound.functions[0].spill_slot_count = 2;
         bufs.bound.instructions[2].memory_width_bytes = 7;
@@ -1360,8 +1343,7 @@ public machine test_packed_memory_spilled_pointer_value_and_result(
 public machine test_spilled_integer_inputs_and_result(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check_target(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
     check_target(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64);
 
@@ -1370,8 +1352,7 @@ public machine test_spilled_integer_inputs_and_result(
         arch: u8,
         profile: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         seed_spill_and_mem_program(arch, @mutable bufs.bound);
         bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
             opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
@@ -1481,8 +1462,7 @@ machine seed_nonzero_entry_spilled_return_program(
 public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Linux x86-64 ELF64: non-zero entry offset, compact LEA+SHL for MUL_ADD_SHIFTED, and spilled return reload.
     seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     let x64_img: |emitter|::EmittedNativeImage = emit_image(
@@ -1618,8 +1598,7 @@ machine seed_signed_div_rem_program(
 public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify signed DIV/REM and container emission across all 6 hosted targets:
     // linux_x86_64, macos_x86_64, windows_x86_64, linux_arm64, macos_arm64, windows_arm64.
     seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -1694,8 +1673,7 @@ public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
 public machine test_coalesced_copy_elision(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check_copy(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
     check_copy(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64);
 
@@ -1704,8 +1682,7 @@ public machine test_coalesced_copy_elision(
         arch: u8,
         profile: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         seed_bound_add_constants(arch, @mutable bufs.bound);
         bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
             opcode: |selected_ir|::SEL_OP_COPY_I64,
@@ -1869,8 +1846,7 @@ machine seed_saturating_arith_program(
 public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64: all 6 saturating forms (including r14/r15 swap & dst==lhs/rhs aliasing) emit cleanly.
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     let x64_sat: |emitter|::EmittedNativeImage = emit_image(
@@ -2000,8 +1976,7 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     )
         requires index <= expected.length
         terminates by expected.length - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < expected.length && index < bytes.length {
             true -> {
                 require_ok(bytes[index] == expected[index]);
@@ -2015,8 +1990,7 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
 public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64 (Linux ELF64 & Windows PE64): saving/restoring rbx (3) and r12 (12) on helper function
     //    emits PUSH rbx (1B) + PUSH r12 (2B) + SUB RSP, 16 (4B) and ADD RSP, 16 (4B) + POP r12 (2B) + POP rbx (1B)
     //    = +6 bytes over `SUB/ADD RSP, 32` (down from +20 bytes!).
@@ -2097,8 +2071,7 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
 public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Verify all 10 canonical TERM_COND_* (2..11, including signed ILE=10 and IGT=11) fused branch opcodes on x86-64 and AArch64.
     // Block 1 has CMP_RR(r0, r1) + SEL_TERM_FUSED_CMP_BRANCH(taken=3, fallthrough=2);
     // since fallthrough=2 is adjacent, Stage 04 elides the trailing JMP/B and emits only Jcc/B.cond -> block 3.
@@ -2222,8 +2195,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     )
         requires x64_jccs.length <= 16u64 && x64_jccs.length == arm_conds.length && idx <= x64_jccs.length
         terminates by x64_jccs.length - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < x64_jccs.length {
             false -> {},
             true -> {
@@ -2291,8 +2263,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
 public machine test_parameter_move_precedes_first_branch_target(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.abi = 1;
     bufs.bound.scalar_calls = |bound_ir|::ScalarCallLayout { register_count: 6, registers: [7, 6, 2, 1, 8, 9, 0, 0], .. };
@@ -2414,8 +2385,7 @@ public machine test_parameter_move_precedes_first_branch_target(
 public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64 MOV_IMM64(-1) -> single 4-byte MOVN X0, #0 (0x9280_0000) + 4-byte RET = 8 bytes!
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.instruction_count = 1u64;
@@ -2491,8 +2461,7 @@ public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(
 public machine test_emit_aarch64_cbz_cbnz_and_shifted_imm12(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64 shifted-12-bit immediates: ADD_RI(x0, x0, 4096) + CMP_RI(x0, 65536) + RET = 12 bytes!
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.instruction_count = 2u64;
@@ -2579,8 +2548,7 @@ public machine test_emit_aarch64_cbz_cbnz_and_shifted_imm12(
 public machine test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 4 logical-immediate instructions + RET = 20 bytes (down from 44 bytes with MOVZ/MOVK + RR)!
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.instruction_count = 4u64;
@@ -2639,8 +2607,7 @@ public machine test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(
 public machine test_emit_x86_64_lea_three_operand_add_sub_ri(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Non-destructive 3-operand ADD_RI(rdx, rdi, 42) + SUB_RI(rax, rdx, 16) + RET:
     //   LEA RDX, [RDI + 42]: 48 8D 57 2A (4 bytes, down from MOV+ADD 7 bytes)
     //   LEA RAX, [RDX - 16]: 48 8D 42 F0 (4 bytes, down from MOV+SUB 7 bytes)
@@ -2685,8 +2652,7 @@ public machine test_emit_x86_64_lea_three_operand_add_sub_ri(
 public machine test_emit_x86_64_compact_shift_by_one_and_lea_double(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. SHL_RI(rax, rdi, 1) -> LEA RAX, [RDI + RDI]: 48 8D 04 3F (4 bytes, down from MOV+SHL 7 bytes)
     // 2. SHR_U_RI(rax, rax, 1) -> SHR RAX, 1: 48 D1 E8 (3 bytes, down from 4 bytes)
     // 3. SHR_S_RI(rax, rax, 1) -> SAR RAX, 1: 48 D1 F8 (3 bytes, down from 4 bytes)
@@ -2737,8 +2703,7 @@ public machine test_emit_x86_64_compact_shift_by_one_and_lea_double(
 public machine test_emit_aarch64_mvn_cmn_and_x86_64_not_neg_imm(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64:
     //    - XOR_RI(x0, x1, !0) -> MVN X0, X1 (0xAA21_03E0, 4 bytes)
     //    - ADD_RI(x0, x0, -16) -> SUB X0, X0, #16 (0xD100_4000, 4 bytes)
@@ -2861,8 +2826,7 @@ public machine test_emit_aarch64_mvn_cmn_and_x86_64_not_neg_imm(
 public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64:
     //    - ADD X0, X1, X2, LSR #4 -> 0x8B42_1020 (20 10 42 8B)
     //    - AND X0, X1, X2, ASR #8 -> 0x8A82_2020 (20 20 82 8A)
@@ -2943,8 +2907,7 @@ public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
 public machine test_emit_x86_64_inc_dec_and_identity_zero_shift_elision(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64:
     //    - ADD_RI(rax, rax, 1) -> INC RAX: 48 FF C0 (3 bytes)
     //    - SUB_RI(rax, rax, 1) -> DEC RAX: 48 FF C8 (3 bytes)
@@ -3043,8 +3006,7 @@ public machine test_emit_x86_64_inc_dec_and_identity_zero_shift_elision(
 public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. LOAD_MEM(rax, [rdi + 0], w=8)  -> MOV RAX, [RDI]:     48 8B 07 (3 bytes, down from 7)
     // 2. STORE_MEM([rdi + 8], rax, w=8) -> MOV [RDI + 8], RAX: 48 89 47 08 (4 bytes, down from 7)
     // 3. LOAD_MEM(rax, [rbp + 0], w=8)  -> MOV RAX, [RBP + 0]: 48 8B 45 00 (4 bytes, rbp requires disp8!)
@@ -3100,8 +3062,7 @@ public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
 public machine test_emit_x86_64_compact_frame_and_spill_slots(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Frame of 16 bytes with 1 callee-saved reg (rbx=3, mask=8) and 1 spill slot:
     // - Prologue: PUSH RBX (53, 1 byte) + SUB RSP, 8 (48 83 EC 08, 4 bytes) = 5 bytes (down from 9 bytes!)
     // - Body: MOV_IMM64(spill_slot=1, 42) -> MOV r10d, 42 (6 bytes) + MOV [RSP], r10 (4C 89 14 24, 4 bytes)
@@ -3148,8 +3109,7 @@ public machine test_emit_x86_64_compact_frame_and_spill_slots(
 public machine test_emit_sel_op_neg_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64: NEG RAX (48 F7 D8, 3 bytes) + RET (C3, 1 byte) = 4 bytes!
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instruction_count = 1u64;
@@ -3210,8 +3170,7 @@ public machine test_emit_sel_op_neg_x86_64_and_aarch64(
 public machine test_emit_sel_op_mul_ri_x86_64_imm8_and_imm32(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. IMUL RAX, RDI, 77  -> 48 6B C7 4D (4 bytes, non-destructive 3-operand imm8!)
     // 2. IMUL RAX, RAX, 1000 -> 48 69 C0 E8 03 00 00 (7 bytes, imm32!)
     // 3. RET -> C3 (1 byte) => Total = 12 bytes!
@@ -3252,8 +3211,7 @@ public machine test_emit_sel_op_mul_ri_x86_64_imm8_and_imm32(
 public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64: B0 `TBNZ X0, #35, B2` (fallthrough B1) -> 0xB718_0040 (4 bytes) + B1 RET (4B) + B2 RET (4B) = 12 bytes!
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.block_count = 3u64;
@@ -3363,8 +3321,7 @@ public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
 public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64:
     //    - TEST RDI, RSI: 48 85 F7 (3 bytes)
     //    - TEST EAX, 7:   A9 07 00 00 00 (5 bytes)
@@ -3459,8 +3416,7 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
 public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64: BIC X0, X0, X1 (0x8A21_0000), ORN X0, X0, X1 (0xAA21_0000), EON X0, X0, X1 (0xCA21_0000), RET = 16 bytes!
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.instruction_count = 3u64;
@@ -3537,8 +3493,7 @@ public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
 public machine test_emit_x86_64_short_rax_imm32_encodings(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ADD RAX, 1000  -> 48 05 E8 03 00 00 (6 bytes, down from 7)
     // 2. CMP RAX, 1000  -> 48 3D E8 03 00 00 (6 bytes, down from 7)
     // 3. RET            -> C3 (1 byte) => Total = 13 bytes!
@@ -3580,8 +3535,7 @@ public machine test_emit_x86_64_short_rax_imm32_encodings(
 public machine test_emit_arm64_pre_post_index_prologue_and_epilogue(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Single LR save (`has_calls = true`, `spill_slot_count = 0`, `frame_bytes = 16`):
     //    - STR X30, [SP, #-16]! (0xF81F_0FFE = [254, 15, 31, 248])
     //    - LDR X30, [SP], #16   (0xF841_07FE = [254, 7, 65, 248])
@@ -3629,8 +3583,7 @@ public machine test_emit_arm64_pre_post_index_prologue_and_epilogue(
 public machine test_emit_sel_op_ror_ri_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64: ROR RAX, 1 (48 D1 C8, 3B) + ROR RAX, 7 (48 C1 C8 07, 4B) + RET (C3, 1B) = 8 bytes!
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instruction_count = 2u64;
@@ -3694,8 +3647,7 @@ public machine test_emit_sel_op_ror_ri_x86_64_and_aarch64(
 public machine test_emit_sel_op_csel_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64:
     //    - CSEL(dst=rax(0), true=rdi(7), false=rax(0), cond=5 ILT) -> CMOVL RAX, RDI (48 0F 4C C7, 4B, 0 extra MOV!)
     //    - CSEL(dst=rax(0), true=rax(0), false=rsi(6), cond=5 ILT) -> CMOVGE RAX, RSI (48 0F 4D C6, 4B, inverted cond, 0 extra MOV!)
@@ -3768,8 +3720,7 @@ public machine test_emit_sel_op_csel_x86_64_and_aarch64(
 public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 2-block x86-64 loop:
     //   Block 1 (offset 0): ADD_RI(rax, 1) (3B `INC RAX`: 48 FF C0) + CMP_RI(rax, 10) (4B `CMP RAX, 10`) + FUSED_CMP_BRANCH(ILT=5, taken=1, fallthrough=2)
     //     -> backward Jcc to Block 1 (offset 0) from offset 7: `JL rel8` = `7C F7` (-9 = 0xF7 = 247, 2 bytes instead of 6! 0 branch patches!)
@@ -3848,8 +3799,7 @@ public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
 public machine test_emit_x86_64_elides_redundant_rex_on_mat_bool_and_narrow_mem(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. MAT_BOOL(rax=0, EQ=0): SETE AL (0F 94 C0, 3B) + MOVZX EAX, AL (0F B6 C0, 3B) = 6 bytes (down from 8)!
     // 2. LOAD_MEM(eax=0, [rdi=7], w=4): 8B 07 (2 bytes, down from 3)!
     // 3. LOAD_MEM(eax=0, [rdi=7], w=1): 0F B6 07 (3 bytes, down from 4)!
@@ -3922,8 +3872,7 @@ public machine test_emit_x86_64_elides_redundant_rex_on_mat_bool_and_narrow_mem(
 public machine test_emit_arm64_multireg_pre_post_index_stp_ldp(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64 3 saved regs (LR + x19 + x20), frame_bytes=32, spill_slot_count=0:
     //    Prologue: STP x19, x30, [SP, #-32]! (4B) + STR x20, [SP, #24] (4B) = 8B (saves 4B).
     //    Epilogue: LDR x20, [SP, #24] (4B) + LDP x19, x30, [SP], #32 (4B) + RET (4B) = 12B (saves 4B).
@@ -3971,8 +3920,7 @@ public machine test_emit_arm64_multireg_pre_post_index_stp_ldp(
 public machine test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64 rbx + r12 with frame_size_bytes = 16 (remaining_bytes = 0, SUB/ADD RSP elided):
     //    PUSH rbx (53) + PUSH r12 (41 54) + POP r12 (41 5C) + POP rbx (5B) + RET (C3) = 7 bytes!
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -4017,8 +3965,7 @@ public machine test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue(
 public machine test_emit_aarch64_sel_op_mneg(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // AArch64: MNEG X0, X1, X2 (MSUB X0, X1, X2, XZR) = 0x9B02_FC20 (20 FC 02 9B, 4B) + RET (4B) = 8 bytes!
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.instruction_count = 1u64;
@@ -4048,8 +3995,7 @@ public machine test_emit_aarch64_sel_op_mneg(
 public machine test_emit_x86_64_scaled_index_lea(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. LEA RAX(0), [RDI(7) + RSI(6) * 8]: 48 8D 04 F7 (4B)
     // 2. LEA R8(8), [RBP(5) + R12(12) * 4 + 0]: 4E 8D 44 A5 00 (5B, RBP base needs mod=01 disp8=0)
     // 3. RET: C3 (1B) => Total = 10 bytes!
@@ -4094,8 +4040,7 @@ public machine test_emit_x86_64_scaled_index_lea(
 public machine test_emit_x86_64_compact_and_masks_movzx_mov32_and32(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AND_RI(RAX, RCX, 0xFF) -> MOVZX EAX, CL (3B: 0F B6 C1)
     // 2. AND_RI(RAX, RDI, 0xFFFF) -> MOVZX EAX, DI (3B: 0F B7 C7)
     // 3. AND_MASK(RAX, RSI, 0xFFFF_FFFF) -> MOV EAX, ESI (2B: 89 F0)
@@ -4154,8 +4099,7 @@ public machine test_emit_x86_64_compact_and_masks_movzx_mov32_and32(
 public machine test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64: MAT_BOOL(RAX, IGE=6) -> SETGE AL (0F 9D C0) + MOVZX (0F B6 C0);
     //            MAT_BOOL(RAX, UGT=9) -> SETA AL (0F 97 C0) + MOVZX (0F B6 C0); RET (C3) = 13B!
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -4227,8 +4171,7 @@ public machine test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64(
 public machine test_emit_mul_ri_lea_x86_64_and_shifted_add_sub_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64:
     //    MUL_RI RAX, RDI, 3 -> LEA RAX, [RDI + RDI*2] = 48 8D 04 7F (4B)
     //    MUL_RI R8, R9, 5   -> LEA R8, [R9 + R9*4]   = 4F 8D 04 89 (4B)
@@ -4327,8 +4270,7 @@ public machine test_emit_mul_ri_lea_x86_64_and_shifted_add_sub_aarch64(
 public machine test_emit_aarch64_ubfx_and_sbfx(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // AArch64:
     //   UBFX X0, X1, #8, #8  -> UBFM X0, X1, #8, #15 = 0xD348_3C20 (4B)
     //   SBFX X0, X0, #16, #8 -> SBFM X0, X0, #16, #23 = 0x9350_5C00 (4B)
@@ -4373,8 +4315,7 @@ public machine test_emit_aarch64_ubfx_and_sbfx(
 public machine test_emit_aarch64_split24_add_sub_and_bitwise_identities(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // AArch64:
     //   ADD_RI X0, X1, 0x12345  -> ADD X0, X1, #18, LSL #12 (0x9140_4820) + ADD X0, X0, #837 (0x910D_1400) = 8B (vs 12B!)
     //   ADD_RI X0, X0, -0x12345 -> SUB X0, X0, #18, LSL #12 (0xD140_4800) + SUB X0, X0, #837 (0xD10D_1400) = 8B (vs 12B!)
@@ -4449,8 +4390,7 @@ public machine test_emit_aarch64_split24_add_sub_and_bitwise_identities(
 public machine test_emit_aarch64_ror_shifted_logical_alu(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // AArch64:
     //   EOR X0, X1, X2, ROR #16 -> 0xCAC2_4020 (4B: 20 40 C2 CA)
     //   AND X0, X1, X2, ROR #7  -> 0x8AC2_1C20 (4B: 20 1C C2 8A)
@@ -4495,8 +4435,7 @@ public machine test_emit_aarch64_ror_shifted_logical_alu(
 public machine test_emit_self_operand_alu_rr_fast_paths_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64:
     //    SUB_RR RAX, RDI, RDI -> XOR EAX, EAX = 31 C0 (2B)
     //    XOR_RR R8, R9, R9    -> XOR R8D, R8D = 45 31 C0 (3B)
@@ -4598,8 +4537,7 @@ public machine test_emit_self_operand_alu_rr_fast_paths_x86_64_and_aarch64(
 public machine test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64:
     //    CSINC X0, X1, X2, EQ -> 0x9A82_0420 (4B)
     //    CSINV X3, X4, X5, NE -> 0xDA85_1083 (4B)
@@ -4690,8 +4628,7 @@ public machine test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants
 public machine test_emit_x86_64_mul_and_ri_identities_and_short_test_rax(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // x86-64:
     //   MUL_RI RAX, RDI, 0  -> XOR EAX, EAX = 31 C0 (2B)
     //   MUL_RI RDI, RDI, 1  -> 0B (elided)
@@ -4775,8 +4712,7 @@ public machine test_emit_x86_64_mul_and_ri_identities_and_short_test_rax(
 public machine test_emit_aarch64_csel_xzr_zero_one_all_ones(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // AArch64:
     //   CSEL  X0, X1, XZR, EQ -> 0x9A9F_0020 (4B)
     //   CSINC X2, X3, XZR, NE -> 0x9A9F_1462 (4B)
@@ -4835,8 +4771,7 @@ public machine test_emit_aarch64_csel_xzr_zero_one_all_ones(
 public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64:
     //    ADD X0, X1, W2, UXTB    -> 0x8B22_0020 = [32, 0, 34, 139] (4B)
     //    SUB X3, X4, W5, SXTW    -> 0xCB25_C083 = [131, 192, 37, 203] (4B)
@@ -4923,8 +4858,7 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
 public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invalid(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64 shifted & extended CMP_RR:
     //    CMP X1, X2, LSL #3    -> 0xEB02_0C3F = [63, 12, 2, 235] (4B)
     //    CMP X1, X2, ASR #4    -> 0xEB82_103F = [63, 16, 130, 235] (4B)
@@ -5033,8 +4967,7 @@ public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invali
 public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64 shifted TST & BICS:
     //    TST X1, X2, ROR #5       -> 0xEAC2_143F = [63, 20, 194, 234] (4B)
     //    BICS XZR, X3, X4         -> 0xEA24_007F = [127, 0, 36, 234] (4B)
@@ -5121,8 +5054,7 @@ public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
 public machine test_packed_load_before_jump_observes_successor_flags(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |selected_ir|::SEL_OP_LOAD_MEM,
@@ -5180,8 +5112,7 @@ public machine test_packed_load_before_jump_observes_successor_flags(
 public machine test_zero_materialization_respects_live_x86_flags(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Zero before CMP may use XOR. The zero between CMP and JNE must
     // preserve the unequal result, even when no instruction reads flags.
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -5262,8 +5193,7 @@ public machine test_zero_materialization_respects_live_x86_flags(
 public machine test_aarch64_shifted_alu_image_words(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // GNU binutils 2.44, aarch64-linux-gnu-as, then objcopy -O binary -j .text.
     // Assemble ADD/SUB/AND/ORR/EOR/BIC/ORN/EON X3, X1, X0 with each legal
     // LSL/LSR/ASR/ROR #0..63, then ADD/SUB X3, X1, W0 with UXTB/H/W and
@@ -5321,8 +5251,7 @@ machine check_shift_series(
     first_word: u32
 )
     requires count > 0u64 && count <= 64u64
-    crashes? Trap
-{
+    crashes? Trap {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.instruction_count = count;
     bufs.bound.blocks[0].instructions_len = count;
@@ -5350,8 +5279,7 @@ machine check_shift_series(
         bytes: @mutable [u8],
         index: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < bytes.length {
             false -> {
                 crash Trap;
@@ -5370,8 +5298,7 @@ machine check_shift_series(
         index: u64
     )
         requires index <= count && count <= 64u64
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
@@ -5395,8 +5322,7 @@ machine check_shift_series(
         remaining: u64,
         offset: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u64 -> true,
             bytes.length < 4u64 || offset > bytes.length - 4u64 -> false,
@@ -5418,8 +5344,7 @@ machine fill_page(
     i: u64
 )
     requires i <= 412
-    terminates by 412 - i
-{
+    terminates by 412 - i {
     transition i < 412 {
         true -> {
             bound.instructions[i] = |bound_ir|::BoundInstructionEntry {
@@ -5442,8 +5367,7 @@ machine fill_page(
 public machine test_jump_patch_crosses_text_page(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instruction_count = 414;
     bufs.bound.blocks[0].instructions_len = 412;
@@ -5504,8 +5428,7 @@ public machine test_jump_patch_crosses_text_page(
 public machine test_aarch64_trapping_shift_image_words(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.instructions[1].immediate_value = 3u64;
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
@@ -5560,8 +5483,7 @@ public machine test_aarch64_trapping_shift_image_words(
     )
         requires index <= words.length
         terminates by words.length - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < words.length {
             false -> {},
             true -> {
@@ -5577,8 +5499,7 @@ public machine test_aarch64_trapping_shift_image_words(
 public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64:
     //    CLZ u64 (RAX <- RDI): 48 0F BD C7  75 05 B8 7F 00 00 00  83 F0 3F (14B)
     //    CTZ u32 (R8  <- R9):  45 0F BC C1  75 06 41 B8 20 00 00 00        (12B)
@@ -5833,8 +5754,7 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
     )
         requires index <= words.length
         terminates by words.length - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < words.length {
             false -> {},
             true -> {
@@ -5856,8 +5776,7 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
 public machine test_direct_result_pair_swaps_and_spills(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[0].destination_preg = 2;
     bufs.bound.instructions[0].high_result = |bound_ir|::ResultHome { present: true, preg: 0, .. };
@@ -5932,8 +5851,7 @@ public machine test_direct_result_pair_swaps_and_spills(
         index: u64
     ) -> bool
         requires index <= expected.length
-        terminates by expected.length - index
-    {
+        terminates by expected.length - index {
         let at: u64 = start +| index;
         transition {
             index == expected.length -> true,
@@ -5946,8 +5864,7 @@ public machine test_direct_result_pair_swaps_and_spills(
 public machine test_indirect_result_addresses_follow_the_target_abi(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.scalar_calls = |bound_ir|::ScalarCallLayout { register_count: 6, registers: [7, 6, 2, 1, 8, 9, 0, 0], .. };
     bufs.bound.functions[0].frame_size_bytes = 32;
@@ -5995,8 +5912,7 @@ public machine test_indirect_result_addresses_follow_the_target_abi(
 public machine test_emit_instruction_forms(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(bufs);
     run_emit_subtest::<test_emit_x86_64_lea_three_operand_add_sub_ri>();
     run_emit_subtest::<test_emit_x86_64_compact_shift_by_one_and_lea_double>();
@@ -6045,8 +5961,7 @@ public machine test_emit_instruction_forms(
 public machine test_emit_pipeline_entrypoints(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // emit_pipeline: unadmitted zeroed program with PROFILE_NONE fails closed
     let refused: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
         @mutable bufs.workspace.text_bytes[..],
@@ -6082,8 +5997,7 @@ public machine test_emit_pipeline_entrypoints(
 public machine test_emit_empty_selections_disables_x86_optimizations(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. XOR r32, r32 zero materialization is gated on OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION.
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instruction_count = 1u64;
@@ -6187,8 +6101,7 @@ public machine test_emit_pipeline_cases(
     bufs: @mutable EmitTestBuffers
 )
     satisfies EmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_jump_patch_crosses_text_page(bufs);
     test_hosted_stack_uses_reachable_peak(bufs);
     run_emit_subtest::<test_entry_after_trap_block>();
@@ -6225,8 +6138,7 @@ public machine test_emit_pipeline_cases(
 public machine test_entry_after_trap_block(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Stage 03 preserves layout order independently of the control-flow entry.
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instruction_count = 0;
@@ -6270,8 +6182,7 @@ public machine test_entry_after_trap_block(
 public machine test_emit_alpha_batched_relocatable_link(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let no_opts: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
 
     // Batch 0 of 2: fn 1 (main) calls forward fn 2() in Batch 1.
@@ -6385,8 +6296,7 @@ machine seed_alpha_chain_batch(
         && batch_count <= 16u64
         && total_functions <= 1024u64
         && first_index <= total_functions
-        && batch_count <= total_functions - first_index
-{
+        && batch_count <= total_functions - first_index {
     bound.admitted = true;
     bound.target_arch = |bound_ir|::BOUND_ARCH_ALPHA;
     bound.abi = |bound_ir|::BOUND_ABI_ALPHA;
@@ -6405,8 +6315,7 @@ machine seed_alpha_chain_batch(
         inst_cursor: u64
     )
         requires local_idx <= count && count <= 16u64 && total <= 1024u64 && base <= total && count <= total - base && inst_cursor <= local_idx
-        terminates by count - local_idx
-    {
+        terminates by count - local_idx {
         transition local_idx < count {
             false -> {
                 prog.instruction_count = inst_cursor;
@@ -6468,8 +6377,7 @@ machine run_alpha_chain_batches(
     total_functions: u64
 ) -> |emitter|::EmittedNativeImage
     requires first_index < total_functions && total_functions <= 1024u64
-    terminates by total_functions - first_index
-{
+    terminates by total_functions - first_index {
     let remaining: u64 = total_functions - first_index;
     let batch_count: u64 = match remaining <= 16u64 {
         true -> remaining,
@@ -6519,8 +6427,7 @@ machine run_alpha_chain_batches(
 public machine test_emit_alpha_batched_over_128_functions(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable large_text: [u8; 32768];
     mutable large_symbols: [|alpha|::AlphaPackageSymbol; 160];
     mutable large_patches: [|alpha|::AlphaCallPatch; 160];
@@ -6590,8 +6497,7 @@ public machine test_emit_alpha_batched_over_128_functions(
 machine test_hosted_stack_uses_reachable_peak(
     bufs: @mutable EmitTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let frames: @mutable |hosted_stack|::Frames = @mutable bufs.workspace.state.frames;
     require_ok(|hosted_stack|::begin_function(frames, 0, 9, 9000000, 0));
     require_ok(|hosted_stack|::begin_function(frames, 1, 2, 8323056, 0));

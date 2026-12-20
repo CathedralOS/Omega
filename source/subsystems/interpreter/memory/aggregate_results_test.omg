@@ -25,8 +25,7 @@ machine declaration(
     writer: @mutable |wire|::WireWriter,
     bufs: @mutable |fixtures|::EngineTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let offset: u64 = writer.offset;
     _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 3);
     mutable field: |fields|::FieldDeclaration = |fields|::FieldDeclaration {
@@ -105,8 +104,7 @@ machine begin(
     calls: @[|requests|::Site]
 ) -> |requests|::Pending
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     declaration(@mutable writer, bufs);
@@ -167,8 +165,7 @@ machine reply(
     cells: @[|results|::Field],
     bytes: @[u8]
 ) -> |engine|::RecordStart
-    terminates?
-{
+    terminates? {
     |engine|::resume_record_with_fields(@bufs.semantic[..], calls, serial, 22, cells, bytes, @bufs.tables, @mutable bufs.vm)
 }
 
@@ -198,8 +195,7 @@ public machine test_record_values_resume_at_the_next_selected_call(
 )
     satisfies AggregateResultTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable calls: [|requests|::Site; 2] = [|tests|::site(), |tests|::site()];
     calls[1].operation_id = 203;
     let cells: [|results|::Field; 3] = fields_for_reply();
@@ -231,8 +227,7 @@ public machine test_wrong_reply_cannot_materialize_a_partial_record(
 )
     satisfies AggregateResultTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable calls: [|requests|::Site; 2] = [|tests|::site(), |tests|::site()];
     calls[1].operation_id = 203;
     mutable cells: [|results|::Field; 3] = fields_for_reply();

@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_postorder_term_table_leaf_and_canonical_handles()
     satisfies TermTablesAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
     // 1. Single-row leaf fast path (0 handles) -> ok
@@ -57,8 +55,7 @@ public machine test_postorder_term_table_leaf_and_canonical_handles()
 
 public machine test_access_views_lifecycles_and_structural_paths()
     satisfies TermTablesAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Access view tags & region permissions
     require_true(|avp|::decode_accessor_kind(0u8) == 0u8);
     require_true(|avp|::decode_accessor_kind(3u8) == 3u8);
@@ -121,8 +118,7 @@ public machine test_access_views_lifecycles_and_structural_paths()
 
 public machine test_term_table_bounds_forward_refs_and_zero_mutation_paths()
     satisfies TermTablesAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
     // 1. Single-row leaf with OOB first_handle returns 4 (OutOfBounds), not 0.
@@ -158,8 +154,7 @@ public machine test_term_table_bounds_forward_refs_and_zero_mutation_paths()
 
 public machine test_wired_term_tables_and_access_entrypoints()
     satisfies TermTablesAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::term_tables_validate_region_permissions(0u16));
     require_true(!|ep|::term_tables_validate_region_permissions(1u16));
 

@@ -78,8 +78,7 @@ machine init_peer_order_loop(
     peer_index: u64
 )
     requires peer_count <= order.length && peer_index <= peer_count
-    terminates by peer_count - peer_index
-{
+    terminates by peer_count - peer_index {
     transition peer_index < peer_count {
         true -> {
             order[peer_index] = peer_index;
@@ -95,8 +94,7 @@ machine peer_order_before(
     right_peer: u64,
     adjacency: @[u64]
 ) -> bool
-    requires left_peer < adjacency.length && right_peer < adjacency.length
-{
+    requires left_peer < adjacency.length && right_peer < adjacency.length {
     let left_deg: u64 = popcount_u64(adjacency[left_peer]);
     let right_deg: u64 = popcount_u64(adjacency[right_peer]);
     match left_deg != right_deg {
@@ -112,8 +110,7 @@ machine peer_order_is_sorted_loop(
     idx: u64
 ) -> bool
     requires peer_count <= order.length && peer_count <= adjacency.length && idx > 0u64 && idx <= peer_count
-    terminates by peer_count - idx
-{
+    terminates by peer_count - idx {
     match idx < peer_count {
         false -> true,
         true -> {
@@ -135,8 +132,7 @@ machine peer_order_sift_down(
     root_index: u64
 )
     requires peer_count <= order.length && peer_count <= adjacency.length && heap_len <= peer_count && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -181,8 +177,7 @@ machine peer_order_heapify_loop(
     next_root: u64
 )
     requires peer_count <= order.length && peer_count <= adjacency.length && next_root <= peer_count
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -200,8 +195,7 @@ machine peer_order_extract_loop(
     heap_len: u64
 )
     requires peer_count <= order.length && peer_count <= adjacency.length && heap_len <= peer_count
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -221,8 +215,7 @@ machine sort_peer_order_loop(
     peer_count: u64,
     outer_index: u64
 )
-    requires peer_count <= order.length && peer_count <= adjacency.length && outer_index <= peer_count
-{
+    requires peer_count <= order.length && peer_count <= adjacency.length && outer_index <= peer_count {
     match peer_count <= 1u64 {
         true -> {},
         false ->
@@ -248,8 +241,7 @@ machine add_clique_seeds_loop(
 ) -> bool
     requires peer_count <= adjacency.length && peer_count <= FRONTIER_MAX_PEERS
     requires seed_count <= seeds.length && seed_index <= seed_count
-    terminates by seed_count - seed_index
-{
+    terminates by seed_count - seed_index {
     transition seed_index < seed_count {
         true -> {
             let seed: u64 = seeds[seed_index];
@@ -285,8 +277,7 @@ machine extend_clique_greedy_loop(
 )
     requires peer_count <= order.length && peer_count <= adjacency.length && peer_count <= FRONTIER_MAX_PEERS
     requires order_index <= peer_count
-    terminates by peer_count - order_index
-{
+    terminates by peer_count - order_index {
     transition order_index < peer_count {
         true -> {
             let peer: u64 = order[order_index];
@@ -320,8 +311,7 @@ public machine find_shortage_clique(
     capacity: u64,
     out_members: @mutable [u64]
 ) -> u64
-    ensures result <= out_members.length
-{
+    ensures result <= out_members.length {
     match capacity == 0u64 || peer_count > adjacency.length || peer_count > FRONTIER_MAX_PEERS || seed_count == 0u64 || seed_count > seeds.length {
         true -> 0u64,
         _ -> {
@@ -352,8 +342,7 @@ machine seed_position_in_slice(
     seed_index: u64
 ) -> u64
     requires seed_count <= seeds.length && seed_index <= seed_count
-    terminates by seed_count - seed_index
-{
+    terminates by seed_count - seed_index {
     transition seed_index < seed_count {
         true ->
             match seeds[seed_index] == target_peer {
@@ -373,8 +362,7 @@ machine count_seed_overlap_loop(
     acc: u64
 ) -> u64
     requires member_count <= members.length && seed_count <= seeds.length && member_index <= member_count
-    terminates by member_count - member_index
-{
+    terminates by member_count - member_index {
     transition member_index < member_count {
         true -> {
             let hit: bool = seed_position_in_slice(seeds, seed_count, members[member_index], 0u64) < seed_count;
@@ -395,8 +383,7 @@ machine copy_u64_slice_loop(
     elem_index: u64
 )
     requires count <= src.length && count <= dst.length && elem_index <= count
-    terminates by count - elem_index
-{
+    terminates by count - elem_index {
     transition elem_index < count {
         true -> {
             dst[elem_index] = src[elem_index];
@@ -413,8 +400,7 @@ machine fill_seed_rank_default_loop(
     idx: u64
 )
     requires peer_count <= rank_table.length && idx <= peer_count
-    terminates by peer_count - idx
-{
+    terminates by peer_count - idx {
     match idx < peer_count {
         false -> {},
         true -> {
@@ -432,8 +418,7 @@ machine populate_seed_ranks_loop(
     idx: u64
 )
     requires peer_count <= rank_table.length && seed_count <= seeds.length && idx <= seed_count
-    terminates by seed_count - idx
-{
+    terminates by seed_count - idx {
     match idx < seed_count {
         false -> {},
         true -> {
@@ -460,8 +445,7 @@ machine member_seed_rank(
     seed_count: u64,
     member: u64
 ) -> u64
-    requires peer_count <= rank_table.length
-{
+    requires peer_count <= rank_table.length {
     match member < peer_count {
         true -> rank_table[member],
         false -> seed_count
@@ -477,8 +461,7 @@ machine members_seed_rank_sorted_loop(
     idx: u64
 ) -> bool
     requires member_count <= members.length && peer_count <= rank_table.length && idx > 0u64 && idx <= member_count
-    terminates by member_count - idx
-{
+    terminates by member_count - idx {
     match idx < member_count {
         false -> true,
         true -> {
@@ -500,8 +483,7 @@ machine member_order_lt(
     left_orig: u64,
     right_orig: u64
 ) -> bool
-    requires peer_count <= rank_table.length
-{
+    requires peer_count <= rank_table.length {
     match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
         false -> false,
         true -> {
@@ -527,8 +509,7 @@ machine init_member_order_scratch_loop(
     idx: u64
 )
     requires member_count <= members.length && member_count <= order_scratch.length && member_count <= copy_scratch.length && idx <= member_count
-    terminates by member_count - idx
-{
+    terminates by member_count - idx {
     match idx < member_count {
         false -> {},
         true -> {
@@ -549,8 +530,7 @@ machine sift_down_member_order(
     root_index: u64
 )
     requires peer_count <= rank_table.length && heap_len <= order_scratch.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -597,8 +577,7 @@ machine build_member_order_heap(
     next_root: u64
 )
     requires peer_count <= rank_table.length && heap_len <= order_scratch.length && next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -618,8 +597,7 @@ machine extract_member_order_heap(
     heap_len: u64
 )
     requires peer_count <= rank_table.length && heap_len <= order_scratch.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -641,8 +619,7 @@ machine scatter_members_by_order_loop(
     idx: u64
 )
     requires member_count <= members.length && member_count <= order_scratch.length && member_count <= copy_scratch.length && idx <= member_count
-    terminates by member_count - idx
-{
+    terminates by member_count - idx {
     match idx < member_count {
         false -> {},
         true -> {
@@ -670,8 +647,7 @@ machine sort_members_by_seed_rank_with_scratch(
     copy_scratch: @mutable [u64]
 )
     requires member_count <= members.length && seed_count <= seeds.length
-    requires peer_count <= rank_table.length && member_count <= order_scratch.length && member_count <= copy_scratch.length
-{
+    requires peer_count <= rank_table.length && member_count <= order_scratch.length && member_count <= copy_scratch.length {
     match member_count <= 1u64 {
         true -> {},
         false -> {
@@ -702,8 +678,7 @@ machine best_single_seed_witness_loop(
     seed_index: u64
 )
     requires seed_count <= seeds.length && seed_index <= seed_count
-    terminates by seed_count - seed_index
-{
+    terminates by seed_count - seed_index {
     transition seed_index < seed_count {
         true -> {
             let single: [u64; 1] = [seeds[seed_index]];
@@ -740,8 +715,7 @@ public machine find_shortage_witness(
     capacity: u64,
     out_members: @mutable [u64]
 ) -> u64
-    ensures result <= out_members.length
-{
+    ensures result <= out_members.length {
     let joint_len: u64 = find_shortage_clique(adjacency, peer_count, seeds, seed_count, capacity, out_members);
     match joint_len > 0u64 {
         true -> joint_len,
@@ -800,8 +774,7 @@ machine views_subset_of_palette_two_ptr(
     requires cand_start <= views.length && cand_len <= views.length - cand_start
     requires palette_start <= views.length && palette_len <= views.length - palette_start
     requires c_off <= cand_len && p_off <= palette_len
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match c_off < cand_len {
         false -> true,
         true ->
@@ -851,8 +824,7 @@ machine views_subset_of_palette(
     palette_len: u64,
     offset: u64
 ) -> bool
-    requires offset <= cand_len
-{
+    requires offset <= cand_len {
     match cand_start <= views.length && cand_len <= views.length - cand_start && palette_start <= views.length && palette_len <= views.length - palette_start {
         false -> false,
         true ->
@@ -870,8 +842,7 @@ machine sorted_views_strictly_ascending_loop(
     offset: u64
 ) -> bool
     requires start <= views.length && len <= views.length - start && offset >= 1u64 && offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset < len {
         false -> true,
         true ->
@@ -889,8 +860,7 @@ machine domain_row_register_seen_earlier(
     idx: u64
 ) -> bool
     requires limit <= domain_rows.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true ->
             match domain_rows[idx].register_id == register_id {
@@ -907,8 +877,7 @@ machine validate_domain_rows_loop(
     row_index: u64
 ) -> bool
     requires row_index <= domain_rows.length
-    terminates by domain_rows.length - row_index
-{
+    terminates by domain_rows.length - row_index {
     transition row_index < domain_rows.length {
         true -> {
             let row: FrontierDomainRow = domain_rows[row_index];
@@ -941,8 +910,7 @@ machine find_domain_row_by_register(
 ) -> u64
     requires row_index <= domain_rows.length
     ensures result <= domain_rows.length
-    terminates by domain_rows.length - row_index
-{
+    terminates by domain_rows.length - row_index {
     transition row_index < domain_rows.length {
         true ->
             match domain_rows[row_index].register_id == register_id {
@@ -964,8 +932,7 @@ machine collect_palette_peers_loop(
     row_index: u64
 ) -> bool
     requires peers.length == 64u64 && peer_row_indices.length == 64u64 && row_index <= domain_rows.length
-    terminates by domain_rows.length - row_index
-{
+    terminates by domain_rows.length - row_index {
     transition row_index < domain_rows.length {
         true -> {
             let row: FrontierDomainRow = domain_rows[row_index];
@@ -1006,8 +973,7 @@ machine find_peer_position(
 ) -> u64
     requires peer_count <= peers.length && peer_index <= peer_count
     ensures result <= peer_count
-    terminates by peer_count - peer_index
-{
+    terminates by peer_count - peer_index {
     transition peer_index < peer_count {
         true ->
             match peers[peer_index] == register_id {
@@ -1023,8 +989,7 @@ machine zero_u64_array(
     elem_index: u64
 )
     requires elem_index <= buf.length
-    terminates by buf.length - elem_index
-{
+    terminates by buf.length - elem_index {
     transition elem_index < buf.length {
         true -> {
             buf[elem_index] = 0u64;
@@ -1039,8 +1004,7 @@ machine zero_u32_array(
     elem_index: u64
 )
     requires elem_index <= buf.length
-    terminates by buf.length - elem_index
-{
+    terminates by buf.length - elem_index {
     transition elem_index < buf.length {
         true -> {
             buf[elem_index] = 0u32;
@@ -1058,8 +1022,7 @@ machine build_adjacency_loop(
     edge_index: u64
 )
     requires peer_count <= 64u64 && peer_count <= peers.length && adjacency.length == 64u64 && edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         true -> {
             let edge: FrontierEdge = edges[edge_index];
@@ -1086,8 +1049,7 @@ machine map_failures_to_seeds_loop(
     fail_index: u64
 ) -> bool
     requires peer_count <= peers.length && failures.length <= seeds.length && fail_index <= failures.length
-    terminates by failures.length - fail_index
-{
+    terminates by failures.length - fail_index {
     transition fail_index < failures.length {
         true -> {
             let pos: u64 = find_peer_position(peers, peer_count, failures[fail_index], 0u64);
@@ -1110,8 +1072,7 @@ machine u32_slice_contains(
     elem_index: u64
 ) -> bool
     requires count <= buf.length && elem_index <= count
-    terminates by count - elem_index
-{
+    terminates by count - elem_index {
     transition elem_index < count {
         true ->
             match buf[elem_index] == target_val {
@@ -1136,8 +1097,7 @@ machine populate_certificate_members_loop(
     requires witness_len <= 64u64 && witness_len <= witness_peers.length && peer_count <= 64u64
     requires peers.length == 64u64 && peer_row_indices.length == 64u64 && deficit <= FRONTIER_MAX_STEPS
     requires elem_index <= witness_len
-    terminates by witness_len - elem_index
-{
+    terminates by witness_len - elem_index {
     transition elem_index < witness_len {
         true -> {
             let peer_pos: u64 = witness_peers[elem_index];
@@ -1186,8 +1146,7 @@ machine backfill_rematerialize_loop(
     obs_index: u64
 )
     requires deficit <= 8u64 && obs_index <= deficit
-    terminates by deficit - obs_index
-{
+    terminates by deficit - obs_index {
     transition obs_index < deficit {
         true -> {
             let reg_id: u32 = cert.obstruction[obs_index];
@@ -1217,8 +1176,7 @@ machine member_bits(
     bits: u64
 ) -> u64
     requires index <= count && count <= members.length
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         true -> {
             let peer: u64 = members[index];
@@ -1237,8 +1195,7 @@ machine contains_shortage(
     bits: u64
 ) -> bool
     requires count <= shortages.length
-    terminates by count
-{
+    terminates by count {
     transition count > 0u64 {
         true ->
             match shortages[count - 1u64] == bits {
@@ -1260,8 +1217,7 @@ machine collect_shortages(
 ) -> u64
     requires index <= seeds.length && count <= index && seeds.length <= shortages.length
     ensures result <= shortages.length
-    terminates by seeds.length - index
-{
+    terminates by seeds.length - index {
     transition index < seeds.length {
         true -> {
             let seed: [u64; 1] = [seeds[index]];
@@ -1289,8 +1245,7 @@ machine coverage_score(
     score: u64
 ) -> u64
     requires count <= shortages.length
-    terminates by count
-{
+    terminates by count {
     transition count > 0u64 {
         true -> {
             let members: u64 = shortages[count - 1u64];
@@ -1316,8 +1271,7 @@ machine best_cover_peer(
     score: u64
 ) -> u64
     requires index <= 64u64
-    terminates by 64u64 - index
-{
+    terminates by 64u64 - index {
     transition index < 64u64 {
         true -> {
             let bit: u64 = 1u64 << index;
@@ -1345,8 +1299,7 @@ machine cover_loop(
 ) -> u64
     requires count <= 8u64
     ensures result <= 8u64
-    terminates by 8u64 - count
-{
+    terminates by 8u64 - count {
     transition coverage_score(shortages, shortages.length, capacity, chosen, FRONTIER_NONE_U64, 0u64) == 0u64 {
         true -> count,
         _ -> {
@@ -1370,8 +1323,7 @@ public machine cover_shortages(
     eligible: u64,
     plan: @mutable [u32]
 ) -> u64
-    ensures result <= 8u64
-{
+    ensures result <= 8u64 {
     match seeds.length <= 8u64 && peers.length <= 64u64 {
         true -> {
             mutable shortages: [u64; 8];
@@ -1392,8 +1344,7 @@ machine eligible_mask(
     mask: u64
 ) -> u64
     requires index <= indices.length
-    terminates by indices.length - index
-{
+    terminates by indices.length - index {
     transition index < indices.length && index < 64u64 {
         true -> {
             let row: u64 = indices[index];
@@ -1543,8 +1494,7 @@ machine u32_arrays_equal_prefix(
     elem_index: u64
 ) -> bool
     requires count <= left.length && count <= right.length && elem_index <= count
-    terminates by count - elem_index
-{
+    terminates by count - elem_index {
     transition elem_index < count {
         true ->
             match left[elem_index] == right[elem_index] {
@@ -1820,8 +1770,7 @@ machine bitset_row_contains_all(
     w: u64
 ) -> bool
     requires w <= row_words && row_words <= chosen_words.length && base <= adj_words.length && row_words <= adj_words.length - base
-    terminates by row_words - w
-{
+    terminates by row_words - w {
     match w < row_words {
         false -> true,
         true ->
@@ -1840,8 +1789,7 @@ machine bitset_row_popcount(
     acc: u64
 ) -> u64
     requires w <= row_words && row_words <= 1024u64 && base <= adj_words.length && row_words <= adj_words.length - base && acc <= 65536u64
-    terminates by row_words - w
-{
+    terminates by row_words - w {
     match w < row_words {
         false -> acc,
         true -> {
@@ -1863,8 +1811,7 @@ machine compute_bitset_degrees_loop(
     peer: u64
 )
     requires peer_count <= 65536u64 && row_words <= 1024u64 && peer_count <= degrees.length && peer <= peer_count
-    terminates by peer_count - peer
-{
+    terminates by peer_count - peer {
     match peer < peer_count {
         false -> {},
         true -> {
@@ -1884,8 +1831,7 @@ machine peer_belongs_after(
     right_peer: u64,
     degrees: @[u64]
 ) -> bool
-    requires left_peer < degrees.length && right_peer < degrees.length
-{
+    requires left_peer < degrees.length && right_peer < degrees.length {
     let ld: u64 = degrees[left_peer];
     let rd: u64 = degrees[right_peer];
     match ld != rd {
@@ -1901,8 +1847,7 @@ machine sift_down_peer_order(
     heap_end: u64
 )
     requires root_index < heap_end && heap_end <= order.length
-    terminates by heap_end - root_index
-{
+    terminates by heap_end - root_index {
     let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1944,8 +1889,7 @@ machine sort_peer_order_heapsort(
     degrees: @[u64],
     peer_count: u64
 )
-    requires peer_count <= order.length
-{
+    requires peer_count <= order.length {
     match peer_count > 1u64 {
         false -> {},
         true -> {
@@ -1961,8 +1905,7 @@ machine sort_peer_order_heapsort(
         rem: u64
     )
         requires n <= arr.length && rem <= n
-        terminates by rem
-    {
+        terminates by rem {
         match rem > 0u64 {
             false -> {},
             true -> {
@@ -1978,8 +1921,7 @@ machine sort_peer_order_heapsort(
         end: u64
     )
         requires end <= arr.length
-        terminates by end
-    {
+        terminates by end {
         match end > 1u64 {
             false -> {},
             true -> {
@@ -2007,8 +1949,7 @@ machine add_clique_seeds_bitset_loop(
 ) -> bool
     requires peer_count <= 65536u64 && row_words > 0u64 && row_words <= 1024u64 && row_words <= chosen_words.length
     requires seed_count <= seeds.length && seed_index <= seed_count
-    terminates by seed_count - seed_index
-{
+    terminates by seed_count - seed_index {
     match seed_index < seed_count {
         false -> true,
         true -> {
@@ -2061,8 +2002,7 @@ machine extend_clique_greedy_bitset_loop(
 )
     requires peer_count <= 65536u64 && peer_count <= order.length && row_words > 0u64 && row_words <= 1024u64 && row_words <= chosen_words.length
     requires order_index <= peer_count
-    terminates by peer_count - order_index
-{
+    terminates by peer_count - order_index {
     match order_index < peer_count {
         false -> {},
         true -> {
@@ -2104,8 +2044,7 @@ public machine find_shortage_clique_bitset(
     chosen_words_scratch: @mutable [u64],
     out_members: @mutable [u64]
 ) -> u64
-    ensures result <= out_members.length
-{
+    ensures result <= out_members.length {
     let needed_words: u64 = frontier_bitset_words(peer_count);
     match capacity == 0u64 || peer_count == 0u64 || peer_count > 65536u64 || row_words == 0u64 || row_words > 1024u64 || row_words < needed_words
             || peer_count * row_words > adj_words.length || seed_count == 0u64 || seed_count > seeds.length || peer_count > degrees_scratch.length
@@ -2160,8 +2099,7 @@ machine count_seed_overlap_unbounded_loop(
     acc: u64
 ) -> u64
     requires member_count <= members.length && seed_count <= seeds.length && member_index <= member_count && acc <= member_index
-    terminates by member_count - member_index
-{
+    terminates by member_count - member_index {
     match member_index < member_count {
         false -> acc,
         true -> {
@@ -2188,8 +2126,7 @@ public machine find_shortage_witness_bitset(
     cand_members_scratch: @mutable [u64],
     out_members: @mutable [u64]
 ) -> u64
-    ensures result <= out_members.length
-{
+    ensures result <= out_members.length {
     let joint_len: u64 = find_shortage_clique_bitset(
         adj_words,
         row_words,
@@ -2264,8 +2201,7 @@ public machine find_shortage_witness_bitset(
         sidx: u64
     )
         requires sc <= seed_list.length && sidx <= sc
-        terminates by sc - sidx
-    {
+        terminates by sc - sidx {
         match sidx < sc {
             false -> {},
             true -> {
@@ -2298,8 +2234,7 @@ machine validate_domain_rows_unbounded_loop(
     row_index: u64
 ) -> bool
     requires row_index <= domain_rows.length
-    terminates by domain_rows.length - row_index
-{
+    terminates by domain_rows.length - row_index {
     match row_index < domain_rows.length {
         false -> true,
         true -> {
@@ -2335,8 +2270,7 @@ machine collect_palette_peers_slice_loop(
     row_index: u64
 ) -> bool
     requires row_index <= domain_rows.length
-    terminates by domain_rows.length - row_index
-{
+    terminates by domain_rows.length - row_index {
     match row_index < domain_rows.length {
         false -> true,
         true -> {
@@ -2390,8 +2324,7 @@ machine build_adjacency_bitset_loop(
     edge_index: u64
 )
     requires peer_count <= peers.length && edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     match edge_index < edges.length {
         false -> {},
         true -> {
@@ -2425,8 +2358,7 @@ public machine certify_shortage_bitset(
 ) -> ShortageCertificateSummary
     ensures result.member_count <= members_out.length
     ensures result.obstruction_count <= obstruction_out.length
-    ensures result.rematerialize_count <= rematerialize_out.length
-{
+    ensures result.rematerialize_count <= rematerialize_out.length {
     let invalid: ShortageCertificateSummary = ShortageCertificateSummary {
         valid: false,
         capacity: 0u64,
@@ -2563,8 +2495,7 @@ public machine certify_shortage_bitset(
         requires witness_len <= witness_peers.length && witness_len <= out_members.length
         requires peer_count <= peers.length && peer_count <= peer_row_indices.length
         requires deficit <= out_obs.length && deficit <= out_remat.length && elem_idx <= witness_len
-        terminates by witness_len - elem_idx
-    {
+        terminates by witness_len - elem_idx {
         match elem_idx < witness_len {
             false -> {},
             true -> {
@@ -2631,8 +2562,7 @@ public machine certify_shortage_bitset(
         obs_idx: u64
     )
         requires deficit <= obs.length && deficit <= out_remat.length && obs_idx <= deficit
-        terminates by deficit - obs_idx
-    {
+        terminates by deficit - obs_idx {
         match obs_idx < deficit {
             false -> {},
             true -> {

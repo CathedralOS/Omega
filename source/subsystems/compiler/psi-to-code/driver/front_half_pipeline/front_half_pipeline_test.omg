@@ -17,8 +17,7 @@ public data FrontHalfTestBufs {
 public data FrontHalfTestFn = machine(bufs: @mutable FrontHalfTestBufs) crashes? Trap;
 
 public machine with_front_half_bufs<const Test: FrontHalfTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: FrontHalfTestBufs;
     Test(@mutable bufs);
 }
@@ -38,8 +37,7 @@ machine all_opt_selections(
 machine require_ok(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -414,8 +412,7 @@ public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch6
     bufs: @mutable FrontHalfTestBufs
 )
     satisfies FrontHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
@@ -454,8 +451,7 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
     bufs: @mutable FrontHalfTestBufs
 )
     satisfies FrontHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_alu_and_logical_imm_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     mutable entry: |publication|::PublishedEntry = |publication|::PublishedEntry { target_profile: 2, .. };
     entry.terminal = |fi|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
@@ -503,8 +499,7 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
     bufs: @mutable FrontHalfTestBufs
 )
     satisfies FrontHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_alu_and_logical_imm_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
@@ -553,8 +548,7 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
 machine check_call_arguments(
     program: @|selected_ir|::SelectedInstructionProgram
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let direct: |selected_ir|::SelectedInstructionEntry = program.instructions[1];
     let external: |selected_ir|::SelectedInstructionEntry = program.instructions[2];
     require_ok(direct.opcode == |selected_ir|::SEL_OP_CALL_DIRECT && direct.call_target_id == 10 && direct.arguments.start == 0 && direct.arguments.count == 2);
@@ -567,8 +561,7 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
     bufs: @mutable FrontHalfTestBufs
 )
     satisfies FrontHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_control_call_and_storage_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
@@ -602,8 +595,7 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
     bufs: @mutable FrontHalfTestBufs
 )
     satisfies FrontHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.entry_machine_id = 99u64;
     let missing_entry: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
@@ -657,8 +649,7 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     bufs: @mutable FrontHalfTestBufs
 )
     satisfies FrontHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operations[5u64].operation_kind = 250u8;
     let bad_op: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
@@ -717,8 +708,7 @@ public machine test_selection_and_rewrites_preserve_the_full_call_span(
     bufs: @mutable FrontHalfTestBufs
 )
     satisfies FrontHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_control_call_and_storage_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.arguments.count = 66;
     bufs.input_program.arguments.values[65] = 4;
@@ -747,8 +737,7 @@ public machine test_front_half_empty_selections_disables_optional_optimizations(
     bufs: @mutable FrontHalfTestBufs
 )
     satisfies FrontHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
@@ -765,8 +754,7 @@ public machine test_admission_finds_entry_after_first_128_functions(
     bufs: @mutable FrontHalfTestBufs
 )
     satisfies FrontHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_base_header(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.function_count = 129;
     bufs.input_program.block_count = 129;
@@ -784,8 +772,7 @@ public machine test_admission_finds_entry_after_first_128_functions(
         index: u64
     )
         requires index <= 129
-        terminates by 129 - index
-    {
+        terminates by 129 - index {
         transition index < 129 {
             true -> {
                 input.functions[index] = |abstract_ir|::AdmittedFunctionInput {

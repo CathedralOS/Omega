@@ -106,8 +106,7 @@ machine bsearch_boundary_id_interior(
     span: u64
 ) -> bool
     requires limit_index <= ids.length && low_index <= limit_index && span <= limit_index - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -172,8 +171,7 @@ machine count_unbound_loop(
     acc: u64
 ) -> u64
     requires index <= required_imports.length && acc <= index
-    terminates by required_imports.length - index
-{
+    terminates by required_imports.length - index {
     match index < required_imports.length {
         false -> acc,
         true -> {

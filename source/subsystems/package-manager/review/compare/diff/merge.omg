@@ -83,8 +83,7 @@ public machine bytes_cmp_bounded(
         i: u64
     ) -> i8
         requires al <= a.length && bl <= b.length && i <= al && i <= bl
-        terminates by al - i
-    {
+        terminates by al - i {
         transition i < al && i < bl {
             true ->
                 match a[i] < b[i] {
@@ -125,8 +124,7 @@ machine rows_valid(
     i: u64
 ) -> bool
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i < rows.length {
         true ->
             match row_valid(@rows[i]) {
@@ -184,8 +182,7 @@ public machine acceptance_row_eq(
 machine row_byte_charge(
     row: @AcceptanceRowRecord
 ) -> u64
-    ensures result <= 160u64
-{
+    ensures result <= 160u64 {
     let kl: u64 = match row.key_len <= MAX_KEY_LEN {
         true -> row.key_len,
         _ -> MAX_KEY_LEN
@@ -250,8 +247,7 @@ public machine append_rows(
     out_offset: u64
 ) -> MergeRowsResult
     requires out_offset <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let inputs_ok: bool = context_valid(@baseline_context) && context_valid(@candidate_context) && rows_valid(baseline, 0u64) && rows_valid(candidate, 0u64);
     let occurrence_changed: bool = !checked_context_eq(@baseline_context, @candidate_context);
     match !inputs_ok {
@@ -306,8 +302,7 @@ public machine append_rows(
     ) -> CountCharge
         requires baseline.length <= |lim|::U64_MAX - candidate.length
         requires li <= baseline.length && ri <= candidate.length
-        terminates by baseline.length - li + candidate.length - ri
-    {
+        terminates by baseline.length - li + candidate.length - ri {
         transition li < baseline.length || ri < candidate.length {
             true ->
                 match li < baseline.length && ri < candidate.length {
@@ -401,8 +396,7 @@ public machine append_rows(
         requires baseline.length <= |lim|::U64_MAX - candidate.length
         requires written <= dst.length && li <= baseline.length && ri <= candidate.length
         ensures result <= dst.length
-        terminates by baseline.length - li + candidate.length - ri
-    {
+        terminates by baseline.length - li + candidate.length - ri {
         transition li < baseline.length || ri < candidate.length {
             true ->
                 match li < baseline.length && ri < candidate.length {

@@ -133,8 +133,7 @@ machine validate_revision_slice_loop(
     prev: u8
 ) -> u64
     requires pos <= buf.length
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition (pos >= buf.length) {
         true -> {
             transition (ends_with_dot_lock_slice(buf, buf.length)) {

@@ -63,8 +63,7 @@ machine exact_args_step(
 ) -> bool
     requires argument_index <= length
     requires length <= args.length
-    terminates by length - argument_index
-{
+    terminates by length - argument_index {
     transition argument_index == length {
         true -> true,
         false -> {
@@ -83,8 +82,7 @@ public machine boundary_application_exact_valid(
     args: @[BoundaryApplicationArg],
     length: u64
 ) -> bool
-    requires length <= args.length
-{
+    requires length <= args.length {
     transition length == 0u64 {
         true -> false,
         false -> exact_args_step(args, 0u64, length)
@@ -106,8 +104,7 @@ machine machines_sorted_step(
 ) -> bool
     requires machine_index <= length
     requires length <= machines.length
-    terminates by length - machine_index
-{
+    terminates by length - machine_index {
     transition machine_index == length {
         true -> true,
         false -> {
@@ -132,8 +129,7 @@ machine demands_strictly_ordered_step(
 ) -> bool
     requires demand_index <= length
     requires length <= demands.length
-    terminates by length - demand_index
-{
+    terminates by length - demand_index {
     transition demand_index == length {
         true -> true,
         false -> {
@@ -155,8 +151,7 @@ public machine demands_catalog_strictly_ordered(
     demands: @[BoundaryApplicationDemand],
     length: u64
 ) -> bool
-    requires length <= demands.length
-{
+    requires length <= demands.length {
     demands_strictly_ordered_step(demands, 0u64, length)
 }
 
@@ -164,8 +159,7 @@ public machine machine_roster_sorted(
     machines: @[u64],
     length: u64
 ) -> bool
-    requires length <= machines.length
-{
+    requires length <= machines.length {
     machines_sorted_step(machines, 0u64, length)
 }
 
@@ -176,8 +170,7 @@ public machine find_demand_by_operation(
     length: u64,
     op_id: u64
 ) -> u64
-    requires length <= demands.length
-{
+    requires length <= demands.length {
     transition length == 0u64 || !demands_catalog_strictly_ordered(demands, length) {
         true -> length,
         false -> {
@@ -221,8 +214,7 @@ public machine find_demand_by_operation(
         span: u64
     ) -> u64
         requires lo <= rows.length && span <= rows.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> not_found,
             false -> {
@@ -255,8 +247,7 @@ public machine machine_roster_contains(
     length: u64,
     owner: u64
 ) -> bool
-    requires length <= machines.length
-{
+    requires length <= machines.length {
     match length == 0u64 || !machine_roster_sorted(machines, length) {
         true -> false,
         false -> {
@@ -304,8 +295,7 @@ public machine machine_roster_contains(
         span: u64
     ) -> bool
         requires lo <= rows.length && span <= rows.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> false,
             false -> {

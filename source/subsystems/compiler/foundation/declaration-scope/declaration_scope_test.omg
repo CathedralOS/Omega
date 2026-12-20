@@ -25,8 +25,7 @@ public trait DeclarationScopeTests {
 public data ScopeTestFn = machine(bufs: @mutable ScopeTestBufs) crashes? Trap;
 
 public machine with_scope_bufs<const Test: ScopeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ScopeTestBufs;
     Test(@mutable bufs);
 }
@@ -34,17 +33,17 @@ public machine with_scope_bufs<const Test: ScopeTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -62,8 +61,7 @@ machine fill_pkg(
         byte_index: u64
     )
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 arr[byte_index] = b;
@@ -89,8 +87,7 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -106,8 +103,7 @@ public machine test_scope_grants_only_direct_dependencies(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let b: |prov|::PackageKeyIdentity = fill_pkg(2u8);
     let c: |prov|::PackageKeyIdentity = fill_pkg(3u8);
@@ -141,8 +137,7 @@ public machine test_scope_grants_only_direct_dependencies(
         pkg_index: u64
     )
         requires pkg_index <= out.length
-        terminates by out.length - pkg_index
-    {
+        terminates by out.length - pkg_index {
         match pkg_index < out.length {
             false -> {},
             true -> {
@@ -162,8 +157,7 @@ public machine test_retained_source_survives_new_grant_not_lost_one(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let kit: |prov|::PackageKeyIdentity = fill_pkg(2u8);
     let other: |prov|::PackageKeyIdentity = fill_pkg(3u8);
@@ -205,8 +199,7 @@ public machine test_closed_contract_custody_and_labels(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p1: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let p2: |prov|::PackageKeyIdentity = fill_pkg(2u8);
     let pkgs: [|prov|::PackageKeyIdentity; 2] = [p1, p2];
@@ -269,8 +262,7 @@ public machine test_package_name_table_sorting_dedup_and_formatting(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p1: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let p2: |prov|::PackageKeyIdentity = fill_pkg(2u8);
     let p3: |prov|::PackageKeyIdentity = fill_pkg(3u8);
@@ -380,8 +372,7 @@ machine fill_descending_package_keys(
     count: u64
 )
     requires count <= keys.length && index <= count && count <= 255u64
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -402,8 +393,7 @@ machine fill_name_table_entries_75(
 )
     requires count <= keys.length && index <= count
     terminates by count - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index < count {
         false -> {},
         true -> {
@@ -418,8 +408,7 @@ public machine test_declaration_scope_and_name_table_unbounded_slices(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80 packages (> legacy SCOPE_MAX_PACKAGES = 64), spanning 2 bitset words per row = 160 words.
     require_true(|ds|::scope_words_per_row(80u64) == 2u64);
     mutable input_keys: [|prov|::PackageKeyIdentity; 80];
@@ -529,8 +518,7 @@ public machine test_package_name_table_bulk_finalize_slices(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input_keys: [|prov|::PackageKeyIdentity; 80];
     fill_descending_package_keys(@mutable input_keys[..], 0u64, 80u64);
 
@@ -632,8 +620,7 @@ public machine test_package_name_table_bulk_finalize_slices(
     )
         requires count <= keys.length && index <= count
         terminates by count - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < count {
             false -> {},
             true -> {
@@ -649,8 +636,7 @@ public machine test_scope_owner_count_swar_64_packages(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pkgs: [|prov|::PackageKeyIdentity; 64];
     mutable reqs: [|prov|::PackageKeyIdentity; 64];
     fill_64_pkgs(@mutable pkgs[..], @mutable reqs[..], 0u64);
@@ -671,8 +657,7 @@ public machine test_scope_owner_count_swar_64_packages(
         idx: u64
     )
         requires idx <= 64u64 && out_pkgs.length >= 64u64 && out_reqs.length >= 64u64
-        terminates by 64u64 - idx
-    {
+        terminates by 64u64 - idx {
         transition idx < 64u64 {
             false -> {},
             true -> {

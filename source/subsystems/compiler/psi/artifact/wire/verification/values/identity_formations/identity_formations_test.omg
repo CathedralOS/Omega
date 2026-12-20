@@ -9,8 +9,7 @@ public trait IdentityFormationsTests {
 public data IdentityFormationsTestFn = machine() crashes? Trap;
 
 public machine run_identity_formations_test<const Test: IdentityFormationsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -18,20 +17,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -39,8 +37,7 @@ machine require_true(
 public machine test_identity_formations_decode_and_source_bound_verify()
     satisfies IdentityFormationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Term arena:
     // 0: Two, 1: TwoZero, 2: Sort(Type 0), 3: Id(Two, Zero, Zero),
     // 4: Lambda(dom=0, body=3), 5: Pi(dom=0, cod=2)
@@ -174,8 +171,7 @@ public machine test_identity_formations_decode_and_source_bound_verify()
 public machine test_mathematical_application_prepare()
     satisfies IdentityFormationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Pi(dom=term 1 [key 201], cod=Pi(dom=term 2 [key 202], cod=term 3 [key 303]))
     mutable inp: |idf|::MathApplicationInput;
     inp.level_arity = 0;
@@ -282,8 +278,7 @@ machine init_unbounded_catalog_prefix(
     i: u64
 )
     requires sig.length == 24u64 && i <= 8u64
-    terminates by 8u64 - i
-{
+    terminates by 8u64 - i {
     transition i < 8u64 {
         true -> {
             sig[i] = |idf|::KernelDeclaration {
@@ -307,8 +302,7 @@ machine init_unbounded_catalog_rows(
     i: u64
 )
     requires rows.length == 16u64 && exp_rows.length == 16u64 && sig.length == 24u64 && terms.length == 40u64 && i <= 16u64
-    terminates by 16u64 - i
-{
+    terminates by 16u64 - i {
     transition i < 16u64 {
         true -> {
             let lam_idx: u64 = 4u64 + i;
@@ -371,8 +365,7 @@ machine init_unbounded_app_tables(
     requires slot_params.length == 16u64 && trusted_slot_params.length == 16u64
     requires actual_carriers.length == 16u64 && expected_carriers.length == 16u64
     requires terms.length == 36u64 && i <= 16u64
-    terminates by 16u64 - i
-{
+    terminates by 16u64 - i {
     transition i < 16u64 {
         true -> {
             let cod_term: u64 = match i + 1u64 < 16u64 {
@@ -427,8 +420,7 @@ machine init_unbounded_app_tables(
 public machine test_unbounded_identity_formations_slices()
     satisfies IdentityFormationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Part 1: 16 rows (> MAX_ROWS=8), 24 decls (> MAX_DECLS=16), 40 terms (> MAX_TERMS=32).
     let header: |idf|::IdentityCatalogHeader = |idf|::IdentityCatalogHeader {
         proof_evidence_present: 1u64,
@@ -634,8 +626,7 @@ public machine test_unbounded_identity_formations_slices()
 public machine test_flat_csr_subjects_over_4_and_sorted_carriers()
     satisfies IdentityFormationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Build a single Id formation row with 8 subjects (> MAX_SUBJECTS = 4):
     // Terms:
     //   0: Two (hash 101)
@@ -757,8 +748,7 @@ public machine test_flat_csr_subjects_over_4_and_sorted_carriers()
     )
         requires terms.length == 20u64 && i <= 8u64
         terminates by 8u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 8u64 {
             true -> {
                 let next_lam: u64 = match i == 7u64 {
@@ -798,8 +788,7 @@ public machine test_flat_csr_subjects_over_4_and_sorted_carriers()
     )
         requires carriers.length == 8u64 && origins.length == 8u64 && i <= 8u64
         terminates by 8u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 8u64 {
             true -> {
                 carriers[i] = 600u64 + i;

@@ -61,8 +61,7 @@ public machine popcount_u64(
     ) -> u64
         requires bit <= 64u64 && acc <= bit
         ensures result <= 64u64
-        terminates by 64u64 - bit
-    {
+        terminates by 64u64 - bit {
         transition bit < 64u64 {
             true -> {
                 let inc: u64 = match (m & bit_u64(bit)) != 0u64 {
@@ -100,8 +99,7 @@ public machine range_mask(
         acc: u64
     ) -> u64
         requires i <= hi && hi <= 64u64
-        terminates by hi - i
-    {
+        terminates by hi - i {
         transition i < hi {
             true -> fill(i + 1u64, hi, acc | bit_u64(i)),
             _ -> acc
@@ -113,8 +111,7 @@ public machine range_mask(
 public machine access_bits(
     access: u32
 ) -> u32
-    ensures result <= 3u32
-{
+    ensures result <= 3u32 {
     match access == ACCESS_SHARED_BORROW {
         true -> 1u32,
         _ ->
@@ -155,8 +152,7 @@ public machine refine_mask(
     mask: u64
 ) -> u64
     requires classes.length == MAX_CLASSES && class_count <= MAX_CLASSES
-    ensures result <= MAX_CLASSES
-{
+    ensures result <= MAX_CLASSES {
     match mask == 0u64 || mask == ~0u64 || class_count == MAX_CLASSES {
         true -> class_count,
         _ -> sweep(classes, class_count, class_count, mask, 0u64)
@@ -171,8 +167,7 @@ public machine refine_mask(
     ) -> u64
         requires classes.length == MAX_CLASSES && existing <= MAX_CLASSES && count <= MAX_CLASSES && idx <= existing
         ensures result <= MAX_CLASSES
-        terminates by existing - idx
-    {
+        terminates by existing - idx {
         transition idx < existing {
             true -> {
                 let c: u64 = classes[idx];
@@ -198,8 +193,7 @@ public machine split_singletons(
     mask: u64
 ) -> u64
     requires classes.length == MAX_CLASSES && class_count <= MAX_CLASSES
-    ensures result <= MAX_CLASSES
-{
+    ensures result <= MAX_CLASSES {
     match mask == 0u64 || class_count == MAX_CLASSES {
         true -> class_count,
         _ -> walk_classes(classes, class_count, class_count, mask, 0u64)
@@ -210,8 +204,7 @@ public machine split_singletons(
         bit_index: u64
     ) -> u64
         requires bit_index <= 64u64
-        terminates by 64u64 - bit_index
-    {
+        terminates by 64u64 - bit_index {
         transition bit_index < 64u64 {
             true -> {
                 let candidate_bit: u64 = bit_u64(bit_index);
@@ -232,8 +225,7 @@ public machine split_singletons(
     ) -> u64
         requires classes.length == MAX_CLASSES && current_count <= MAX_CLASSES && bit_index <= 64u64
         ensures result <= MAX_CLASSES
-        terminates by 64u64 - bit_index
-    {
+        terminates by 64u64 - bit_index {
         transition bit_index < 64u64 && remaining_bits != 0u64 {
             true -> {
                 let candidate_bit: u64 = bit_u64(bit_index);
@@ -258,8 +250,7 @@ public machine split_singletons(
     ) -> u64
         requires classes.length == MAX_CLASSES && existing_count <= MAX_CLASSES && current_count <= MAX_CLASSES && class_index <= existing_count
         ensures result <= MAX_CLASSES
-        terminates by existing_count - class_index
-    {
+        terminates by existing_count - class_index {
         transition class_index < existing_count {
             true -> {
                 let class_mask: u64 = classes[class_index];
@@ -296,8 +287,7 @@ public machine build_class_of(
     class_count: u64,
     class_of: @mutable [u32]
 )
-    requires classes.length == MAX_CLASSES && class_of.length == MAX_CLASSES && class_count <= MAX_CLASSES
-{
+    requires classes.length == MAX_CLASSES && class_of.length == MAX_CLASSES && class_count <= MAX_CLASSES {
     let _done: u64 = walk_classes(classes, class_count, class_of, 0u64);
 
     machine fill_bits(
@@ -307,8 +297,7 @@ public machine build_class_of(
         bit: u64
     ) -> u64
         requires class_of.length == MAX_CLASSES && bit <= 64u64
-        terminates by 64u64 - bit
-    {
+        terminates by 64u64 - bit {
         transition bit < 64u64 {
             true -> {
                 match (mask & bit_u64(bit)) != 0u64 {
@@ -330,8 +319,7 @@ public machine build_class_of(
         cid: u64
     ) -> u64
         requires classes.length == MAX_CLASSES && class_of.length == MAX_CLASSES && class_count <= MAX_CLASSES && cid <= class_count
-        terminates by class_count - cid
-    {
+        terminates by class_count - cid {
         transition cid < class_count {
             true -> {
                 let _f: u64 = fill_bits(classes[cid], cid as u32, class_of, 0u64);
@@ -349,8 +337,7 @@ public machine swap_fixed_index_path(
     a: u64,
     b: u64
 )
-    requires src.length <= dst.length
-{
+    requires src.length <= dst.length {
     let _done: u64 = copy(src, dst, a, b, 0u64);
 
     machine copy(
@@ -361,8 +348,7 @@ public machine swap_fixed_index_path(
         i: u64
     ) -> u64
         requires src.length <= dst.length && i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 let seg: PathSeg = src[i];
@@ -392,8 +378,7 @@ public machine classify_segment_scan(
     segment_starts: @[u64],
     segment_ends: @[u64]
 ) -> SegmentScanOutcome
-    requires segment_kinds.length == segment_starts.length && segment_kinds.length == segment_ends.length
-{
+    requires segment_kinds.length == segment_starts.length && segment_kinds.length == segment_ends.length {
     walk(segment_kinds, segment_starts, segment_ends, 0u64, 0u64, 0u32, 0u64, 0u64, false, false)
 
     machine walk(
@@ -410,8 +395,7 @@ public machine classify_segment_scan(
     ) -> SegmentScanOutcome
         requires segment_kinds.length == segment_starts.length && segment_kinds.length == segment_ends.length
         requires segment_index <= segment_kinds.length && index_count <= 2u64
-        terminates by segment_kinds.length - segment_index
-    {
+        terminates by segment_kinds.length - segment_index {
         transition segment_index < segment_kinds.length {
             false ->
                 match index_count == 0u64 {

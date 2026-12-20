@@ -8,8 +8,7 @@ public trait BoundedDenotationCarriersTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_ieee_f32_and_f64_literal_classification()
     satisfies BoundedDenotationCarriersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Binary32: +0.0 (0x00000000), -0.0 (0x80000000), +1.0 (0x3f800000), -1.0 (0xbf800000), +inf (0x7f800000), -inf (0xff800000), qNaN (0x7fc00000).
     let p_zero: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(0u64);
     assert_true(p_zero.meaning_tag == |dc|::MEANING_FINITE && !p_zero.is_neg && p_zero.magnitude == 0u64);
@@ -49,8 +47,7 @@ public machine test_ieee_f32_and_f64_literal_classification()
 
 public machine test_float_bits_keep_raw_identity()
     satisfies BoundedDenotationCarriersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let signaling: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(0x7f800001u64);
     let quiet: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(0x7fc00001u64);
     assert_true(signaling.meaning_tag == |dc|::MEANING_NAN && signaling.meaning_tag == quiet.meaning_tag);
@@ -63,8 +60,7 @@ public machine test_float_bits_keep_raw_identity()
 
 public machine test_ieee_comparison_and_transport_gating()
     satisfies BoundedDenotationCarriersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let eq_c: |dc|::CanonicalIeeeCmp = |dc|::canonicalize_ieee_comparison(|dc|::CMP_EQUAL);
     assert_true(eq_c.canonical_kind == |dc|::CMP_EQUAL && eq_c.expected_one);
     let ne_c: |dc|::CanonicalIeeeCmp = |dc|::canonicalize_ieee_comparison(|dc|::CMP_NOT_EQUAL);
@@ -91,8 +87,7 @@ public machine test_ieee_comparison_and_transport_gating()
 
 public machine test_opaque_integer_ops_and_scalar_lowering()
     satisfies BoundedDenotationCarriersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|dc|::op_is_opaque_integer(|dc|::SCALAR_OP_VALUE));
     assert_true(!|dc|::op_is_opaque_integer(|dc|::SCALAR_OP_EXACT_ADD));
     assert_true(|dc|::op_is_opaque_integer(|dc|::SCALAR_OP_BIT_AND));

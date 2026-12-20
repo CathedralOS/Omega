@@ -12,8 +12,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -28,8 +27,7 @@ machine reaches_3(
     u: u64,
     v: u64
 ) -> bool
-    requires u < 3u64 && v < 3u64
-{
+    requires u < 3u64 && v < 3u64 {
     let direct: bool = (edges & (1u64 << (u * 3u64 + v))) != 0u64;
     let via0: bool = (edges & (1u64 << (u * 3u64 + 0u64))) != 0u64 && (edges & (1u64 << (0u64 * 3u64 + v))) != 0u64;
     let via1: bool = (edges & (1u64 << (u * 3u64 + 1u64))) != 0u64 && (edges & (1u64 << (1u64 * 3u64 + v))) != 0u64;
@@ -47,8 +45,7 @@ machine verify_three_node_graph(
     edges: u64
 )
     requires edges < 512u64
-    crashes? Trap
-{
+    crashes? Trap {
     mutable call_offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable call_callees: [u32; 9] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     let edge_count: u64 = fill_edges(edges, @mutable call_offsets[..], @mutable call_callees[..], 0u64, 0u64);
@@ -111,8 +108,7 @@ machine verify_three_node_graph(
     ) -> u64
         requires u < 3u64 && v <= 3u64 && cursor <= 9u64 && call_callees.length >= 9u64
         ensures result <= 9u64
-        terminates by 3u64 - v
-    {
+        terminates by 3u64 - v {
         transition v < 3u64 {
             true ->
                 match (edges & (1u64 << (u * 3u64 + v))) != 0u64 && cursor < 9u64 {
@@ -135,8 +131,7 @@ machine verify_three_node_graph(
     ) -> u64
         requires u <= 3u64 && cursor <= 9u64 && call_offsets.length >= 4u64 && call_callees.length >= 9u64
         ensures result <= 9u64
-        terminates by 3u64 - u
-    {
+        terminates by 3u64 - u {
         transition u < 3u64 {
             true -> {
                 call_offsets[u] = cursor as u32;
@@ -157,8 +152,7 @@ machine verify_three_node_graph(
         u: u64
     )
         requires u < 3u64 && machine_components.length >= 3u64 && components.length >= 3u64
-        crashes? Trap
-    {
+        crashes? Trap {
         let comp: u64 = machine_components[u] as u64;
         require_true(comp < 3u64 && comp < components.length);
         let meta: |gr|::ComponentMeta = components[comp];
@@ -182,8 +176,7 @@ machine verify_three_node_graph(
 
 public machine test_all_512_three_machine_graphs()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     sweep_graphs(0u64)
 
     machine sweep_graphs(
@@ -191,8 +184,7 @@ public machine test_all_512_three_machine_graphs()
     )
         requires edges <= 512u64
         crashes? Trap
-        terminates by 512u64 - edges
-    {
+        terminates by 512u64 - edges {
         transition edges < 512u64 {
             true -> {
                 verify_three_node_graph(edges);
@@ -205,8 +197,7 @@ public machine test_all_512_three_machine_graphs()
 
 public machine test_missing_rankings_propagation_and_unranked_witness()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact 7-machine graph from `graph.rs::missing_rankings_propagate_through_shared_callees_and_whole_components`:
     // 0 -> [1, 2], 1 -> [3], 2 -> [3, 4], 3 -> [3], 4 -> [5], 5 -> [4], 6 -> [6].
     let call_offsets: [u32; 8] = [0u32, 2u32, 3u32, 5u32, 6u32, 7u32, 8u32, 9u32];
@@ -304,8 +295,7 @@ public machine test_missing_rankings_propagation_and_unranked_witness()
 
 public machine test_forwarded_rank_inputs_and_reborrowed_views()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bool_param: |rk|::ParamShape = |rk|::ParamShape {
         kind: |rk|::VAL_SCALAR,
         type_id: 1u32,
@@ -396,8 +386,7 @@ public machine test_forwarded_rank_inputs_and_reborrowed_views()
 
 public machine test_cycle_invariant_const_inputs()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 2-machine cycle: 0 -> 1 (edge 0), 1 -> 0 (edge 1).
     let members: [u32; 2] = [0u32, 1u32];
     let machine_components: [u32; 2] = [0u32, 0u32];
@@ -474,8 +463,7 @@ public machine test_cycle_invariant_const_inputs()
 
 public machine test_intrusive_rev_edge_dedup_and_backward_reachability()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Reverse graph: 2 <- 1 <- 0, and 3 isolated. Duplicate push (2 <- 1) is deduped at head.
     mutable rev_heads: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let empty_edge: |gr|::IntrusiveRevEdge = |gr|::IntrusiveRevEdge { predecessor: 0u32, next_handle: 0u32 };
@@ -493,8 +481,7 @@ public machine test_intrusive_rev_edge_dedup_and_backward_reachability()
 
 public machine test_wired_components_subpackages()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. components_rankings_and_finish (`stage05_components_rankings_and_finish`)
     mutable reqs_dup: [u64; 4] = [3u64, 1u64, 3u64, 2u64];
     require_true(|comp_ep|::components_dedup_requirements(@mutable reqs_dup[..]) == 3u64);
@@ -524,8 +511,7 @@ public machine test_wired_components_subpackages()
 
 public machine test_wired_components_sibling_modules()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // constant_inputs.omg
     require_true(|comp_ep|::components_should_run_cycle_const_discovery(true, true));
     require_true(!|comp_ep|::components_should_run_cycle_const_discovery(true, false));
@@ -545,8 +531,7 @@ machine init_empty_args_loop(
     idx: u64
 )
     requires limit <= args.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -558,8 +543,7 @@ machine init_empty_args_loop(
 
 public machine test_cycle_invariant_const_inputs_csr_past_64_slots()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 2-machine cycle (0 <-> 1) preserving formal slot 70 of machine 0 <-> formal slot 80 of machine 1 (>64-slot cap!).
     let members: [u32; 2] = [0u32, 1u32];
     let machine_components: [u32; 2] = [0u32, 0u32];
@@ -628,8 +612,7 @@ public machine test_cycle_invariant_const_inputs_csr_past_64_slots()
 
 public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1,100-node call graph (> legacy 1,024-node cap):
     // 0 -> 1 -> ... -> 1097 -> 1098 <-> 1099 (1,100 nodes, 1,100 edges; 1,098 singletons + 1 2-node cycle).
     mutable call_offsets: [u32; 1101];
@@ -790,8 +773,7 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
         requires offsets_out.length == 1101u64
         requires callees_out.length == 1100u64
         requires idx <= 1100u64
-        terminates by 1100u64 - idx
-    {
+        terminates by 1100u64 - idx {
         transition idx == 1100u64 {
             true -> {},
             false -> {
@@ -811,8 +793,7 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
     )
         requires buf.length == 1100u64
         requires idx <= 1100u64
-        terminates by 1100u64 - idx
-    {
+        terminates by 1100u64 - idx {
         transition idx == 1100u64 {
             true -> {},
             false -> {
@@ -832,8 +813,7 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
         requires s_args.length == 162u64
         requires stat_offs.length == 1101u64
         requires idx <= 1101u64
-        terminates by 1101u64 - idx
-    {
+        terminates by 1101u64 - idx {
         transition idx == 1101u64 {
             true -> {},
             false -> {

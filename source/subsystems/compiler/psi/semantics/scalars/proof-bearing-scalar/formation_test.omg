@@ -11,8 +11,7 @@ public trait FormationTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine expect(
 
 public machine proof_bearing_scalar_cohort_and_policy_test()
     satisfies FormationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|pb|::ProofBearingRow; 12];
     rows[0] = |pb|::row_for_tag(21);
     rows[1] = |pb|::row_for_tag(22);

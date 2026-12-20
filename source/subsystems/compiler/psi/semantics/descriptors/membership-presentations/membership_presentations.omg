@@ -51,8 +51,7 @@ machine find_domain_by_id_step(
     requires idx <= len
     requires len <= domains.length
     requires count <= 2u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> DomainIdLookup { count: count, index: first_idx },
         false -> {
@@ -77,8 +76,7 @@ machine domain_id_seen_later_step(
 ) -> bool
     requires idx <= len
     requires len <= domains.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> false,
         false -> {
@@ -97,8 +95,7 @@ machine has_duplicate_domain_ids_step(
 ) -> bool
     requires idx <= len
     requires len <= domains.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> false,
         false -> {
@@ -121,8 +118,7 @@ machine resolve_unique_domain_step(
 ) -> UniqueDomainHit
     requires idx <= len
     requires len <= domains.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> UniqueDomainHit { unique: count == 1u64, index: first_idx },
         false -> {
@@ -154,8 +150,7 @@ machine reqs_equal_and_strict_step(
     requires len <= reqs.length - s_start
     requires d_start <= reqs.length
     requires len <= reqs.length - d_start
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> true,
         false -> {
@@ -205,8 +200,7 @@ machine clear_theory_marks_step(
 )
     requires mark_cursor <= domains_len
     requires domains_len <= marks.length
-    terminates by domains_len - mark_cursor
-{
+    terminates by domains_len - mark_cursor {
     transition mark_cursor == domains_len {
         true -> {},
         false -> {
@@ -237,8 +231,7 @@ machine push_parent_pairs_step(
     requires req_end <= reqs.length
     requires stack_pointer <= pending.length
     ensures result.stack_pointer <= pending.length
-    terminates by req_end - req_cursor
-{
+    terminates by req_end - req_cursor {
     transition req_cursor == req_end {
         true -> PushParentsResult { ok: true, stack_pointer: stack_pointer },
         false -> {
@@ -276,8 +269,7 @@ machine same_theory_dfs_step(
     requires stack_stride == pending.length + 1u64
     requires stack_pointer <= pending.length
     requires remaining_unstarted <= MAX_UNBOUNDED_DOMAINS
-    terminates by stack_stride * remaining_unstarted + stack_pointer
-{
+    terminates by stack_stride * remaining_unstarted + stack_pointer {
     transition stack_pointer == 0u64 {
         true -> true,
         false -> {
@@ -402,8 +394,7 @@ public machine same_presented_theory_with_scratch(
 ) -> bool
     requires domains_len <= domains.length
     requires src_idx < domains_len
-    requires dst_idx < domains_len
-{
+    requires dst_idx < domains_len {
     transition domains_len > MAX_UNBOUNDED_DOMAINS || pending.length == 0u64 || pending.length > MAX_UNBOUNDED_PENDING || marks.length < domains_len {
         true -> false,
         false -> {
@@ -449,8 +440,7 @@ public machine same_presented_theory(
 ) -> bool
     requires domains_len <= domains.length
     requires src_idx < domains_len
-    requires dst_idx < domains_len
-{
+    requires dst_idx < domains_len {
     mutable pending: [TheoryFrame; 64];
     mutable marks: [u8; 64];
     same_presented_theory_with_scratch(domains, domains_len, reqs, src_idx, dst_idx, @mutable pending[..], @mutable marks[..])
@@ -476,8 +466,7 @@ machine find_dest_match_with_scratch_step(
     requires domain_cursor <= len
     requires len <= domains.length
     requires src_idx < len
-    terminates by len - domain_cursor
-{
+    terminates by len - domain_cursor {
     transition domain_cursor == len {
         true -> {
             transition found_count == 1u64 {
@@ -534,8 +523,7 @@ public machine present_domain_for_carrier_with_scratch(
     pending: @mutable [TheoryFrame],
     marks: @mutable [u8]
 ) -> PresentDomainResult
-    requires domains_len <= domains.length
-{
+    requires domains_len <= domains.length {
     let src_hit: DomainIdLookup = find_domain_by_id_step(domains, 0u64, domains_len, domain_id, 0u64, 0u64);
     transition src_hit.count == 0u64 {
         true -> PresentDomainResult { status: MP_ERR_NO_SOURCE, domain_id: 0u32 },
@@ -569,8 +557,7 @@ public machine present_domain_for_carrier(
     dest_carrier: u32,
     presentation_unchanged: bool
 ) -> PresentDomainResult
-    requires domains_len <= domains.length
-{
+    requires domains_len <= domains.length {
     mutable pending: [TheoryFrame; 64];
     mutable marks: [u8; 64];
     present_domain_for_carrier_with_scratch(
@@ -611,8 +598,7 @@ machine semantic_carrier_sorted_nondecreasing_step(
 ) -> bool
     requires index_len <= sorted_index.length
     requires idx <= index_len
-    terminates by index_len - idx
-{
+    terminates by index_len - idx {
     transition idx == index_len {
         true -> true,
         false -> {
@@ -641,8 +627,7 @@ public machine resolve_unique_domain_sorted(
     target_semantic: u32,
     target_carrier: u32
 ) -> SortedDomainMatch
-    requires index_len <= sorted_index.length
-{
+    requires index_len <= sorted_index.length {
     transition semantic_carrier_sorted_nondecreasing_step(sorted_index, index_len, 0u64) {
         false -> SortedDomainMatch { unique: false, domain_index: 0u64 },
         true -> {
@@ -671,8 +656,7 @@ public machine resolve_unique_domain_sorted(
         target_carrier: u32
     ) -> u64
         requires low_cursor <= sorted_index.length && span <= sorted_index.length - low_cursor
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> low_cursor,
             true -> {

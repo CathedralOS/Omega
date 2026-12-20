@@ -125,8 +125,7 @@ machine region_args_cmp(
         && b_len <= pool.length - b_start
         && idx <= a_len
         && idx <= b_len
-    terminates by a_len - idx
-{
+    terminates by a_len - idx {
     match idx == a_len && idx == b_len {
         true -> 0i8,
         false ->
@@ -174,8 +173,7 @@ public machine required_provider_instance_cmp(
     requires a.receiving_region_args_start <= region_pool.length
         && a.receiving_region_args_len <= region_pool.length - a.receiving_region_args_start
         && b.receiving_region_args_start <= region_pool.length
-        && b.receiving_region_args_len <= region_pool.length - b.receiving_region_args_start
-{
+        && b.receiving_region_args_len <= region_pool.length - b.receiving_region_args_start {
     let c0: i8 = cmp_u32(a.requirement_identity, b.requirement_identity);
     match c0 != 0i8 {
         true -> c0,

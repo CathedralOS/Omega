@@ -8,16 +8,14 @@ public trait AuthorityReviewTests {
 public data AuthorityReviewTestFn = machine() crashes? Trap;
 
 public machine run_authority_review_test<const Test: AuthorityReviewTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_isolated_execution_grants_and_leaf_checks()
     satisfies AuthorityReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let basic: u64 = |ar|::captured_process_grant_classes(false, false);
     assert_true(basic == (|ar|::CLASS_PROCESS_OUTPUT | |ar|::CLASS_PROCESS_TERMINATION));
 
@@ -60,8 +57,7 @@ public machine test_isolated_execution_grants_and_leaf_checks()
 
 public machine test_register_targets_and_checked_site_dedup()
     satisfies AuthorityReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ar|::validate_port_write_target(|ar|::ARCH_X86_64));
     assert_true(!|ar|::validate_port_write_target(|ar|::ARCH_AARCH64));
 
@@ -133,8 +129,7 @@ public machine test_register_targets_and_checked_site_dedup()
 
 public machine test_checked_site_dedup_48_indexed_and_fast_paths()
     satisfies AuthorityReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sorted48: [|ar|::CheckedSiteRecord; 48];
     mutable rev_dups48: [|ar|::CheckedSiteRecord; 48];
     mutable scratch48: [|ar|::CheckedSiteRecord; 48];
@@ -196,8 +191,7 @@ public machine test_checked_site_dedup_48_indexed_and_fast_paths()
         idx: u64
     )
         requires sorted_out.length == 48u64 && rev_dup_out.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         transition idx < 48u64 {
             false -> done(),
             true -> {

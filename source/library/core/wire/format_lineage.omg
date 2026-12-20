@@ -8,5 +8,8 @@
 // Upgrades are one-way by default: downgrades are separate implementations,
 // and fallible upgrades return their own result type as `New`.
 public trait FormatMigration<Lineage, Old, New> {
-    machine migrate(old: Old, out: @mutable New);
+    machine migrate(
+        old: Old,
+        out: @mutable New
+    );
 }

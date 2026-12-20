@@ -24,8 +24,7 @@ machine add_provider(
     scope: u32,
     name: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_CONFORMANCE, scope, name);
     let symbol: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_MACHINE, owner, "read");
     |fixtures|::require_ok(symbol > 0 && (symbol as u64) <= typed.sym_types.length);
@@ -66,24 +65,21 @@ machine matches(
 
 public machine test_publish_only_the_selected_provider_for_a_repeated_boundary()
     satisfies StaticCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     check_selection(@mutable bufs, Location::Root);
 }
 
 public machine test_publish_provider_from_an_imported_product_file()
     satisfies StaticCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     check_selection(@mutable bufs, Location::Local);
 }
 
 public machine test_dependency_provider_preserves_the_declaring_package()
     satisfies StaticCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     check_selection(@mutable bufs, Location::Dependency);
 }
@@ -98,8 +94,7 @@ machine check_selection(
     bufs: @mutable |fixtures|::CanonicalPsiartTestBufs,
     location: Location
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
     mutable program: |ir|::LoweredProgram;
@@ -276,8 +271,7 @@ machine check_selection(
 
 public machine test_application_publication_discharges_provider_and_native_bindings_fail_closed()
     satisfies StaticCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;

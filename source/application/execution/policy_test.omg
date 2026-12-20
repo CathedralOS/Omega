@@ -9,8 +9,7 @@ public trait ExecutionPolicyTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine bytes_eq_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         false -> true,
         true ->
@@ -49,8 +47,7 @@ machine bytes_eq(
 
 public machine test_work_budgets_and_contained_limits()
     satisfies ExecutionPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |ep|::ContainedPolicyLimits = |ep|::contained_default_limits();
     assert_true(|ep|::contained_limits_consistent(limits));
     assert_true(limits.stdout_bytes == 16777216u64);
@@ -72,8 +69,7 @@ public machine test_work_budgets_and_contained_limits()
 
 public machine test_termination_classification_and_tsv_sanitization()
     satisfies ExecutionPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_out: |ep|::TerminalOutcomeKind = |ep|::classify_terminal_outcome(true, false);
     let unavail: |ep|::TerminalOutcomeKind = |ep|::classify_terminal_outcome(false, true);
     let failed: |ep|::TerminalOutcomeKind = |ep|::classify_terminal_outcome(false, false);
@@ -110,8 +106,7 @@ public machine test_termination_classification_and_tsv_sanitization()
 
 public machine test_work_budget_and_contained_admission_twins()
     satisfies ExecutionPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive twins: omitted budget or positive explicit budget admits execution.
     assert_true(|ep|::validate_work_budget(false, 0u64));
     assert_true(|ep|::validate_work_budget(true, 1u64));
@@ -134,8 +129,7 @@ public machine test_work_budget_and_contained_admission_twins()
 
 public machine test_observation_tsv_and_case_batch_formatting()
     satisfies ExecutionPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 512];
     let empty_detail: [u8; 0] = [];
     let crash_detail: [u8; 4] = "Trap";

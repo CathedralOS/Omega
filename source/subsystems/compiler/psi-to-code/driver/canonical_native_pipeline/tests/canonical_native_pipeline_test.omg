@@ -35,8 +35,7 @@ public data CanonicalNativeTestBufs {
 public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBufs) crashes? Trap;
 
 public machine with_canonical_native_bufs<const Test: CanonicalNativeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalNativeTestBufs;
     Test(@mutable bufs);
 }
@@ -68,8 +67,7 @@ machine require_ok(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -265,8 +263,7 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, 0);
     check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64, 32);
     check(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64, 0);
@@ -286,8 +283,7 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
         profile: u8,
         shadow: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         seed_local_call(@mutable bufs.bridge_workspace.input_program, arch);
         let result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
             @bufs.bridge_workspace.input_program,
@@ -309,8 +305,7 @@ public machine test_block_span_64(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_span(bufs, 64u64);
 }
 
@@ -318,8 +313,7 @@ public machine test_block_span_128(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_span(bufs, 128u64);
 }
 
@@ -327,8 +321,7 @@ public machine test_block_span_256(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_span(bufs, 256u64);
 }
 
@@ -336,8 +329,7 @@ public machine test_block_span_512(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_span(bufs, 512u64);
 }
 
@@ -345,8 +337,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Four stores per block keep both tables full without exhausting the
     // per-function value namespace. The first parameter is the destination.
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
@@ -386,8 +377,7 @@ public machine test_full_operation_span_and_capacity_refusal(
         index: u64
     )
         requires index < |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        terminates by |abstract_ir|::MAX_ABSTRACT_BLOCKS - index
-    {
+        terminates by |abstract_ir|::MAX_ABSTRACT_BLOCKS - index {
         let start: u64 = index * 4u64;
         let store: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
             operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
@@ -433,8 +423,7 @@ public machine test_full_block_span_and_capacity_refusal(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
     require_ok(count >= 2048u64);
     check_span(bufs, count);
@@ -449,13 +438,13 @@ public machine test_full_block_span_and_capacity_refusal(
     require_ok(!over.admitted && over.failed_stage == |driver|::STAGE_ADMIT);
     require_ok(over.status_code == |abstract_ir|::ADMIT_REFUSAL_CAPACITY && over.image_byte_length == 0u64);
 }
+
 machine check_span(
     bufs: @mutable CanonicalNativeTestBufs,
     count: u64
 )
     requires count > 0 && count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    crashes? Trap
-{
+    crashes? Trap {
     // Keep the entry sum live through a full page of forward edges. The
     // last target must survive selection, allocation and branch patching.
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -471,6 +460,7 @@ machine check_span(
     );
     require_ok(full.admitted && full.image_byte_length > 0u64);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.block_count == count);
+
     machine link(
         blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
         index: u64
@@ -478,8 +468,7 @@ machine check_span(
         requires index <
         blocks.length
         terminates by
-        blocks.length - index
-    {
+        blocks.length - index {
         transition index + 1u64 < blocks.length {
             true -> {
                 blocks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
@@ -505,8 +494,7 @@ public machine test_linux_dying_copy_adds_no_code(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     // Use a signed shift so constant propagation leaves a copy for Stage 03.
     bufs.bridge_workspace.input_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
@@ -553,8 +541,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
 
     // 1. Linux x86-64 ELF64 through all 5 stages.
@@ -601,8 +588,7 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
 
     // 1. Linux ARM64 ELF64 through all 5 stages.
@@ -642,8 +628,7 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let bad_profile: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
@@ -678,8 +663,7 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
 machine seed_published_sum(
     bufs: @mutable CanonicalNativeTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Publish a real canonical sealed PSIART v4 artifact: main() -> u64 { 19u64 +% 23u64 } (= 42).
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
@@ -784,8 +768,7 @@ machine compile_sum_with_helper(
     count: u64
 ) -> |driver|::CanonicalNativeResult
     requires count > 0 && count <= |abstract_ir|::MAX_ABSTRACT_VREGS
-    crashes? Trap
-{
+    crashes? Trap {
     seed_published_sum(bufs);
     let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::helper");
     mutable helper: |canonical_publish|::PublishedMachineSpec = bufs.publish_input.machines[0];
@@ -831,8 +814,7 @@ machine compile_sum_with_helper(
         index: u64
     )
         requires index <= ops.length
-        terminates by ops.length - index
-    {
+        terminates by ops.length - index {
         transition index < ops.length {
             true -> {
                 ops[index] = |scalar_body|::ScalarOperation {
@@ -857,8 +839,7 @@ public machine test_program_offsets_are_independent_of_machine_value_ids(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     let full: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, count);
     require_ok(full.admitted && full.machine_count == 2 && full.abstract_operation_count == count + 3 && full.image_byte_length > 0);
@@ -872,8 +853,7 @@ public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_published_sum(bufs);
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
@@ -897,8 +877,7 @@ machine check_selected_program(
     format: u8
 )
     crashes? Trap
-    requires length <= 16384
-{
+    requires length <= 16384 {
     mutable scratch: |scalar_inspection|::InspectionWorkspace;
     mutable ids: [|semantic_prefix|::IdentitySlot; 8192];
     mutable parameters: [|scalar_body|::ScalarValue; 1];
@@ -966,8 +945,7 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_published_sum(bufs);
 
     let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
@@ -1049,8 +1027,7 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Publish a 3-block branching sealed PSIART v4 artifact:
     //   block 1: v1 = 10u64; v2 = 20u64; v3 = (v1 < v2); branch v3 ? block 2 : block 3
     //   block 2: v4 = 42u64; return v4
@@ -1250,8 +1227,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Publish a minimal unit-returning hosted entry `root::main() -> ()`.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
@@ -1383,8 +1359,7 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|admission|::arch_for_profile(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP) == |abstract_ir|::TARGET_ARCH_ALPHA);
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_ALPHA);
     bufs.bridge_workspace.input_program.block_count = 3;
@@ -1453,8 +1428,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |value_types|::ValueTypeTable;
     mutable fields: [|scalar_body|::ScalarType; 1];
     mutable params: [|scalar_body|::ScalarValue; 1];
@@ -1528,8 +1502,7 @@ public machine test_canonical_native_pipeline_entrypoints(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativeEntrypointsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. canonical_native_pipeline: ABI lookup for Linux x64 vs unknown profile.
     let linux_abi: u8 = |entry|::abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
     let arm64_abi: u8 = |entry|::abi_for_profile(|target_profile_mod|::PROFILE_LINUX_ARM64);

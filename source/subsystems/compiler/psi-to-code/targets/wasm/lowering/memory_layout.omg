@@ -86,23 +86,20 @@ public data SumLayoutResult [copy] {
 
 public machine wasm32_layout_config(
 ) -> WasmTargetLayoutConfig
-    ensures result.pointer_size == 4u64 && result.pointer_align == 4u64
-{
+    ensures result.pointer_size == 4u64 && result.pointer_align == 4u64 {
     WasmTargetLayoutConfig { pointer_size: 4u64, pointer_align: 4u64, is_memory64: false }
 }
 
 public machine wasm64_layout_config(
 ) -> WasmTargetLayoutConfig
-    ensures result.pointer_size == 8u64 && result.pointer_align == 8u64
-{
+    ensures result.pointer_size == 8u64 && result.pointer_align == 8u64 {
     WasmTargetLayoutConfig { pointer_size: 8u64, pointer_align: 8u64, is_memory64: true }
 }
 
 public machine fat_descriptor_size_align(
     config: WasmTargetLayoutConfig
 ) -> SizeAlign
-    requires config.pointer_size <= 8u64
-{
+    requires config.pointer_size <= 8u64 {
     SizeAlign {
         byte_size: config.pointer_size * 2u64,
         byte_align: config.pointer_align
@@ -170,8 +167,7 @@ public machine byte_sequence_size_align(
 ) -> SizeAlign
     requires config.pointer_size >= 4u64 && config.pointer_size <= 8u64
     requires config.pointer_align >= 4u64 && config.pointer_align <= 8u64
-    requires capacity <= 16777216u64
-{
+    requires capacity <= 16777216u64 {
     match carrier_kind == CARRIER_BOUNDED_OWNED {
         true -> {
             let total: u64 = config.pointer_size + capacity;
@@ -195,8 +191,7 @@ public machine fixed_array_layout(
 ) -> FixedArrayLayout
     requires element_size <= 16777216u64
     requires element_align <= MAX_LAYOUT_ALIGN
-    requires element_count <= 65536u64
-{
+    requires element_count <= 65536u64 {
     let eff_align: u64 = match element_align == 0u64 {
         true -> 1u64,
         _ -> element_align
@@ -239,8 +234,7 @@ public machine layout_fields_seq(
         requires field_index <= specs.length
         requires cursor <= MAX_LAYOUT_BYTES
         requires max_align >= 1u64 && max_align <= MAX_LAYOUT_ALIGN
-        terminates by specs.length - field_index
-    {
+        terminates by specs.length - field_index {
         transition field_index >= specs.length {
             true -> SeqFieldsResult {
                     ok: true,
@@ -360,8 +354,7 @@ public machine compute_record_layout(
         requires field_index <= specs.length
         requires max_end <= MAX_LAYOUT_BYTES
         requires max_align >= 1u64 && max_align <= MAX_LAYOUT_ALIGN
-        terminates by specs.length - field_index
-    {
+        terminates by specs.length - field_index {
         transition field_index >= specs.length {
             true -> RecordLayoutResult {
                     ok: true,
@@ -499,8 +492,7 @@ public machine compute_conventional_sum_layout(
         requires all_fields.length <= out.length
         requires case_index <= ranges.length
         requires max_payload_align >= 1u64 && max_payload_align <= MAX_LAYOUT_ALIGN
-        terminates by ranges.length - case_index
-    {
+        terminates by ranges.length - case_index {
         transition case_index >= ranges.length {
             true -> CasesPassResult {
                     ok: true,
@@ -550,8 +542,7 @@ public machine compute_conventional_sum_layout(
         requires count <= out.length
         requires field_index <= count
         requires delta <= MAX_LAYOUT_BYTES
-        terminates by count - field_index
-    {
+        terminates by count - field_index {
         transition field_index >= count {
             true -> {},
             _ -> {

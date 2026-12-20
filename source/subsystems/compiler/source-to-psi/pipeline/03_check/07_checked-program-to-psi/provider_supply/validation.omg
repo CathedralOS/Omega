@@ -231,8 +231,7 @@ machine family_names_requirement_loop(
 ) -> bool
     requires member_index <= member_end
     requires member_end <= family_members.length
-    terminates by member_end - member_index
-{
+    terminates by member_end - member_index {
     match member_index < member_end {
         false -> false,
         true -> {
@@ -283,8 +282,7 @@ machine sift_down_selection_keys(
 )
     requires heap_length <= keys.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -325,8 +323,7 @@ machine build_selection_keys_heap(
 )
     requires heap_length <= keys.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -342,8 +339,7 @@ machine extract_selection_keys_heap(
     heap_length: u64
 )
     requires heap_length <= keys.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -361,8 +357,7 @@ machine sort_selection_keys_heapsort(
     keys: @mutable [SelectionDeclarationKey],
     key_count: u64
 )
-    requires key_count <= keys.length
-{
+    requires key_count <= keys.length {
     match key_count <= 1u64 {
         true -> {},
         false -> {
@@ -380,8 +375,7 @@ machine is_sorted_selection_keys_loop(
     requires key_count <= keys.length
     requires current_index > 0u64
     requires current_index <= key_count
-    terminates by key_count - current_index
-{
+    terminates by key_count - current_index {
     match current_index < key_count {
         false -> true,
         true ->
@@ -403,8 +397,7 @@ machine dedup_selection_keys_loop(
     requires write_count > 0u64
     requires write_count <= read_index
     ensures result <= key_count
-    terminates by key_count - read_index
-{
+    terminates by key_count - read_index {
     match read_index < key_count {
         false -> write_count,
         true -> {
@@ -426,8 +419,7 @@ machine sort_and_dedup_selection_keys(
     key_count: u64
 ) -> u64
     requires key_count <= keys.length
-    ensures result <= key_count
-{
+    ensures result <= key_count {
     match key_count <= 1u64 {
         true -> key_count,
         false -> {
@@ -448,8 +440,7 @@ machine binary_search_selection_key_loop(
 ) -> bool
     requires low_index <= sorted_keys.length
     requires remaining_span <= sorted_keys.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -503,8 +494,7 @@ machine append_family_keys_loop(
     requires member_end <= family_members.length
     requires written_count <= key_scratch.length
     ensures result <= key_scratch.length
-    terminates by member_end - member_index
-{
+    terminates by member_end - member_index {
     match member_index < member_end {
         false -> written_count,
         true ->
@@ -532,8 +522,7 @@ machine collect_build_selection_keys_loop(
     requires selection_index <= selection_count
     requires written_count <= key_scratch.length
     ensures result <= key_scratch.length
-    terminates by selection_count - selection_index
-{
+    terminates by selection_count - selection_index {
     match selection_index < selection_count {
         false -> written_count,
         true -> {
@@ -609,8 +598,7 @@ machine requirement_selected_in_keys(
     sorted_keys: @[SelectionDeclarationKey],
     key_count: u64
 ) -> bool
-    requires key_count <= sorted_keys.length
-{
+    requires key_count <= sorted_keys.length {
     let slot_open: SelectionDeclarationKey = make_slot_key(requirement.slot_symbol, false, 0u64);
     match binary_search_selection_key_loop(sorted_keys, 0u64, key_count, slot_open) {
         true -> true,
@@ -648,8 +636,7 @@ machine sift_down_u64(
 )
     requires heap_length <= values.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -690,8 +677,7 @@ machine build_u64_heap(
 )
     requires heap_length <= values.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -707,8 +693,7 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= values.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -726,8 +711,7 @@ machine sort_u64_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -745,8 +729,7 @@ machine is_sorted_u64_loop(
     requires value_count <= values.length
     requires current_index > 0u64
     requires current_index <= value_count
-    terminates by value_count - current_index
-{
+    terminates by value_count - current_index {
     match current_index < value_count {
         false -> true,
         true ->
@@ -768,8 +751,7 @@ machine dedup_u64_loop(
     requires write_count > 0u64
     requires write_count <= read_index
     ensures result <= value_count
-    terminates by value_count - read_index
-{
+    terminates by value_count - read_index {
     match read_index < value_count {
         false -> write_count,
         true -> {
@@ -800,8 +782,7 @@ machine collect_explicit_boundaries_loop(
     requires key_count <= sorted_keys.length
     requires written_count <= out_boundaries.length
     ensures result <= out_boundaries.length
-    terminates by declared_count - declared_index
-{
+    terminates by declared_count - declared_index {
     match declared_index < declared_count {
         false -> written_count,
         true -> {
@@ -839,8 +820,7 @@ public machine explicit_build_requirements(
 ) -> u64
     requires declared_count <= declared.length
     requires selection_count <= build_selections.length
-    ensures result <= out_boundaries.length
-{
+    ensures result <= out_boundaries.length {
     match declared_count == 0u64 || selection_count == 0u64 {
         true -> 0u64,
         false -> {
@@ -920,8 +900,7 @@ machine find_boundary_declaration_loop(
     requires declaration_count <= declarations.length
     requires declaration_index <= declaration_count
     ensures result <= declaration_count
-    terminates by declaration_count - declaration_index
-{
+    terminates by declaration_count - declaration_index {
     match declaration_index < declaration_count {
         false -> declaration_count,
         true ->
@@ -937,8 +916,7 @@ public machine unplanned_boundary(
     declaration_count: u64,
     boundary_id: u64
 ) -> u64
-    requires declaration_count <= declarations.length
-{
+    requires declaration_count <= declarations.length {
     let found_index: u64 = find_boundary_declaration_loop(declarations, declaration_count, 0u64, boundary_id);
     match found_index < declaration_count {
         false -> BOUNDARY_ERR_UNDECLARED,

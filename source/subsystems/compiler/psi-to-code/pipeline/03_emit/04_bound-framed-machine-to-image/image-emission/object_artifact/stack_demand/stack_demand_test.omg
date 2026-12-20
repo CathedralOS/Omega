@@ -8,16 +8,14 @@ public trait StackDemandTests {
 public data StackDemandTestFn = machine() crashes? Trap;
 
 public machine run_stack_demand_test<const Test: StackDemandTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_local_stack_extent_derivation()
     satisfies StackDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let settlements: [|sd|::BoundarySettlementSummary; 2] = [
         |sd|::BoundarySettlementSummary {
             machine_id: 10u64,
@@ -81,8 +78,7 @@ public machine test_local_stack_extent_derivation()
 
 public machine test_canonical_stack_program_check()
     satisfies StackDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let funcs_ok: [|sd|::StackFunctionRow; 2] = [
         |sd|::StackFunctionRow {
             machine_id: 1u64,
@@ -124,8 +120,7 @@ public machine test_canonical_stack_program_check()
 
 public machine test_stackless_exit_soa_sorted_and_unsorted()
     satisfies StackDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted SoA table: machine 10 unique valid, machine 20 duplicate, machine 30 bad offset, machine 40 wrong kind.
     let s_machines: [u64; 5] = [10u64, 20u64, 20u64, 30u64, 40u64];
     let s_exit: [bool; 5] = [true, true, true, true, false];

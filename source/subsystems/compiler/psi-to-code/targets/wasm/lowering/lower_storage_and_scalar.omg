@@ -174,8 +174,7 @@ public machine frame_alloc_place(
         slot_index: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> slot_index,
             _ ->
@@ -513,8 +512,7 @@ machine unsigned_max_for_bits(
         acc: u64,
         remaining: u32
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining == 0u32) || (target_bits >= 64u32) {
             true ->
                 match target_bits >= 64u32 {
@@ -607,8 +605,7 @@ machine push_scalar_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition !state.ok {
         true -> |am|::EmitStreamResult { ok: false, count: state.count },
         false -> {
@@ -628,8 +625,7 @@ machine emit_trap_if_true_stream(
     state: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s1: |am|::EmitStreamResult = push_scalar_op(out_ops, state, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
     let s2: |am|::EmitStreamResult = push_scalar_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
     push_scalar_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_END))
@@ -644,8 +640,7 @@ machine emit_load_int_local(
     into_i64: bool
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s1: |am|::EmitStreamResult = push_scalar_op(out_ops, state, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, local_idx));
     let src_is_i64: bool = src_bits > 32u32;
     match !src_is_i64 && into_i64 {
@@ -677,8 +672,7 @@ public machine emit_integer_carrier(
     is_signed: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let init: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     transition bits == 0u32 || bits > 64u32 {
         true -> |am|::EmitStreamResult { ok: false, count: start_cursor },
@@ -768,8 +762,7 @@ machine emit_wrapping_count_stream(
     cnt_signed: bool
 ) -> |am|::EmitStreamResult
     requires val_bits >= 1u32 && val_bits <= 64u32 && state.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let wide_val: bool = val_bits > 32u32;
     let wide_cnt: bool = cnt_bits > 32u32;
     transition is_power_of_two_u32(val_bits) {
@@ -832,8 +825,7 @@ public machine emit_integer_shift(
     wrapping: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition val_bits >= 1u32 && val_bits <= 64u32 && cnt_bits >= 1u32 && cnt_bits <= 64u32 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         true -> {
@@ -904,8 +896,7 @@ public machine emit_checked_int_conversion(
     dst_signed: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition src_bits >= 1u32 && src_bits <= 64u32 && dst_bits >= 1u32 && dst_bits <= 64u32 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         true -> {

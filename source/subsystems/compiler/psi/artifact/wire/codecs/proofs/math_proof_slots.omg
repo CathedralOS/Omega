@@ -143,8 +143,7 @@ machine mp_fnv1a(
 ) -> u64
     requires byte_index <= data.length
     reaches none
-    terminates by data.length - byte_index
-{
+    terminates by data.length - byte_index {
     transition byte_index < data.length {
         true -> {
             let next_hash: u64 = (hash ^ (data [byte_index] as u64)) *% 1099511628211u64;
@@ -160,8 +159,7 @@ machine mp_clear_u64_slice(
 )
     requires idx <= buf.length
     reaches none
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = 0u64;
@@ -176,8 +174,7 @@ public machine mp_interner_reset_slice(
     row_offsets: @mutable [u64],
     buckets: @mutable [u64]
 )
-    reaches none
-{
+    reaches none {
     state.row_bytes_len = 0u64;
     state.count = 0u64;
     match row_offsets.length > 0u64 {
@@ -192,8 +189,7 @@ public machine mp_interner_reset_slice(
 public machine mp_interner_reset(
     interner: @mutable MpTermRowInterner
 )
-    reaches none
-{
+    reaches none {
     interner.row_bytes_len = 0u64;
     interner.row_offsets[0u64] = 0u16;
     interner.count = 0u64;
@@ -206,8 +202,7 @@ machine mp_interner_clear_buckets(
 )
     requires bucket <= MP_BUCKETS
     reaches none
-    terminates by MP_BUCKETS - bucket
-{
+    terminates by MP_BUCKETS - bucket {
     transition bucket < MP_BUCKETS {
         true -> {
             interner.buckets[bucket] = 0u8;
@@ -224,8 +219,7 @@ machine mp_bytes_eq_slice(
 ) -> bool
     requires a.length == b.length && byte_index <= a.length
     reaches none
-    terminates by a.length - byte_index
-{
+    terminates by a.length - byte_index {
     transition byte_index < a.length {
         true -> {
             transition a[byte_index] == b[byte_index] {
@@ -244,8 +238,7 @@ machine mp_copy_bytes_slice(
 )
     requires destination.length == source.length && byte_index <= source.length
     reaches none
-    terminates by source.length - byte_index
-{
+    terminates by source.length - byte_index {
     transition byte_index < source.length {
         true -> {
             destination[byte_index] = source[byte_index];
@@ -269,8 +262,7 @@ machine mp_probe_chain_slice(
 ) -> u64
     requires steps <= count
     reaches none
-    terminates by count - steps
-{
+    terminates by count - steps {
     transition link == 0u64 || steps >= count {
         true -> 0u64,
         _ -> {
@@ -323,8 +315,7 @@ public machine mp_intern_term_row_slice(
     buckets: @mutable [u64],
     row: @[u8]
 ) -> u32
-    reaches none
-{
+    reaches none {
     transition buckets.length == 0u64 || state.row_bytes_len > row_bytes.length || state.count > row_hashes.length || state.count > previous.length
             || row_offsets.length == 0u64 || state.count >= row_offsets.length {
         true -> MP_NONE,
@@ -384,8 +375,7 @@ machine mp_probe_chain(
 ) -> u8
     requires steps <= MP_MAX_ITEMS && interner.row_bytes_len <= MP_MAX_BYTES && row.length <= MP_MAX_BYTES
     reaches none
-    terminates by MP_MAX_ITEMS - steps
-{
+    terminates by MP_MAX_ITEMS - steps {
     transition link == 0u8 || steps >= MP_MAX_ITEMS {
         true -> 0u8,
         _ -> {
@@ -420,8 +410,7 @@ public machine mp_intern_term_row(
     interner: @mutable MpTermRowInterner,
     row: @[u8]
 ) -> u32
-    reaches none
-{
+    reaches none {
     transition interner.count > MP_MAX_ITEMS || interner.row_bytes_len > MP_MAX_BYTES || row.length > MP_MAX_BYTES {
         true -> MP_NONE,
         _ -> {
@@ -461,8 +450,7 @@ machine mp_u64_lb(
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -494,8 +482,7 @@ machine mp_u64_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates by idx - pos
-{
+    terminates by idx - pos {
     transition idx > pos {
         true -> {
             arr[idx] = arr[idx - 1u64];
@@ -512,8 +499,7 @@ machine mp_u64_insert_unique(
     key: u64
 ) -> u8
     requires len <= arr.length
-    reaches none
-{
+    reaches none {
     match len == 0u64 {
         true ->
             match len < arr.length {
@@ -581,8 +567,7 @@ machine mp_u32_lb(
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -614,8 +599,7 @@ machine mp_u32_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates by idx - pos
-{
+    terminates by idx - pos {
     transition idx > pos {
         true -> {
             arr[idx] = arr[idx - 1u64];
@@ -631,8 +615,7 @@ machine mp_u32_insert_unique(
     key: u32
 ) -> u8
     requires len <= arr.length
-    reaches none
-{
+    reaches none {
     match len == 0u64 {
         true ->
             match len < arr.length {
@@ -701,8 +684,7 @@ machine mp_validate_id_tail(
 ) -> u8
     requires i <= entries.length && sorted_len <= scratch_sorted.length
     reaches none
-    terminates by entries.length - i
-{
+    terminates by entries.length - i {
     transition i < entries.length {
         true -> {
             let v: u64 = entries[i];
@@ -730,8 +712,7 @@ public machine mp_validate_identity_table_slice(
     entries: @[u64],
     scratch_sorted: @mutable [u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition entries.length == 0u64 {
         true -> MP_ERR_IDENTITY_TABLE,
         _ -> {
@@ -747,8 +728,7 @@ public machine mp_validate_identity_table(
     entries: @[u64],
     scratch: @mutable MpSlotScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition entries.length > MP_MAX_ITEMS {
         true -> MP_ERR_IDENTITY_TABLE,
         _ -> mp_validate_identity_table_slice(entries, @mutable scratch.u64_buf[..])
@@ -760,8 +740,7 @@ machine mp_slot_key_cmp(
     a: MpSlotRecord,
     b: MpSlotRecord
 ) -> i8
-    reaches none
-{
+    reaches none {
     transition a.k0 != b.k0 {
         true -> {
             transition a.k0 < b.k0 {
@@ -821,8 +800,7 @@ machine mp_slots_lb(
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -854,8 +832,7 @@ machine mp_slots_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates by idx - pos
-{
+    terminates by idx - pos {
     transition idx > pos {
         true -> {
             arr[idx] = arr[idx - 1u64];
@@ -871,8 +848,7 @@ machine mp_slots_insert_unique(
     slot: MpSlotRecord
 ) -> u8
     requires len <= arr.length
-    reaches none
-{
+    reaches none {
     match len == 0u64 {
         true ->
             match len < arr.length {
@@ -943,8 +919,7 @@ machine mp_check_carriers_slice(
 ) -> u8
     requires i <= carriers.length && ids_len <= ids_buf.length && texts_len <= texts_buf.length
     reaches none
-    terminates by carriers.length - i
-{
+    terminates by carriers.length - i {
     transition i < carriers.length {
         true -> {
             let row: MpCarrierRow = carriers[i];
@@ -996,8 +971,7 @@ machine mp_count_block_target_slice(
     requires i <= b_end && b_end <=
     blocks.length && hits <= 2u64
     reaches none
-    terminates by b_end - i
-{
+    terminates by b_end - i {
     transition i < b_end {
         true -> {
             let next_hits: u64 = match blocks[i].block_id == target_id && hits < 2u64 {
@@ -1019,8 +993,7 @@ machine mp_find_block_sig_slice(
     requires i <= b_end && b_end <=
     blocks.length
     reaches none
-    terminates by b_end - i
-{
+    terminates by b_end - i {
     transition i < b_end {
         true -> {
             transition blocks[i].block_id == target_id {
@@ -1044,8 +1017,7 @@ machine mp_collect_ops_slice(
     requires i <= end && end <= ops.length && out_len <= out.length
     ensures result.len <= out.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let op: MpOpSlotInput = ops[i];
@@ -1097,8 +1069,7 @@ machine mp_collect_edge_slot_slice(
     requires b_start <= b_end && b_end <=
     blocks.length && out_len <= out.length
     ensures result.len <= out.length
-    reaches none
-{
+    reaches none {
     let hits: u64 = mp_count_block_target_slice(blocks, b_end, target_id, b_start, 0u64);
     transition hits != 1u64 {
         true -> MpCollectResult { ok: false, overflow: false, len: out_len },
@@ -1150,8 +1121,7 @@ machine mp_collect_blocks_slice(
     blocks.length && i <= b_end && bid_len <= bid_buf.length && out_len <= out.length
     ensures result.len <= out.length
     reaches none
-    terminates by b_end - i
-{
+    terminates by b_end - i {
     transition i < b_end {
         true -> {
             let blk: MpBlockInput = blocks[i];
@@ -1295,8 +1265,7 @@ machine mp_collect_machines_slice(
     requires i <= machines.length && mid_len <= mid_buf.length && out_len <= out.length
     ensures result.len <= out.length
     reaches none
-    terminates by machines.length - i
-{
+    terminates by machines.length - i {
     transition i < machines.length {
         true -> {
             let owner: MpMachineInput = machines[i];
@@ -1330,8 +1299,7 @@ machine mp_clear_matched_slice(
 )
     requires i <= limit && limit <= matched.length
     reaches none
-    terminates by limit - i
-{
+    terminates by limit - i {
     transition i < limit {
         true -> {
             matched[i] = false;
@@ -1345,8 +1313,7 @@ machine mp_bind_slot_pair(
     a: MpSlotRecord,
     b: MpSlotRecord
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.target_machine == b.target_machine && a.target_block == b.target_block && a.owner_decl_hash == b.owner_decl_hash && a.callee_decl_hash == b.callee_decl_hash
         && a.owner_formals_sig == b.owner_formals_sig && a.callee_formals_sig == b.callee_formals_sig && a.block_formals_sig == b.block_formals_sig
         && a.actuals_len == b.formals_len && b.actuals_len == b.formals_len
@@ -1362,8 +1329,7 @@ machine mp_bind_all_slots_slice(
 ) -> u8
     requires n <= actual_slots.length && n <= expected_slots.length && n <= matched.length && i <= n
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let a: MpSlotRecord = actual_slots[i];
@@ -1404,8 +1370,7 @@ public machine mp_collect_and_bind_modules_slice(
     expected_slots: @mutable [MpSlotRecord],
     matched: @mutable [bool]
 ) -> MpBindModulesResult
-    reaches none
-{
+    reaches none {
     let c1: u8 = mp_check_carriers_slice(actual_identities, actual_carriers, u32_buf, u64_buf, 0u64, 0u64, 0u64);
     transition c1 != MP_OK {
         true -> MpBindModulesResult { status: c1, actual_len: 0u64, expected_len: 0u64 },
@@ -1494,8 +1459,7 @@ public machine mp_collect_and_bind_modules(
     expected: @MpModuleModel,
     scratch: @mutable MpSlotScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition actual.identities_len > MP_MAX_ITEMS || actual.carriers_len > MP_MAX_ITEMS || actual.machines_len > 16u64 || actual.blocks_len > MP_MAX_ITEMS
             || actual.ops_len > MP_MAX_ITEMS || expected.identities_len > MP_MAX_ITEMS || expected.carriers_len > MP_MAX_ITEMS || expected.machines_len > 16u64
             || expected.blocks_len > MP_MAX_ITEMS || expected.ops_len > MP_MAX_ITEMS {
@@ -1551,8 +1515,7 @@ machine mp_carrier_id_sorted(
     requires len <= rows.length
     requires len >= 2u64
     requires idx <= len - 1u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len - 1u64 {
         false -> true,
         true ->
@@ -1571,8 +1534,7 @@ machine mp_carrier_sift_down(
     reaches none
     requires heap_count <= rows.length
     requires root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -1610,8 +1572,7 @@ machine mp_carrier_heapify(
     reaches none
     requires row_count <= rows.length
     requires next_cursor <= row_count
-    terminates by next_cursor
-{
+    terminates by next_cursor {
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -1628,8 +1589,7 @@ machine mp_carrier_extract(
 )
     reaches none
     requires heap_count <= rows.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -1648,8 +1608,7 @@ machine mp_carrier_heapsort(
     row_count: u64
 )
     reaches none
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -1666,8 +1625,7 @@ public machine mp_index_carriers_by_id(
     len: u64
 )
     reaches none
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len > 1u64 {
         true -> {
             match mp_carrier_id_sorted(rows, len, 0u64) {
@@ -1688,8 +1646,7 @@ public machine mp_find_carrier_by_id(
     target_id: u32
 ) -> MpCarrierLookup
     reaches none
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len == 0u64 {
         true -> MpCarrierLookup { found: false, carrier_key_hash: 0u64 },
         false -> {
@@ -1728,8 +1685,7 @@ public machine mp_find_carrier_by_id(
         reaches none
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> MpCarrierLookup { found: false, carrier_key_hash: 0u64 },
             false -> {
@@ -1759,8 +1715,7 @@ machine mp_theorem_key_cmp(
     a: MpIndexedTheoremRow,
     b: MpIndexedTheoremRow
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a.type_hash < b.type_hash {
         true -> -1i8,
         false ->
@@ -1812,8 +1767,7 @@ machine mp_theorems_sorted(
     requires len <= rows.length
     requires len >= 2u64
     requires idx <= len - 1u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len - 1u64 {
         false -> true,
         true ->
@@ -1832,8 +1786,7 @@ machine mp_theorem_sift_down(
     reaches none
     requires heap_count <= rows.length
     requires root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -1871,8 +1824,7 @@ machine mp_theorem_heapify(
     reaches none
     requires row_count <= rows.length
     requires next_cursor <= row_count
-    terminates by next_cursor
-{
+    terminates by next_cursor {
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -1889,8 +1841,7 @@ machine mp_theorem_extract(
 )
     reaches none
     requires heap_count <= rows.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -1909,8 +1860,7 @@ machine mp_theorem_heapsort(
     row_count: u64
 )
     reaches none
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -1929,8 +1879,7 @@ machine mp_theorem_lower_bound(
     reaches none
     requires lo <= rows.length
     requires span <= rows.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -1966,8 +1915,7 @@ public machine mp_verify_indexed_theorems(
     matched: @mutable [bool]
 ) -> u8
     reaches none
-    requires expected_sorted.length <= matched.length
-{
+    requires expected_sorted.length <= matched.length {
     let n: u64 = actual.length;
     match n != expected_sorted.length {
         true -> MP_ERR_KERNEL_CARRIER,
@@ -1996,8 +1944,7 @@ public machine mp_verify_indexed_theorems(
         reaches none
         requires len <= flags.length
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx < len {
             true -> {
                 flags[idx] = false;
@@ -2021,8 +1968,7 @@ public machine mp_verify_indexed_theorems(
         reaches none
         requires len <= expected.length
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx < len {
             false ->
                 match found_count == 1u64 {
@@ -2061,8 +2007,7 @@ public machine mp_verify_indexed_theorems(
         requires len == expected.length
         requires len <= matched.length
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx < len {
             false -> MP_OK,
             true -> {
@@ -2128,8 +2073,7 @@ public machine mp_check_grants_sorted(
     closure: @[u32],
     granted: @[u32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     step(closure, granted, 0u64, 0u64)
 
     machine step(
@@ -2141,8 +2085,7 @@ public machine mp_check_grants_sorted(
         reaches none
         requires ci <= closure.length
         requires gi <= granted.length
-        terminates by granted.length - gi
-    {
+        terminates by granted.length - gi {
         match ci == closure.length {
             true -> true,
             false ->

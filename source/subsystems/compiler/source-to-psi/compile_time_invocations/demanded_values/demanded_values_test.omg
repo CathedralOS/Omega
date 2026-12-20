@@ -10,8 +10,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine sym(
 
 public machine test_computation_reach_executed_before_described_and_refusal_redirect()
     satisfies CompileTimeDemandedValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Graph:
     // 0 (root) -> edges [1 (only_described), 2 (executed)]
     // 1 -> edges [3 (executed)]
@@ -188,8 +186,7 @@ public machine test_computation_reach_executed_before_described_and_refusal_redi
 
 public machine test_settle_in_demand_order_rounds_and_cycles()
     satisfies CompileTimeDemandedValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Multi-kind settlement:
     // Kind 0 (layouts, 1 value): slot 0 holds sym(0), roots [sym(1)] (wait: sym(0) does not wait on itself)
     // Kind 1 (const args, 2 values):
@@ -461,8 +458,7 @@ machine fill_80_symbol_dep_chain(
     index: u64
 )
     requires rows.length == 80u64 && edges.length == 79u64 && index <= 79u64
-    terminates by 79u64 - index
-{
+    terminates by 79u64 - index {
     transition index < 79u64 {
         true -> {
             edges[index] = sym((index + 1u64) as u32);
@@ -499,8 +495,7 @@ machine fill_80_symbol_dep_chain(
 
 public machine test_computation_reach_above_64_symbols()
     satisfies CompileTimeDemandedValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|dv|::SymbolDependencyRow; 80];
     mutable edges: [|order|::SymbolKey; 79];
     fill_80_symbol_dep_chain(@mutable rows[..], @mutable edges[..], 0u64);
@@ -571,8 +566,7 @@ machine fill_chain_value_specs(
         && slot_count <= root_syms.length
         && slot_index <= slot_count
     terminates by slot_count - slot_index
-    reaches none
-{
+    reaches none {
     match slot_index == slot_count {
         true -> {},
         false -> {
@@ -596,8 +590,7 @@ machine fill_chain_value_specs(
 
 public machine test_settle_in_demand_order_exceeds_32_values_and_64_rows()
     satisfies CompileTimeDemandedValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80-node dependency chain (0 -> 1 -> ... -> 79, > legacy 64 rows),
     // with 40 demanded values on tail symbols 40..79.
     mutable rows: [|dv|::SymbolDependencyRow; 80];
@@ -886,8 +879,7 @@ machine set_cycle_roots(
     index: u64
 )
     requires rows.length == 80 && roots.length == 40 && index <= 40
-    terminates by 40 - index
-{
+    terminates by 40 - index {
     transition index < 40 {
         false -> {},
         true -> {

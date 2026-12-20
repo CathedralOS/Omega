@@ -21,8 +21,7 @@ use spans/span_index.omg as si;
 public machine decl_intrinsic_simple(
     kind: u8
 ) -> |ds|::AuthoredDeclarationSelectionIntrinsic
-    reaches none
-{
+    reaches none {
     |ds|::intrinsic_simple(kind)
 }
 
@@ -30,8 +29,7 @@ public machine decl_intrinsic_simple(
 public machine decl_domain_semantic_roles_is_empty(
     roles: |dc|::DomainSemanticRoles
 ) -> bool
-    reaches none
-{
+    reaches none {
     |dc|::domain_semantic_roles_is_empty(roles)
 }
 
@@ -39,8 +37,7 @@ public machine decl_domain_semantic_roles_is_empty(
 public machine decl_fsp_hash_span(
     span: |st|::SourceSpan
 ) -> u64
-    reaches none
-{
+    reaches none {
     |fsp|::fsp_hash_span(span)
 }
 
@@ -54,8 +51,7 @@ public machine decl_fsp_push_position_slices(
     span: |st|::SourceSpan,
     position: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fsp|::fsp_push_position_slices(entries, len, overflow, overflow_len, buckets, bucket_count, span, position)
 }
 
@@ -67,8 +63,7 @@ public machine decl_fsp_insert_unique_slices(
     span: |st|::SourceSpan,
     first_pos: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     |fsp|::fsp_insert_unique_slices(entries, len, buckets, bucket_count, span, first_pos)
 }
 
@@ -81,8 +76,7 @@ public machine decl_fsp_lookup_slices(
     bucket_count: u64,
     span: |st|::SourceSpan
 ) -> |si|::SpanPositionHit
-    reaches none
-{
+    reaches none {
     |fsp|::fsp_lookup_slices(entries, len, overflow, overflow_len, buckets, bucket_count, span)
 }
 
@@ -90,8 +84,7 @@ public machine decl_fsp_lookup_slices(
 public machine decl_machine_supply_is_boundary(
     mode: |mc|::MachineSupplyMode
 ) -> bool
-    reaches none
-{
+    reaches none {
     |mc|::machine_supply_is_boundary_declaration(mode)
 }
 
@@ -100,8 +93,7 @@ public machine decl_parse_file_qualifier_alias(
     text: @[u8]
 ) -> |cu|::TextSpan
     ensures result.start <= 1u64 && result.len <= text.length
-    reaches none
-{
+    reaches none {
     |po|::parse_file_qualifier_alias(text)
 }
 
@@ -110,8 +102,7 @@ public machine decl_suffix_retain_base(
     r: |ss|::SuffixRebase,
     occurrence: u64
 ) -> |ss|::OptionalOccurrence
-    reaches none
-{
+    reaches none {
     |ss|::suffix_rebase_retain_base(r, occurrence)
 }
 
@@ -120,8 +111,7 @@ public machine decl_span_eq(
     a: |st|::SourceSpan,
     b: |st|::SourceSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     |si|::si_span_eq(a, b)
 }
 
@@ -133,8 +123,7 @@ public machine decl_span_add_slices(
     span: |st|::SourceSpan,
     position: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     |si|::si_add_slices(entries, len, overflow, overflow_len, span, position)
 }
 
@@ -145,8 +134,7 @@ public machine decl_span_lookup_slices(
     overflow_len: u64,
     span: |st|::SourceSpan
 ) -> |si|::SpanPositionHit
-    reaches none
-{
+    reaches none {
     |si|::si_lookup_slices(entries, len, overflow, overflow_len, span)
 }
 
@@ -158,8 +146,7 @@ public machine decl_span_build_from_pairs_slices(
 ) -> |si|::SpanIndexBuildOutcome
     ensures result.entries_len <= entries_out.length
     ensures result.overflow_len <= overflow_out.length
-    reaches none
-{
+    reaches none {
     |si|::si_build_from_pairs_slices(pairs, sorted_scratch, entries_out, overflow_out)
 }
 
@@ -170,7 +157,6 @@ public machine decl_span_lookup_bulk_slices(
     overflow_len: u64,
     span: |st|::SourceSpan
 ) -> |si|::SpanPositionHit
-    reaches none
-{
+    reaches none {
     |si|::si_lookup_bulk_slices(entries, len, overflow, overflow_len, span)
 }

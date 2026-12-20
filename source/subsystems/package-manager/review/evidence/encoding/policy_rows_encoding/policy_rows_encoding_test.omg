@@ -8,8 +8,7 @@ public trait PolicyRowsEncodingTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_single_schema_version_and_row_counts()
     satisfies PolicyRowsEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Single current schema version (80) accepted; previous (79) and future (81) rejected.
     assert_true(|pre|::PACKAGE_POLICY_BASELINE_VERSION == 80u16 && |pre|::PACKAGE_POLICY_ROW_VERSION == 80u16);
     assert_true(|pre|::is_current_schema_version(80u16));
@@ -72,8 +70,7 @@ public machine test_single_schema_version_and_row_counts()
 
 public machine test_builder_budget_acceptance_filter_and_sort()
     satisfies PolicyRowsEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |pre|::RowLimits = |pre|::RowLimits {
         maximum_rows: 8u64,
         maximum_owned_bytes: 2048u64,
@@ -135,8 +132,7 @@ machine push_reverse_rows(
 ) -> u8
     requires rows.length == 40u64 && b.row_count <= rows.length && idx <= 40u64
     ensures b.row_count <= rows.length
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         false -> |pre|::ERR_OK,
         true -> {
@@ -155,8 +151,7 @@ machine check_sorted_40_rows(
     idx: u64
 ) -> bool
     requires rows.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         false -> true,
         true ->
@@ -169,8 +164,7 @@ machine check_sorted_40_rows(
 
 public machine test_unbounded_policy_row_slice_builder()
     satisfies PolicyRowsEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |pre|::RowLimits = |pre|::RowLimits {
         maximum_rows: 64u64,
         maximum_owned_bytes: 16384u64,
@@ -224,8 +218,7 @@ machine push_256_reverse_rows_loop(
 ) -> u8
     requires rows.length == 256u64 && idx <= 256u64 && sb.row_count <= rows.length
     ensures sb.row_count <= rows.length
-    terminates by 256u64 - idx
-{
+    terminates by 256u64 - idx {
     transition idx < 256u64 {
         false -> |pre|::ERR_OK,
         true -> {
@@ -248,8 +241,7 @@ machine verify_256_sorted_rows_loop(
     idx: u64
 ) -> bool
     requires rows.length == 256u64 && idx >= 1u64 && idx <= 256u64
-    terminates by 256u64 - idx
-{
+    terminates by 256u64 - idx {
     transition idx < 256u64 {
         false -> true,
         true -> {
@@ -265,8 +257,7 @@ machine verify_256_sorted_rows_loop(
 
 public machine test_row_slice_builder_heapsort_256_reverse_rows()
     satisfies PolicyRowsEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |pre|::RowLimits = |pre|::RowLimits {
         maximum_rows: 256u64,
         maximum_owned_bytes: 262144u64,

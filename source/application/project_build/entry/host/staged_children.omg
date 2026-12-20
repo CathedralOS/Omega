@@ -207,8 +207,7 @@ machine same_directory(
     windows: bool
 ) -> bool
     requires end <= spelling.length && limit <= member.length
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> limit == 0,
         |paths|::is_separator(spelling[end - 1], windows) -> same_directory(spelling, end - 1, member, limit, parents, windows),
@@ -246,8 +245,7 @@ machine same_directory(
         windows: bool
     ) -> u64
         requires position <= path.length
-        terminates by position
-    {
+        terminates by position {
         transition {
             position == 0 || |paths|::is_separator(path[position - 1], windows) -> position,
             _ -> component(path, position - 1, windows)
@@ -403,8 +401,7 @@ machine issued_rows(
     index: u64
 ) -> bool
     requires index <= markers.length
-    terminates by markers.length - index
-{
+    terminates by markers.length - index {
     transition {
         index == markers.length -> true,
         index >= sources.length || index >= issued.length || index >= host.dependencies.length -> false,
@@ -486,8 +483,7 @@ machine bind_sources(
     index: u64
 ) -> bool
     requires index <= prepared.length
-    terminates by prepared.length - index
-{
+    terminates by prepared.length - index {
     transition {
         index == prepared.length -> true,
         index >= rows.length || index >= sources.length || index >= keys.length -> false,

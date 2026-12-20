@@ -56,8 +56,7 @@ machine eq_bytes_loop(
     idx: u64
 ) -> bool
     requires sa <= a.length, len <= a.length - sa, sb <= b.length, len <= b.length - sb, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match a[sa + idx] == b[sb + idx] {
@@ -75,8 +74,7 @@ machine span_starts_with(
     l: u64,
     prefix: @[u8]
 ) -> bool
-    requires s <= buf.length, l <= buf.length - s
-{
+    requires s <= buf.length, l <= buf.length - s {
     transition prefix.length <= l && prefix.length <= buf.length - s {
         true -> eq_bytes_loop(buf, s, prefix, 0u64, prefix.length, 0u64),
         false -> false
@@ -89,8 +87,7 @@ machine span_ends_with(
     l: u64,
     suffix: @[u8]
 ) -> bool
-    requires s <= buf.length, l <= buf.length - s
-{
+    requires s <= buf.length, l <= buf.length - s {
     transition suffix.length <= l {
         true -> {
             let off: u64 = l - suffix.length;
@@ -108,8 +105,7 @@ machine span_eq_span(
     sb: u64,
     lb: u64
 ) -> bool
-    requires sa <= a.length, la <= a.length - sa, sb <= b.length, lb <= b.length - sb
-{
+    requires sa <= a.length, la <= a.length - sa, sb <= b.length, lb <= b.length - sb {
     transition la == lb {
         true -> eq_bytes_loop(a, sa, b, sb, la, 0u64),
         false -> false
@@ -121,8 +117,7 @@ machine contains_cr_loop(
     idx: u64
 ) -> bool
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             match buf[idx] == 13u8 {
@@ -148,8 +143,7 @@ machine split_lf_lines_slice_loop(
 ) -> SplitLinesResult
     requires idx <= buf.length, start <= idx, count <= out.length
     ensures result.count <= out.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         false -> SplitLinesResult { ok: start == buf.length, count: count },
         true -> {
@@ -198,8 +192,7 @@ machine recover_lines_slice_loop(
 ) -> RecoveryResult
     requires tmpl_count <= tmpl_lines.length, edit_count <= edit_lines.length, idx <= tmpl_count, dec_idx <= idx, dec_count <= dispositions_out.length
     ensures result.decision_count <= dispositions_out.length
-    terminates by tmpl_count - idx
-{
+    terminates by tmpl_count - idx {
     transition idx < tmpl_count {
         false -> {
             transition edit_count != tmpl_count {
@@ -414,8 +407,7 @@ public machine recover_review_document_into(
     edit_lines_scratch: @mutable [LineSpan],
     dispositions_out: @mutable [u8]
 ) -> RecoveryResult
-    ensures result.decision_count <= dispositions_out.length
-{
+    ensures result.decision_count <= dispositions_out.length {
     transition edited.length > maximum_bytes {
         true -> RecoveryResult {
                 err: ERR_BYTE_LIMIT,
@@ -539,8 +531,7 @@ machine package_name_needs_disambiguation_loop(
     idx: u64
 ) -> bool
     requires len <= pkgs.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let p: PackageSummary = pkgs[idx];
@@ -559,8 +550,7 @@ public machine package_name_needs_disambiguation(
     name_id: u64,
     owner_identity: u64
 ) -> bool
-    requires len <= pkgs.length
-{
+    requires len <= pkgs.length {
     package_name_needs_disambiguation_loop(pkgs, len, name_id, owner_identity, 0u64)
 }
 
@@ -581,8 +571,7 @@ machine review_keys_nondecreasing_loop(
     requires review_count <= review_keys.length
     requires review_count >= 2u64
     requires entry_index <= review_count - 1u64
-    terminates by review_count - entry_index
-{
+    terminates by review_count - entry_index {
     transition entry_index < review_count - 1u64 {
         false -> true,
         true -> {
@@ -598,8 +587,7 @@ public machine reviews_sorted_by_key(
     review_keys: @[u64],
     review_count: u64
 ) -> bool
-    requires review_count <= review_keys.length
-{
+    requires review_count <= review_keys.length {
     transition review_count <= 1u64 {
         true -> true,
         false -> review_keys_nondecreasing_loop(review_keys, review_count, 0u64)
@@ -617,8 +605,7 @@ machine review_lower_bound(
     requires low_index <= review_count
     requires remaining_span <= review_count - low_index
     ensures result <= review_count
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -656,8 +643,7 @@ machine count_matching_reviews(
     requires available_count == review_count - start_index
     requires matched_count <= available_count
     ensures result <= available_count
-    terminates by available_count - matched_count
-{
+    terminates by available_count - matched_count {
     transition matched_count < available_count {
         false -> matched_count,
         true -> {
@@ -678,8 +664,7 @@ public machine find_review_range_direct_sorted(
 ) -> ReviewKeyRange
     requires review_count <= review_keys.length
     ensures result.start_index <= review_count
-    ensures result.match_count <= review_count - result.start_index
-{
+    ensures result.match_count <= review_count - result.start_index {
     let start_index: u64 = review_lower_bound(review_keys, review_count, target_key, 0u64, review_count);
     let match_count: u64 = count_matching_reviews(review_keys, review_count, target_key, start_index, review_count - start_index, 0u64);
     ReviewKeyRange { start_index: start_index, match_count: match_count }

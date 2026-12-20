@@ -184,8 +184,7 @@ machine check_acceptance_rows_slice_loop(
     count: u64
 ) -> u64
     requires count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         true -> {
             let cur: AcceptanceStreamRow = rows[idx];
@@ -293,8 +292,7 @@ machine advance_pkg_cursor_slice(
 ) -> CursorAdvance
     requires pkg_count <= pkg_ids.length && pkg_count <= 9223372036854775807u64 && pkg_idx <= pkg_count && total_hashes <= pkg_idx + 1u64
     ensures result.pkg_idx <= pkg_count && result.total_hashes <= result.pkg_idx + 1u64
-    terminates by pkg_count - pkg_idx
-{
+    terminates by pkg_count - pkg_idx {
     transition (pkg_idx < pkg_count) {
         true -> {
             transition (cached_id == expected) {
@@ -342,8 +340,7 @@ machine match_occurrences_slice_loop(
 ) -> OccurrenceMatchOutcome
     requires pkg_count <= pkg_ids.length && pkg_count <= 9223372036854775807u64 && pkg_idx <= pkg_count && total_hashes <= pkg_idx + 1u64
     requires occ_count <= occ_pkg_ids.length && occ_idx <= occ_count
-    terminates by occ_count - occ_idx
-{
+    terminates by occ_count - occ_idx {
     transition (occ_idx < occ_count) {
         true -> {
             let expected: u64 = occ_pkg_ids[occ_idx];

@@ -12,8 +12,7 @@ public trait NativeSponsorTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -63,8 +62,7 @@ machine make_digest(
 
 public machine test_sponsor_lookup_policies_and_install_packet()
     satisfies NativeSponsorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Canonical worker limits and timeout validation (`spawn_worker`).
     let limits: |sponsor|::SponsorLimits = |sponsor|::canonical_worker_limits();
     require_true(limits.cpu_seconds == 120u64 && limits.open_files == 128u64 && limits.process_limit == 16u64);
@@ -176,8 +174,7 @@ public machine test_sponsor_lookup_policies_and_install_packet()
 
 public machine test_wired_native_worker_entrypoints()
     satisfies NativeSponsorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive twins across wired native_worker facade entrypoints.
     require_true(|sponsor|::sponsor_worker_validate_timeout(5000u64));
     require_true(|sponsor|::sponsor_worker_classify_request_tag(1u8) == 1u8);

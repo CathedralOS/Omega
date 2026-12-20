@@ -19,8 +19,7 @@ public machine append_unique_u64_loop(
     dst_count: u64
 ) -> u64
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx >= src_count || idx >= src.length || dst_count >= dst.length) {
         true -> dst_count,
         false -> {
@@ -44,8 +43,7 @@ public machine copy_path_loop(
     dst: @mutable [|sq|::PathSegment]
 )
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || start >= src.length || len > src.length - start || idx >= dst.length) {
         true -> {},
         false -> {
@@ -127,8 +125,7 @@ public machine unauthorized_routed_domain_loop(
     idx: u64
 ) -> u64
     requires idx <= required_closure.length
-    terminates by required_closure.length - idx
-{
+    terminates by required_closure.length - idx {
     transition (idx >= required_count || idx >= required_closure.length) {
         true -> 0u64,
         false -> {
@@ -216,8 +213,7 @@ public machine req_list_contains_loop(
     idx: u64
 ) -> bool
     requires idx <= reqs.length
-    terminates by reqs.length - idx
-{
+    terminates by reqs.length - idx {
     transition (idx >= count || idx >= reqs.length) {
         true -> false,
         false -> {
@@ -243,8 +239,7 @@ public machine append_lost_domains_loop(
     result_count: u64
 ) -> u64
     requires idx <= lost_domains.length
-    terminates by lost_domains.length - idx
-{
+    terminates by lost_domains.length - idx {
     transition (idx >= lost_count || idx >= lost_domains.length || result_count >= result.length) {
         true -> result_count,
         false -> {
@@ -316,8 +311,7 @@ public machine strip_trailing_representation_views(
     start: u64,
     len: u64
 ) -> u64
-    terminates by len
-{
+    terminates by len {
     transition (len > 0u64 && start < path.length && len <= path.length - start) {
         false -> len,
         true -> {
@@ -356,8 +350,7 @@ public machine relative_crosses_boundary_loop(
     idx: u64
 ) -> bool
     requires idx <= total_len
-    terminates by total_len - idx
-{
+    terminates by total_len - idx {
     transition (idx >= total_len || start >= path.length || total_len > path.length - start) {
         true -> false,
         false -> {
@@ -394,8 +387,7 @@ public machine path_has_fixed_range_with_projected_loop(
     idx: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || start >= path.length || len > path.length - start) {
         true -> false,
         false -> {

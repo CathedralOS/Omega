@@ -122,8 +122,7 @@ machine find_local_non_value_binder_rev(
     role: u8
 ) -> u32
     requires idx <= binders.length
-    terminates by idx
-{
+    terminates by idx {
     match idx == 0u64 {
         true -> SYM_INVALID,
         false -> {
@@ -171,8 +170,7 @@ machine bind_slots_loop(
     requires limit <= formals.length
     requires limit <= actuals.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> idx,
         true -> {
@@ -304,8 +302,7 @@ machine find_type_param_by_name(
     name_hash: u64
 ) -> u32
     requires idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     match idx < binders.length {
         false -> SYM_INVALID,
         true ->

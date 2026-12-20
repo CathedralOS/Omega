@@ -16,8 +16,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -97,8 +96,7 @@ machine insert(
     index: u32,
     start: u64
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     let key: u32 = |symbols|::intern_name(@mutable page.product.names, spelling);
     let symbol: u32 = |symbols|::insert_symbol_raw(@mutable page.product, kind, parent, key, true, index, start, start +| spelling.length);
     check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS && (symbol as u64) <= page.typed.sym_types.length);
@@ -120,8 +118,7 @@ machine verify(
     items: @[|imports|::UseItem],
     members: @[|ids|::Identifier]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable build: |custody|::SourceFile = $original;
     build.source.start = 29;
     build.package_root = |custody|::TextSpan { start: 0, len: 2 };

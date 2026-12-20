@@ -12,8 +12,7 @@ public machine payload_reachability_reaches_entry_dense(
     query: u64,
     known: @mutable [bool]
 ) -> |er|::EntryReachOutcome
-    reaches none
-{
+    reaches none {
     |er|::reaches_entry_dense(edges, pos_count, entry_pos, query, known)
 }
 
@@ -26,8 +25,7 @@ public machine payload_reachability_reaches_entry_dense_with_scratch(
     visited_scratch: @mutable [bool],
     queue_scratch: @mutable [u64]
 ) -> |er|::EntryReachOutcome
-    reaches none
-{
+    reaches none {
     |er|::reaches_entry_dense_with_scratch(edges, pos_count, entry_pos, query, known, visited_scratch, queue_scratch)
 }
 
@@ -36,8 +34,7 @@ public machine payload_reachability_pending_homes_remove_slice(
     len: u64,
     capture_id: u64
 ) -> |er|::PendingHomesRemoveResult
-    reaches none
-{
+    reaches none {
     |er|::pending_homes_remove_slice(ids, len, capture_id)
 }
 
@@ -63,8 +60,7 @@ public machine payload_reachability_incoming_csr_range_slice(
     node_count: u64,
     dst_idx: u64
 ) -> |frm|::IncomingRange
-    requires node_count < offsets.length && dst_idx < node_count
-{
+    requires node_count < offsets.length && dst_idx < node_count {
     |frm|::incoming_csr_range_slice(offsets, node_count, dst_idx)
 }
 

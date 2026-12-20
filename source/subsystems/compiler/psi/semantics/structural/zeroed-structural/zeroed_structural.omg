@@ -97,8 +97,7 @@ machine zero_u32_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = 0u32;
@@ -114,8 +113,7 @@ machine zero_bool_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = false;
@@ -131,8 +129,7 @@ machine zero_u64_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = 0u64;
@@ -152,8 +149,7 @@ public machine types_are_dense(
         idx: u64
     ) -> bool
         requires idx <= types.length
-        terminates by types.length - idx
-    {
+        terminates by types.length - idx {
         transition idx < types.length {
             true ->
                 match types[idx].id == idx + 1u64 {
@@ -172,8 +168,7 @@ public machine find_type_position(
     dense: bool,
     id: u64
 ) -> u64
-    ensures result <= types.length
-{
+    ensures result <= types.length {
     match dense {
         true ->
             match id >= 1u64 {
@@ -196,8 +191,7 @@ public machine find_type_position(
     ) -> u64
         requires idx <= types.length
         ensures result <= types.length
-        terminates by types.length - idx
-    {
+        terminates by types.length - idx {
         transition idx < types.length {
             true ->
                 match types[idx].id == id {
@@ -231,8 +225,7 @@ machine is_reference_type(
         idx: u64
     ) -> bool
         requires idx <= types.length
-        terminates by types.length - idx
-    {
+        terminates by types.length - idx {
         transition idx < types.length {
             true ->
                 match types[idx].id == id && types[idx].shape == SHAPE_REFERENCE {
@@ -266,8 +259,7 @@ machine is_byte_element_type(
         idx: u64
     ) -> bool
         requires idx <= types.length
-        terminates by types.length - idx
-    {
+        terminates by types.length - idx {
         transition idx < types.length {
             true ->
                 match types[idx].id == id && types[idx].shape == SHAPE_PRIMITIVE_SCALAR && types[idx].is_byte_scalar {
@@ -344,8 +336,7 @@ public machine zeroed_declaration_graph_into(
     ) -> PushFieldsResult
         requires stack_cap <= stack_kind.length && stack_cap <= stack_val.length && sp <= stack_cap && offset <= len
         ensures result.sp <= stack_cap
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             false -> PushFieldsResult { ok: true, valid: true, sp: sp },
             true ->
@@ -488,8 +479,7 @@ public machine zeroed_declaration_graph_into(
             && stride == stack_cap + 1u64
             && sp <= stack_cap
             && rem_unvisited <= types.length
-        terminates by stride * rem_unvisited + sp
-    {
+        terminates by stride * rem_unvisited + sp {
         transition sp > 0u64 {
             false -> ZeroedGraphResult { ok: true, valid: true },
             true -> {
@@ -1001,8 +991,7 @@ public machine zeroed_sum_summary_into(
             && offset <= len
             && acc_cells <= MAX_ZEROED_LEAVES
             && acc_leaves <= MAX_ZEROED_LEAVES
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             false -> ZeroedSumSummary {
                     valid: true,
@@ -1127,8 +1116,7 @@ public machine zeroed_sum_summary_into(
             && types.length <= ok_buf.length
             && types.length <= cells_arr.length
             && types.length <= leaves_arr.length
-            && types.length <= sel_arr.length
-    {
+            && types.length <= sel_arr.length {
         match done[pos] {
             true -> false,
             _ -> {
@@ -1334,8 +1322,7 @@ public machine zeroed_sum_summary_into(
             && types.length <= cells_arr.length
             && types.length <= leaves_arr.length
             && types.length <= sel_arr.length
-        terminates by types.length - idx
-    {
+        terminates by types.length - idx {
         transition idx < types.length {
             true -> {
                 let c: bool = try_eval_node(types, dense, fields, idx, done, ok_buf, cells_arr, leaves_arr, sel_arr);
@@ -1361,8 +1348,7 @@ public machine zeroed_sum_summary_into(
             && types.length <= cells_arr.length
             && types.length <= leaves_arr.length
             && types.length <= sel_arr.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let changed: bool = sweep(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, 0u64, false);
@@ -1435,8 +1421,7 @@ public machine zeroed_byte_array_predicates_hold(
         idx: u64
     ) -> bool
         requires idx <= predicates.length
-        terminates by predicates.length - idx
-    {
+        terminates by predicates.length - idx {
         transition idx < predicates.length {
             false -> true,
             true -> {

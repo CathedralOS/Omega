@@ -94,8 +94,7 @@ machine lowest_set_bit_u32(
 ) -> u64
     requires bit_idx <= 32u64
     ensures result <= 32u64
-    terminates by 32u64 - bit_idx
-{
+    terminates by 32u64 - bit_idx {
     transition bit_idx < 32u64 {
         false -> 32u64,
         true ->
@@ -184,8 +183,7 @@ public machine reschedule_tail_copies(
         orig_len: u64
     ) -> CollectResult
         requires origin_map.length == 32u64 && idx <= ws.length && orig_len <= idx
-        terminates by ws.length - idx
-    {
+        terminates by ws.length - idx {
         transition idx < ws.length {
             false -> CollectResult { ok: true, pending: pending_acc, original_length: orig_len },
             true -> {
@@ -219,8 +217,7 @@ public machine reschedule_tail_copies(
         uses_out: @mutable [u8]
     ) -> ReadyScanResult
         requires origin_map.length == 32u64 && uses_out.length == 32u64 && dest <= 31u64
-        terminates by 31u64 - dest
-    {
+        terminates by 31u64 - dest {
         transition dest < 31u64 {
             false -> ReadyScanResult { pending: pending_acc, blocked: blocked_acc },
             true -> {
@@ -267,8 +264,7 @@ public machine reschedule_tail_copies(
         requires origin_map.length == 32u64 && uses_arr.length == 32u64 && sched_out.length == 31u64
         requires written <= 31u64 && fuel <= 31u64 && written + fuel <= 31u64
         ensures result.length <= 31u64
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel > 0u64 && ready_mask != 0u32 {
             false -> EmitScheduleResult { pending: pending_mask, length: written },
             true -> {
@@ -312,8 +308,7 @@ public machine reschedule_tail_copies(
         non_empty_idx: u64
     )
         requires sched_len <= sched.length && idx <= ws.length && non_empty_idx <= idx
-        terminates by ws.length - idx
-    {
+        terminates by ws.length - idx {
         transition idx < ws.length {
             false -> {},
             true ->

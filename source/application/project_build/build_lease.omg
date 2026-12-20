@@ -23,8 +23,7 @@ public machine acquire(
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(spelled) {
         false -> cannot_create(spelled, storage),
         true -> blocks? create_directory(spelled, entry, windows, storage)
@@ -58,8 +57,7 @@ machine create_directory(
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires |bytes|::no_nul(spelled)
-{
+    requires |bytes|::no_nul(spelled) {
     transition blocks? |fs|::Filesystem::create_dir_all(spelled as + |paths|::Path) {
         |fs|::UnitResult::Error { kind as _ } -> cannot_create(spelled, storage),
         |fs|::UnitResult::Ok -> {
@@ -78,8 +76,7 @@ machine canonicalize(
     buffer: @mutable [u8]
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     transition |bytes|::no_nul(path) {
         false -> 0u64,
         true -> blocks? resolve(path, buffer)
@@ -91,8 +88,7 @@ machine canonicalize(
     ) -> u64
         reaches |auth|::FilesystemMetadataQuery
         blocks?
-        requires |bytes|::no_nul(input)
-    {
+        requires |bytes|::no_nul(input) {
         match blocks? |fs|::Filesystem::canonicalize(input as + |paths|::Path, destination) {
             |fs|::UnitResult::Ok -> end_of_path(destination, 0),
             _ -> 0u64
@@ -104,8 +100,7 @@ machine canonicalize(
         index: u64
     ) -> u64
         requires index <= input.length
-        terminates by input.length - index
-    {
+        terminates by input.length - index {
         transition index < input.length && input[index] != 0u8 {
             true -> end_of_path(input, index + 1),
             false -> index
@@ -117,8 +112,7 @@ machine metadata(
     path: @[u8]
 ) -> |fs|::MetadataResult
     reaches |auth|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     transition |bytes|::no_nul(path) {
         true -> blocks? inspect(path),
         false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput }
@@ -129,8 +123,7 @@ machine metadata(
     ) -> |fs|::MetadataResult
         reaches |auth|::FilesystemMetadataQuery
         blocks?
-        requires |bytes|::no_nul(input)
-    {
+        requires |bytes|::no_nul(input) {
         blocks? |fs|::Filesystem::symlink_metadata(input as + |paths|::Path)
     }
 }
@@ -171,8 +164,7 @@ machine admit(
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     let original: |output|::ObjectIdentity = identity(blocks? metadata(directory), true);
     let available: bool = !(original in |output|::ObjectIdentity::Unavailable);
     mutable path: [u8; 4160];
@@ -191,8 +183,7 @@ public machine create_new(
     path: @[u8]
 ) -> |fs|::OpenResult
     reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
-    blocks?
-{
+    blocks? {
     transition |bytes|::no_nul(path) {
         true -> blocks? create(path),
         false -> |fs|::OpenResult::Error { kind: |fs|::ErrorKind::InvalidInput }
@@ -203,8 +194,7 @@ public machine create_new(
     ) -> |fs|::OpenResult
         reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
         blocks?
-        requires |bytes|::no_nul(input)
-    {
+        requires |bytes|::no_nul(input) {
         blocks? |fs|::Filesystem::create_new(input as + |paths|::Path)
     }
 }
@@ -220,8 +210,7 @@ machine reserve(
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     transition blocks? create_new(occupant) {
         |fs|::OpenResult::Error { kind } ->
             match kind {
@@ -267,8 +256,7 @@ public machine release(
     occupant: @[u8]
 )
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemNamespaceMutation
-    blocks?
-{
+    blocks? {
     let held: |output|::ObjectIdentity = identity(blocks? |fs|::Filesystem::metadata(file), false);
     let current: |output|::ObjectIdentity = identity(blocks? metadata(occupant), false);
     match |output|::same_object(held, current) && |bytes|::no_nul(occupant) {
@@ -282,8 +270,7 @@ public machine release(
     )
         reaches |auth|::FilesystemNamespaceMutation
         blocks?
-        requires |bytes|::no_nul(path)
-    {
+        requires |bytes|::no_nul(path) {
         _ = blocks? |fs|::Filesystem::remove(path as + |paths|::Path);
     }
 }
@@ -301,8 +288,7 @@ machine read_record(
 ) -> Record
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         true -> blocks? read_checked(path, buffer),
         false -> Record::Invalid
@@ -316,8 +302,7 @@ machine read_checked(
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     transition blocks? metadata(path) {
         |fs|::MetadataResult::Error { kind } ->
             match kind {
@@ -356,8 +341,7 @@ machine occupied(
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     mutable buffer: [u8; 8192];
     mutable joined: [u8; 12288];
     let written: |names|::WriteNameResult = match blocks? read_record(path, @mutable buffer[..]) {
@@ -387,8 +371,7 @@ machine check_owner(
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     mutable path: [u8; 4160];
     let owner: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-owner", windows, @mutable path[..]);
     transition owner.ok && owner.len <= path.length {
@@ -416,8 +399,7 @@ machine verify_owner(
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     mutable buffer: [u8; 8192];
     let record: Record = blocks? read_record(path, @mutable buffer[..]);
     transition record {
@@ -474,8 +456,7 @@ public machine write_new(
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     transition blocks? create_new(path) {
         |fs|::OpenResult::Error { kind as _ } -> false,
         |fs|::OpenResult::Ok { file } -> {
@@ -496,8 +477,7 @@ public machine write_all(
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires offset <= contents.length
-{
+    requires offset <= contents.length {
     transition offset == contents.length {
         true -> true,
         false -> {
@@ -526,8 +506,7 @@ machine record_occupant(
 )
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     let time: u64 = match blocks? |fs|::Filesystem::metadata(file) {
         |fs|::MetadataResult::Ok { meta } ->
             match meta.modified_secs >= 0i64 && meta.modified_secs <= 18446744073709551i64 {
@@ -554,8 +533,7 @@ machine record_occupant(
 machine current_process(
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     mutable digits: [u8; 16];
     let path: @[u8] = "/proc/self";
     transition |bytes|::no_nul(path) {
@@ -569,8 +547,7 @@ machine current_process(
     ) -> u64
         reaches |auth|::FilesystemMetadataQuery
         blocks?
-        requires |bytes|::no_nul(link)
-    {
+        requires |bytes|::no_nul(link) {
         let capacity: u64 = digits.length;
         transition blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, digits, capacity) {
             |fs|::IoResult::Ok { count } ->
@@ -588,8 +565,7 @@ machine current_process(
         value: u64
     ) -> u64
         requires index <= input.length
-        terminates by input.length - index
-    {
+        terminates by input.length - index {
         transition {
             index == input.length -> value,
             input[index] < 48u8 || input[index] > 57u8 || value > 429496729u64 -> 0u64,

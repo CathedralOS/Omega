@@ -13,16 +13,14 @@ public trait BooleanValueAndConversionTests {
 public data BooleanValueAndConversionTestFn = machine() crashes? Trap;
 
 public machine run_boolean_value_and_conversion_test<const Test: BooleanValueAndConversionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -33,8 +31,7 @@ machine assert_true(
 
 public machine test_boolean_value_signedness_imm_and_mixed_int()
     satisfies BooleanValueAndConversionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b_eq: |bvc|::SignednessResult = |bvc|::comparison_signedness(|bvc|::SCALAR_BOOL, false, false, |bvc|::PRED_EQUAL);
     assert_true(b_eq.ok && !b_eq.signed);
     assert_true(!|bvc|::comparison_signedness(|bvc|::SCALAR_BOOL, false, false, |bvc|::PRED_LESS_THAN).ok);
@@ -90,8 +87,7 @@ machine mk_bvc_keys(
 
 public machine test_boolean_value_and_branch_comparison_lowering()
     satisfies BooleanValueAndConversionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ty_bool: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 1u64 };
     let ty_i32: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 32u64 };
     let ty_u64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 64u64 };
@@ -304,8 +300,7 @@ public machine test_boolean_value_and_branch_comparison_lowering()
 
 public machine test_ieee_float_compare_and_integer_conversion_lowering()
     satisfies BooleanValueAndConversionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ty_bool: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 1u64 };
     let ty_f32: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_F32, signed: false, bits: 32u64 };
     let ty_f64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_F64, signed: false, bits: 64u64 };
@@ -504,8 +499,7 @@ public machine test_ieee_float_compare_and_integer_conversion_lowering()
 
 public machine test_wired_all_boolean_value_and_conversion_entrypoints()
     satisfies BooleanValueAndConversionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ty_a: |aps|::ScalarTypeDesc;
     ty_a.tag = |bvc|::SCALAR_INT;
     ty_a.bits = 64u64;

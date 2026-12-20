@@ -28,8 +28,7 @@ public trait WorkerHostSystemTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         _ -> {
@@ -43,8 +42,7 @@ public DeterministicTestThreadHost satisfies |sys_thread|::ThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         8u64
     }
 
@@ -53,8 +51,7 @@ public DeterministicTestThreadHost satisfies |sys_thread|::ThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let _unused_pool: @|sys_pool_state|::WorkerPoolState = pool;
         0u64
     }
@@ -65,8 +62,7 @@ public DeterministicTestThreadHost satisfies |sys_thread|::ThreadHost {
         reaches |core_wait|::WaitWake
         blocks?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let _unused_handle: u64 = handle;
     }
 
@@ -74,8 +70,7 @@ public DeterministicTestThreadHost satisfies |sys_thread|::ThreadHost {
     ) -> bool
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         true
     }
 }
@@ -85,8 +80,7 @@ public DeterministicTestCpuTopologyHost satisfies |sys_topo|::CpuTopologyHost {
     ) -> |sys_topo|::CpuTopology
         reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         |sys_topo|::CpuTopology {
             physical_cores: 6u64,
             logical_cores: 8u64,
@@ -107,8 +101,7 @@ public DeterministicTestAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         reaches |core_wait|::WaitWake
         blocks?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let observed: u64 = word.load(Receive);
         match observed == expected {
             true -> |core_wait|::WaitOutcome::Woken,
@@ -121,8 +114,7 @@ public DeterministicTestAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let _unused_word: @AtomicU64 = word;
         0u64
     }
@@ -133,8 +125,7 @@ public DeterministicTestAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let _unused_word: @AtomicU64 = word;
         let _unused_limit: u64 = limit;
         0u64
@@ -149,8 +140,7 @@ public TestRangeAccumulateTask satisfies |sys_pool_state|::WorkerTask {
         task_arg: u64
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         let range: |sys_pool_state|::WorkerRange = |sys_pool_state|::range_for_ticket(pool, ticket);
         let item_count: u64 = range.end - range.start;
         let _prev: u64 = pool.shared_accumulator.fetch_add(item_count *% task_arg, ReceivePublish);
@@ -160,8 +150,7 @@ public TestRangeAccumulateTask satisfies |sys_pool_state|::WorkerTask {
 
 public machine test_worker_budget_clamping_and_batch_planning()
     satisfies WorkerHostPureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Default worker clamping matches `worker_budget::default_host_workers` (1..=16).
     require_true(|whost|::clamp_default_workers(0u64) == 1u64);
     require_true(|whost|::clamp_default_workers(1u64) == 1u64);
@@ -195,8 +184,7 @@ public machine test_host_topology_thread_probes_and_worker_pool_dispatch()
     terminates?
     reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     // 1. `{system}/thread/thread.omg` and `{system}/cpu_topology/cpu_topology.omg` host probes.
     let logical_cpus: u64 = |whost|::probe_logical_concurrency();
     require_true(logical_cpus == 8u64);

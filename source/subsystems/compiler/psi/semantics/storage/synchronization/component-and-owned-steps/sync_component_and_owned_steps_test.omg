@@ -10,8 +10,7 @@ public trait SyncComponentAndOwnedStepsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -79,8 +78,7 @@ machine empty_node(
 
 public machine test_component_path_and_cell_translation()
     satisfies SyncComponentAndOwnedStepsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t0: |ct|::CompTypeRow = empty_type();
     let f0: |ct|::CompFieldDecl = empty_field();
     let s0: |ct|::CompPathSeg = empty_seg();
@@ -381,8 +379,7 @@ public machine test_component_path_and_cell_translation()
 
 public machine test_selected_call_progress_and_forwarding_chains()
     satisfies SyncComponentAndOwnedStepsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // owes_import_progress classification
     assert_true(!|sf|::owes_import_progress(|sf|::SelectedCallSpec { kind: |sf|::CALL_LOCAL, effects_require_progress: true, lock_order_has_progress: true }));
     assert_true(!|sf|::owes_import_progress(|sf|::SelectedCallSpec {
@@ -515,8 +512,7 @@ public machine test_selected_call_progress_and_forwarding_chains()
 
 public machine test_owned_activation_prepare_and_step_transfers()
     satisfies SyncComponentAndOwnedStepsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|sf|::is_owned_activation_step(|sf|::ACT_PREPARE));
     assert_true(|sf|::is_owned_activation_step(|sf|::ACT_STEP_FIXED));
     assert_true(|sf|::is_owned_activation_step(|sf|::ACT_STEP_SPLIT_PROGRESS));
@@ -644,8 +640,7 @@ public machine test_owned_activation_prepare_and_step_transfers()
 
 public machine test_wired_all_sync_component_and_owned_steps_entrypoints()
     satisfies SyncComponentAndOwnedStepsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fail_tr: |ct|::TranslateOutcome = |entrypoints|::sync_component_empty_translate_fail();
     assert_true(!fail_tr.ok && fail_tr.len == 0u64);
 
@@ -666,8 +661,7 @@ data LargeForwardWaitScratch {
 
 public machine test_unbounded_300_node_forwarded_wait_chain_and_large_tags()
     satisfies SyncComponentAndOwnedStepsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeForwardWaitScratch;
     fill_300_forward_nodes(@mutable scratch.nodes[..], @mutable scratch.visiting[..], 0u64);
 
@@ -747,8 +741,7 @@ public machine test_unbounded_300_node_forwarded_wait_chain_and_large_tags()
         idx: u64
     )
         requires nodes.length == 300u64 && visiting.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx
-    {
+        terminates by 300u64 - idx {
         transition idx < 300u64 {
             false -> {},
             true -> {

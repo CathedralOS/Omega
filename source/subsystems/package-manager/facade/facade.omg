@@ -14,8 +14,7 @@ use source_acquisition_facade.omg as saf;
 public machine derive_build_declaration_commitment(
     declaration_bytes: @[u8]
 ) -> [u8; 32]
-    reaches none
-{
+    reaches none {
     |grw|::derive_build_declaration_commitment(declaration_bytes)
 }
 
@@ -23,23 +22,20 @@ public machine commitments_equal(
     left_digest: [u8; 32],
     right_digest: [u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |grw|::commitments_equal(left_digest, right_digest)
 }
 
 public machine subject_limits_default(
 ) -> |gsf|::CanonicalSourceClosureSubjectLimits
-    reaches none
-{
+    reaches none {
     |gsf|::subject_limits_default()
 }
 
 public machine subject_limits_compiler_bounded(
     requested: |gsf|::CanonicalSourceClosureSubjectLimits
 ) -> |gsf|::CanonicalSourceClosureSubjectLimits
-    reaches none
-{
+    reaches none {
     |gsf|::subject_limits_compiler_bounded(requested)
 }
 
@@ -47,8 +43,7 @@ public machine clamp_bounded_limits(
     requested: |pmf|::BoundedResourceLimits,
     ceiling: |pmf|::BoundedResourceLimits
 ) -> |pmf|::BoundedResourceLimits
-    reaches none
-{
+    reaches none {
     |pmf|::clamp_bounded_limits(requested, ceiling)
 }
 
@@ -56,16 +51,14 @@ public machine try_reserve_exact_bytes(
     budget: @mutable |pmf|::ReservationBudget,
     requested_bytes: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |pmf|::try_reserve_exact_bytes(budget, requested_bytes)
 }
 
 public machine dependency_purpose_name(
     purpose: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     |pmf|::dependency_purpose_name(purpose)
 }
 
@@ -75,8 +68,7 @@ public machine project_executed_requests_into(
     out_build_uses: @mutable [|pmf|::DependencyUseRecord]
 ) -> |pmf|::DependencyProjectionsSliceResult
     ensures result.product_count <= out_product_uses.length && result.build_count <= out_build_uses.length
-    reaches none
-{
+    reaches none {
     |pmf|::project_executed_requests_into(executed_requests, out_product_uses, out_build_uses)
 }
 
@@ -84,22 +76,19 @@ public machine validate_scope_alias_uniqueness(
     uses: @[|pmf|::DependencyUseRecord],
     selected_package_name_ids: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |pmf|::validate_scope_alias_uniqueness(uses, selected_package_name_ids)
 }
 
 public machine git_sources_lane_name(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     |saf|::git_sources_lane_name()
 }
 
 public machine resolver_require_primary_git(
     state: |saf|::SourceResolverCustodyState
 ) -> u8
-    reaches none
-{
+    reaches none {
     |saf|::resolver_require_primary_git(state)
 }

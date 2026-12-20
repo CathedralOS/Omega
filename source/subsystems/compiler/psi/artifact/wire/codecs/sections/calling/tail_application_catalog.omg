@@ -306,8 +306,7 @@ machine slice_is_all_zero(
     byte_index: u64
 ) -> bool
     requires byte_index <= digest_bytes.length
-    terminates by digest_bytes.length - byte_index
-{
+    terminates by digest_bytes.length - byte_index {
     transition byte_index < digest_bytes.length {
         true ->
             match digest_bytes[byte_index] != 0u8 {
@@ -394,8 +393,7 @@ machine skip_ids(
         item_count: u64
     ) -> u8
         requires item_index <= item_count
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         match item_index == item_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -432,8 +430,7 @@ machine skip_strings(
         item_count: u64
     ) -> u8
         requires item_index <= item_count
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         match item_index == item_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -465,8 +462,7 @@ machine read_strictly_increasing_u64_list(
         previous_value: u64
     ) -> u8
         requires item_index <= item_count
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         match item_index == item_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -528,8 +524,7 @@ machine read_operand_structural_path(
         saw_disallowed: bool
     ) -> u8
         requires segment_index <= total_segments
-        terminates by total_segments - segment_index
-    {
+        terminates by total_segments - segment_index {
         match segment_index == total_segments {
             true ->
                 match saw_disallowed {
@@ -648,8 +643,7 @@ machine read_boundary_application(
         argument_count: u64
     ) -> u8
         requires argument_index <= argument_count
-        terminates by argument_count - argument_index
-    {
+        terminates by argument_count - argument_index {
         match argument_index == argument_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -766,8 +760,7 @@ machine decode_boundary_demands_stream(
         previous_operation: u64
     ) -> u8
         requires row_index <= row_count
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         match row_index == row_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -888,7 +881,9 @@ machine read_callback_application_row(
                                                                                     row.body_start = body_start;
                                                                                     row.body_end = body_result.next_offset;
                                                                                     row.body_machine = body_header.
+
                                                                                     machine;
+
                                                                                     row.body_state = body_header.state;
                                                                                     row.body_parameter_count = body_header.parameter_count;
                                                                                     |codec|::CODEC_OK
@@ -945,8 +940,7 @@ machine decode_callback_applications_stream(
         previous_application_index: u32
     ) -> u8
         requires row_index <= row_count
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         match row_index == row_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1021,8 +1015,7 @@ machine read_interrupt_callbacks_list(
         callback_count: u64
     ) -> u8
         requires callback_index <= callback_count
-        terminates by callback_count - callback_index
-    {
+        terminates by callback_count - callback_index {
         match callback_index == callback_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1209,8 +1202,7 @@ machine decode_installed_interrupts_stream(
         accumulated_callbacks: u64
     ) -> ReadInterruptTotalsResult
         requires row_index <= row_count
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         match row_index == row_count {
             true -> ReadInterruptTotalsResult {
                     status: |codec|::CODEC_OK,
@@ -1348,7 +1340,9 @@ machine read_boundary_candidate_row(
                                                             row.body_start = body_start;
                                                             row.body_end = body_result.next_offset;
                                                             row.body_machine = body_header.
+
                                                             machine;
+
                                                             row.body_state = body_header.state;
                                                             |codec|::CODEC_OK
                                                         }
@@ -1397,8 +1391,7 @@ machine decode_boundary_candidates_stream(
         row_count: u64
     ) -> u8
         requires row_index <= row_count
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         match row_index == row_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1633,8 +1626,7 @@ machine read_task_signature_arguments(
         argument_count: u64
     ) -> u8
         requires argument_index <= argument_count
-        terminates by argument_count - argument_index
-    {
+        terminates by argument_count - argument_index {
         match argument_index == argument_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1665,8 +1657,7 @@ machine read_task_resident_list(
         resident_count: u64
     ) -> u8
         requires resident_index <= resident_count
-        terminates by resident_count - resident_index
-    {
+        terminates by resident_count - resident_index {
         match resident_index == resident_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1703,8 +1694,7 @@ machine read_task_crossing_arguments(
         group_count: u64
     ) -> u8
         requires group_index <= group_count
-        terminates by group_count - group_index
-    {
+        terminates by group_count - group_index {
         match group_index == group_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1735,8 +1725,7 @@ machine read_task_frame_states(
         state_count: u64
     ) -> u8
         requires state_index <= state_count
-        terminates by state_count - state_index
-    {
+        terminates by state_count - state_index {
         match state_index == state_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1779,8 +1768,7 @@ machine read_task_frame_calls(
         call_count: u64
     ) -> u8
         requires call_index <= call_count
-        terminates by call_count - call_index
-    {
+        terminates by call_count - call_index {
         match call_index == call_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1811,8 +1799,7 @@ machine read_task_unresolved_calls(
         unresolved_count: u64
     ) -> u8
         requires unresolved_index <= unresolved_count
-        terminates by unresolved_count - unresolved_index
-    {
+        terminates by unresolved_count - unresolved_index {
         match unresolved_index == unresolved_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1917,8 +1904,7 @@ machine read_task_frames_list(
         previous_identity: u64
     ) -> u8
         requires frame_index <= frame_count
-        terminates by frame_count - frame_index
-    {
+        terminates by frame_count - frame_index {
         match frame_index == frame_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1950,8 +1936,7 @@ machine read_task_live_carry_list(
         carry_count: u64
     ) -> u8
         requires carry_index <= carry_count
-        terminates by carry_count - carry_index
-    {
+        terminates by carry_count - carry_index {
         match carry_index == carry_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2008,8 +1993,7 @@ machine read_task_crossings_list(
         previous_identity: u64
     ) -> u8
         requires crossing_index <= crossing_count
-        terminates by crossing_count - crossing_index
-    {
+        terminates by crossing_count - crossing_index {
         match crossing_index == crossing_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2206,8 +2190,7 @@ machine decode_task_activation_demands_stream(
         accumulated_crossings: u64
     ) -> ReadTaskTotalsResult
         requires row_index <= row_count
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         match row_index == row_count {
             true ->
                 ReadTaskTotalsResult {
@@ -2334,8 +2317,7 @@ machine decode_package_schemas_stream(
         previous_record: u64
     ) -> u8
         requires schema_index <= schema_count
-        terminates by schema_count - schema_index
-    {
+        terminates by schema_count - schema_index {
         match schema_index == schema_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2398,8 +2380,7 @@ machine decode_package_openings_stream(
         opening_count: u64
     ) -> u8
         requires opening_index <= opening_count
-        terminates by opening_count - opening_index
-    {
+        terminates by opening_count - opening_index {
         match opening_index == opening_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2574,8 +2555,7 @@ machine decode_package_sites_stream(
         previous_operation: u64
     ) -> u8
         requires site_index <= site_count
-        terminates by site_count - site_index
-    {
+        terminates by site_count - site_index {
         match site_index == site_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2709,8 +2689,7 @@ machine decode_assembly_linear_disposals_stream(
         previous_parameter: u64
     ) -> u8
         requires row_index <= row_count
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         match row_index == row_count {
             true -> |codec|::CODEC_OK,
             false -> {

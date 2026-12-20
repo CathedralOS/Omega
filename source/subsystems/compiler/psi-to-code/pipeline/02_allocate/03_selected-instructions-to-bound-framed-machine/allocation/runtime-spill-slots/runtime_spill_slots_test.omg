@@ -10,16 +10,14 @@ public trait RuntimeSpillSlotsTests {
 public data RuntimeSpillSlotsTestFn = machine() crashes? Trap;
 
 public machine run_runtime_spill_slots_test<const Test: RuntimeSpillSlotsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -30,8 +28,7 @@ machine require_ok(
 
 public machine test_reaching_definitions_and_union_find_windows()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond CFG:
     // B0 (def 0) -> B1 (def 1), B2 (no def) -> B3 (join, no def) -> B4 (no def).
     // B1 reaches B3 with {def 1}; B2 passes {def 0} to B3; B3 entry = {0, 1} = 0b11 = 3.
@@ -182,8 +179,7 @@ public machine test_reaching_definitions_and_union_find_windows()
 
 public machine test_flat_sorted_block_loads_lookup()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let loads: [|sl|::InstSlotEntry; 4] = [
         |sl|::InstSlotEntry { inst_idx: 2u64, slot_id: 10u32 },
         |sl|::InstSlotEntry { inst_idx: 5u64, slot_id: 11u32 },
@@ -202,8 +198,7 @@ public machine test_flat_sorted_block_loads_lookup()
 
 public machine test_block_slot_sharing_interference()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Disjoint lifetimes in one block: existing store -> existing load -> new store -> new load.
     let disjoint: [|sl|::SlotTimelineEvent; 4] = [
         |sl|::SlotTimelineEvent { inst_idx: 1u64, kind: |sl|::EVENT_EXISTING_STORE },
@@ -244,8 +239,7 @@ public machine test_block_slot_sharing_interference()
 
 public machine test_csr_window_position_bucketing()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let positions: [|sl|::WindowPositionEntry; 4] = [
         |sl|::WindowPositionEntry {
             block_index: 0u32,
@@ -294,8 +288,7 @@ public machine test_csr_window_position_bucketing()
 
 public machine test_sparse_block_range_and_valid_slot_access_csr()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sparse_ranges: [|sl|::SparseBlockRange; 3] = [
         |sl|::SparseBlockRange { block_index: 1u32, start_offset: 0u32, end_offset: 2u32 },
         |sl|::SparseBlockRange { block_index: 4u32, start_offset: 2u32, end_offset: 5u32 },
@@ -393,8 +386,7 @@ public machine test_sparse_block_range_and_valid_slot_access_csr()
 
 public machine test_shared_reload_index_and_same_slot_elision_guards()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unpinned: [u32; 3] = [2u32, 5u32, 9u32];
     let pinned: [u32; 1] = [4u32];
     let dedicated: [u32; 1] = [7u32];
@@ -498,8 +490,7 @@ public machine test_shared_reload_index_and_same_slot_elision_guards()
 
 public machine test_runtime_spill_core_classification_shapes_and_ids()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `is_scalar_float_scratch_def`
     require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_SCALAR_FLOAT_BINARY_REG, false, false));
     require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_NORMALIZED_FOREIGN_CALL, false, false));
@@ -559,8 +550,7 @@ public machine test_runtime_spill_core_classification_shapes_and_ids()
 
 public machine test_runtime_spill_class_fits_word_and_surviving_home_fast_and_fallback()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two GPR views (bits=64, units {0} and {65}) + one non-allocatable wide view (bits=128) + one allocatable wide view (bits=128).
     let views: [|rsc|::RegisterViewRow; 4] = [
         |rsc|::RegisterViewRow {
@@ -691,8 +681,7 @@ public machine test_runtime_spill_class_fits_word_and_surviving_home_fast_and_fa
 
 public machine test_runtime_spill_admission_reload_synthesis_and_streams()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pair1: |rsa|::OperandPair = |rsa|::operand_pair(3u32, false, 0u32);
     let pair2: |rsa|::OperandPair = |rsa|::operand_pair(3u32, true, 9u32);
     require_ok(pair1.len == 1u8 && pair1.op0 == 3u32 && pair2.len == 2u8 && pair2.op0 == 3u32 && pair2.op1 == 9u32);
@@ -761,8 +750,7 @@ public machine test_runtime_spill_admission_reload_synthesis_and_streams()
 
 public machine test_runtime_spill_admission_store_synthesis_and_streams()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |rsa|::SpillAdmissionSpec = |rsa|::SpillAdmissionSpec {
         width: |rsc|::SPILL_WIDTH_WORD,
         transfer_kind: |rsa|::TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME,
@@ -834,8 +822,7 @@ machine init_identity_parent(
     idx: u64
 )
     requires idx <= parent.length
-    terminates by parent.length - idx
-{
+    terminates by parent.length - idx {
     transition idx < parent.length {
         false -> {},
         true -> {
@@ -847,8 +834,7 @@ machine init_identity_parent(
 
 public machine test_multiword_reaching_definitions()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Multi-word diamond + loop CFG (2 words per block -> 128 definitions):
     // B0 (def 0) -> B2; B1 (def 64) -> B2; B2 (no def) -> B3; B3 (no def) -> B2.
     let last_def: [u32; 4] = [0u32, 64u32, |sl|::NO_DEF, |sl|::NO_DEF];
@@ -929,8 +915,7 @@ public machine test_multiword_reaching_definitions()
 
 public machine test_multiword_merge_and_fail_closed()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let last_def: [u32; 4] = [0u32, 64u32, |sl|::NO_DEF, |sl|::NO_DEF];
     let succ_offsets: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
     let succ_targets: [u64; 4] = [2u64, 2u64, 3u64, 2u64];
@@ -1003,8 +988,7 @@ public machine test_multiword_merge_and_fail_closed()
 
 public machine test_wired_all_runtime_spill_slots_entrypoints()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let vr: |rsa|::SynthVreg = |sl|::runtime_spill_slots_empty_vreg();
     require_ok(!vr.present);
     require_ok(|sl|::runtime_spill_slots_is_scalar_float_scratch_def(|rsc|::INST_SCALAR_FLOAT_BINARY_REG, false, false));
@@ -1014,8 +998,7 @@ public machine test_wired_all_runtime_spill_slots_entrypoints()
 
 public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
     satisfies RuntimeSpillSlotsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 300 windows (> legacy 256 cap) in reverse order + 1 out-of-range window (300) ignored.
     mutable positions: [|sl|::WindowPositionEntry; 301];
     init_300_positions(@mutable positions[..], 0u64);
@@ -1091,8 +1074,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
         idx: u64
     )
         requires out.length == 301u64 && idx <= 300u64
-        terminates by 300u64 - idx
-    {
+        terminates by 300u64 - idx {
         transition idx == 300u64 {
             true -> {},
             false -> {
@@ -1114,8 +1096,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
         idx: u64
     )
         requires inv.length == 300u64 && acc.length == 301u64 && idx <= 300u64
-        terminates by 300u64 - idx
-    {
+        terminates by 300u64 - idx {
         transition idx == 300u64 {
             true -> {},
             false -> {

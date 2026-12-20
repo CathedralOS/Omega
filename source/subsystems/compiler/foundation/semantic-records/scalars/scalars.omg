@@ -205,8 +205,7 @@ machine commitment_has_nonzero_byte(
     byte_index: u64
 ) -> bool
     requires byte_index <= commitment.length
-    terminates by commitment.length - byte_index
-{
+    terminates by commitment.length - byte_index {
     transition byte_index < commitment.length {
         true ->
             match commitment[byte_index] != 0u8 {
@@ -229,8 +228,7 @@ public machine encode_scalar_type_identity(
     out: @mutable [u8],
     pos: u64
 ) -> |cb|::WriteResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     match scalar.kind {
         1u8 -> |cb|::write_byte(out, pos, 1u8),
         2u8 -> encode_int(scalar, out, pos),
@@ -244,8 +242,7 @@ public machine encode_scalar_type_identity(
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         match fmt == IEEE_FMT_BINARY32 || fmt == IEEE_FMT_BINARY64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             true -> {
@@ -263,8 +260,7 @@ public machine encode_scalar_type_identity(
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 4u8);
         match w1.ok && w1.next_pos <= out.length {
             true -> |cb|::write_u64(out, w1.next_pos, contract_id),
@@ -277,8 +273,7 @@ public machine encode_scalar_type_identity(
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let valid_carrier: bool = scalar.int_carrier == INT_CARRIER_FIXED || scalar.int_carrier == INT_CARRIER_ADDRESS || scalar.int_carrier == INT_CARRIER_UNBOUNDED;
         let valid_sign: bool = scalar.int_sign == |ic|::SIGN_SIGNED || scalar.int_sign == |ic|::SIGN_UNSIGNED;
         match valid_carrier && valid_sign {

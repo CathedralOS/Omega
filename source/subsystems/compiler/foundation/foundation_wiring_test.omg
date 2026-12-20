@@ -62,8 +62,7 @@ public trait FoundationWiringTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -74,8 +73,7 @@ machine require_true(
 
 public machine test_bounded_span_collection_and_dirty_reset()
     satisfies FoundationWiringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Source pool: "alpha_beta_alpha"
     // [0..5] = "alpha", [6..10] = "beta", [11..16] = "alpha" (duplicate bytes)
     let pool: [u8; 16] = [
@@ -193,8 +191,7 @@ public machine test_bounded_span_collection_and_dirty_reset()
 
 public machine test_wired_all_foundation_entrypoints()
     satisfies FoundationWiringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. check-site/check_site.omg
     let site_a: |cs|::CompilerCheckSite = |cs|::CompilerCheckSite { line: 10u32, column: 2u32, .. };
     let site_b: |cs|::CompilerCheckSite = |cs|::CompilerCheckSite { line: 11u32, column: 2u32, .. };
@@ -292,8 +289,7 @@ public machine test_wired_all_foundation_entrypoints()
 
 public machine test_wired_remaining_foundation_entrypoints()
     satisfies FoundationWiringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 19. declaration-identity/fnv_table.omg
     let k1: |dfnv|::SpanDeclKey = |dfnv|::span_decl_key_new(0u32, 8u32, 1u32);
     let k2: |dfnv|::SpanDeclKey = |dfnv|::span_decl_key_new(4u32, 8u32, 1u32);
@@ -408,8 +404,7 @@ public machine test_wired_remaining_foundation_entrypoints()
 
 public machine test_wired_final_foundation_entrypoints()
     satisfies FoundationWiringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 38. declaration-identity/symbol.omg
     require_true(!|fe|::fe_symbol_handle_is_valid(|sym|::symbol_handle_invalid()));
 

@@ -38,8 +38,7 @@ machine zero_u32_range(
     end_index: u64
 )
     requires start_index <= end_index && end_index <= values.length
-    terminates by end_index - start_index
-{
+    terminates by end_index - start_index {
     transition start_index < end_index {
         true -> {
             values[start_index] = 0u32;
@@ -56,8 +55,7 @@ machine next_pow2_clamped_to(
 ) -> u64
     requires current_len >= 1u64 && current_len <= limit
     ensures result <= limit
-    terminates by limit - current_len
-{
+    terminates by limit - current_len {
     transition current_len >= target_len {
         true -> current_len,
         _ -> {
@@ -81,8 +79,7 @@ machine grow_dense_len_into(
     slot_index: u64
 ) -> u64
     requires dense_len <= stamps.length && slot_index < stamps.length
-    ensures result <= stamps.length
-{
+    ensures result <= stamps.length {
     match slot_index >= dense_len {
         true -> {
             let next_len: u64 = next_pow2_clamped_to(slot_index + 1u64, 1u64, stamps.length);
@@ -103,8 +100,7 @@ machine overflow_slot_home_mod(
     capacity: u64
 ) -> u64
     requires capacity > 0u64
-    ensures result < capacity
-{
+    ensures result < capacity {
     let low: u64 = (id as u64) & 4294967295u64;
     let folded: u64 = (low ^ (low >> 16u64)) & 4294967295u64;
     let mixed: u64 = folded * 16777619u64;
@@ -119,8 +115,7 @@ machine probe_overflow_keys_slice(
 ) -> OverflowProbeResult
     requires keys.length > 0u64 && slot_index < keys.length
     ensures result.slot_index < keys.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes > 0u64 {
         true -> {
             let existing: u32 = keys[slot_index];
@@ -151,8 +146,7 @@ machine backward_shift_overflow_slice(
     remaining_probes: u64
 )
     requires keys.length > 0u64 && keys.length == values.length && hole_index < keys.length && probe_index < keys.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes > 0u64 {
         true -> {
             let moved_key: u32 = keys[probe_index];
@@ -194,8 +188,7 @@ machine backward_shift_overflow_slice(
 public machine stamp_set_state_init(
     overflow_keys: @mutable [u32]
 ) -> StampSetState
-    ensures result.dense_len == 0u64 && result.overflow_occupied == 0u64 && result.generation == 1u32
-{
+    ensures result.dense_len == 0u64 && result.overflow_occupied == 0u64 && result.generation == 1u32 {
     zero_u32_range(overflow_keys, 0u64, overflow_keys.length);
     StampSetState { dense_len: 0u64, overflow_occupied: 0u64, generation: 1u32 }
 }
@@ -206,8 +199,7 @@ public machine stamp_set_clear_into(
     overflow_keys: @mutable [u32]
 )
     requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
-    ensures state.dense_len <= stamps.length && state.overflow_occupied == 0u64
-{
+    ensures state.dense_len <= stamps.length && state.overflow_occupied == 0u64 {
     match state.overflow_occupied > 0u64 {
         true -> {
             zero_u32_range(overflow_keys, 0u64, overflow_keys.length);
@@ -233,8 +225,7 @@ public machine stamp_set_prepare_len_into(
     target_len: u64
 )
     requires state.dense_len <= stamps.length
-    ensures state.dense_len <= stamps.length
-{
+    ensures state.dense_len <= stamps.length {
     let clamped_len: u64 = match target_len < stamps.length {
         true -> target_len,
         _ -> stamps.length
@@ -256,8 +247,7 @@ public machine stamp_set_insert_into(
     id: u32
 ) -> bool
     requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
-    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
-{
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length {
     let slot_index: u64 = id as u64;
     match slot_index < stamps.length {
         true -> {
@@ -299,8 +289,7 @@ public machine stamp_set_contains_from(
     overflow_keys: @[u32],
     id: u32
 ) -> bool
-    requires state.dense_len <= stamps.length
-{
+    requires state.dense_len <= stamps.length {
     let slot_index: u64 = id as u64;
     let dense_len: u64 = state.dense_len;
     match slot_index < dense_len {
@@ -328,8 +317,7 @@ public machine stamp_map_insert_into(
         && overflow_keys.length == overflow_vals.length
         && state.dense_len <= stamps.length
         && state.overflow_occupied <= overflow_keys.length
-    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
-{
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length {
     let slot_index: u64 = id as u64;
     match slot_index < stamps.length {
         true -> {
@@ -381,8 +369,7 @@ public machine stamp_map_contains_key_from(
     overflow_keys: @[u32],
     id: u32
 ) -> bool
-    requires state.dense_len <= stamps.length
-{
+    requires state.dense_len <= stamps.length {
     stamp_set_contains_from(state, stamps, overflow_keys, id)
 }
 
@@ -394,8 +381,7 @@ public machine stamp_map_get_from(
     overflow_vals: @[u64],
     id: u32
 ) -> ScratchOptionalU64
-    requires stamps.length == values.length && overflow_keys.length == overflow_vals.length && state.dense_len <= stamps.length
-{
+    requires stamps.length == values.length && overflow_keys.length == overflow_vals.length && state.dense_len <= stamps.length {
     let slot_index: u64 = id as u64;
     let dense_len: u64 = state.dense_len;
     match slot_index < dense_len {
@@ -436,8 +422,7 @@ public machine stamp_map_get_or_insert_into(
         && overflow_keys.length == overflow_vals.length
         && state.dense_len <= stamps.length
         && state.overflow_occupied <= overflow_keys.length
-    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
-{
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length {
     let existing: ScratchOptionalU64 = stamp_map_get_from(state, @stamps[..], @values[..], @overflow_keys[..], @overflow_vals[..], id);
     match existing.present {
         true -> existing.value,
@@ -460,8 +445,7 @@ public machine stamp_map_remove_into(
         && overflow_keys.length == overflow_vals.length
         && state.dense_len <= stamps.length
         && state.overflow_occupied <= overflow_keys.length
-    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
-{
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length {
     let slot_index: u64 = id as u64;
     let dense_len: u64 = state.dense_len;
     match slot_index < dense_len {
@@ -512,8 +496,7 @@ machine clamp_capacity(
     value: u64,
     capacity: u64
 ) -> u64
-    ensures result <= capacity
-{
+    ensures result <= capacity {
     match value <= capacity {
         true -> value,
         false -> capacity
@@ -729,16 +712,14 @@ public machine stamp_map_remove(
 
 public machine sorted_scratch_cursor_init(
 ) -> SortedScratchCursor
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     SortedScratchCursor { len: 0u64 }
 }
 
 public machine sorted_scratch_clear_cursor(
     cursor: @mutable SortedScratchCursor
 )
-    ensures cursor.len == 0u64
-{
+    ensures cursor.len == 0u64 {
     cursor.len = 0u64;
 }
 
@@ -748,8 +729,7 @@ public machine sorted_scratch_push_raw_into(
     item: u64
 ) -> bool
     requires cursor.len <= items.length
-    ensures cursor.len <= items.length
-{
+    ensures cursor.len <= items.length {
     let item_index: u64 = cursor.len;
     match item_index < items.length {
         true -> {
@@ -767,8 +747,7 @@ machine is_sorted_u64(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_count >= 2u64 && item_index < item_count - 1u64 {
         true ->
             match items[item_index] <= items[item_index + 1u64] {
@@ -785,8 +764,7 @@ machine u64_heap_sift_down(
     heap_len: u64
 )
     requires heap_len <= items.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -822,8 +800,7 @@ machine u64_heap_build(
     remaining_parents: u64
 )
     requires item_count <= items.length && remaining_parents <= item_count
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -839,8 +816,7 @@ machine u64_heap_extract(
     heap_len: u64
 )
     requires heap_len <= items.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -858,8 +834,7 @@ machine sort_u64_heapsort(
     items: @mutable [u64],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count <= 1u64 {
         true -> {},
         false -> {
@@ -873,8 +848,7 @@ public machine sorted_scratch_finalize_into(
     items: @mutable [u64],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count > SCRATCH_LINEAR_THRESHOLD {
         true ->
             match is_sorted_u64(@items[..], 0u64, item_count) {
@@ -892,8 +866,7 @@ machine linear_contains_u64(
     needle: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match items[item_index] == needle {
@@ -911,8 +884,7 @@ machine binary_search_u64(
     needle: u64
 ) -> bool
     requires low_index <= items.length && span <= items.length - low_index
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let span_minus_one: u64 = span - 1u64;
@@ -942,8 +914,7 @@ public machine sorted_scratch_contains_from(
     item_count: u64,
     needle: u64
 ) -> bool
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count <= SCRATCH_LINEAR_THRESHOLD {
         true -> linear_contains_u64(items, 0u64, item_count, needle),
         _ -> binary_search_u64(items, 0u64, item_count, needle)

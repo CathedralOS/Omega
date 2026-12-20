@@ -900,8 +900,7 @@ machine zero_bool_array_step(
     step_index: u64
 ) -> u64
     requires count <= buffer.length && step_index <= count
-    terminates by count - step_index
-{
+    terminates by count - step_index {
     match step_index < count {
         false -> step_index,
         true -> {
@@ -917,8 +916,7 @@ machine zero_u64_array_step(
     step_index: u64
 ) -> u64
     requires count <= buffer.length && step_index <= count
-    terminates by count - step_index
-{
+    terminates by count - step_index {
     match step_index < count {
         false -> step_index,
         true -> {
@@ -1110,8 +1108,7 @@ machine layout_is_tightly_tiled_step(
 ) -> bool
     requires leaf_offset <= leaves.length && leaf_count <= leaves.length - leaf_offset
     requires step_index <= leaf_count
-    terminates by leaf_count - step_index
-{
+    terminates by leaf_count - step_index {
     match step_index < leaf_count {
         false -> running_end == expected_total_size,
         true -> {
@@ -1325,8 +1322,7 @@ machine bytes_are_valid_utf8_step(
 ) -> bool
     requires start_offset <= bytes.length && byte_count <= bytes.length - start_offset
     requires step_index <= byte_count
-    terminates by byte_count - step_index
-{
+    terminates by byte_count - step_index {
     match step_index < byte_count {
         false -> true,
         true -> {
@@ -1410,8 +1406,7 @@ machine bytes_have_no_nul_step(
 ) -> bool
     requires start_offset <= bytes.length && byte_count <= bytes.length - start_offset
     requires step_index <= byte_count
-    terminates by byte_count - step_index
-{
+    terminates by byte_count - step_index {
     match step_index < byte_count {
         false -> true,
         true ->
@@ -1447,8 +1442,7 @@ machine bytes_are_ascii_only_step(
 ) -> bool
     requires start_offset <= bytes.length && byte_count <= bytes.length - start_offset
     requires step_index <= byte_count
-    terminates by byte_count - step_index
-{
+    terminates by byte_count - step_index {
     match step_index < byte_count {
         false -> true,
         true ->
@@ -2245,8 +2239,7 @@ machine check_observed_operand_slot(
     ordinal: u64
 ) -> u64
     requires operand_count == 1u64 || operand_count == 2u64
-    requires ordinal < operand_count
-{
+    requires ordinal < operand_count {
     let arg_status: u64 = check_byte_operand_argument(
         slot.operand_kind,
         slot.source_access,
@@ -2317,8 +2310,7 @@ machine check_rank_storage_kept_step(
     step_index: u64
 ) -> bool
     requires step_index <= write_rows.length
-    terminates by write_rows.length - step_index
-{
+    terminates by write_rows.length - step_index {
     match step_index < write_rows.length {
         false -> true,
         true -> {
@@ -2538,8 +2530,7 @@ machine authenticate_backing_path_step(
     converted_source: u64,
     hops_remaining: u64
 ) -> bool
-    terminates by hops_remaining
-{
+    terminates by hops_remaining {
     match hops_remaining == 0u64 || node_index >= path_nodes.length {
         true -> false,
         false -> {
@@ -2815,8 +2806,7 @@ machine authenticate_location_origins_step(
 ) -> u64
     requires origin_offset <= origins.length && origin_count <= origins.length - origin_offset
     requires step_index <= origin_count
-    terminates by origin_count - step_index
-{
+    terminates by origin_count - step_index {
     match step_index < origin_count {
         false ->
             match saw_live {
@@ -2875,8 +2865,7 @@ machine authenticate_all_locations_step(
     current_machine_id: u64
 ) -> u64
     requires location_index <= locations.length
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     match location_index < locations.length {
         false -> VIEW_STATUS_OK,
         true -> {
@@ -3056,8 +3045,7 @@ machine push_cfg_predecessors_step(
     requires edge_start <= edge_end && edge_end <= pred_blocks.length && edge_cursor <= edge_end
     requires pending_count <= pending_stack.length
     ensures result.len <= pending_stack.length
-    terminates by edge_end - edge_cursor
-{
+    terminates by edge_end - edge_cursor {
     match edge_cursor < edge_end {
         false -> PredPushResult { ok: true, len: pending_count },
         true -> {
@@ -3085,8 +3073,7 @@ machine repeated_extent_dfs_step(
 ) -> bool
     requires block_count <= seen.length && block_count < pred_offsets.length
     requires pending_count <= pending_stack.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match pending_count == 0u64 {
         true -> false,
         false ->
@@ -3165,8 +3152,7 @@ public machine is_repeated_extent_block(
     seen: @mutable [bool],
     pending_stack: @mutable [u64]
 ) -> bool
-    requires block_count <= seen.length && block_count < pred_offsets.length
-{
+    requires block_count <= seen.length && block_count < pred_offsets.length {
     match origin_block < block_count {
         false -> true,
         true -> {
@@ -3195,8 +3181,7 @@ machine resolve_extent_contents_step(
     nodes: @[ExtentProducerNode],
     budget_remaining: u64
 ) -> ExtentContentsResult
-    terminates by budget_remaining
-{
+    terminates by budget_remaining {
     match budget_remaining == 0u64 {
         true -> ExtentContentsResult {
                 status: VIEW_STATUS_OK,
@@ -3462,8 +3447,7 @@ machine append_byte_verdict(
     verdict_status: u64
 ) -> ByteEstablishmentsSummary
     requires verdict_count <= verdict_out.length
-    ensures result.verdict_count <= verdict_out.length
-{
+    ensures result.verdict_count <= verdict_out.length {
     match verdict_count < verdict_out.length {
         false -> ByteEstablishmentsSummary {
                 status: VIEW_STATUS_BUFFER_TOO_SMALL,
@@ -3488,8 +3472,7 @@ machine check_change_judgments_step(
 ) -> ByteEstablishmentsSummary
     requires step_index <= change_judgments.length && verdict_count <= verdict_out.length
     ensures result.verdict_count <= verdict_out.length
-    terminates by change_judgments.length - step_index
-{
+    terminates by change_judgments.length - step_index {
     match step_index < change_judgments.length {
         false -> ByteEstablishmentsSummary { status: VIEW_STATUS_OK, verdict_count: verdict_count },
         true -> {
@@ -3522,8 +3505,7 @@ machine check_view_sources_for_operation_step(
 ) -> bool
     requires source_offset <= view_sources.length && source_count <= view_sources.length - source_offset
     requires step_index <= source_count
-    terminates by source_count - step_index
-{
+    terminates by source_count - step_index {
     match step_index < source_count {
         false -> true,
         true -> {
@@ -3563,8 +3545,7 @@ machine check_operation_establishments_step(
 ) -> ByteEstablishmentsSummary
     requires step_index <= operation_checks.length && verdict_count <= verdict_out.length
     ensures result.verdict_count <= verdict_out.length
-    terminates by operation_checks.length - step_index
-{
+    terminates by operation_checks.length - step_index {
     match step_index < operation_checks.length {
         false -> ByteEstablishmentsSummary { status: VIEW_STATUS_OK, verdict_count: verdict_count },
         true -> {
@@ -3654,8 +3635,7 @@ public machine evaluate_byte_predicate_establishments(
     literal_pool: @[u8],
     verdict_out: @mutable [BytePredicateVerdict]
 ) -> ByteEstablishmentsSummary
-    ensures result.verdict_count <= verdict_out.length
-{
+    ensures result.verdict_count <= verdict_out.length {
     match change_error_kind == CHANGE_ERR_NONE {
         false ->
             ByteEstablishmentsSummary {
@@ -3692,8 +3672,7 @@ machine find_declared_field_predicate_step(
     step_index: u64
 ) -> CheckedU64
     requires step_index <= declared_fields.length
-    terminates by declared_fields.length - step_index
-{
+    terminates by declared_fields.length - step_index {
     match step_index < declared_fields.length {
         false -> CheckedU64 { ok: false, value: 0u64 },
         true -> {
@@ -3715,8 +3694,7 @@ machine collect_record_initializer_sources_step(
 ) -> PredicateViewSourcesResult
     requires step_index <= initializers.length && emitted_count <= out_sources.length
     ensures result.source_count <= out_sources.length
-    terminates by initializers.length - step_index
-{
+    terminates by initializers.length - step_index {
     match step_index < initializers.length {
         false -> PredicateViewSourcesResult { status: VIEW_STATUS_OK, source_count: emitted_count },
         true ->
@@ -3769,8 +3747,7 @@ public machine collect_predicate_view_sources(
     store_source_place: u64,
     out_sources: @mutable [CollectedPredicateViewSource]
 ) -> PredicateViewSourcesResult
-    ensures result.source_count <= out_sources.length
-{
+    ensures result.source_count <= out_sources.length {
     match op_kind == BYTE_OP_ESTABLISH_RECORD || op_kind == BYTE_OP_ESTABLISH_STRUCTURAL_CASE {
         true ->
             match has_structural_result && carrier_is_record_or_payload {
@@ -3838,8 +3815,7 @@ machine commit_byte_source_chain_step(
     cached_terms: @mutable [BytePredicateTerm]
 ) -> u64
     requires chain_len <= chain_places.length && step_index <= chain_len
-    terminates by chain_len - step_index
-{
+    terminates by chain_len - step_index {
     match step_index < chain_len {
         false -> step_index,
         true -> {
@@ -3947,8 +3923,7 @@ machine resolve_byte_source_chain_step(
 ) -> ByteSourceResult
     requires places.length <= place_states.length && places.length <= cached_terms.length
     requires chain_len <= chain_places.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match steps_remaining == 0u64 {
         true -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
         false ->
@@ -4035,8 +4010,7 @@ public machine resolve_byte_source_with(
     chain_scratch: @mutable [u64]
 ) -> ByteSourceResult
     requires places.length <= place_states.length && places.length <= cached_terms.length
-    requires places.length <= chain_scratch.length
-{
+    requires places.length <= chain_scratch.length {
     let step_budget: u64 = saturating_add_u64(places.length, 1u64);
     resolve_byte_source_chain_step(predicate_kind, start_place, places, literal_pool, place_states, cached_terms, chain_scratch, 0u64, step_budget)
 }
@@ -4052,8 +4026,7 @@ public machine resolve_byte_source(
     chain_scratch: @mutable [u64]
 ) -> ByteSourceResult
     requires places.length <= place_states.length && places.length <= cached_terms.length
-    requires places.length <= chain_scratch.length
-{
+    requires places.length <= chain_scratch.length {
     let place_count: u64 = places.length;
     let _cleared: u64 = zero_u64_array_step(place_states, place_count, 0u64);
     resolve_byte_source_with(predicate_kind, start_place, places, literal_pool, place_states, cached_terms, chain_scratch)
@@ -4069,8 +4042,7 @@ public machine resolve_byte_source_from_contents(
     chain_scratch: @mutable [u64]
 ) -> ByteSourceResult
     requires places.length <= place_states.length && places.length <= cached_terms.length
-    requires places.length <= chain_scratch.length
-{
+    requires places.length <= chain_scratch.length {
     match input.has_segments {
         true ->
             match input.reaching_predicate_outcome == REACHED_PRED_TRUE {
@@ -4121,8 +4093,7 @@ machine trace_saved_predicate_alias_step(
     used_reborrow_origin: bool,
     hops_remaining: u64
 ) -> AliasTraceOutcome
-    terminates by hops_remaining
-{
+    terminates by hops_remaining {
     match current_hop_index < alias_hops.length {
         false -> AliasTraceOutcome {
                 matched_target: false,
@@ -4164,8 +4135,7 @@ machine scan_saved_predicate_candidates_step(
     retired: bool
 ) -> SavedBytePredicateResult
     requires step_index <= candidates.length
-    terminates by candidates.length - step_index
-{
+    terminates by candidates.length - step_index {
     match step_index < candidates.length {
         false ->
             match has_saved {
@@ -4348,8 +4318,7 @@ public machine resolve_byte_source_at(
     alias_hops: @[AliasHopNode]
 ) -> ByteSourceResult
     requires places.length <= place_states.length && places.length <= cached_terms.length
-    requires places.length <= chain_scratch.length
-{
+    requires places.length <= chain_scratch.length {
     let from_contents: ByteSourceResult = resolve_byte_source_from_contents(contents_input, places, literal_pool, place_states, cached_terms, chain_scratch);
     match from_contents.status == VIEW_STATUS_UNPROVED {
         false -> from_contents,
@@ -4385,8 +4354,7 @@ machine append_subslice_premise(
     destination_place: u64
 ) -> SubslicePredicatePremisesResult
     requires emitted_count <= out_premises.length
-    ensures result.emitted_count <= out_premises.length
-{
+    ensures result.emitted_count <= out_premises.length {
     match emitted_count < out_premises.length {
         false -> SubslicePredicatePremisesResult {
                 status: VIEW_STATUS_BUFFER_TOO_SMALL,
@@ -4411,8 +4379,7 @@ machine maybe_append_utf8_premise(
     destination_place: u64
 ) -> SubslicePredicatePremisesResult
     requires emitted_count <= out_premises.length
-    ensures result.emitted_count <= out_premises.length
-{
+    ensures result.emitted_count <= out_premises.length {
     match byte_predicate_implies(predicate_kind, BYTE_PRED_VALID_UTF8) {
         true -> append_subslice_premise(out_premises, emitted_count, source_term, BYTE_PRED_VALID_UTF8, destination_place),
         false -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: emitted_count }
@@ -4429,8 +4396,7 @@ machine emit_inherited_premises_for_predicate(
     emitted_count: u64
 ) -> SubslicePredicatePremisesResult
     requires emitted_count <= out_premises.length
-    ensures result.emitted_count <= out_premises.length
-{
+    ensures result.emitted_count <= out_premises.length {
     match !subslice_is_whole && !byte_predicate_is_subslice_preserving(predicate_kind) {
         true -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: emitted_count },
         false ->
@@ -4468,8 +4434,7 @@ public machine collect_subslice_predicate_premises(
     input: SubslicePredicatePremisesInput,
     out_premises: @mutable [SubslicePredicatePremise]
 ) -> SubslicePredicatePremisesResult
-    ensures result.emitted_count <= out_premises.length
-{
+    ensures result.emitted_count <= out_premises.length {
     match input.op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE {
         false -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: 0u64 },
         true ->
@@ -4548,8 +4513,7 @@ machine find_unique_literal_def_step(
     found_length: u64
 ) -> LiteralBytesRangeResult
     requires step_index <= literal_defs.length
-    terminates by literal_defs.length - step_index
-{
+    terminates by literal_defs.length - step_index {
     match step_index < literal_defs.length {
         false ->
             match match_count == 1u64 {
@@ -4605,8 +4569,7 @@ machine literal_byte_dfs_step(
 ) -> LiteralByteResult
     requires places.length <= node_state.length && places.length <= frame_place.length && places.length <= frame_cursor.length
     requires stack_depth <= places.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match stack_depth == 0u64 {
         true -> LiteralByteResult { found: has_agreed, byte_value: agreed_byte },
         false ->
@@ -4838,8 +4801,7 @@ public machine resolve_literal_byte_at(
     frame_place: @mutable [u64],
     frame_cursor: @mutable [u64]
 ) -> LiteralByteResult
-    requires places.length <= node_state.length && places.length <= frame_place.length && places.length <= frame_cursor.length
-{
+    requires places.length <= node_state.length && places.length <= frame_place.length && places.length <= frame_cursor.length {
     match start_place < places.length {
         false -> LiteralByteResult { found: false, byte_value: 0u8 },
         true -> {
@@ -4916,8 +4878,7 @@ machine verify_record_fields_tight_loop(
     requires field_start <= fields.length
     requires field_count <= fields.length - field_start
     requires field_index <= field_count
-    terminates by (depth_remaining, field_count - field_index)
-{
+    terminates by (depth_remaining, field_count - field_index) {
     match field_index < field_count {
         false -> running_byte_end == expected_total_bytes,
         true -> {
@@ -4959,8 +4920,7 @@ machine verify_fragmented_fields_tight_loop(
     requires field_start <= fields.length
     requires field_count <= fields.length - field_start
     requires field_index <= field_count
-    terminates by (depth_remaining, field_count - field_index)
-{
+    terminates by (depth_remaining, field_count - field_index) {
     match field_index < field_count {
         false -> running_bit_end == expected_total_bits,
         true -> {
@@ -5021,8 +4981,7 @@ machine tight_readable_byte_extent_step(
     node_index: u64,
     depth_remaining: u64
 ) -> ByteRecastCoverageResult
-    terminates by (depth_remaining, 0u64)
-{
+    terminates by (depth_remaining, 0u64) {
     match node_index < nodes.length {
         false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 },
         true -> {

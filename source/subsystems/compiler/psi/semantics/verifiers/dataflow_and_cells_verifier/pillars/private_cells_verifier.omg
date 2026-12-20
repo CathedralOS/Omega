@@ -415,8 +415,7 @@ machine record_call_restorations_loop(
     record_index: u64
 ) -> bool
     requires record_index <= records.length
-    terminates by records.length - record_index
-{
+    terminates by records.length - record_index {
     transition record_index == records.length {
         true -> true,
         false -> {
@@ -441,8 +440,7 @@ machine include_witness_guards_loop(
     requires current_len <= pos_scratch.length
     requires guard_index <= witness_guards.length
     ensures result.len <= pos_scratch.length
-    terminates by witness_guards.length - guard_index
-{
+    terminates by witness_guards.length - guard_index {
     transition guard_index == witness_guards.length {
         true -> |branch_locks|::ActiveCondSliceResult { len: current_len, overflow: false },
         false -> {

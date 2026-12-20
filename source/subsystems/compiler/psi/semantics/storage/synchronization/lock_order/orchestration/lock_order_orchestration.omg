@@ -189,8 +189,7 @@ machine count_non_formal_loop(
 ) -> u64
     requires idx <= events.length
     requires acc <= idx
-    terminates by events.length - idx
-{
+    terminates by events.length - idx {
     match idx >= events.length {
         true -> acc,
         false -> {
@@ -217,8 +216,7 @@ machine store_present_loop(
     idx: u64
 ) -> bool
     requires idx <= stores.length
-    terminates by stores.length - idx
-{
+    terminates by stores.length - idx {
     match idx >= stores.length {
         true -> false,
         false ->
@@ -234,8 +232,7 @@ public machine intersect_initial_stores(
     common_len: u64,
     other: @[InitialStore]
 ) -> u64
-    requires common_len <= common.length
-{
+    requires common_len <= common.length {
     intersect_initial_stores_loop(common, common_len, other, 0u64, 0u64)
 }
 
@@ -249,8 +246,7 @@ machine intersect_initial_stores_loop(
     requires common_len <= common.length
     requires read_idx <= common_len
     requires write_idx <= read_idx
-    terminates by common_len - read_idx
-{
+    terminates by common_len - read_idx {
     match read_idx >= common_len {
         true -> write_idx,
         false -> {
@@ -383,8 +379,7 @@ machine has_blocking_write_loop(
     idx: u64
 ) -> bool
     requires idx <= events.length
-    terminates by events.length - idx
-{
+    terminates by events.length - idx {
     match idx >= events.length {
         true -> false,
         false -> {
@@ -417,8 +412,7 @@ machine check_cross_context_blocking_writes_loop(
     idx: u64
 ) -> Failure
     requires idx <= waiters.length
-    terminates by waiters.length - idx
-{
+    terminates by waiters.length - idx {
     match idx >= waiters.length {
         true -> failure_none(),
         false -> {
@@ -443,8 +437,7 @@ public machine edge_exists(
     before: LockKey,
     after: LockKey
 ) -> bool
-    requires len <= edges.length
-{
+    requires len <= edges.length {
     edge_exists_loop(edges, len, before, after, 0u64)
 }
 
@@ -457,8 +450,7 @@ machine edge_exists_loop(
 ) -> bool
     requires len <= edges.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false ->
@@ -476,8 +468,7 @@ public machine push_edge_dedup(
     len: u64,
     edge: OrderEdge
 ) -> PreemptionResult
-    requires len <= edges.length
-{
+    requires len <= edges.length {
     transition {
         edge_exists(edges, len, edge.before, edge.after) -> PreemptionResult { failure: failure_none(), shared_edge_count: len },
         len < edges.length -> {
@@ -533,8 +524,7 @@ machine order_edge_sift_down(
 )
     requires heap_len <= edges.length
     requires root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -571,8 +561,7 @@ machine order_edge_build_heap(
 )
     requires len <= edges.length
     requires cursor <= len
-    terminates by cursor
-{
+    terminates by cursor {
     match cursor > 0u64 {
         false -> {},
         true -> {
@@ -588,8 +577,7 @@ machine order_edge_drain_heap(
     remaining: u64
 )
     requires remaining <= edges.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining > 1u64 {
         false -> {},
         true -> {
@@ -612,8 +600,7 @@ machine order_edge_compact_sorted(
     requires len <= edges.length
     requires write_len >= 1u64 && write_len <= read_index && read_index <= len
     ensures result <= len
-    terminates by len - read_index
-{
+    terminates by len - read_index {
     transition read_index < len {
         false -> write_len,
         true -> {
@@ -637,8 +624,7 @@ public machine dedup_order_edges(
     len: u64
 ) -> u64
     requires len <= edges.length
-    ensures result <= len
-{
+    ensures result <= len {
     match len <= 1u64 {
         true -> len,
         false -> {
@@ -656,8 +642,7 @@ public machine find_order_cycle(
     reached: @mutable [bool]
 ) -> Failure
     requires len <= edges.length
-    requires len <= reached.length
-{
+    requires len <= reached.length {
     let self_fail: Failure = find_self_loop(edges, len, 0u64);
     match self_fail.kind != FAILURE_NONE {
         true -> self_fail,
@@ -672,8 +657,7 @@ machine find_self_loop(
 ) -> Failure
     requires len <= edges.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> failure_none(),
         false ->
@@ -700,8 +684,7 @@ machine clear_reached_loop(
 )
     requires len <= reached.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> {},
         false -> {
@@ -723,8 +706,7 @@ machine mark_outgoing_loop(
     requires len <= edges.length
     requires len <= reached.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> RelaxStep { found: false, changed: changed },
         false ->
@@ -752,8 +734,7 @@ machine relax_round_loop(
     requires len <= edges.length
     requires len <= reached.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> RelaxStep { found: false, changed: changed },
         false ->
@@ -779,8 +760,7 @@ machine relax_rounds_loop(
 ) -> bool
     requires len <= edges.length
     requires len <= reached.length
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     match rounds_left == 0u64 {
         true -> false,
         false -> {
@@ -805,8 +785,7 @@ machine can_reach_node(
     target: LockKey
 ) -> bool
     requires len <= edges.length
-    requires len <= reached.length
-{
+    requires len <= reached.length {
     match lock_key_conflicts(start, target) {
         true -> true,
         false -> {
@@ -833,8 +812,7 @@ machine find_multi_cycle_loop(
     requires len <= edges.length
     requires len <= reached.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> failure_none(),
         false ->
@@ -873,8 +851,7 @@ public machine collect_interrupt_preemption(
     shared_len: u64
 ) -> PreemptionResult
     requires shared_len <= shared_edges.length
-    requires combined.length <= reached.length
-{
+    requires combined.length <= reached.length {
     let unresolved: Failure = match work_unresolved.kind != FAILURE_NONE {
         true -> work_unresolved,
         false -> handler_unresolved
@@ -943,8 +920,7 @@ machine append_edges_loop(
 ) -> PreemptionResult
     requires len <= dest.length
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             let added: PreemptionResult = push_edge_dedup(dest, len, src[idx]);
@@ -966,8 +942,7 @@ machine collect_held_vs_handler_loop(
 ) -> PreemptionResult
     requires len <= combined.length
     requires idx <= held_unmasked.length
-    terminates by held_unmasked.length - idx
-{
+    terminates by held_unmasked.length - idx {
     match idx >= held_unmasked.length {
         true -> PreemptionResult { failure: failure_none(), shared_edge_count: len },
         false -> {
@@ -995,8 +970,7 @@ machine collect_one_held_vs_handler_loop(
 ) -> PreemptionResult
     requires len <= combined.length
     requires idx <= handler_acquires.length
-    terminates by handler_acquires.length - idx
-{
+    terminates by handler_acquires.length - idx {
     match idx >= handler_acquires.length {
         true -> PreemptionResult { failure: failure_none(), shared_edge_count: len },
         false -> {
@@ -1042,8 +1016,7 @@ machine export_context_zero_edges_loop(
     requires combined_len <= combined.length
     requires shared_len <= shared_edges.length
     requires idx <= combined_len
-    terminates by combined_len - idx
-{
+    terminates by combined_len - idx {
     transition idx < combined_len {
         true -> {
             let edge: OrderEdge = combined[idx];
@@ -1073,8 +1046,7 @@ public machine bind_participant_constraints(
     constraints: @[OrderEdge],
     actuals: @[ActualBinding]
 ) -> PreemptionResult
-    requires combined_len <= combined.length
-{
+    requires combined_len <= combined.length {
     bind_participant_constraints_loop(combined, combined_len, constraints, actuals, 0u64)
 }
 
@@ -1087,8 +1059,7 @@ machine bind_participant_constraints_loop(
 ) -> PreemptionResult
     requires combined_len <= combined.length
     requires idx <= constraints.length
-    terminates by constraints.length - idx
-{
+    terminates by constraints.length - idx {
     match idx >= constraints.length {
         true -> PreemptionResult { failure: failure_none(), shared_edge_count: combined_len },
         false -> {

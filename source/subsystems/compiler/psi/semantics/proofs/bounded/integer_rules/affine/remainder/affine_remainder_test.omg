@@ -8,8 +8,7 @@ public trait BoundedAffineRemainderTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_quotient_relation_and_dividend_bound()
     satisfies BoundedAffineRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ar|::map_quotient_relation_kind(true, 0i64, true, 0i64) == |ar|::QUOT_REL_LE);
     assert_true(|ar|::map_quotient_relation_kind(true, 5i64, true, 0i64) == |ar|::QUOT_REL_LE);
     assert_true(|ar|::map_quotient_relation_kind(true, -1i64, true, 0i64) == |ar|::QUOT_REL_ERR);
@@ -48,8 +46,7 @@ public machine test_quotient_relation_and_dividend_bound()
 
 public machine test_polynomial_normalization()
     satisfies BoundedAffineRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Keys [1, 1, 2, 2, 3] with coeffs [5, -5, 3, 4, 0]: key 1 cancels, key 2 combines to 7, key 3 skipped.
     let keys: [u64; 8] = [1u64, 1u64, 2u64, 2u64, 3u64, 0u64, 0u64, 0u64];
     let coeffs: [i64; 8] = [5i64, -5i64, 3i64, 4i64, 0i64, 0i64, 0i64, 0i64];
@@ -89,8 +86,7 @@ public machine test_polynomial_normalization()
 
 public machine test_multiple_zero_bound_matching()
     satisfies BoundedAffineRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ar|::matches_multiple_zero_bound(true, true, true, true, false, false));
     assert_true(|ar|::matches_multiple_zero_bound(true, true, false, false, true, true));
     assert_true(!|ar|::matches_multiple_zero_bound(false, true, true, true, false, false));
@@ -100,8 +96,7 @@ public machine test_multiple_zero_bound_matching()
 
 public machine test_affine_remainder_unbounded_slices()
     satisfies BoundedAffineRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build 120 sorted entries:
     // - 20 cancelling pairs (40 entries): keys 0..19 with coeffs (+(k+1), -(k+1)) -> 20 cancellations
     // - 72 distinct surviving keys (72 entries): keys 100..171 with coeff (k + 1) -> 72 kept (> 8 and > MAX_MULTIPLE_MONOMIALS=64)
@@ -182,8 +177,7 @@ public machine test_affine_remainder_unbounded_slices()
     )
         requires keys.length >= 40u64 && coeffs.length >= 40u64
         requires pair <= 20u64
-        terminates by 20u64 - pair
-    {
+        terminates by 20u64 - pair {
         transition pair < 20u64 {
             false -> {},
             true -> {
@@ -205,8 +199,7 @@ public machine test_affine_remainder_unbounded_slices()
     )
         requires keys.length >= 112u64 && coeffs.length >= 112u64
         requires i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {

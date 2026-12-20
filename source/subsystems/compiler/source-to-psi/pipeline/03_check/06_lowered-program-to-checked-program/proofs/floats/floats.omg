@@ -16,8 +16,7 @@ public machine find_earliest_fact_by_key(
     row_count: u64,
     target_key: u64
 ) -> u64
-    requires row_count <= sorted_rows.length
-{
+    requires row_count <= sorted_rows.length {
     |float_integer|::find_earliest_fact_by_key(sorted_rows, row_count, target_key)
 }
 
@@ -41,8 +40,7 @@ public machine collect_connected_meaning_equations(
     requires subject_count <= visited_subjects.length
     requires subject_count < subj_eq_offsets.length
     requires eq_count <= selected_eqs.length
-    requires eq_count < eq_subj_offsets.length
-{
+    requires eq_count < eq_subj_offsets.length {
     |float_meaning|::collect_connected_meaning_equations(
         subject_count,
         eq_count,
@@ -90,8 +88,7 @@ public machine build_meaning_csr_from_incidence(
     requires subject_count < subj_eq_offsets.length
     requires subject_count <= subj_cursors.length
     requires eq_count < eq_subj_offsets.length
-    requires eq_count <= eq_cursors.length
-{
+    requires eq_count <= eq_cursors.length {
     |float_meaning|::build_meaning_csr_from_incidence(
         subject_count,
         eq_count,
@@ -117,8 +114,7 @@ public machine build_order_csr_from_edges(
 ) -> u64
     requires edge_count <= raw_edges.length
     requires term_count < edge_offsets.length
-    requires term_count <= write_cursors.length
-{
+    requires term_count <= write_cursors.length {
     |ieee_float_order|::build_order_csr_from_edges(term_count, edge_count, raw_edges, edge_offsets, write_cursors, csr_edges)
 }
 
@@ -132,7 +128,6 @@ public machine prove_order_from_csr(
     seen: @mutable [bool],
     reached: @mutable [|ieee_float_order|::BfsNode]
 ) -> |ieee_float_order|::ChainResult
-    requires term_count < edge_offsets.length
-{
+    requires term_count < edge_offsets.length {
     |ieee_float_order|::prove_order_from_csr(start_term, target_term, want_strict, term_count, edge_offsets, csr_edges, seen, reached)
 }

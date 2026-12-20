@@ -65,8 +65,7 @@ public machine count_unshadowed_bindings(
     outer: @[|cm|::TokenSpan],
     shadows: @[|cm|::TokenSpan]
 ) -> u64
-    ensures result <= outer.length
-{
+    ensures result <= outer.length {
     match shadows.length == 0u64 {
         true -> outer.length,
         false -> count(source, outer, shadows, 0u64, 0u64)
@@ -81,8 +80,7 @@ public machine count_unshadowed_bindings(
     ) -> u64
         requires kept <= index && index <= outer.length
         ensures result <= outer.length
-        terminates by outer.length - index
-    {
+        terminates by outer.length - index {
         transition index < outer.length {
             false -> kept,
             true -> {

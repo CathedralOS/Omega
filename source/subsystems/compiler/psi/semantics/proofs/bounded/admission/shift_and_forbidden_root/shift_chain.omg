@@ -66,8 +66,7 @@ machine steps_strictly_ascending(
     prev_axiom: u64
 ) -> bool
     requires index <= steps.length
-    terminates by steps.length - index
-{
+    terminates by steps.length - index {
     match index == steps.length {
         true -> true,
         false -> {
@@ -86,8 +85,7 @@ machine seen_lower_bound(
     target: u64
 ) -> u64
     requires count <= seen.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count == 0u64 {
         true -> 0u64,
         false -> {
@@ -123,8 +121,7 @@ machine seen_lower_bound(
     ) -> u64
         requires limit <= seen.length && lo <= limit && span <= limit - lo
         ensures result <= limit
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> lo,
             false -> {
@@ -155,8 +152,7 @@ machine seen_shift_right(
     cur: u64
 )
     requires slot <= cur && cur < seen.length
-    terminates by cur - slot
-{
+    terminates by cur - slot {
     transition cur > slot {
         true -> {
             seen[cur] = seen[cur - 1u64];
@@ -179,8 +175,7 @@ machine check_shift_steps(
     total_right: u64
 ) -> ShiftChainResult
     requires step_index <= steps.length && seen_len <= seen.length
-    terminates by steps.length - step_index
-{
+    terminates by steps.length - step_index {
     match step_index == steps.length {
         true ->
             match current_id == target_id {
@@ -355,8 +350,7 @@ machine finish_shift_step(
     total_right: u64
 ) -> ShiftChainResult
     requires step_index < steps.length && seen_len <= seen.length
-    terminates by steps.length - step_index
-{
+    terminates by steps.length - step_index {
     match count_val < 0i64 {
         true -> ShiftChainResult {
                 ok: false,

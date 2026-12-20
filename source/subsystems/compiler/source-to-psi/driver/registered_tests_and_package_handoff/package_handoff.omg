@@ -58,8 +58,7 @@ data InsertPathOutcome [copy] {
 public machine provider_applies_to_interpreter(
     entry: RetainedProviderEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     !entry.has_target || entry.target_kind == TARGET_INTERPRETER
 }
 
@@ -70,8 +69,7 @@ machine defaults_contains_id_in_slice(
 ) -> bool
     reaches none
     requires remaining <= entries.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         false -> {
@@ -91,8 +89,7 @@ public machine extend_interpreter_package_defaults_into(
 ) -> HandoffCollectionOutcome
     reaches none
     requires count <= out_entries.length
-    ensures result.count <= out_entries.length
-{
+    ensures result.count <= out_entries.length {
     walk(incoming_defaults, 0u64, out_entries, count)
 
     machine walk(
@@ -105,8 +102,7 @@ public machine extend_interpreter_package_defaults_into(
         requires incoming_index <= incoming_defaults.length
         requires count <= out_entries.length
         ensures result.count <= out_entries.length
-        terminates by incoming_defaults.length - incoming_index
-    {
+        terminates by incoming_defaults.length - incoming_index {
         match incoming_index == incoming_defaults.length {
             true -> HandoffCollectionOutcome { status: HANDOFF_OK, count: count },
             false -> {
@@ -131,8 +127,7 @@ public machine extend_interpreter_package_defaults(
     incoming_defaults: @[RetainedProviderEntry],
     table: @mutable InterpretedDefaultTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match table.count <= MAX_HANDOFF_DEFAULTS {
         true -> table.count,
         false -> MAX_HANDOFF_DEFAULTS
@@ -146,8 +141,7 @@ machine sorted_paths_contains(
     sorted_build_paths: @[u64],
     target_path_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     search(sorted_build_paths, 0u64, sorted_build_paths.length, target_path_id)
 
     machine search(
@@ -159,8 +153,7 @@ machine sorted_paths_contains(
         reaches none
         requires high_index <= sorted_build_paths.length
         requires low_index <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index == high_index {
             true -> false,
             false -> {
@@ -193,8 +186,7 @@ machine insert_sorted_unique_path(
 ) -> InsertPathOutcome
     reaches none
     requires current_count <= items.length
-    ensures result.count <= items.length
-{
+    ensures result.count <= items.length {
     let insert_pos: u64 = find_pos(@items[..], current_count, 0u64, value);
     match insert_pos < current_count && items[insert_pos] == value {
         true -> InsertPathOutcome { overflowed: false, count: current_count },
@@ -219,8 +211,7 @@ machine insert_sorted_unique_path(
         requires count <= items.length
         requires scan_index <= count
         ensures result <= count
-        terminates by count - scan_index
-    {
+        terminates by count - scan_index {
         match scan_index == count {
             true -> count,
             false ->
@@ -239,8 +230,7 @@ machine insert_sorted_unique_path(
         reaches none
         requires write_index < items.length
         requires stop_index <= write_index
-        terminates by write_index - stop_index
-    {
+        terminates by write_index - stop_index {
         match write_index == stop_index {
             true -> {},
             false -> {
@@ -261,8 +251,7 @@ machine record_missing_base_path_into(
 ) -> HandoffCollectionOutcome
     reaches none
     requires count <= out_path_ids.length
-    ensures result.count <= out_path_ids.length
-{
+    ensures result.count <= out_path_ids.length {
     match stratum == STRATUM_BASE && !sorted_paths_contains(sorted_build_paths, path_id) {
         false -> HandoffCollectionOutcome { status: HANDOFF_OK, count: count },
         true -> {
@@ -283,8 +272,7 @@ machine collect_entry_required_paths_into(
 ) -> HandoffCollectionOutcome
     reaches none
     requires count <= out_path_ids.length
-    ensures result.count <= out_path_ids.length
-{
+    ensures result.count <= out_path_ids.length {
     let o1: HandoffCollectionOutcome = record_missing_base_path_into(sorted_build_paths, entry.subject_path_id, entry.subject_stratum, out_path_ids, count);
     match o1.status != HANDOFF_OK {
         true -> o1,
@@ -326,8 +314,7 @@ public machine collect_required_handoff_source_paths_into(
     out_path_ids: @mutable [u64]
 ) -> HandoffCollectionOutcome
     reaches none
-    ensures result.count <= out_path_ids.length
-{
+    ensures result.count <= out_path_ids.length {
     match overrides.length == 0u64 && defaults.length == 0u64 {
         true -> HandoffCollectionOutcome { status: HANDOFF_OK, count: 0u64 },
         false -> {
@@ -350,8 +337,7 @@ public machine collect_required_handoff_source_paths_into(
         requires override_index <= overrides.length
         requires count <= out_path_ids.length
         ensures result.count <= out_path_ids.length
-        terminates by overrides.length - override_index
-    {
+        terminates by overrides.length - override_index {
         match override_index == overrides.length {
             true -> HandoffCollectionOutcome { status: HANDOFF_OK, count: count },
             false -> {
@@ -375,8 +361,7 @@ public machine collect_required_handoff_source_paths_into(
         requires default_index <= defaults.length
         requires count <= out_path_ids.length
         ensures result.count <= out_path_ids.length
-        terminates by defaults.length - default_index
-    {
+        terminates by defaults.length - default_index {
         match default_index == defaults.length {
             true -> HandoffCollectionOutcome { status: HANDOFF_OK, count: count },
             false -> {
@@ -403,8 +388,7 @@ public machine collect_required_handoff_source_paths(
     sorted_build_paths: @[u64],
     output: @mutable RequiredSourcePathTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: HandoffCollectionOutcome = collect_required_handoff_source_paths_into(overrides, defaults, sorted_build_paths, @mutable output.path_ids[..]);
     output.status = outcome.status;
     output.count = outcome.count;

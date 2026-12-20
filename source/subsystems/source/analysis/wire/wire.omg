@@ -319,8 +319,7 @@ public machine read_byte(
     cursor: u64,
     end_limit: u64
 ) -> ReadByteOutcome
-    requires end_limit <= input.length
-{
+    requires end_limit <= input.length {
     mutable read_cursor: |cur|::Cursor = |cur|::Cursor { offset: cursor };
     let read_result: |cur|::ReadU8Result = |cur|::cursor_byte(@input[0u64..end_limit], @mutable read_cursor);
     ReadByteOutcome {
@@ -335,8 +334,7 @@ public machine read_u32_le(
     cursor: u64,
     end_limit: u64
 ) -> ReadU32Outcome
-    requires end_limit <= input.length
-{
+    requires end_limit <= input.length {
     mutable read_cursor: |cur|::Cursor = |cur|::Cursor { offset: cursor };
     let read_result: |cur|::ReadU32Result = |cur|::cursor_u32(@input[0u64..end_limit], @mutable read_cursor);
     ReadU32Outcome {
@@ -351,8 +349,7 @@ public machine read_u64_le(
     cursor: u64,
     end_limit: u64
 ) -> ReadU64Outcome
-    requires end_limit <= input.length
-{
+    requires end_limit <= input.length {
     mutable read_cursor: |cur|::Cursor = |cur|::Cursor { offset: cursor };
     let read_result: |cur|::ReadU64Result = |cur|::cursor_u64(@input[0u64..end_limit], @mutable read_cursor);
     ReadU64Outcome {
@@ -367,8 +364,7 @@ public machine magic_matches(
     cursor: u64,
     end_limit: u64
 ) -> bool
-    requires end_limit <= input.length
-{
+    requires end_limit <= input.length {
     transition end_limit >= 8u64 && cursor <= end_limit - 8u64 {
         true ->
             |st|::source_bytes_eq(
@@ -388,8 +384,7 @@ public machine utf8_is_valid(
     end_limit: u64
 ) -> bool
     requires end_limit <= bytes.length
-    requires cursor <= end_limit
-{
+    requires cursor <= end_limit {
     |st|::is_valid_utf8_range(bytes, cursor, end_limit)
 }
 
@@ -449,8 +444,7 @@ machine scan_padding_fields(
     requires start <= fields.length
     requires count <= fields.length - start
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> PaddingFieldScan { ok: true, end_offset: current_end, storage: current_storage },
         false -> {
@@ -480,8 +474,7 @@ machine order_contains_ordinal(
     requires start <= orders.length
     requires count <= orders.length - start
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> false,
         false -> {
@@ -503,8 +496,7 @@ machine verify_permutation_step(
     requires start <= orders.length
     requires count <= orders.length - start
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> true,
         false -> {

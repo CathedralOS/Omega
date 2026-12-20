@@ -373,8 +373,7 @@ machine lookup_nibbles(
         lane: u64
     )
         requires lane <= 16u64
-        terminates by 16u64 - lane
-    {
+        terminates by 16u64 - lane {
         transition lane < 16u64 {
             true -> {
                 let index: u64 = (indices.values[lane] as u64) % 16u64;
@@ -393,8 +392,7 @@ machine lookahead(
     following: @|simd|::Lanes<u8, 16>,
     offset: u64
 ) -> |simd|::Lanes<u8, 16>
-    requires offset == 1u64 || offset == 2u64
-{
+    requires offset == 1u64 || offset == 2u64 {
     match |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
         true ->
             match offset == 1u64 {
@@ -422,8 +420,7 @@ machine pair_sums(
     b: @|simd|::Lanes<u8, 16>,
     order: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-    requires |arm|::cpu_supports(|arm|::Feature::Neon)
-{
+    requires |arm|::cpu_supports(|arm|::Feature::Neon) {
     let x: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(a, order);
     let y: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(b, order);
     let even: |simd|::Lanes<u8, 16> = |u8x16|::zip_lo_u64(@x, @y);
@@ -450,8 +447,7 @@ public machine run_ends(
     src: @[u8],
     pos: u64
 ) -> u64
-    requires src.length >= 64u64 && pos <= src.length - 64u64, |arm|::cpu_supports(|arm|::Feature::Neon)
-{
+    requires src.length >= 64u64 && pos <= src.length - 64u64, |arm|::cpu_supports(|arm|::Feature::Neon) {
     // Keep the four lookups together. Out-of-line vector calls spill
     // the nibble tables and intermediate masks on AArch64.
     let lo1: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO1_BYTES);
@@ -613,8 +609,7 @@ public machine classify_chunk64(
     src: @[u8],
     pos: u64
 ) -> ChunkMasks
-    requires src.length >= 72u64 && pos <= src.length - 72u64
-{
+    requires src.length >= 72u64 && pos <= src.length - 72u64 {
     mutable masks: ChunkMasks;
     classify_chunk64_into(src, pos, @mutable masks);
     masks
@@ -626,8 +621,7 @@ public machine classify_chunk64_into(
     pos: u64,
     masks: @mutable ChunkMasks
 )
-    requires src.length >= 72u64 && pos <= src.length - 72u64
-{
+    requires src.length >= 72u64 && pos <= src.length - 72u64 {
     let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos);
     let m0: ChunkMasks16 = classify_16(@v0);
     let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 16u64);
@@ -855,8 +849,7 @@ machine operator_masks64(
     v3: @|simd|::Lanes<u8, 16>,
     digits: u64
 ) -> OperatorMasks
-    requires win.length >= 72u64 && pos <= win.length - 72u64
-{
+    requires win.length >= 72u64 && pos <= win.length - 72u64 {
     let overlap: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(win, pos + 56u64);
     let v4: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<8u64>(@overlap);
     let s0: |simd|::Lanes<u8, 16> = operator_classes(v0, @OP_SECOND_LOW, @OP_SECOND_HIGH, 130u8);
@@ -902,8 +895,7 @@ public machine find_nl_simd(
     end: u64
 ) -> u64
     requires pos <= end, end <= src.length
-    ensures result >= pos, result <= end
-{
+    ensures result >= pos, result <= end {
     let v_nl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_NL_BYTES);
     loop_nl(src, pos, end, @v_nl)
 
@@ -915,8 +907,7 @@ public machine find_nl_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates by end - i
-    {
+        terminates by end - i {
         match end >= 16u64 && i <= end - 16u64 {
             true -> {
                 let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
@@ -938,8 +929,7 @@ public machine find_nl_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates by end - i
-    {
+        terminates by end - i {
         match i < end {
             true ->
                 match src[i] == 10u8 {
@@ -958,8 +948,7 @@ public machine find_str_stop_simd(
     end: u64
 ) -> u64
     requires pos <= end, end <= src.length
-    ensures result >= pos, result <= end
-{
+    ensures result >= pos, result <= end {
     let v_qt: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_QUOTE_BYTES);
     let v_bs: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_BSLASH_BYTES);
     let v_nl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_NL_BYTES);
@@ -975,8 +964,7 @@ public machine find_str_stop_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates by end - i
-    {
+        terminates by end - i {
         match end >= 16u64 && i <= end - 16u64 {
             true -> {
                 let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
@@ -1002,8 +990,7 @@ public machine find_str_stop_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates by end - i
-    {
+        terminates by end - i {
         match i < end {
             true -> {
                 let b: u8 = src[i];
@@ -1024,8 +1011,7 @@ public machine find_blk_cmt_stop_simd(
     end: u64
 ) -> u64
     requires pos <= end, end <= src.length
-    ensures result >= pos, result <= end
-{
+    ensures result >= pos, result <= end {
     let v_sl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_SLASH_BYTES);
     let v_st: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_STAR_BYTES);
     loop_bc(src, pos, end, @v_sl, @v_st)
@@ -1039,8 +1025,7 @@ public machine find_blk_cmt_stop_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates by end - i
-    {
+        terminates by end - i {
         match end >= 16u64 && i <= end - 16u64 {
             true -> {
                 let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
@@ -1064,8 +1049,7 @@ public machine find_blk_cmt_stop_simd(
     ) -> u64
         requires i <= end, end <= src.length
         ensures result >= i, result <= end
-        terminates by end - i
-    {
+        terminates by end - i {
         match i < end {
             true -> {
                 let b: u8 = src[i];
@@ -1094,8 +1078,7 @@ public machine classify_string_window_64(
     prev_in_string: u64
 ) -> |simd_masks|::StringChunkMasks
     requires src.length >= 64u64 && base <= src.length - 64u64 && prev_escaped <= 1u64
-    ensures result.next_prev_escaped <= 1u64
-{
+    ensures result.next_prev_escaped <= 1u64 {
     let v_qt: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_QUOTE_BYTES);
     let v_bs: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_BSLASH_BYTES);
 
@@ -1142,8 +1125,7 @@ public machine index_chunk_token_starts(
     pending_end: u64
 ) -> ChunkBitmaskStep
     requires src.length >= 72u64 && base <= src.length - 72u64 && prev_escaped <= 1u64
-    ensures result.string_masks.next_prev_escaped <= 1u64
-{
+    ensures result.string_masks.next_prev_escaped <= 1u64 {
     let str_masks: |simd_masks|::StringChunkMasks = classify_string_window_64(src, base, prev_escaped, prev_in_string);
     let chunk: ChunkMasks = classify_chunk64(src, base);
     let non_ws: u64 = 18446744073709551615u64 ^ chunk.ws;
@@ -1174,8 +1156,7 @@ public machine extract_bitmask_spans(
     out_ends: @mutable [u64]
 ) -> u64
     requires masks.length <= 288230376151711743u64 && out_starts.length == out_ends.length
-    ensures result <= out_starts.length
-{
+    ensures result <= out_starts.length {
     let cursor: |bitmask_index|::BitmaskCursorState = |bitmask_index|::init_bitmask_cursor(masks);
     drain(masks, source_length, cursor, out_starts, out_ends, 0u64)
 
@@ -1192,8 +1173,7 @@ public machine extract_bitmask_spans(
         requires out_starts.length == out_ends.length
         requires written <= out_starts.length
         ensures result <= out_starts.length
-        terminates by out_starts.length - written
-    {
+        terminates by out_starts.length - written {
         transition written < out_starts.length {
             false -> written,
             true -> {
@@ -1217,7 +1197,6 @@ public machine plan_parallel_source_ranges(
     worker_count: u64,
     output_ranges: @mutable [|bitmask_index|::SourceRange]
 ) -> u64
-    ensures result <= output_ranges.length
-{
+    ensures result <= output_ranges.length {
     |bitmask_index|::compute_byte_balanced_ranges(source_lengths, worker_count, output_ranges)
 }

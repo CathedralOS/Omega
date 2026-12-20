@@ -89,8 +89,7 @@ public machine boundary_contract_matches_selected_schema(
     ) -> u64
         requires row_index <= rows.length
         requires found_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 transition rows[row_index].requirement_id == req {
@@ -115,8 +114,7 @@ public machine boundary_contract_matches_selected_schema(
     ) -> u64
         requires method_index <= methods.length
         requires found_index <= methods.length
-        terminates by methods.length - method_index
-    {
+        terminates by methods.length - method_index {
         transition method_index < methods.length {
             true -> {
                 transition methods[method_index].requirement_id == req {
@@ -171,8 +169,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
         idx: u64
     ) -> bool
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition rows.length > 1u64 && idx < rows.length - 1u64 {
             false -> true,
             true ->
@@ -188,8 +185,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
         idx: u64
     ) -> bool
         requires idx <= methods.length
-        terminates by methods.length - idx
-    {
+        terminates by methods.length - idx {
         transition methods.length > 1u64 && idx < methods.length - 1u64 {
             false -> true,
             true ->
@@ -208,8 +204,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
     ) -> u64
         requires row_index <= rows.length && found_index <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 transition rows[row_index].requirement_id == req {
@@ -234,8 +229,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
     ) -> u64
         requires method_index <= methods.length && found_index <= methods.length
         ensures result <= methods.length
-        terminates by methods.length - method_index
-    {
+        terminates by methods.length - method_index {
         transition method_index < methods.length {
             true -> {
                 transition methods[method_index].requirement_id == req {
@@ -256,8 +250,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
         rows: @[PlanRowContract],
         req: u64
     ) -> u64
-        ensures result <= rows.length
-    {
+        ensures result <= rows.length {
         let start: u64 = lower_bound(rows, req, 0u64, rows.length);
         transition start < rows.length && rows[start].requirement_id == req {
             true -> {
@@ -278,8 +271,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
         ) -> u64
             requires low_index <= rows.length && remaining_span <= rows.length - low_index
             ensures result <= rows.length
-            terminates by remaining_span
-        {
+            terminates by remaining_span {
             transition remaining_span > 0u64 {
                 true -> {
                     let half_span: u64 = remaining_span / 2u64;
@@ -310,8 +302,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
         methods: @[SchemaMethodContract],
         req: u64
     ) -> u64
-        ensures result <= methods.length
-    {
+        ensures result <= methods.length {
         let start: u64 = lower_bound(methods, req, 0u64, methods.length);
         transition start < methods.length && methods[start].requirement_id == req {
             true -> {
@@ -332,8 +323,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
         ) -> u64
             requires low_index <= methods.length && remaining_span <= methods.length - low_index
             ensures result <= methods.length
-            terminates by remaining_span
-        {
+            terminates by remaining_span {
             transition remaining_span > 0u64 {
                 true -> {
                     let half_span: u64 = remaining_span / 2u64;
@@ -420,8 +410,7 @@ public machine float_arithmetic_signature(
     ) -> u64
         requires type_index <= types.length
         requires found_index <= types.length
-        terminates by types.length - type_index
-    {
+        terminates by types.length - type_index {
         transition type_index < types.length {
             true -> {
                 transition types[type_index].id == id {

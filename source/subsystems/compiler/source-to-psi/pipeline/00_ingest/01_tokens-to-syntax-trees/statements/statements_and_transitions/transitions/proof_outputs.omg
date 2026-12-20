@@ -59,8 +59,7 @@ machine proofs(
     index: u32
 ) -> Result
     requires base <= index
-    terminates by 4294967295u32 - index
-{
+    terminates by 4294967295u32 - index {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_PAREN {
         true -> {
             let equal: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);

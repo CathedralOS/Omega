@@ -12,8 +12,7 @@ public trait CallableInputTests {
 machine require_ok(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine require_ok(
 // it in position zero. Distinct wire IDs keep all three scopes apart.
 public machine forwarded_input()
     satisfies CallableInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable graph: |scope|::ScalarGraph;
     mutable summary: |program|::ScalarProgram;
     mutable formals: [|inputs|::Formal; 5];
@@ -39,15 +37,25 @@ public machine forwarded_input()
     summary.count = 5;
     summary.contract.entry = 7;
     graph.rows[0].decl.
+
     machine = 7;
+
     graph.rows[1].decl.
+
     machine = 11;
+
     graph.rows[2].decl.
+
     machine = 17;
+
     graph.rows[3].decl.
+
     machine = 23;
+
     graph.rows[4].decl.
+
     machine = 31;
+
     graph.rows[1].decl.invoked_parameter = 2;
     graph.rows[2].decl.invoked_parameter = 1;
     summary.machines[0].body.operation_count = 4;

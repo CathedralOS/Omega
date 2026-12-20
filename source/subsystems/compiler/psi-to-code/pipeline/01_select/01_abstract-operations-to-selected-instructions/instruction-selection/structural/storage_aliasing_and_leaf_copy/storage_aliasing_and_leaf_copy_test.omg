@@ -10,8 +10,7 @@ public trait StorageAliasingAndLeafCopyTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_aliasing_facts_and_sole_store()
     satisfies StorageAliasingAndLeafCopyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let stored: [u64; 4] = [2u64, 5u64, 5u64, 9u64];
     let mutated: [u64; 3] = [1u64, 5u64, 9u64];
     let mem_home: [u64; 2] = [1u64, 3u64];
@@ -69,8 +67,7 @@ public machine test_aliasing_facts_and_sole_store()
 
 public machine test_fragment_layouts_and_leaf_copy_strategies()
     satisfies StorageAliasingAndLeafCopyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let locs16: [|aliasing|::FragmentLocation; 2] = [
         |aliasing|::FragmentLocation {
             is_register_or_stack: true,
@@ -148,8 +145,7 @@ public machine test_fragment_layouts_and_leaf_copy_strategies()
 
 public machine test_owned_copy_same_block_alignment_and_reseat_mode()
     satisfies StorageAliasingAndLeafCopyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|aliasing|::is_owned_parameter_copy_candidate(
         true,
         0u64,
@@ -312,8 +308,7 @@ public machine test_owned_copy_same_block_alignment_and_reseat_mode()
 
 public machine test_fail_closed_unsorted_coverage_and_projection_bounds()
     satisfies StorageAliasingAndLeafCopyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted slices fail closed on all binary-search queries.
     let unsorted_ids: [u64; 2] = [9u64, 2u64];
     let sorted_ids: [u64; 2] = [1u64, 5u64];
@@ -467,8 +462,7 @@ machine lc_status_is_custody(
 
 public machine test_leaf_copy_all_five_paths_and_owned_copy()
     satisfies StorageAliasingAndLeafCopyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
 
     // Path 1: shared_parameter_alias -> 0 insts, 0 local slots, reuses unique pointer 42.
@@ -615,8 +609,7 @@ machine make_base_reseat_input(
 
 public machine test_reseat_deferred_and_transfer_modes()
     satisfies StorageAliasingAndLeafCopyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
 
     // Negative twin: SharedBorrow parameter destination fails closed.
@@ -704,8 +697,7 @@ public machine test_reseat_deferred_and_transfer_modes()
 
 public machine test_project_and_copy_operand_and_fragments_fail_closed()
     satisfies StorageAliasingAndLeafCopyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
     let dst_end: |lcl|::LcCopyEnd = |lcl|::LcCopyEnd {
         place_id: 40u64,
@@ -766,8 +758,7 @@ public machine test_project_and_copy_operand_and_fragments_fail_closed()
 
 public machine test_wired_storage_aliasing_and_leaf_copy_entrypoints()
     satisfies StorageAliasingAndLeafCopyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sorted: [u64; 3] = [1u64, 4u64, 9u64];
     assert_true(|ep|::leaf_copy_sorted_contains_u64(@sorted[..], 4u64));
     assert_true(!|ep|::leaf_copy_sorted_contains_u64(@sorted[..], 7u64));
@@ -790,8 +781,7 @@ machine fill_reverse_fragments_40(
     idx: u64
 )
     requires frags.length >= 40u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         false -> {},
         true -> {
@@ -814,8 +804,7 @@ machine fill_runtime_indices_40(
     idx: u64
 )
     requires indices.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         false -> {},
         true -> {
@@ -845,8 +834,7 @@ machine emit_local_slot_copies_20(
     idx: u64
 ) -> bool
     requires idx <= 20u64
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     transition idx < 20u64 {
         false -> true,
         true -> {
@@ -899,8 +887,7 @@ machine emit_local_slot_copies_20(
 
 public machine test_unbounded_leaf_copy_lowering_slices_and_capacity_fail_closed()
     satisfies StorageAliasingAndLeafCopyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
     mutable scratch: [|aliasing|::TransportFragmentEntry; 64];
 

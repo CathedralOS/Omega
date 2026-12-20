@@ -12,8 +12,7 @@ public trait PsiTypesPortablePropositionsTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine expect(
 
 public machine portable_proposition_digest_ignores_local_ids_test()
     satisfies PsiTypesPortablePropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Identities: 0=absent, 1="pkg::Pair", 2="first", 3="second", 4="pkg::Choice", 5="Left", 6="Right"
     let ids: [|pp|::IdentityText; 7] = [
         |pp|::IdentityText { present: false, non_empty: false, digest: 0u64 },
@@ -432,8 +430,7 @@ public machine portable_proposition_digest_ignores_local_ids_test()
 
 public machine quotients_catalog_test()
     satisfies PsiTypesPortablePropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reps: [|qt|::TerminalQuotientRepresentation; 2] = [
         |qt|::TerminalQuotientRepresentation {
             quotient: 10u64,
@@ -493,8 +490,7 @@ public machine quotients_catalog_test()
 
 public machine type_queries_and_find_by_identity_test()
     satisfies PsiTypesPortablePropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted table uses partition_point fast path
     let sorted: [|q|::IdRow; 3] = [
         |q|::IdRow { id: 5u64, shape_kind: |q|::SHAPE_OTHER },
@@ -537,8 +533,7 @@ public machine type_queries_and_find_by_identity_test()
 
 public machine unsigned_contract_propositions()
     satisfies PsiTypesPortablePropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bound: |bounds|::UnsignedBound = |bounds|::UnsignedBound {
         value_id: 1,
         width: 8,
@@ -592,31 +587,30 @@ public machine unsigned_contract_propositions()
         bound: |bounds|::UnsignedBound,
         expected: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |bounds|::PropositionDigest = |bounds|::portable_proposition_digest(bound);
         expect(result.ok);
         check_hash(@result.bytes, expected);
     }
+
     machine check_hash(
         bytes: @[u8; 32],
         expected: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable hex: [u8; 64];
         let encoded: |digest|::HexEncodeResult = |digest|::hex_encode(@bytes[..], @mutable hex[..]);
         expect(encoded.ok && encoded.out_len == 64 && expected.length == 64);
         expect(same(@hex[..], expected, 0));
     }
+
     machine same(
         actual: @[u8],
         expected: @[u8],
         i: u64
     ) -> bool
         requires i <= actual.length
-        terminates by actual.length - i
-    {
+        terminates by actual.length - i {
         transition {
             i == actual.length -> i == expected.length,
             i >= expected.length || actual[i] != expected[i] -> false,
@@ -627,8 +621,7 @@ public machine unsigned_contract_propositions()
 
 public machine test_wired_all_portable_propositions_entrypoints()
     satisfies PsiTypesPortablePropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_types: [|pp|::StructuralTypeEntry; 0] = [];
     let no_fields: [|pp|::StructuralFieldEntry; 0] = [];
     let no_cases: [|pp|::StructuralCaseEntry; 0] = [];

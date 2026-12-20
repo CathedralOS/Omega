@@ -208,8 +208,7 @@ public machine level_parameter_arity_into(
         remaining_steps: u64
     ) -> LevelArityResult
         requires sp <= pending.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition sp == 0u64 {
             true -> LevelArityResult { ok: true, arity: arity },
             _ -> {
@@ -276,8 +275,7 @@ machine normal_params_strictly_sorted(
     count: u64
 ) -> bool
     requires count <= params.length && idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -295,8 +293,7 @@ machine normal_params_sift_down(
     heap_len: u64
 )
     requires heap_len <= params.length && heap_len <= offsets.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -336,8 +333,7 @@ machine normal_params_build_heap(
     next_root: u64
 )
     requires count <= params.length && count <= offsets.length && next_root <= count
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
@@ -354,8 +350,7 @@ machine normal_params_drain_heap(
     end: u64
 )
     requires end <= params.length && end <= offsets.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> {},
         true -> {
@@ -381,8 +376,7 @@ machine normal_params_dedup_max(
 ) -> u64
     requires count <= params.length && count <= offsets.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -415,8 +409,7 @@ machine compact_normal_params(
     count: u64
 ) -> u64
     requires count <= params.length && count <= offsets.length
-    ensures result <= count
-{
+    ensures result <= count {
     transition count <= 1u64 {
         true -> count,
         false ->
@@ -439,8 +432,7 @@ machine lower_bound_param(
 ) -> u64
     requires start <= params.length && span <= params.length - start
     ensures result <= params.length
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> start,
         true -> {
@@ -468,8 +460,7 @@ machine normal_record_param_slice(
     param: u32,
     offset: u64
 )
-    requires param_cap <= out_params.length && param_cap <= out_offsets.length && hdr.count <= param_cap
-{
+    requires param_cap <= out_params.length && param_cap <= out_offsets.length && hdr.count <= param_cap {
     match offset > hdr.constant {
         true -> {
             hdr.constant = offset;
@@ -601,8 +592,7 @@ public machine level_normalize_into(
             && stack_cap <= pend_h.length
             && stack_cap <= pend_off.length
             && sp <= stack_cap
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition sp > 0u64 && hdr.ok {
             true ->
                 match remaining_steps == 0u64 {
@@ -817,8 +807,7 @@ public machine levels_equal_into(
         pair_index: u64
     ) -> bool
         requires count <= lp.length && count <= lo.length && count <= rp.length && count <= ro.length && pair_index <= count
-        terminates by count - pair_index
-    {
+        terminates by count - pair_index {
         transition pair_index < count {
             true ->
                 match lp[pair_index] == rp[pair_index] && lo[pair_index] == ro[pair_index] {
@@ -954,8 +943,7 @@ public machine level_leq_into(
             && r_count <= r_offsets.length
             && left_index <= l_count
             && right_index <= r_count
-        terminates by r_count - right_index
-    {
+        terminates by r_count - right_index {
         transition left_index < l_count {
             true ->
                 match right_index < r_count {
@@ -1078,8 +1066,7 @@ public machine level_instantiate_into(
         remaining_steps: u64
     ) -> LevelAllocResult
         requires work_cap <= work_kind.length && work_cap <= work_handle.length && wsp <= work_cap && vsp <= values.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition wsp > 0u64 {
             true ->
                 match remaining_steps == 0u64 {

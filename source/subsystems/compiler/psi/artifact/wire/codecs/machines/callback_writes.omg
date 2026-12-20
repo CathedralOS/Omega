@@ -38,8 +38,7 @@ public machine selected(
         minimum: u64,
         n: u64
     ) -> bool
-        terminates by n
-    {
+        terminates by n {
         transition n == 0 {
             true -> true,
             false -> {
@@ -76,6 +75,7 @@ public machine read(
         n > out.rows.length || end < arity || end > input.length -> false,
         _ -> decode(input, pos, @input[end - arity..end], @mutable out.rows[..n], 0)
     }
+
     machine decode(
         input: @[u8],
         pos: @mutable |cursor|::Cursor,
@@ -84,8 +84,7 @@ public machine read(
         i: u64
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i == rows.length {
             true -> true,
             false -> {
@@ -117,6 +116,7 @@ public machine read(
             }
         }
     }
+
     machine before(
         a: Projection,
         b: Projection
@@ -127,14 +127,14 @@ public machine read(
             _ -> a.target < b.target
         }
     }
+
     machine position(
         order: @[u8],
         ordinal: u32,
         i: u64
     ) -> u64
         requires i <= order.length
-        terminates by order.length - i
-    {
+        terminates by order.length - i {
         transition {
             i == order.length -> i,
             order[i] == |contract|::PARAM_KIND_SCALAR -> position(order, ordinal, i + 1),
@@ -151,8 +151,7 @@ public machine commit(
     i: u64
 ) -> bool
     requires i <= 64
-    terminates by 64 - i
-{
+    terminates by 64 - i {
     transition {
         i == projections.count -> true,
         i >= 64 || i >= projections.rows.length -> false,
@@ -193,8 +192,7 @@ public machine apply(
         i: u64
     ) -> bool
         requires i <= args.length
-        terminates by args.length - i
-    {
+        terminates by args.length - i {
         transition {
             i == args.length -> writes == 0,
             i >= 64 -> false,
@@ -228,8 +226,7 @@ public machine apply(
         i: u64
     ) -> bool
         requires i <= 64
-        terminates by 64 - i
-    {
+        terminates by 64 - i {
         transition {
             i >= out.count || i >= 64 || i >= out.rows.length -> false,
             out.rows[i].binder != binder || (out.rows[i].callee as u64) != callee || (out.rows[i].target as u64) != target ->
@@ -247,8 +244,7 @@ public machine complete(
     i: u64
 ) -> bool
     requires i <= 64
-    terminates by 64 - i
-{
+    terminates by 64 - i {
     transition {
         i == projections.count -> true,
         i >= 64 || i >= projections.rows.length || !projections.rows[i].used -> false,

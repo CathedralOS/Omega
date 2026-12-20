@@ -13,8 +13,7 @@ public trait CleanupTests {
 
 public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join()
     satisfies CleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec { id: 1, multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED, .. };
@@ -42,8 +41,7 @@ public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join(
 
 public machine test_return_transfers_one_root_and_settles_remaining_call_results()
     satisfies CleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
@@ -77,8 +75,7 @@ public machine test_return_transfers_one_root_and_settles_remaining_call_results
 
 public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     satisfies CleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     // The right-hand tests are allocated in reverse order. Both early
     // exits can be reached again after evaluating the last condition.
@@ -156,8 +153,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
 
 public machine test_retained_sum_parameters_discard_only_live_owned_roots()
     satisfies CleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {

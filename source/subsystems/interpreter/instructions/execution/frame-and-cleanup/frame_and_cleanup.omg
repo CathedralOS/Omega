@@ -13,8 +13,7 @@ public machine delta_contains(
     st: |cd|::CleanupDeltaState,
     id: u64
 ) -> bool
-    requires id <= 62u64
-{
+    requires id <= 62u64 {
     |cd|::delta_contains(st, id)
 }
 
@@ -22,8 +21,7 @@ public machine delta_add(
     st: |cd|::CleanupDeltaState,
     id: u64
 ) -> |cd|::DeltaEditResult
-    requires id <= 62u64
-{
+    requires id <= 62u64 {
     |cd|::delta_add(st, id)
 }
 
@@ -31,8 +29,7 @@ public machine delta_discard(
     st: |cd|::CleanupDeltaState,
     id: u64
 ) -> |cd|::CleanupDeltaState
-    requires id <= 62u64
-{
+    requires id <= 62u64 {
     |cd|::delta_discard(st, id)
 }
 

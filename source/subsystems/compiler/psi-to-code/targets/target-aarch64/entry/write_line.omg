@@ -19,8 +19,7 @@ public data WriteLineDecode [copy] {
 public machine layout(
     literal_bytes: u64
 ) -> WriteLineLayout
-    ensures result.data_start <= result.data_end && result.data_end <= result.total_end
-{
+    ensures result.data_start <= result.data_end && result.data_end <= result.total_end {
     // payload = literal_bytes + 1 < 1 << 20 => literal_bytes <= 1048574
     transition literal_bytes > 1048574u64 {
         true -> WriteLineLayout { ok: false, data_start: 0u64, data_end: 0u64, total_end: 0u64 },
@@ -52,8 +51,7 @@ machine word_at_off(
     bytes: @[u8],
     off: u64
 ) -> u32
-    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
-{
+    requires bytes.length >= 4u64 && off <= bytes.length - 4u64 {
     |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
 }
 
@@ -63,8 +61,7 @@ machine all_zero(
     end: u64
 ) -> bool
     requires byte_index <= end && end <= bytes.length
-    terminates by end - byte_index
-{
+    terminates by end - byte_index {
     transition byte_index < end {
         true -> {
             transition bytes[byte_index] == 0u8 {

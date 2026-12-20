@@ -177,8 +177,7 @@ machine encode_application_slices(
         i: u64
     )
         requires i <= len && base <= args.length && len <= args.length - base
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let arg: BoundaryApplicationArgument = args[base + i];
@@ -274,8 +273,7 @@ public machine coverage_identity(
     demand_idx: u64,
     companion: @|real|::BoundaryApplicationRealizationCompanion
 ) -> [u8; 32]
-    requires demand_idx < COV_MAX_DEMANDS
-{
+    requires demand_idx < COV_MAX_DEMANDS {
     let demand: TerminalBoundaryApplicationDemand = demands.rows[demand_idx];
     coverage_identity_slices(enc, terminal, @demand, @demands.args[..], @demands.pool[..], companion)
 }
@@ -297,8 +295,7 @@ machine args_valid_slices(
     i: u64
 ) -> bool
     requires i <= len && base <= args.length && len <= args.length - base
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         false -> true,
         true -> {
@@ -324,8 +321,7 @@ machine coverage_rows_valid_slices(
     idx: u64
 ) -> bool
     requires idx <= demand_rows.length && demand_rows.length == demand_ops.length && demand_rows.length == real_rows.length
-    terminates by demand_rows.length - idx
-{
+    terminates by demand_rows.length - idx {
     transition idx < demand_rows.length {
         false -> true,
         true -> {
@@ -401,8 +397,7 @@ public machine coverage_build_references_slices(
         i: u64
     )
         requires i <= demand_rows.length && demand_rows.length <= real_rows.length && demand_rows.length <= out_refs.length
-        terminates by demand_rows.length - i
-    {
+        terminates by demand_rows.length - i {
         transition i < demand_rows.length {
             true -> {
                 let d: [u8; 32] = coverage_identity_slices(enc, terminal, @demand_rows[i], args, pool, @real_rows[i]);
@@ -512,8 +507,7 @@ public machine coverage_validate_for_terminal_slices(
         i: u64
     ) -> bool
         requires i <= demand_rows.length && demand_rows.length == real_rows.length && demand_rows.length == refs.length
-        terminates by demand_rows.length - i
-    {
+        terminates by demand_rows.length - i {
         transition i < demand_rows.length {
             true -> {
                 let actual: OperatorApplicationCoverageRef = refs[i];

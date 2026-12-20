@@ -15,8 +15,7 @@ public Wasm64WasiProcessExit satisfies |process_exit|::ProcessExit {
     machine exit_process(
         return_code: i32
     ) -> |never|::Never
-        reaches |process_exit|::ProcessExit
-    {
+        reaches |process_exit|::ProcessExit {
         Wasm64WasiProcessExitIo::proc_exit(return_code);
     }
 }

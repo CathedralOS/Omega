@@ -24,8 +24,7 @@ public machine parse_canonical_lowercase_hex(
     ) -> HexParseResult
         requires pos <= spelling.length
         requires spelling.length <= 16u64
-        terminates by spelling.length - pos
-    {
+        terminates by spelling.length - pos {
         transition pos < spelling.length {
             false -> HexParseResult { ok: true, bits: acc },
             true -> {
@@ -94,8 +93,7 @@ public machine is_canonical_decimal(
         cur: u64
     ) -> bool
         requires cur <= bytes.length
-        terminates by bytes.length - cur
-    {
+        terminates by bytes.length - cur {
         transition cur < bytes.length {
             false -> true,
             true -> {
@@ -139,8 +137,7 @@ public machine take_canonical_piece(
         acc: u64
     ) -> CanonicalPieceResult
         requires origin <= cur && cur <= bytes.length
-        terminates by bytes.length - cur
-    {
+        terminates by bytes.length - cur {
         transition cur < bytes.length {
             false -> CanonicalPieceResult {
                     ok: false,

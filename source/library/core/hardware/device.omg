@@ -1,6 +1,6 @@
 use memory/extent.omg;
 use memory/layout.omg;
-use types/reflect.omg as reflect;
+use types/reflect.omg;
 
 // Core device DMA access contracts (wiki/spec/resources/device_access.md).
 //
@@ -41,22 +41,17 @@ use types/reflect.omg as reflect;
 
 public boundary data DeviceLoan [linear];
 
-public domain DeviceLoan::DeviceReads
-access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::lend_for_read)>;
-public domain DeviceLoan::DeviceWrites
-access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::lend_for_write)>;
+public domain DeviceLoan::DeviceReads access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::lend_for_read)>;
+public domain DeviceLoan::DeviceWrites access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::lend_for_write)>;
 
 // Linear handle for one provider-issued ordering step. Like `DeviceLoan`,
 // its runtime state belongs to the selected provider: opaque and unforgeable
 // in program code, and valid only through the provider calls below.
 public boundary data DeviceOrderingEvent [linear];
 
-public domain DeviceOrderingEvent::Publication
-access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::publish)>;
-public domain DeviceOrderingEvent::CacheMaintenance
-access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::maintain_cache)>;
-public domain DeviceOrderingEvent::Notification
-access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::notify)>;
+public domain DeviceOrderingEvent::Publication access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::publish)>;
+public domain DeviceOrderingEvent::CacheMaintenance access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::maintain_cache)>;
+public domain DeviceOrderingEvent::Notification access |layout|::IssuedBy<|reflect|::callable(DeviceLoanProvider::notify)>;
 
 // Returned inside `DeviceCompletionAttempt` rather than directly, so this
 // domain has no standalone `IssuedBy` rule (similar to shootdown debt's
@@ -85,67 +80,99 @@ public boundary trait DeviceLoanProvider {
     // Reserves `length` bytes from the provider's DMA-capable pool and returns
     // them as `Extent::Granted`. Hosted programs do not receive initial
     // extents at startup, so this is how they obtain a `Granted` range.
-    machine reserve(length: u64) -> |extent|::Extent
-    reaches none
-    ensures
-        result in |extent|::Extent::Granted
-    crashes? Trap crashes? Abort;
+    machine reserve(
+        length: u64
+    ) -> |extent|::Extent
+        reaches none
+        ensures result in |extent|::Extent::Granted
+        crashes? Trap
+        crashes? Abort;
 
     // Returns a restored `Granted` range to the provider's pool. Every
     // reserved extent must be released here unless its owning frame never
     // returns.
-    machine release(range: |extent|::Extent in |extent|::Extent::Granted) reaches none crashes? Trap crashes? Abort;
+    machine release(
+        range: |extent|::Extent in |extent|::Extent::Granted
+    )
+        reaches none
+        crashes? Trap
+        crashes? Abort;
 
-    machine lend_for_read(range: |extent|::Extent in |extent|::Extent::Granted) -> DeviceLoan
-    reaches none
-    ensures
-        result in DeviceLoan::DeviceReads
-    crashes? Trap crashes? Abort;
+    machine lend_for_read(
+        range: |extent|::Extent in |extent|::Extent::Granted
+    ) -> DeviceLoan
+        reaches none
+        ensures result in DeviceLoan::DeviceReads
+        crashes? Trap
+        crashes? Abort;
 
-    machine lend_for_write(range: |extent|::Extent in |extent|::Extent::Granted) -> DeviceLoan
-    reaches none
-    ensures
-        result in DeviceLoan::DeviceWrites
-    crashes? Trap crashes? Abort;
+    machine lend_for_write(
+        range: |extent|::Extent in |extent|::Extent::Granted
+    ) -> DeviceLoan
+        reaches none
+        ensures result in DeviceLoan::DeviceWrites
+        crashes? Trap
+        crashes? Abort;
 
     // Records the loan's range and write state as ready for the device. Any
     // overlapping CPU write afterward invalidates the returned event before
     // `notify` can accept it.
-    machine publish(loan: @DeviceLoan) -> DeviceOrderingEvent
-    reaches none
-    ensures
-        result in DeviceOrderingEvent::Publication
-    crashes? Trap crashes? Abort;
+    machine publish(
+        loan: @DeviceLoan
+    ) -> DeviceOrderingEvent
+        reaches none
+        ensures result in DeviceOrderingEvent::Publication
+        crashes? Trap
+        crashes? Abort;
 
     // Performs the target's required fence or cache maintenance for the loan's
     // address space and direction, returning an event to retire with `settle`.
     // Targets with cache-coherent DMA do not need to invoke this step.
-    machine maintain_cache(loan: @DeviceLoan) -> DeviceOrderingEvent
-    reaches none
-    ensures
-        result in DeviceOrderingEvent::CacheMaintenance
-    crashes? Trap crashes? Abort;
+    machine maintain_cache(
+        loan: @DeviceLoan
+    ) -> DeviceOrderingEvent
+        reaches none
+        ensures result in DeviceOrderingEvent::CacheMaintenance
+        crashes? Trap
+        crashes? Abort;
 
     // Notifies the device using a still-valid `Publication` event and returns
     // a `Notification` event, or rejects a publication invalidated by a CPU
     // write.
-    machine notify(publication: DeviceOrderingEvent in DeviceOrderingEvent::Publication) -> DeviceOrderingEvent
-    reaches none
-    ensures
-        result in DeviceOrderingEvent::Notification
-    crashes? Trap crashes? Abort;
+    machine notify(
+        publication: DeviceOrderingEvent in DeviceOrderingEvent::Publication
+    ) -> DeviceOrderingEvent
+        reaches none
+        ensures result in DeviceOrderingEvent::Notification
+        crashes? Trap
+        crashes? Abort;
 
     // Consumes an ordering event that the protocol no longer needs. This does
     // not restore CPU access or prove completion.
-    machine settle(event: DeviceOrderingEvent) reaches none crashes? Trap crashes? Abort;
+    machine settle(
+        event: DeviceOrderingEvent
+    )
+        reaches none
+        crashes? Trap
+        crashes? Abort;
 
     // Attempts to finish a live loan. Returns `Completed` with a `Completion`
     // event for `acquire` once the device has released the range, or `Pending`
     // with the still-live loan so the caller can retry without losing it.
-    machine complete(loan: DeviceLoan) -> DeviceCompletionAttempt reaches none crashes? Trap crashes? Abort;
+    machine complete(
+        loan: DeviceLoan
+    ) -> DeviceCompletionAttempt
+        reaches none
+        crashes? Trap
+        crashes? Abort;
 
     // Reclaims Stable CPU access from a `Completion` event for the same loan
     // and device: returns `Acquired` with the restored `Extent::Granted` range
     // or `Pending` with the `Completion` event to retry later.
-    machine acquire(completion: DeviceOrderingEvent in DeviceOrderingEvent::Completion) -> DeviceAcquisitionAttempt reaches none crashes? Trap crashes? Abort;
+    machine acquire(
+        completion: DeviceOrderingEvent in DeviceOrderingEvent::Completion
+    ) -> DeviceAcquisitionAttempt
+        reaches none
+        crashes? Trap
+        crashes? Abort;
 }

@@ -111,8 +111,7 @@ machine is_power_of_two_u64(
 machine clamp_power_of_two_capacity(
     requested: u64
 ) -> u64
-    ensures result >= FNV_MIN_CAPACITY && result <= FNV_MAX_CAPACITY
-{
+    ensures result >= FNV_MIN_CAPACITY && result <= FNV_MAX_CAPACITY {
     match {
         requested <= 16u64 -> 16u64,
         requested <= 32u64 -> 32u64,
@@ -130,8 +129,7 @@ machine clear_bucket_prefix(
     limit: u64
 )
     requires slot <= limit && limit <= buckets.length
-    terminates by limit - slot
-{
+    terminates by limit - slot {
     transition slot < limit {
         false -> {},
         true -> {
@@ -186,8 +184,7 @@ public machine span_decl_table_get(
         steps: u64
     ) -> SpanDeclLookup
         requires cap <= FNV_MAX_CAPACITY && mask == cap - 1u64 && slot < cap && steps <= cap
-        terminates by cap - steps
-    {
+        terminates by cap - steps {
         transition steps == cap {
             true -> SpanDeclLookup { found: false, value: 0u32 },
             false -> {
@@ -236,8 +233,7 @@ machine span_decl_table_insert_raw(
         steps: u64
     ) -> SpanDeclInsertResult
         requires cap <= FNV_MAX_CAPACITY && mask == cap - 1u64 && slot < cap && steps <= cap
-        terminates by cap - steps
-    {
+        terminates by cap - steps {
         transition steps == cap {
             true -> SpanDeclInsertResult { ok: false, had_previous: false, previous_value: 0u32 },
             false -> {
@@ -309,8 +305,7 @@ machine span_decl_table_grow(
     ) -> u64
         requires old_cap <= FNV_MAX_CAPACITY && dirty <= FNV_MAX_CAPACITY && index <= dirty && written <= saved.length && saved.length == FNV_MAX_CAPACITY
         ensures result <= FNV_MAX_CAPACITY
-        terminates by dirty - index
-    {
+        terminates by dirty - index {
         transition index < dirty {
             false -> written,
             true -> {
@@ -339,8 +334,7 @@ machine span_decl_table_grow(
         index: u64
     ) -> bool
         requires live_count <= saved.length && index <= live_count
-        terminates by live_count - index
-    {
+        terminates by live_count - index {
         transition index < live_count {
             false -> true,
             true -> {
@@ -409,8 +403,7 @@ public machine span_decl_table_reset(
         index: u64
     )
         requires cap <= FNV_MAX_CAPACITY && dirty <= FNV_MAX_CAPACITY && index <= dirty
-        terminates by dirty - index
-    {
+        terminates by dirty - index {
         transition index < dirty {
             false -> {},
             true -> {

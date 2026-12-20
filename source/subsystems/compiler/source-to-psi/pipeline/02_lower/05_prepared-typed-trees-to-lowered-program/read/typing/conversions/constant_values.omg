@@ -93,8 +93,7 @@ machine find_app_loop(
     requires pos <= count
     requires count <= rows.length
     ensures result <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> count,
         false -> {
@@ -113,8 +112,7 @@ public machine register_scalar_application(
     source: ScalarApplicationRow
 ) -> RegisterAppResult
     requires count <= rows.length
-    ensures result.new_count <= rows.length
-{
+    ensures result.new_count <= rows.length {
     let pos: u64 = find_app_loop(rows, count, source, 0u64);
     match pos < count {
         true -> RegisterAppResult { status: STATUS_OK, app_id: pos + 1u64, new_count: count },
@@ -142,8 +140,7 @@ public machine lookup_scalar_application_type(
     count: u64,
     app_id: u64
 ) -> u64
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match app_id >= 1u64 && app_id <= count {
         true -> rows[app_id - 1u64].scalar_type_id,
         false -> 0u64
@@ -229,8 +226,7 @@ machine any_child_selects_loop(
     requires pos <= len
     requires start <= has_callable.length
     requires len <= has_callable.length - start
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos >= len {
         true -> false,
         false ->
@@ -248,8 +244,7 @@ machine selects_callable_arena_loop(
 ) -> bool
     requires pos <= nodes.length
     requires nodes.length <= out_flags.length
-    terminates by nodes.length - pos
-{
+    terminates by nodes.length - pos {
     match pos >= nodes.length {
         true ->
             match nodes.length > 0u64 {

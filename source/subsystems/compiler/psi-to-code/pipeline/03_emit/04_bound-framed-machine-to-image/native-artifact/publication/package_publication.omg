@@ -107,8 +107,7 @@ machine bytes_eq_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         false -> true,
         true ->
@@ -136,8 +135,7 @@ machine copy_bytes_loop(
     idx: u64
 )
     requires dst_off <= dst.length && src.length <= dst.length - dst_off && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -181,8 +179,7 @@ machine last_slash_pos_loop(
     last_after: u64
 ) -> u64
     requires idx <= end && end <= path.length && last_after <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> last_after,
         true -> {
@@ -200,8 +197,7 @@ machine trim_trailing_slashes_loop(
     end: u64
 ) -> u64
     requires end <= path.length
-    terminates by end
-{
+    terminates by end {
     transition end > 0u64 {
         false -> 0u64,
         true ->

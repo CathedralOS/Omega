@@ -307,8 +307,7 @@ machine span_eq_span_loop(
     idx: u64
 ) -> bool
     requires s1 <= pool.length, s2 <= pool.length, len <= pool.length - s1, len <= pool.length - s2, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match pool[s1 + idx] == pool[s2 + idx] {
@@ -342,8 +341,7 @@ machine span_eq_lit_loop(
     idx: u64
 ) -> bool
     requires start <= pool.length, lit.length <= pool.length - start, idx <= lit.length
-    terminates by lit.length - idx
-{
+    terminates by lit.length - idx {
     transition idx < lit.length {
         true -> {
             match pool[start + idx] == lit[idx] {
@@ -376,8 +374,7 @@ machine rfind_double_colon_loop(
     pos: u64
 ) -> u64
     requires start <= pool.length, len <= pool.length - start, len >= 2u64, pos <= len - 2u64
-    terminates by pos
-{
+    terminates by pos {
     let p0: u64 = start + pos;
     transition p0 + 1u64 < pool.length {
         true -> {
@@ -467,8 +464,7 @@ machine valid_package_name_loop(
     idx: u64
 ) -> bool
     requires start <= pool.length, len <= pool.length - start, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match is_package_char(pool[start + idx]) {
@@ -505,8 +501,7 @@ machine valid_alias_loop(
     idx: u64
 ) -> bool
     requires start <= pool.length, len <= pool.length - start, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match is_lower_or_digit_or_under(pool[start + idx]) {
@@ -548,8 +543,7 @@ machine find_bar_colon_loop(
     idx: u64
 ) -> u64
     requires start <= pool.length, len <= pool.length - start, len >= 4u64, idx <= len - 3u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     let p0: u64 = start + idx;
     let p1: u64 = start + (idx + 1u64);
     let p2: u64 = start + (idx + 2u64);
@@ -577,8 +571,7 @@ machine has_dependency_import_alias_loop(
     idx: u64
 ) -> bool
     requires item_count <= items.length, idx <= item_count
-    terminates by item_count - idx
-{
+    terminates by item_count - idx {
     transition idx < item_count {
         true -> {
             let it: RootItem = items[idx];
@@ -597,8 +590,7 @@ public machine imported_dependency_helper(
     item_count: u64,
     target: TextSpan
 ) -> u8
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     let s: u64 = target.start;
     let l: u64 = target.len;
     transition s < pool.length && l <= pool.length - s && l >= 5u64 {
@@ -658,8 +650,7 @@ machine reject_authored_vocab_loop(
     idx: u64
 ) -> u8
     requires item_count <= items.length, idx <= item_count
-    terminates by item_count - idx
-{
+    terminates by item_count - idx {
     transition idx < item_count {
         true -> {
             let it: RootItem = items[idx];
@@ -685,8 +676,7 @@ public machine reject_authored_toolchain_vocabulary(
     items: @[RootItem],
     item_count: u64
 ) -> u8
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     reject_authored_vocab_loop(pool, items, item_count, 0u64)
 }
 
@@ -701,8 +691,7 @@ machine scan_build_machines_loop(
     count: u64
 ) -> BuildEntryProjection
     requires item_count <= items.length, idx <= item_count
-    terminates by item_count - idx
-{
+    terminates by item_count - idx {
     transition idx < item_count {
         true -> {
             let it: RootItem = items[idx];
@@ -780,8 +769,7 @@ public machine project_build_entry_syntax(
     items: @[RootItem],
     item_count: u64
 ) -> BuildEntryProjection
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     let vocab_err: u8 = reject_authored_toolchain_vocabulary(pool, items, item_count);
     transition vocab_err != PROJ_OK {
         true -> BuildEntryProjection {
@@ -864,8 +852,7 @@ machine expr_owner_matches_lit(
     expr_id: u64,
     lit: @[u8]
 ) -> bool
-    requires expr_count <= exprs.length
-{
+    requires expr_count <= exprs.length {
     transition valid && expr_id < expr_count {
         true -> {
             let e: ExprNode = exprs[expr_id];
@@ -883,8 +870,7 @@ machine expr_owner_matches_span(
     expr_id: u64,
     expected: TextSpan
 ) -> bool
-    requires expr_count <= exprs.length
-{
+    requires expr_count <= exprs.length {
     transition valid && expr_id < expr_count {
         true -> {
             let e: ExprNode = exprs[expr_id];
@@ -900,8 +886,7 @@ machine expr_has_single_owner(
     valid: bool,
     expr_id: u64
 ) -> bool
-    requires expr_count <= exprs.length
-{
+    requires expr_count <= exprs.length {
     transition valid && expr_id < expr_count {
         true -> {
             let e: ExprNode = exprs[expr_id];
@@ -927,8 +912,7 @@ machine check_registration_stmt(
     stmt: StmtNode,
     receiver_name: TextSpan
 ) -> RegCheckResult
-    requires expr_count <= exprs.length
-{
+    requires expr_count <= exprs.length {
     let has_expr: bool = (stmt.kind == STMT_CALL && stmt.expr_valid) || (stmt.kind == STMT_LOCAL && stmt.expr_valid);
     let is_call_stmt: bool = stmt.kind == STMT_CALL;
     let expr_id: u64 = stmt.expr;
@@ -1037,8 +1021,7 @@ machine check_fresh_description(
     args: @[u64],
     expr_id: u64
 ) -> FreshDescResult
-    requires item_count <= items.length, expr_count <= exprs.length
-{
+    requires item_count <= items.length, expr_count <= exprs.length {
     transition expr_id < expr_count {
         true -> {
             let call: ExprNode = exprs[expr_id];
@@ -1072,8 +1055,7 @@ machine check_aliased_row(
     source_expr: u64,
     receiver_name: TextSpan
 ) -> AliasedRowResult
-    requires item_count <= items.length, expr_count <= exprs.length
-{
+    requires item_count <= items.length, expr_count <= exprs.length {
     let config_expr_id: u64 = config_stmt.expr;
     transition local_stmt.local_is_mutable && config_stmt.kind == STMT_CALL && config_stmt.expr_valid && !config_stmt.discards_result && config_expr_id < expr_count {
         false -> AliasedRowResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, row: empty_row() },
@@ -1153,8 +1135,7 @@ machine project_rows_loop(
     rows_out: @mutable [DependencyRow]
 ) -> RowsResult
     requires item_count <= items.length, expr_count <= exprs.length, stmt_start <= stmts.length, stmt_len <= stmts.length - stmt_start, pos <= stmt_len, row_count <= rows_out.length
-    terminates by stmt_len - pos
-{
+    terminates by stmt_len - pos {
     transition pos < stmt_len {
         false -> RowsResult { err: PROJ_OK, count: row_count },
         true -> {
@@ -1315,8 +1296,7 @@ public machine project_dependency_rows_into(
     entry: BuildEntryProjection,
     rows_out: @mutable [DependencyRow]
 ) -> RowsResult
-    requires item_count <= items.length, expr_count <= exprs.length
-{
+    requires item_count <= items.length, expr_count <= exprs.length {
     let ss: u64 = entry.stmt_start;
     let sl: u64 = entry.stmt_len;
     transition ss <= stmts.length && sl <= stmts.length - ss {
@@ -1336,8 +1316,7 @@ public machine project_dependency_rows(
     entry: BuildEntryProjection,
     rows_out: @mutable [DependencyRow; 16]
 ) -> RowsResult
-    requires item_count <= items.length, expr_count <= exprs.length
-{
+    requires item_count <= items.length, expr_count <= exprs.length {
     project_dependency_rows_into(pool, items, item_count, exprs, expr_count, args, stmts, entry, @mutable rows_out[..])
 }
 
@@ -1357,8 +1336,7 @@ machine read_string_field(
     not_str_err: u8,
     not_utf8_err: u8
 ) -> StringFieldResult
-    requires expr_count <= exprs.length
-{
+    requires expr_count <= exprs.length {
     transition expr_id < expr_count {
         true -> {
             let e: ExprNode = exprs[expr_id];
@@ -1389,8 +1367,7 @@ public machine project_package_selection(
     fields: @[StructFieldNode],
     sel_expr: u64
 ) -> SelectionResult
-    requires expr_count <= exprs.length
-{
+    requires expr_count <= exprs.length {
     transition sel_expr < expr_count {
         false -> SelectionResult {
                 err: ERR_SELECTION_NOT_LITERAL,
@@ -1548,8 +1525,7 @@ machine scan_git_fields_loop(
     sel_expr: u64
 ) -> GitFieldsScan
     requires fstart <= fields.length, flen <= fields.length - fstart, idx <= flen
-    terminates by flen - idx
-{
+    terminates by flen - idx {
     transition idx < flen {
         false -> {
             match has_repo && has_rev {
@@ -1617,8 +1593,7 @@ public machine project_source_literal(
     has_alias: bool,
     alias_span: TextSpan
 ) -> SourceLiteralResult
-    requires expr_count <= exprs.length
-{
+    requires expr_count <= exprs.length {
     transition source_expr < expr_count {
         false -> SourceLiteralResult {
                 err: ERR_SOURCE_NOT_LITERAL,
@@ -1857,8 +1832,7 @@ public machine project_alias_literal(
     expr_count: u64,
     alias_expr: u64
 ) -> StringFieldResult
-    requires expr_count <= exprs.length
-{
+    requires expr_count <= exprs.length {
     let sf: StringFieldResult = read_string_field(exprs, expr_count, alias_expr, ERR_ALIAS_NOT_STRING, ERR_ALIAS_NOT_UTF8);
     transition sf.err != PROJ_OK {
         true -> sf,
@@ -1882,8 +1856,7 @@ machine contains_u64_loop(
     idx: u64
 ) -> bool
     requires count <= buf.length, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             match buf[idx] == target {
@@ -1911,8 +1884,7 @@ machine collect_selection_fields_loop(
 ) -> SelCollectResult
     requires fstart <= fields.length, flen <= fields.length - fstart, idx <= flen, sel_count <= accepted_sels.length
     ensures result.count <= accepted_sels.length
-    terminates by flen - idx
-{
+    terminates by flen - idx {
     transition idx < flen {
         false -> SelCollectResult { ok: true, count: sel_count },
         true -> {
@@ -1945,8 +1917,7 @@ machine collect_accepted_selections_loop(
 ) -> SelCollectResult
     requires expr_count <= exprs.length, source_count <= accepted_sources.length, idx <= source_count, sel_count <= accepted_sels.length
     ensures result.count <= accepted_sels.length
-    terminates by source_count - idx
-{
+    terminates by source_count - idx {
     transition idx < source_count {
         false -> SelCollectResult { ok: true, count: sel_count },
         true -> {
@@ -2011,8 +1982,7 @@ machine scan_unprojected_exprs_loop(
     idx: u64
 ) -> u8
     requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, sel_count <= accepted_sels.length, call_count <= accepted_calls.length, idx <= expr_count
-    terminates by expr_count - idx
-{
+    terminates by expr_count - idx {
     transition idx < expr_count {
         false -> PROJ_OK,
         true -> {
@@ -2142,8 +2112,7 @@ public machine reject_unprojected_dependency_syntax_with_scratch(
     call_count: u64,
     accepted_sels_scratch: @mutable [u64]
 ) -> u8
-    requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, call_count <= accepted_calls.length
-{
+    requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, call_count <= accepted_calls.length {
     let sel_res: SelCollectResult = collect_accepted_selections_loop(
         pool,
         exprs,
@@ -2188,8 +2157,7 @@ public machine reject_unprojected_dependency_syntax(
     call_count: u64,
     accepted_sels_scratch: @mutable [u64; 16]
 ) -> u8
-    requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, call_count <= accepted_calls.length
-{
+    requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, call_count <= accepted_calls.length {
     reject_unprojected_dependency_syntax_with_scratch(
         pool,
         items,
@@ -2220,8 +2188,7 @@ machine append_row_calls(
     accepted_calls: @mutable [u64]
 ) -> AppendCallsResult
     requires call_count <= accepted_calls.length
-    ensures result.count <= accepted_calls.length
-{
+    ensures result.count <= accepted_calls.length {
     let c0: u8 = row.call_count;
     transition c0 == 1u8 && call_count < accepted_calls.length {
         true -> {
@@ -2278,8 +2245,7 @@ machine copy_projected_rows_loop(
     count: u64
 )
     requires idx <= count && count <= src.length && count <= dst.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -2303,8 +2269,7 @@ machine project_rows_to_requests_loop(
     accepted_calls: @mutable [u64]
 ) -> ProjectionSummary
     requires expr_count <= exprs.length, row_count <= raw_rows.length, row_count <= projected_out.length, row_count <= accepted_sources.length, idx <= row_count, call_count <= accepted_calls.length
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     transition idx < row_count {
         false -> ProjectionSummary {
                 err: PROJ_OK,
@@ -2387,8 +2352,7 @@ public machine project_editable_build_dependencies_with_scratch(
     staged_rows_scratch: @mutable [ProjectedRow],
     projected_out: @mutable [ProjectedRow]
 ) -> ProjectionSummary
-    requires item_count <= items.length, expr_count <= exprs.length
-{
+    requires item_count <= items.length, expr_count <= exprs.length {
     let entry: BuildEntryProjection = project_build_entry_syntax(pool, items, item_count);
     transition entry.err != PROJ_OK {
         true -> {
@@ -2525,8 +2489,7 @@ public machine project_editable_build_dependencies(
     accepted_calls_scratch: @mutable [u64; 48],
     projected_out: @mutable [ProjectedRow; 16]
 ) -> ProjectionSummary
-    requires item_count <= items.length, expr_count <= exprs.length
-{
+    requires item_count <= items.length, expr_count <= exprs.length {
     mutable staged: StagedProjected = StagedProjected { .. };
     project_editable_build_dependencies_with_scratch(
         pool,

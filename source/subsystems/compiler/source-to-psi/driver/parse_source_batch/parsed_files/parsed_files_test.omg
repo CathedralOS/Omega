@@ -10,8 +10,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine test_source_import_qualifier_scope_classification()
     satisfies CompilerDriverParsedFilesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let desc_in_body: [|imports|::FileQualifier; 1] = [|imports|::FileQualifier { role: |imports|::FileQualifierRole::Description, in_machine_body: true,.. }];
     let code_outside_body: [|imports|::FileQualifier; 1] = [|imports|::FileQualifier { role: |imports|::FileQualifierRole::Code,.. }];
 
@@ -46,8 +44,7 @@ public machine test_source_import_qualifier_scope_classification()
 
 public machine test_take_selected_files_and_canonical_order()
     satisfies CompilerDriverParsedFilesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let files: [|files_mod|::ParsedFileOccurrence; 3] = [
         |files_mod|::ParsedFileOccurrence {
             source_id: 10u64,
@@ -90,8 +87,7 @@ public machine test_take_selected_files_and_canonical_order()
 
 public machine test_large_selection_preserves_capture_order_for_equal_keys()
     satisfies CompilerDriverParsedFilesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: [|files_mod|::ParsedFileOccurrence; 67];
     mutable order: [u64; 67];
     mutable seen: [u64; 2];
@@ -110,8 +106,7 @@ public machine test_large_selection_preserves_capture_order_for_equal_keys()
         index: u64
     )
         requires index <= files.length, files.length == 67
-        terminates by files.length - index
-    {
+        terminates by files.length - index {
         transition index < files.length {
             false -> {},
             true -> {
@@ -137,8 +132,7 @@ public machine test_large_selection_preserves_capture_order_for_equal_keys()
     )
         crashes? Trap
         requires index > 0, index <= order.length
-        terminates by order.length - index
-    {
+        terminates by order.length - index {
         transition index < order.length {
             false -> {},
             true -> {
@@ -151,8 +145,7 @@ public machine test_large_selection_preserves_capture_order_for_equal_keys()
 
 public machine test_paths_break_name_ties_and_already_ordered_files_keep_their_ids()
     satisfies CompilerDriverParsedFilesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: [|files_mod|::ParsedFileOccurrence; 2] = [
         |files_mod|::ParsedFileOccurrence {
             source_id: 7,

@@ -14,8 +14,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -41,8 +39,7 @@ machine assert_equal_bool(
 // 1. Plain qualified identifier path validation distinguishes `mod::Service` from field paths like `a.b`.
 public machine test_plain_qualified_path_and_invocation_classification()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "io::Read" -> valid plain path
     mutable qualified_path: [u8; 8];
     qualified_path[0u64] = 105u8;
@@ -94,8 +91,7 @@ public machine test_plain_qualified_path_and_invocation_classification()
 // 2. Parameter domain constraint peeling traverses Reference, Constrained, and LayoutStorage layers.
 public machine test_parameter_domain_constraint_collection()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: Reference -> Node 1: Constrained([10, 11]) -> Node 2: LayoutStorage -> Node 3: Constrained([12]) -> Node 4: Other
     mutable type_nodes: [|invocations_and_parameter_domains|::ParameterDomainTypeNode; 5];
     type_nodes[0u64] = |invocations_and_parameter_domains|::ParameterDomainTypeNode {
@@ -148,8 +144,7 @@ public machine test_parameter_domain_constraint_collection()
 // 3. Holder carrier reconciliation catches missing and conflicting unconstrained base types.
 public machine test_holder_carrier_reconciliation()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable consistent: [|membership_domain_selections|::HolderCarrierRow; 2];
     consistent[0u64] = |membership_domain_selections|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 500u64 };
     consistent[1u64] = |membership_domain_selections|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 500u64 };
@@ -168,8 +163,7 @@ public machine test_holder_carrier_reconciliation()
 // 4. Membership domain selection enforces uniqueness, index arity, and cross-carrier agreement.
 public machine test_membership_domain_selection_reconciliation()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable lookups: [|membership_domain_selections|::CarrierDomainLookupRow; 2];
     lookups[0u64] = |membership_domain_selections|::CarrierDomainLookupRow {
         match_count: 1u32,
@@ -209,8 +203,7 @@ public machine test_membership_domain_selection_reconciliation()
 // 5. Named requirement contract eligibility and boundary-slot runtime view rejection.
 public machine test_requirement_contract_eligibility_and_boundary_view()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let const_only: [u32; 2] = [
         |runtime_callables|::TRAIT_PARAM_CONST,
         |runtime_callables|::TRAIT_PARAM_VALUE
@@ -272,8 +265,7 @@ public machine test_requirement_contract_eligibility_and_boundary_view()
 // 6. Finite-family callable parameter checking enforces arity, const-only restriction, and carrier match.
 public machine test_finite_callable_family_parameter_validation()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machine_parameters: [|runtime_callables|::MachineFamilyParamRow; 3] = [
         |runtime_callables|::MachineFamilyParamRow {
             param_kind: |runtime_callables|::TRAIT_PARAM_TYPE,
@@ -333,8 +325,7 @@ public machine test_finite_callable_family_parameter_validation()
 // 7. Runtime callee peeling handles Constrained wrappers, cycles, and operator parameter modes.
 public machine test_callee_contract_peel_and_operator_modes()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|runtime_callables|::CallableCarrierNode; 4] = [
         |runtime_callables|::CallableCarrierNode {
             valid: true,
@@ -447,8 +438,7 @@ public machine test_callee_contract_peel_and_operator_modes()
 // 8. Invocation lifetime binding preserves outer bound slots and shadows unbound slots matching own binders.
 public machine test_invocation_lifetime_binding_and_pin_validation()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parameters: [u32; 2] = [10, 20];
     let tags: [u32; 5] = [10, 30, 20, 10, 40];
     let captured: |signatures_and_lifetimes|::LifetimeIdentityRow = |signatures_and_lifetimes|::LifetimeIdentityRow { declaration_symbol: 999, ordinal: 3 };
@@ -583,8 +573,7 @@ public machine test_invocation_lifetime_binding_and_pin_validation()
 
 public machine test_enclosing_lexical_chain_preserves_outer_to_inner_order()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machines: [|signatures_and_lifetimes|::LexicalMachineNode; 6] = [
         |signatures_and_lifetimes|::LexicalMachineNode { machine_symbol: 10, .. },
         |signatures_and_lifetimes|::LexicalMachineNode {
@@ -653,8 +642,7 @@ public machine test_enclosing_lexical_chain_preserves_outer_to_inner_order()
 // 9. Parameter contracts enforce nominal and relation rules.
 public machine test_machine_parameter_contracts()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |signatures_and_lifetimes|::validate_machine_parameter_contract(|signatures_and_lifetimes|::MP_CONTRACT_INFERRED, 0u64),
         |signatures_and_lifetimes|::CONTRACT_CHECK_ERR_INFERRED_UNRESOLVED
@@ -674,8 +662,7 @@ public machine test_machine_parameter_contracts()
 // 10. Inline ScopeList fills first slot, deduplicates, takes O(1) append fast path, and inserts out-of-order entries sorted.
 public machine test_inline_scope_list_and_call_use_binding()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable extra: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let r1: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
         |runtime_callable_inventory|::SCOPE_ABSENT,
@@ -738,8 +725,7 @@ public machine test_inline_scope_list_and_call_use_binding()
 // 11. Named implementation namespace-path authentication verifies reverse parent chains and rejects stray prefixes.
 public machine test_named_implementation_namespace_path()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: invalid, 1: module root (parent=0), 2: conformance (parent=1), 3: member (parent=2)
     let nodes: [|runtime_callable_inventory|::NamespaceSymbolNode; 4] = [
         |runtime_callable_inventory|::NamespaceSymbolNode { valid: false, is_conformance: false, namespace_parent: 0u32 },
@@ -782,8 +768,7 @@ public machine test_named_implementation_namespace_path()
 // 12. State signature lowering skips empty bounds/invocations/contracts and unchanged type-ref tables.
 public machine test_state_signature_lowering_fast_paths()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |signatures_and_lifetimes|::SignatureLoweringPlan = |signatures_and_lifetimes|::plan_state_signature_fast_paths(
         0u64,
         0u64,
@@ -827,8 +812,7 @@ public machine test_state_signature_lowering_fast_paths()
 // 13. Captures precede written arguments in both calls and static operands.
 public machine test_application_arguments_and_type_owner_retention()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parameters: [u32; 2] = [2, 1];
     let bounds: [u32; 2] = [1, 3];
     let zero: [u32; 2] = [0, 0];
@@ -860,8 +844,7 @@ public machine test_application_arguments_and_type_owner_retention()
 
 public machine test_wired_all_contracts_and_signatures_entrypoints()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. invocations_and_parameter_domains
     assert_equal_bool(|cs_ep|::cs_is_plain_qualified_identifier_path("Foo::bar"), true);
     assert_equal_bool(|cs_ep|::cs_is_plain_qualified_identifier_path(""), false);
@@ -907,8 +890,7 @@ machine init_even_scopes_4199(
     idx: u64
 )
     requires extra.length == 4200u64 && idx <= 4199u64
-    terminates by 4199u64 - idx
-{
+    terminates by 4199u64 - idx {
     transition idx < 4199u64 {
         false -> {},
         true -> {
@@ -924,8 +906,7 @@ machine init_namespace_chain_4200(
     idx: u64
 )
     requires nodes.length == 4200u64 && members.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -946,8 +927,7 @@ machine init_namespace_chain_4200(
 
 public machine test_runtime_callable_inventory_above_4096_and_binary_search_dedup()
     satisfies Stage03ContractsAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `insert_scope_sorted_inline` beyond old 4,096 cap with O(log N) binary-search duplicate check & mid-insert.
     mutable extra: [u32; 4200];
     init_even_scopes_4199(@mutable extra[..], 0u64);

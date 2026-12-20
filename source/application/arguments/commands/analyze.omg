@@ -150,8 +150,7 @@ machine parse_analyze_loop(
     state: @mutable AnalyzeParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
     transition next {
         |argv|::ArgumentRead::End -> finalize_analyze(state, args.verbose),
@@ -450,8 +449,7 @@ public machine parse_analyze(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     mutable state: AnalyzeParseState = AnalyzeParseState {
         seen_flags: 0u32,
         has_root: false,

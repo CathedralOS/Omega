@@ -76,8 +76,7 @@ machine modes(
     i: u64
 )
     requires i <= items.length && items.length == output.length
-    terminates by items.length - i
-{
+    terminates by items.length - i {
     transition i == items.length {
         true -> {},
         false -> {
@@ -217,8 +216,7 @@ public machine argument_type(
         remaining: u64
     ) -> u64
         requires slices <= at
-        terminates by remaining
-    {
+        terminates by remaining {
         let kind: u8 = |types|::type_kind(pool, ty);
         let access: u32 = |types|::type_data_b(pool, ty);
         let text: @[u8] = match {
@@ -261,8 +259,7 @@ public machine argument_type(
         at: u64,
         slices: u64
     ) -> u64
-        terminates by slices
-    {
+        terminates by slices {
         transition {
             slices == 0 -> at,
             at >= buffer.length -> 0,
@@ -288,8 +285,7 @@ machine check_bindings(
     index: u64
 ) -> Selection
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> {
             let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(primary.owner);
@@ -374,8 +370,7 @@ machine find(
     index: u64
 ) -> Selection
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length && symbol == 0 -> Selection::Missing,
         index == rows.length -> Selection::Selected { slot: slot, symbol: symbol },
@@ -531,8 +526,7 @@ public machine after_packages(
         index: u64
     ) -> bool
         requires index <= events.length
-        terminates by events.length - index
-    {
+        terminates by events.length - index {
         transition {
             index == events.length -> true,
             index >= rows.length || rows[index].execution != index || rows[index].site != events[index].index -> false,
@@ -633,8 +627,7 @@ machine bind(
     index: u64
 ) -> bool
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         index == roots.count -> true,
         index >= roots.rows.length -> false,
@@ -660,8 +653,7 @@ machine operand(
     found: |rel|::PageHandle
 ) -> |rel|::PageHandle
     requires index <= |values|::EXPRESSION_CAPACITY
-    terminates by |values|::EXPRESSION_CAPACITY - index
-{
+    terminates by |values|::EXPRESSION_CAPACITY - index {
     transition {
         index == table.count -> found,
         index >= |values|::EXPRESSION_CAPACITY || index >= table.nodes.length -> |rel|::PageHandle { .. },
@@ -757,8 +749,7 @@ machine write_conflicts(
     repeated: @mutable |rel|::SyntaxSpan
 ) -> u64
     requires index <= indices.length
-    terminates by indices.length - index
-{
+    terminates by indices.length - index {
     transition {
         index == indices.length -> {
             let end: |wire|::WriteResult = |wire|::write_bytes(output, cursor, ")");
@@ -796,8 +787,7 @@ machine previous_slot(
     index: u64
 ) -> u64
     requires index <= indices.length
-    terminates by indices.length - index
-{
+    terminates by indices.length - index {
     transition {
         index == indices.length -> index,
         indices[index] >= manifest.authored_binding_count || indices[index] >= manifest.authored_bindings.length -> indices.length,

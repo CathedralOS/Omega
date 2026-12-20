@@ -70,8 +70,7 @@ public machine read(
         prev: u8,
         mask: u8
     ) -> u8
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> mask,
             false -> {

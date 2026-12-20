@@ -75,8 +75,7 @@ machine checked_reanchored_len(
     suffix_len: u64
 ) -> u64
     requires caller_len <= 1024u64
-    requires suffix_len <= 1024u64
-{
+    requires suffix_len <= 1024u64 {
     caller_len + suffix_len
 }
 
@@ -89,8 +88,7 @@ machine scan_caller_borrows(
     required_access: u64
 ) -> ComponentRefMatch
     requires idx <= MAX_COMP_ARGS
-    terminates by MAX_COMP_ARGS - idx
-{
+    terminates by MAX_COMP_ARGS - idx {
     transition (idx >= count || idx >= MAX_COMP_ARGS) {
         true -> ComponentRefMatch {
                 status: CREF_NO_MATCHING_BORROW,
@@ -149,8 +147,7 @@ machine scan_caller_borrows_slice(
 ) -> ComponentRefMatch
     requires arg_count <= args.length
     requires arg_index <= arg_count
-    terminates by arg_count - arg_index
-{
+    terminates by arg_count - arg_index {
     transition (arg_index >= arg_count) {
         true -> ComponentRefMatch {
                 status: CREF_NO_MATCHING_BORROW,

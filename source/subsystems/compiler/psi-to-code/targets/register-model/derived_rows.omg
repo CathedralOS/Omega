@@ -104,8 +104,7 @@ machine operand_slices_eq(
         operand_index: u64
     ) -> bool
         requires left.length == right.length && operand_index <= left.length
-        terminates by left.length - operand_index
-    {
+        terminates by left.length - operand_index {
         transition operand_index < left.length {
             true -> {
                 transition register_operand_constraint_eq(left[operand_index], right[operand_index]) {
@@ -178,8 +177,7 @@ public machine find_view_by_name(
         view_index: u64
     ) -> u64
         requires view_index <= model_views.length
-        terminates by model_views.length - view_index
-    {
+        terminates by model_views.length - view_index {
         transition view_index < model_views.length {
             true -> {
                 let name_range: |rv|::SliceRange = model_views[view_index].name;
@@ -223,8 +221,7 @@ machine keys_non_decreasing(
         key_index: u64
     ) -> bool
         requires keys.length >= 2u64 && key_index <= keys.length - 1u64
-        terminates by keys.length - key_index
-    {
+        terminates by keys.length - key_index {
         transition key_index < keys.length - 1u64 {
             true -> {
                 transition |cc|::constraint_key_cmp(keys[key_index], keys[key_index + 1u64]) <= 0i8 {
@@ -250,8 +247,7 @@ machine rows_non_decreasing(
         row_index: u64
     ) -> bool
         requires rows.length >= 2u64 && row_index <= rows.length - 1u64
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length - 1u64 {
             true -> {
                 transition |cc|::constraint_key_cmp(rows[row_index].key, rows[row_index + 1u64].key) <= 0i8 {
@@ -277,8 +273,7 @@ machine find_key_sorted(
         high_index: u64
     ) -> u64
         requires low_index <= high_index && high_index <= keys.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -316,8 +311,7 @@ machine advance_row_cursor(
 ) -> u64
     requires cursor <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor < rows.length {
         true -> {
             transition |cc|::constraint_key_cmp(rows[cursor].key, target) < 0i8 {
@@ -336,8 +330,7 @@ machine advance_key_cursor(
 ) -> u64
     requires cursor <= keys.length
     ensures result <= keys.length
-    terminates by keys.length - cursor
-{
+    terminates by keys.length - cursor {
     transition cursor < keys.length {
         true -> {
             transition |cc|::constraint_key_cmp(keys[cursor], target) < 0i8 {
@@ -422,8 +415,7 @@ public machine canonical_row_mismatch(
         canonical_cursor: u64
     ) -> CanonicalRowMismatch
         requires required_index <= canonical_required.length && actual_cursor <= actual_rows.length && canonical_cursor <= canonical_rows.length
-        terminates by canonical_required.length - required_index
-    {
+        terminates by canonical_required.length - required_index {
         transition required_index < canonical_required.length {
             true -> {
                 let key: |cc|::RegisterConstraintKey = canonical_required[required_index];
@@ -485,8 +477,7 @@ public machine canonical_row_mismatch(
         required_cursor: u64
     ) -> CanonicalRowMismatch
         requires row_index <= actual_rows.length && required_cursor <= canonical_required.length
-        terminates by actual_rows.length - row_index
-    {
+        terminates by actual_rows.length - row_index {
         transition row_index < actual_rows.length {
             true -> {
                 let row_key: |cc|::RegisterConstraintKey = actual_rows[row_index].key;
@@ -516,8 +507,7 @@ public machine canonical_row_mismatch(
         required_index: u64
     ) -> CanonicalRowMismatch
         requires required_index <= canonical_required.length
-        terminates by canonical_required.length - required_index
-    {
+        terminates by canonical_required.length - required_index {
         transition required_index < canonical_required.length {
             true -> {
                 let key: |cc|::RegisterConstraintKey = canonical_required[required_index];
@@ -566,8 +556,7 @@ public machine canonical_row_mismatch(
         row_index: u64
     ) -> CanonicalRowMismatch
         requires row_index <= actual_rows.length
-        terminates by actual_rows.length - row_index
-    {
+        terminates by actual_rows.length - row_index {
         transition row_index < actual_rows.length {
             true -> {
                 let row_key: |cc|::RegisterConstraintKey = actual_rows[row_index].key;
@@ -588,8 +577,7 @@ machine add_within_limit(
     limit: u64
 ) -> u64
     requires base <= limit && delta <= limit - base
-    ensures result <= limit
-{
+    ensures result <= limit {
     base + delta
 }
 
@@ -605,8 +593,7 @@ machine append_units_copy(
     source: @[u16]
 ) -> CopyRangeResult
     requires unit_count <= out_units.length
-    ensures !result.ok || result.next_count <= out_units.length
-{
+    ensures !result.ok || result.next_count <= out_units.length {
     transition source.length <= out_units.length - unit_count {
         true -> {
             copy_loop(out_units, unit_count, source, 0u64);
@@ -630,8 +617,7 @@ machine append_units_copy(
         element_index: u64
     )
         requires base <= out_units.length && source.length <= out_units.length - base && element_index <= source.length
-        terminates by source.length - element_index
-    {
+        terminates by source.length - element_index {
         transition element_index < source.length {
             true -> {
                 out_units[base + element_index] = source[element_index];
@@ -656,8 +642,7 @@ public machine append_system_call_constraints(
     roster_name_pool: @[u8]
 ) -> DerivedRowsCursor
     requires cursor.row_count <= out_rows.length && cursor.operand_count <= out_operands.length && cursor.unit_count <= out_units.length
-    ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
-{
+    ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length {
     transition keys.length == 0u64 {
         true -> cursor,
         _ -> {
@@ -769,8 +754,7 @@ public machine append_system_call_constraints(
         cur: DerivedRowsCursor,
         status: u8
     ) -> DerivedRowsCursor
-        ensures result.row_count == cur.row_count && result.operand_count == cur.operand_count && result.unit_count == cur.unit_count
-    {
+        ensures result.row_count == cur.row_count && result.operand_count == cur.operand_count && result.unit_count == cur.unit_count {
         DerivedRowsCursor {
             status: status,
             row_count: cur.row_count,
@@ -788,8 +772,7 @@ public machine append_system_call_constraints(
         arg_index: u64
     ) -> bool
         requires arg_view_indices.length == 6u64 && argument_names.length == 6u64 && arg_index <= 6u64
-        terminates by 6u64 - arg_index
-    {
+        terminates by 6u64 - arg_index {
         transition arg_index < 6u64 {
             true -> {
                 let view_index: u64 = find_view_by_range(model_views, model_name_pool, argument_names[arg_index], roster_name_pool);
@@ -817,8 +800,7 @@ public machine append_system_call_constraints(
     ) -> DerivedRowsCursor
         requires cur.unit_count <= out_units.length && clobber_index <= clobber_slice.length
         ensures result.unit_count <= out_units.length
-        terminates by clobber_slice.length - clobber_index
-    {
+        terminates by clobber_slice.length - clobber_index {
         transition clobber_index < clobber_slice.length {
             true -> {
                 let view_index: u64 = find_view_by_range(model_views, model_name_pool, clobber_slice[clobber_index], roster_name_pool);
@@ -865,8 +847,7 @@ public machine append_system_call_constraints(
         excluded: @[u16]
     ) -> CopyRangeResult
         requires source_range.start <= source_range.end && source_range.end <= dest_start && dest_start <= out_units.length
-        ensures !result.ok || result.next_count <= out_units.length
-    {
+        ensures !result.ok || result.next_count <= out_units.length {
         loop_filter(out_units, source_range.start, source_range.end, dest_start, dest_start, excluded)
 
         machine loop_filter(
@@ -879,8 +860,7 @@ public machine append_system_call_constraints(
         ) -> CopyRangeResult
             requires read_pos <= read_end && read_end <= write_start && write_start <= write_pos && write_pos <= out_units.length
             ensures !result.ok || result.next_count <= out_units.length
-            terminates by read_end - read_pos
-        {
+            terminates by read_end - read_pos {
             transition read_pos < read_end {
                 true -> {
                     let unit_id: u16 = out_units[read_pos];
@@ -930,8 +910,7 @@ public machine append_system_call_constraints(
             && arg_view_indices.length == 6u64
             && position <= keys.length
         ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units_len
-        terminates by keys.length - position
-    {
+        terminates by keys.length - position {
         transition position < keys.length {
             true -> {
                 let argument_count: u64 = position / 2u64;
@@ -1071,8 +1050,7 @@ public machine append_system_call_constraints(
             && op_start <= out_operands.length
             && argument_count <= out_operands.length - op_start
             && arg_index <= argument_count
-        terminates by argument_count - arg_index
-    {
+        terminates by argument_count - arg_index {
         transition arg_index < argument_count {
             true -> {
                 let view_index: u64 = arg_view_indices[arg_index];
@@ -1096,8 +1074,7 @@ machine find_row_by_key_linear(
 ) -> u64
     requires row_index <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         true -> {
             transition |cc|::constraint_key_eq(rows[row_index].key, target) {
@@ -1116,8 +1093,7 @@ machine find_base_row_index(
     target: |cc|::RegisterConstraintKey
 ) -> u64
     requires base_len <= rows.length
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     transition base_sorted {
         true -> {
             let found_in_base: u64 = |cc|::find_constraint_by_key_sorted(rows[0u64..base_len], target);
@@ -1153,8 +1129,7 @@ public machine append_float_scalar_call_constraints(
     roster_key_pool: @[|cc|::RegisterConstraintKey]
 ) -> DerivedRowsCursor
     requires cursor.row_count <= out_rows.length && cursor.operand_count <= out_operands.length && cursor.unit_count <= out_units.length
-    ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
-{
+    ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length {
     transition rosters.length == 0u64 {
         true -> cursor,
         _ -> {
@@ -1190,8 +1165,7 @@ public machine append_float_scalar_call_constraints(
         cur: DerivedRowsCursor,
         status: u8
     ) -> DerivedRowsCursor
-        ensures result.row_count == cur.row_count && result.operand_count == cur.operand_count && result.unit_count == cur.unit_count
-    {
+        ensures result.row_count == cur.row_count && result.operand_count == cur.operand_count && result.unit_count == cur.unit_count {
         DerivedRowsCursor {
             status: status,
             row_count: cur.row_count,
@@ -1212,8 +1186,7 @@ public machine append_float_scalar_call_constraints(
             && dest_start <= out_operands.length
             && src_len <= out_operands.length - dest_start
             && operand_index <= src_len
-        terminates by src_len - operand_index
-    {
+        terminates by src_len - operand_index {
         transition operand_index < src_len {
             true -> {
                 out_operands[dest_start + operand_index] = out_operands[src_start + operand_index];
@@ -1233,8 +1206,7 @@ public machine append_float_scalar_call_constraints(
     ) -> CopyRangeResult
         requires read_pos <= read_end && read_end <= write_start && write_start <= write_pos && write_pos <= out_units.length
         ensures !result.ok || result.next_count <= out_units.length
-        terminates by read_end - read_pos
-    {
+        terminates by read_end - read_pos {
         transition read_pos < read_end {
             true -> {
                 let unit_id: u16 = out_units[read_pos];
@@ -1276,8 +1248,7 @@ public machine append_float_scalar_call_constraints(
         result_view: |rv|::RegisterView
     ) -> DerivedRowsCursor
         requires base_len <= cur.row_count && cur.row_count <= out_rows.length && cur.operand_count <= out_operands.length && cur.unit_count <= out_units.length
-        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
-    {
+        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length {
         let base_row_index: u64 = find_base_row_index(@out_rows[0u64..cur.row_count], base_len, base_sorted, input_key);
         transition base_row_index < cur.row_count {
             true -> {
@@ -1382,8 +1353,7 @@ public machine append_float_scalar_call_constraints(
             && pair_index <= input_keys.length
             && pair_index <= output_keys.length
         ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
-        terminates by input_keys.length - pair_index
-    {
+        terminates by input_keys.length - pair_index {
         transition pair_index < input_keys.length && pair_index < output_keys.length {
             true -> {
                 let next_cur: DerivedRowsCursor = append_derived_call_row(
@@ -1441,8 +1411,7 @@ public machine append_float_scalar_call_constraints(
             && cur.unit_count <= out_units.length
             && roster_index <= rosters.length
         ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
-        terminates by rosters.length - roster_index
-    {
+        terminates by rosters.length - roster_index {
         transition roster_index < rosters.length {
             true -> {
                 let roster: FloatScalarCallRoster = rosters[roster_index];
@@ -1532,8 +1501,7 @@ public machine append_float_scalar_call_constraints(
         return_key: |cc|::RegisterConstraintKey
     ) -> DerivedRowsCursor
         requires base_len <= cur.row_count && cur.row_count <= out_rows.length && cur.operand_count <= out_operands.length && cur.unit_count <= out_units.length
-        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
-    {
+        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length {
         transition inputs_len < keys_slice.length && mixed_slice.length > 0u64 {
             true -> {
                 transition int_view_index < model_views.length {
@@ -1575,8 +1543,7 @@ public machine append_float_scalar_call_constraints(
         return_key: |cc|::RegisterConstraintKey
     ) -> DerivedRowsCursor
         requires base_len <= cur.row_count && cur.row_count <= out_rows.length && cur.operand_count <= out_operands.length
-        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count == cur.unit_count
-    {
+        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count == cur.unit_count {
         let base_row_index: u64 = find_base_row_index(@out_rows[0u64..cur.row_count], base_len, base_sorted, return_base);
         transition base_row_index < cur.row_count {
             true -> {

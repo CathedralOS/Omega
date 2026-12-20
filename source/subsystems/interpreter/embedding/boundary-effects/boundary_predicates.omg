@@ -158,8 +158,7 @@ public machine bind_scalar_value(
     out_entry: @mutable [BoundScalarEntry],
     write_index: u64
 ) -> u8
-    requires write_index < out_entry.length
-{
+    requires write_index < out_entry.length {
     match argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F32 {
         true -> {
             out_entry[write_index] = BoundScalarEntry {
@@ -211,8 +210,7 @@ public machine validate_scalar_bindings(
     bound_out: @mutable [BoundScalarEntry]
 ) -> ScalarBindingsOutcome
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length
-{
+    requires argument_count <= arguments.length {
     match argument_count != parameter_count || argument_count > bound_out.length {
         true -> ScalarBindingsOutcome { status: PRED_ERR_MALFORMED, bound_count: 0u64 },
         false -> bind_loop(parameter_type_tags, arguments, argument_count, 0u64, bound_out)
@@ -229,8 +227,7 @@ public machine validate_scalar_bindings(
         requires total_count <= args.length
         requires total_count <= bound_entries.length
         requires arg_index <= total_count
-        terminates by total_count - arg_index
-    {
+        terminates by total_count - arg_index {
         match arg_index < total_count {
             true -> {
                 let argument: ScalarArgumentSummary = args[arg_index];
@@ -259,8 +256,7 @@ public machine bound_float_meaning(
     bound_entries: @[BoundScalarEntry],
     bound_count: u64
 ) -> u8
-    requires bound_count <= bound_entries.length
-{
+    requires bound_count <= bound_entries.length {
     match value_id == 0u64 || value_id > bound_count {
         true -> FLOAT_MEANING_NONE,
         false -> {
@@ -282,8 +278,7 @@ public machine observed_argument_for_phase(
     parameter_count: u64,
     root_place_id: u64
 ) -> ObservedArgumentLookup
-    requires parameter_count <= structural_parameters.length
-{
+    requires parameter_count <= structural_parameters.length {
     find_param(phase, structural_parameters, parameter_count, root_place_id, 0u64)
 
     machine find_param(
@@ -295,8 +290,7 @@ public machine observed_argument_for_phase(
     ) -> ObservedArgumentLookup
         requires total_parameters <= parameters.length
         requires param_index <= total_parameters
-        terminates by total_parameters - param_index
-    {
+        terminates by total_parameters - param_index {
         match param_index < total_parameters {
             true -> {
                 let parameter: StructuralParameterDescriptor = parameters[param_index];
@@ -464,8 +458,7 @@ machine evaluate_single_proposition_node(
     returned_aggregate: ReturnedAggregateObservation
 ) -> u8
     requires table_count <= truth_table.length
-    requires bound_count <= bound_entries.length
-{
+    requires bound_count <= bound_entries.length {
     match node.kind == PROP_TRUTH {
         true -> TRUTH_TRUE,
         false ->
@@ -685,8 +678,7 @@ machine run_proposition_sweep(
     requires node_count <= truth_table.length
     requires sweep_index <= node_count
     requires bound_count <= bound_entries.length
-    terminates by node_count - sweep_index
-{
+    terminates by node_count - sweep_index {
     match sweep_index < node_count {
         true -> {
             let evaluated: u8 = evaluate_single_proposition_node(nodes[sweep_index], truth_table, node_count, bound_entries, bound_count, returned_aggregate);
@@ -704,8 +696,7 @@ machine clear_truth_table_loop(
 )
     requires count <= truths.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             truths[idx] = TRUTH_UNKNOWN;
@@ -726,8 +717,7 @@ public machine evaluate_closed_proposition_with_scratch(
     returned_aggregate: ReturnedAggregateObservation
 ) -> u8
     requires node_index < nodes.length
-    requires bound_count <= bound_entries.length
-{
+    requires bound_count <= bound_entries.length {
     match remaining_depth == 0u64 || nodes.length > truth_table.length {
         true -> TRUTH_UNKNOWN,
         false -> {
@@ -754,8 +744,7 @@ public machine evaluate_closed_proposition_with_scratch(
         requires total_nodes <= truths.length
         requires target_index < total_nodes
         requires entry_count <= entries.length
-        terminates by passes_left
-    {
+        terminates by passes_left {
         match passes_left == 0u64 {
             true -> truths[target_index],
             false -> {
@@ -779,8 +768,7 @@ public machine evaluate_closed_proposition(
     returned_aggregate: ReturnedAggregateObservation
 ) -> u8
     requires node_index < nodes.length
-    requires bound_count <= bound_entries.length
-{
+    requires bound_count <= bound_entries.length {
     match nodes.length > 64u64 || remaining_depth == 0u64 {
         true -> TRUTH_UNKNOWN,
         false -> {
@@ -813,8 +801,7 @@ public machine validate_input_requirements_with_scratch(
 ) -> u8
     requires requirement_count <= requirement_roots.length
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length
-{
+    requires argument_count <= arguments.length {
     match requirement_count == 0u64 {
         true -> PRED_STATUS_OK,
         false -> {
@@ -861,8 +848,7 @@ public machine validate_input_requirements_with_scratch(
         requires total_roots <= roots.length
         requires root_index <= total_roots
         requires bound_count <= bound_entries.length
-        terminates by total_roots - root_index
-    {
+        terminates by total_roots - root_index {
         match root_index < total_roots {
             true -> {
                 let node_index: u64 = roots[root_index];
@@ -920,8 +906,7 @@ public machine validate_input_requirements(
 ) -> u8
     requires requirement_count <= requirement_roots.length
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length
-{
+    requires argument_count <= arguments.length {
     match requirement_count == 0u64 {
         true -> PRED_STATUS_OK,
         false -> {
@@ -958,8 +943,7 @@ public machine validate_input_requirements(
         requires total_roots <= roots.length
         requires root_index <= total_roots
         requires bound_count <= bound_entries.length
-        terminates by total_roots - root_index
-    {
+        terminates by total_roots - root_index {
         match root_index < total_roots {
             true -> {
                 let node_index: u64 = roots[root_index];
@@ -1015,8 +999,7 @@ public machine validate_output_guarantees_with_scratch(
 ) -> u8
     requires guarantee_count <= guarantee_roots.length
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length
-{
+    requires argument_count <= arguments.length {
     match guarantee_count == 0u64 {
         true -> PRED_STATUS_OK,
         false -> {
@@ -1089,8 +1072,7 @@ public machine validate_output_guarantees_with_scratch(
         requires total_roots <= roots.length
         requires root_index <= total_roots
         requires bound_count <= bound_entries.length
-        terminates by total_roots - root_index
-    {
+        terminates by total_roots - root_index {
         match root_index < total_roots {
             true -> {
                 let node_index: u64 = roots[root_index];
@@ -1155,8 +1137,7 @@ public machine validate_output_guarantees(
 ) -> u8
     requires guarantee_count <= guarantee_roots.length
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length
-{
+    requires argument_count <= arguments.length {
     match guarantee_count == 0u64 {
         true -> PRED_STATUS_OK,
         false -> {
@@ -1227,8 +1208,7 @@ public machine validate_output_guarantees(
         requires total_roots <= roots.length
         requires root_index <= total_roots
         requires bound_count <= bound_entries.length
-        terminates by total_roots - root_index
-    {
+        terminates by total_roots - root_index {
         match root_index < total_roots {
             true -> {
                 let node_index: u64 = roots[root_index];

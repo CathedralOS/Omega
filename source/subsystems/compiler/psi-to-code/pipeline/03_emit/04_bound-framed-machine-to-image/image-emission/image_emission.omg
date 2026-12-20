@@ -438,8 +438,7 @@ public machine ie_validate_attributions_canonical(
     rows: @[|ie_ar|::SemanticAttributionRow],
     len: u64
 ) -> bool
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |ie_ar|::validate_attributions_canonical(rows, len)
 }
 
@@ -448,8 +447,7 @@ public machine ie_dedup_callbacks(
     out: @mutable [u64]
 ) -> u64
     requires out.length >= input.length
-    ensures result <= input.length
-{
+    ensures result <= input.length {
     |ie_cs|::dedup_callbacks(input, out)
 }
 
@@ -459,8 +457,7 @@ public machine ie_dedup_callbacks_unbounded(
     buckets: @mutable [u64]
 ) -> u64
     requires out.length >= input.length
-    ensures result <= input.length
-{
+    ensures result <= input.length {
     |ie_cs|::dedup_callbacks_unbounded(input, out, buckets)
 }
 
@@ -527,8 +524,7 @@ public machine ie_macho_import_padded_data_len(
     base_data_len: u64,
     referenced_import_count: u64
 ) -> |ie_fiv|::TargetAddrResult
-    reaches none
-{
+    reaches none {
     |ie_fiv|::macho_import_padded_data_len(base_data_len, referenced_import_count)
 }
 
@@ -594,8 +590,7 @@ public machine ie_compute_pe_text_rva(
 public machine ie_parse_unwind_register(
     name: @[u8]
 ) -> |ie_uw|::UnwindRegResult
-    reaches none
-{
+    reaches none {
     |ie_uw|::parse_unwind_register(name)
 }
 

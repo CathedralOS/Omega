@@ -82,8 +82,7 @@ public machine target_set_extend(
     ) -> u64
         requires prior <= existing.length && remaining <= incoming.length
         requires remaining <= needed
-        terminates by 0u128 + (prior as u128) + (remaining as u128)
-    {
+        terminates by 0u128 + (prior as u128) + (remaining as u128) {
         transition {
             remaining == 0u64 || prior == 0u64 -> needed,
             target_key_lt(incoming[remaining - 1u64], existing[prior - 1u64]) -> count_missing(existing, incoming, prior - 1u64, remaining, needed),
@@ -103,8 +102,7 @@ public machine target_set_extend(
         end: u64
     )
         requires prior <= end && end <= targets.length && remaining <= incoming.length
-        terminates by end
-    {
+        terminates by end {
         transition {
             end == prior || remaining == 0u64 -> {},
             prior > 0u64 && target_key_lt(incoming[remaining - 1u64], targets[prior - 1u64]) -> {
@@ -143,8 +141,7 @@ public machine target_set_has_frozen(
         index: u64
     ) -> bool
         requires index <= targets.length
-        terminates by targets.length - index
-    {
+        terminates by targets.length - index {
         transition {
             index == targets.length -> false,
             targets[index].kind == 0u64 && targets[index].completed_cut > 0u64 -> true,
@@ -187,8 +184,7 @@ machine replacement_position(
     entries: @[PayloadReplacementEntry],
     target: PayloadTargetKey
 ) -> u64
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     transition {
         entries.length == 0u64 -> 0u64,
         target_key_lt(entries[entries.length - 1u64].target, target) -> entries.length,
@@ -204,8 +200,7 @@ machine replacement_position(
     ) -> u64
         requires start <= entries.length && span <= entries.length - start
         ensures result <= entries.length
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> start,
             false -> {
@@ -300,8 +295,7 @@ public machine omit_redundant_replacement(
         span: u64
     ) -> bool
         requires start <= derivations.length && span <= derivations.length - start
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> false,
             false -> {
@@ -369,8 +363,7 @@ public machine replacement_map_edit(
         target: PayloadTargetKey,
         value: ReplacementValue
     ) -> ReplacementWrite
-        requires position <= count && count <= entries.length
-    {
+        requires position <= count && count <= entries.length {
         transition count < entries.length {
             true -> {
                 shift_right(entries, position, count);
@@ -387,8 +380,7 @@ public machine replacement_map_edit(
         cursor: u64
     )
         requires position <= cursor && cursor < entries.length
-        terminates by cursor - position
-    {
+        terminates by cursor - position {
         transition cursor > position {
             true -> {
                 entries[cursor] = entries[cursor - 1u64];
@@ -405,8 +397,7 @@ machine remove_replacement(
     last: u64
 ) -> ReplacementWrite
     requires cursor <= last && last < entries.length
-    terminates by last - cursor
-{
+    terminates by last - cursor {
     transition cursor < last {
         true -> {
             entries[cursor] = entries[cursor + 1u64];
@@ -438,8 +429,7 @@ public machine prepare_contents_installation(
         invalidated: bool
     ) -> ContentsInstallation
         requires count <= index && index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index < entries.length {
             false -> {
                 // Zero is not a query handle. Its insertion point separates

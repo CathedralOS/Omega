@@ -64,8 +64,7 @@ machine run_rewrite_stack(
     rem_unvisited: u64
 ) -> RewriteHit
     requires rem_unvisited <= 1048576u64 && work_len <= 1048576u64
-    terminates by 2u64 * rem_unvisited + work_len
-{
+    terminates by 2u64 * rem_unvisited + work_len {
     match work_len == 0u64 {
         true -> RewriteHit {
                 found: false,
@@ -228,8 +227,7 @@ machine ctx_has_lit(
     index: u64
 ) -> bool
     requires index <= ctx.length
-    terminates by ctx.length - index
-{
+    terminates by ctx.length - index {
     match index == ctx.length {
         true -> false,
         false -> {
@@ -248,8 +246,7 @@ machine scan_split_atom(
     index: u64
 ) -> SplitAtomResult
     requires index <= ctx.length
-    terminates by ctx.length - index
-{
+    terminates by ctx.length - index {
     match index == ctx.length {
         true -> SplitAtomResult { found: false, atom: 0u64 },
         false -> {

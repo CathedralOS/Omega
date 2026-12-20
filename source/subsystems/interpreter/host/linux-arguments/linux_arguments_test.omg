@@ -11,8 +11,7 @@ public trait LinuxArgumentsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -22,8 +21,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -34,8 +32,7 @@ machine slice_eq(
     idx: u64
 ) -> bool
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition a.length != b.length {
         true -> false,
         false -> {
@@ -54,8 +51,7 @@ machine slice_eq(
 
 public machine test_roundtrip_empty_and_multi_args()
     satisfies LinuxArgumentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rsp: u64 = 140737488355328u64; // 0x8000_0000_0000 (16-byte aligned)
     // Pool: "omega" (0..5), "--flag" (5..11)
     let pool: [u8; 11] = [
@@ -107,8 +103,7 @@ public machine test_roundtrip_empty_and_multi_args()
 
 public machine test_refusals_on_malformed_stacks()
     satisfies LinuxArgumentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rsp: u64 = 4096u64;
     let unaligned_rsp: u64 = 4104u64;
     let pool_ok: [u8; 3] = [97u8, 98u8, 99u8];

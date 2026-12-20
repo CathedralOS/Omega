@@ -21,8 +21,7 @@ public data WriteLineDecode [copy] {
 public machine layout(
     literal_bytes: u64
 ) -> WriteLineLayout
-    ensures result.data_start <= result.total_end
-{
+    ensures result.data_start <= result.total_end {
     // payload = literal_bytes + 1; payload + 2 must fit in i32 (<= 2147483647), so literal_bytes <= 2147483644.
     transition literal_bytes > 2147483644u64 {
         true -> WriteLineLayout { ok: false, data_start: 0u64, data_end: 0u64, total_end: 0u64 },
@@ -42,8 +41,7 @@ public machine layout(
 machine u32_to_i64_signed(
     raw: u32
 ) -> i64
-    ensures result >= -2147483648i64 && result <= 2147483647i64
-{
+    ensures result >= -2147483648i64 && result <= 2147483647i64 {
     transition raw <= 2147483647u32 {
         true -> {
             raw as i64
@@ -60,8 +58,7 @@ machine rel32_target_matches(
     field: u64,
     expected: u64
 ) -> bool
-    requires field <= 4294967295u64 && field + 4u64 <= bytes.length && expected <= 9223372036854775807u64
-{
+    requires field <= 4294967295u64 && field + 4u64 <= bytes.length && expected <= 9223372036854775807u64 {
     let raw: u32 = |cb|::u32_from_le_bytes(bytes[field], bytes[field + 1u64], bytes[field + 2u64], bytes[field + 3u64]);
     let off: i64 = u32_to_i64_signed(raw);
     let next_ip: i64 = (field + 4u64) as i64;

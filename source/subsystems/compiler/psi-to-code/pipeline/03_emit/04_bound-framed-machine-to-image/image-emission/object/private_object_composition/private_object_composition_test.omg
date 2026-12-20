@@ -8,16 +8,14 @@ public trait PrivateObjectCompositionTests {
 public data PrivateObjectCompositionTestFn = machine() crashes? Trap;
 
 public machine run_private_object_composition_test<const Test: PrivateObjectCompositionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -65,8 +63,7 @@ machine make_private(
 
 public machine test_transitive_demand_closure_and_custody_checks()
     satisfies PrivateObjectCompositionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty private list succeeds immediately.
     let root_none: |poc|::RootObjectSummary = make_root(0u64, 0u64);
     let empty_privs: [|poc|::PrivateObjectSummary; 0] = [];
@@ -152,8 +149,7 @@ public machine test_transitive_demand_closure_and_custody_checks()
         idx: u64
     )
         requires idx <= demands.length
-        terminates by demands.length - idx
-    {
+        terminates by demands.length - idx {
         transition idx < demands.length {
             false -> {},
             true -> {
@@ -168,8 +164,7 @@ public machine test_transitive_demand_closure_and_custody_checks()
         idx: u64
     )
         requires idx <= objs.length
-        terminates by objs.length - idx
-    {
+        terminates by objs.length - idx {
         transition idx < objs.length {
             false -> {},
             true -> {
@@ -192,8 +187,7 @@ public machine test_transitive_demand_closure_and_custody_checks()
 
 public machine test_alignment_section_offsets_remap_and_definitions()
     satisfies PrivateObjectCompositionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let aligned_zero: |poc|::AlignmentResult = |poc|::align_16_section_offset(|poc|::SECTION_TEXT, 32u64);
     require_true(aligned_zero.status == |poc|::COMP_OK && aligned_zero.padding == 0u64 && aligned_zero.aligned_offset == 32u64);
 
@@ -241,8 +235,7 @@ public machine test_alignment_section_offsets_remap_and_definitions()
 
 public machine test_symbol_remap_soa_direct_sorted_and_unsorted()
     satisfies PrivateObjectCompositionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Direct identity-indexed table hits in O(1).
     let dense_locals: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
     let dense_linked: [u64; 4] = [100u64, 101u64, 102u64, 103u64];
@@ -324,8 +317,7 @@ machine fill_u64_range(
     count: u64
 )
     requires i <= count && dst_start <= buf.length && count <= buf.length - dst_start && first_val <= 100000u64 && count <= 100000u64
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         true -> {
@@ -342,8 +334,7 @@ machine fill_leaf_privs_csr(
     count: u64
 )
     requires i <= count && start_idx <= objs.length && count <= objs.length - start_idx && count <= 1000u64
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         true -> {
@@ -356,8 +347,7 @@ machine fill_leaf_privs_csr(
 
 public machine test_private_object_composition_csr_beyond_legacy_caps()
     satisfies PrivateObjectCompositionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 22 private objects (> MAX_COMPOSITION_DEMANDS = 16):
     // - root directly demands 8 objects [1..=8] (> MAX_PRIVATE_REFS_PER_BODY = 4)
     // - object 1 demands 7 objects [8..=14] (> 4, overlapping 8 to test dedup)

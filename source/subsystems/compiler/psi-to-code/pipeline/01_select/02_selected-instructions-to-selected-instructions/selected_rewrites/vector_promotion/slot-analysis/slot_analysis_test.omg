@@ -8,16 +8,14 @@ public trait SlotAnalysisTests {
 public data SlotAnalysisTestFn = machine() crashes? Trap;
 
 public machine run_slot_analysis_test<const Test: SlotAnalysisTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -27,8 +25,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -37,8 +34,7 @@ machine assert_eq_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(actual == expected);
 }
 
@@ -46,15 +42,13 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(actual == expected);
 }
 
 public machine test_multi_def_and_slot_escape_predicates()
     satisfies SlotAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Defs: v1, v3, v1, v5, v3, v3 => multi-def = {1, 3} => (1<<1)|(1<<3) = 10.
     let defs: [u64; 6] = [1u64, 3u64, 1u64, 5u64, 3u64, 3u64];
     assert_eq_u64(|sa|::collect_multi_def_mask(@defs[..], 6u64), 10u64);
@@ -82,8 +76,7 @@ public machine test_multi_def_and_slot_escape_predicates()
 
 public machine test_pointer_propagation_and_bounds_escape()
     satisfies SlotAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slot_sizes: [u64; 2] = [32u64, 16u64];
     let empty: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0u64 };
     mutable origins: [|sa|::PtrOriginEntry; 5] = [
@@ -109,8 +102,7 @@ public machine test_pointer_propagation_and_bounds_escape()
 
 public machine test_overlap_mask_16_flat_set_and_dead_edge_binding()
     satisfies SlotAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|sa|::overlap_mask_16(16u32, 16u32, 16u32) == 65535u16);
     require_true(|sa|::overlap_mask_16(16u32, 16u32, 4u32) == 15u16);
     require_true(|sa|::overlap_mask_16(16u32, 24u32, 8u32) == 65280u16);
@@ -136,8 +128,7 @@ public machine test_overlap_mask_16_flat_set_and_dead_edge_binding()
 
 public machine test_propagate_local_ptrs_bfs_deep_chain_multidef_and_oob()
     satisfies SlotAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slot_sizes: [u64; 3] = [64u64, 16u64, 32u64];
     let empty: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0u64 };
     mutable origins: [|sa|::PtrOriginEntry; 14] = [
@@ -183,8 +174,7 @@ public machine test_propagate_local_ptrs_bfs_deep_chain_multidef_and_oob()
 
 public machine test_slot_analysis_fail_closed_soundness()
     satisfies SlotAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // EDGE_CASE carries case payload register transfers and borrowed dispatch pointers, so it escapes.
     assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_CASE, false), true);
     assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_CASE, true), true);
@@ -228,8 +218,7 @@ public machine test_slot_analysis_fail_closed_soundness()
 
 public machine test_propagate_local_ptrs_with_scratch_above_64_and_dirty_scratch()
     satisfies SlotAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 vregs (> 64) and 70 reverse-ordered edges (> 64):
     // Slot 0 (size 256): v0 -> v1 -> ... -> v69 (+2 each => v69 offset 138 <= 256).
     // Slot 1 (size 64): v70 -> v71 (v71 is multi-def => slot 1 escapes).
@@ -280,8 +269,7 @@ public machine test_propagate_local_ptrs_with_scratch_above_64_and_dirty_scratch
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             false -> {},
             true -> {
@@ -296,8 +284,7 @@ public machine test_propagate_local_ptrs_with_scratch_above_64_and_dirty_scratch
         i: u64
     )
         requires buf.length == 70u64 && i <= 69u64
-        terminates by 69u64 - i
-    {
+        terminates by 69u64 - i {
         transition i < 69u64 {
             false -> {},
             true -> {
@@ -311,8 +298,7 @@ public machine test_propagate_local_ptrs_with_scratch_above_64_and_dirty_scratch
 
 public machine test_multi_def_accounts_for_entry_fixed_and_edge_params()
     satisfies SlotAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // v0: ActivationOwner (is_entry_defined) + 1 instruction Def => MULTI-DEF
     // v1: entry_fixed_view + 1 instruction Def => MULTI-DEF
     // v2: pure BlockParameter targeted by 2 successor Parameter/CaseParameter edges, 0 inst defs => SINGLE-DEF

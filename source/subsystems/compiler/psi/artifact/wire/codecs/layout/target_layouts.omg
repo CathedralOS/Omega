@@ -197,8 +197,7 @@ machine tl_clear_bool_slice(
 )
     requires i <= limit && limit <= arr.length
     reaches none
-    terminates by limit - i
-{
+    terminates by limit - i {
     transition i < limit {
         true -> {
             arr[i] = false;
@@ -211,8 +210,7 @@ machine tl_clear_bool_slice(
 machine tl_is_pow2(
     v: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     v != 0u64 && ((v & (v - 1u64)) == 0u64)
 }
 
@@ -220,8 +218,7 @@ machine tl_id_valid_slice(
     identities_valid: @[bool],
     id: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition id > 0u32 && ((id as u64) <= identities_valid.length) {
         true -> identities_valid[(id as u64) - 1u64],
         _ -> false
@@ -236,8 +233,7 @@ machine tl_u32_lb(
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -269,8 +265,7 @@ machine tl_u32_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates by idx - pos
-{
+    terminates by idx - pos {
     transition idx > pos {
         true -> {
             arr[idx] = arr[idx - 1u64];
@@ -288,8 +283,7 @@ machine tl_u64_lb(
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -321,8 +315,7 @@ machine tl_u64_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates by idx - pos
-{
+    terminates by idx - pos {
     transition idx > pos {
         true -> {
             arr[idx] = arr[idx - 1u64];
@@ -339,8 +332,7 @@ machine tl_insert_key_slice(
     key: u64
 ) -> u8
     requires n <= keys.length
-    reaches none
-{
+    reaches none {
     transition n == 0u64 {
         true -> {
             transition keys.length > 0u64 {
@@ -400,8 +392,7 @@ machine tl_find_type_slice(
     requires i <= types.length
     ensures result <= types.length
     reaches none
-    terminates by types.length - i
-{
+    terminates by types.length - i {
     transition i < types.length {
         true -> {
             transition types[i].type_id == type_id {
@@ -423,8 +414,7 @@ machine tl_fields_match_slice(
 ) -> bool
     requires rep_start <= fields.length && sem_start <= fields.length && len <= fields.length - rep_start && len <= fields.length - sem_start && i <= len
     reaches none
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let rf: TlFieldDecl = fields[rep_start + i];
@@ -461,8 +451,7 @@ machine tl_collect_live_indices_slice(
         && out_len <= live_sem.length
     ensures result.len <= live_rep.length && result.len <= live_sem.length
     reaches none
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition fields[rep_start + i].erased {
@@ -492,8 +481,7 @@ machine tl_u64_strictly_inc(
 ) -> bool
     requires i <= end && end <= arr.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let cur: u64 = arr[i];
@@ -515,8 +503,7 @@ machine tl_u32_strictly_inc(
 ) -> bool
     requires i <= end && end <= arr.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let cur: u32 = arr[i];
@@ -537,8 +524,7 @@ machine tl_u64_slice_contains(
 ) -> bool
     requires i <= end && end <= arr.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             transition arr[i] == target {
@@ -557,8 +543,7 @@ machine tl_scope_has_numbered_slice(
 ) -> bool
     requires i <= end && end <= schema_fields.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             transition schema_fields[i].has_identity {
@@ -579,8 +564,7 @@ machine tl_scope_check_numbered_order_slice(
 ) -> bool
     requires i <= end && end <= schema_fields.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let f: TlSchemaFieldInput = schema_fields[i];
@@ -603,8 +587,7 @@ machine tl_scope_retired_conflict_slice(
 ) -> bool
     requires i <= in_end && in_end <= schema_fields.length && ret_start <= ret_end && ret_end <= retired.length
     reaches none
-    terminates by in_end - i
-{
+    terminates by in_end - i {
     transition i < in_end {
         true -> {
             let f: TlSchemaFieldInput = schema_fields[i];
@@ -627,8 +610,7 @@ machine tl_find_live_field_slice(
     requires live_len <= live_rep.length && i <= live_len
     ensures result <= live_len
     reaches none
-    terminates by live_len - i
-{
+    terminates by live_len - i {
     transition i < live_len {
         true -> {
             let f_idx: u64 = live_rep[i];
@@ -669,8 +651,7 @@ machine tl_validate_scope_fields_slice(
         && keys_len <= keys.length
     ensures result.keys_len <= keys.length
     reaches none
-    terminates by in_len - ordinal
-{
+    terminates by in_len - ordinal {
     transition ordinal < in_len {
         true -> {
             let inp: TlSchemaFieldInput = schema_fields[in_start + ordinal];
@@ -756,8 +737,7 @@ machine tl_validate_scope_slice(
         && ret_end <= retired.length
         && keys_len <= keys.length
     ensures result.keys_len <= keys.length && result.live_len <= live_rep.length && result.live_len <= live_sem.length
-    reaches none
-{
+    reaches none {
     let live_res: TlCollectLiveResult = tl_collect_live_indices_slice(fields, live_rep, live_sem, rep_start, sem_start, 0u64, fields_len, 0u64);
     transition !live_res.ok {
         true -> TlScopeResult { status: TL_ERR_SPAN, keys_len: keys_len, live_len: 0u64 },
@@ -835,8 +815,7 @@ machine tl_check_stored_match_live_slice(
 ) -> bool
     requires stored_start <= stored_fields.length && live_len <= stored_fields.length - stored_start && live_len <= live_rep.length && i <= live_len
     reaches none
-    terminates by live_len - i
-{
+    terminates by live_len - i {
     transition i < live_len {
         true -> {
             let f_idx: u64 = live_rep[i];
@@ -861,8 +840,7 @@ machine tl_cases_has_numbered_slice(
 ) -> bool
     requires i <= end && end <= tagged_cases.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             transition tagged_cases[i].has_identity {
@@ -883,8 +861,7 @@ machine tl_cases_check_numbered_order_slice(
 ) -> bool
     requires i <= end && end <= tagged_cases.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let c: TlTaggedCaseInput = tagged_cases[i];
@@ -929,8 +906,7 @@ machine tl_check_tagged_cases_slice(
         && keys_len <= keys.length
     ensures result.keys_len <= keys.length
     reaches none
-    terminates by cases_len - pos
-{
+    terminates by cases_len - pos {
     transition pos < cases_len {
         true -> {
             let row: TlTaggedCaseInput = tagged_cases[tc_start + pos];
@@ -1041,8 +1017,7 @@ machine tl_check_overlay_in_stored_slice(
 ) -> bool
     requires stored_start <= stored_end && stored_end <= stored_fields.length && ov_i <= ov_end && ov_end <= overlay_fields.length
     reaches none
-    terminates by ov_end - ov_i
-{
+    terminates by ov_end - ov_i {
     transition ov_i < ov_end {
         true -> {
             let member: u32 = overlay_fields[ov_i];
@@ -1070,8 +1045,7 @@ machine tl_check_target_inputs_order_slice(
 ) -> bool
     requires i <= end && end <= target_inputs.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let cur: u32 = target_inputs[i].target_id;
@@ -1117,8 +1091,7 @@ machine tl_check_realizations_slice(
         && (rec.fields_len as u64) <= fields.length - (sem.fields_start as u64)
         && rec.fields_len == sem.fields_len
     reaches none
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             let inp: TlTargetInput = target_inputs[in_start + i];
@@ -1347,8 +1320,7 @@ machine tl_has_matching_app_slice(
 ) -> bool
     requires i <= apps.length
     reaches none
-    terminates by apps.length - i
-{
+    terminates by apps.length - i {
     transition i < apps.length {
         true -> {
             let a: TlApplicationSpec = apps[i];
@@ -1368,8 +1340,7 @@ machine tl_check_orphans_slice(
 ) -> u8
     requires i <= types.length
     reaches none
-    terminates by types.length - i
-{
+    terminates by types.length - i {
     transition i < types.length {
         true -> {
             let t: TlTypeDecl = types[i];
@@ -1412,8 +1383,7 @@ machine tl_check_apps_slice(
 ) -> u8
     requires i <= apps.length && rlen <= records.length
     reaches none
-    terminates by apps.length - i
-{
+    terminates by apps.length - i {
     transition i < apps.length {
         true -> {
             let app: TlApplicationSpec = apps[i];
@@ -1585,8 +1555,7 @@ public machine tl_validate_module_slice(
     live_sem: @mutable [u64],
     captured: @mutable [bool]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let st: u8 = tl_check_apps_slice(
         identities_valid,
         types,
@@ -1620,8 +1589,7 @@ public machine tl_validate_module(
     m: @TargetLayoutsModel,
     scratch: @mutable TargetLayoutsScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition m.identities_len > TL_MAX_ITEMS || m.types_len > TL_MAX_ITEMS || m.fields_len > TL_MAX_ITEMS || m.cases_len > TL_MAX_ITEMS || m.apps_len > 16u64
             || m.target_inputs_len > TL_MAX_ITEMS || m.realizations_len > TL_MAX_ITEMS || m.schema_fields_len > TL_MAX_ITEMS || m.retired_len > TL_MAX_ITEMS
             || m.stored_fields_len > TL_MAX_ITEMS || m.tagged_cases_len > TL_MAX_ITEMS || m.overlay_fields_len > TL_MAX_ITEMS {

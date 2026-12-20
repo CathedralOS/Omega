@@ -72,8 +72,7 @@ machine contains_sym(
     len: u64,
     needle: u32
 ) -> bool
-    requires len <= syms.length
-{
+    requires len <= syms.length {
     match len == 0u64 {
         true -> false,
         _ ->
@@ -90,8 +89,7 @@ machine contains_sym(
         idx: u64
     ) -> bool
         requires len <= syms.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx >= len {
             true -> false,
             _ ->
@@ -120,8 +118,7 @@ public machine collect_reflect_callable_targets(
     ) -> u64
         requires end_idx <= state_symbols.length && idx <= end_idx && out_len <= out_targets.length
         ensures result <= out_targets.length
-        terminates by end_idx - idx
-    {
+        terminates by end_idx - idx {
         match idx >= end_idx || out_len >= out_targets.length {
             true -> out_len,
             _ -> {
@@ -139,8 +136,7 @@ public machine collect_reflect_callable_targets(
         out_len: u64
     ) -> u64
         requires idx <= machines.length && out_len <= out_targets.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         match idx >= machines.length {
             true -> out_len,
             _ -> {
@@ -179,8 +175,7 @@ public machine build_layout_storage_candidates(
     out_layout_syms: @mutable [u32],
     out_instance_syms: @mutable [u32]
 ) -> CandidateCounts
-    ensures result.layout_count <= out_layout_syms.length && result.instance_count <= out_instance_syms.length
-{
+    ensures result.layout_count <= out_layout_syms.length && result.instance_count <= out_instance_syms.length {
     let layout_res: CollectSymsOutcome = collect_layout_data(defs, out_layout_syms, 0u64, 0u64);
     match !layout_res.ok {
         true -> CandidateCounts { ok: false, layout_count: 0u64, instance_count: 0u64 },
@@ -213,8 +208,7 @@ public machine build_layout_storage_candidates(
     ) -> CollectSymsOutcome
         requires idx <= defs.length && out_len <= out_syms.length
         ensures result.count <= out_syms.length
-        terminates by defs.length - idx
-    {
+        terminates by defs.length - idx {
         match idx >= defs.length {
             true -> CollectSymsOutcome { ok: true, count: out_len },
             _ -> {
@@ -244,8 +238,7 @@ public machine build_layout_storage_candidates(
     ) -> CollectSymsOutcome
         requires idx <= defs.length && layout_count <= layout_syms.length && out_len <= out_insts.length
         ensures result.count <= out_insts.length
-        terminates by defs.length - idx
-    {
+        terminates by defs.length - idx {
         match idx >= defs.length {
             true -> CollectSymsOutcome { ok: true, count: out_len },
             _ -> {
@@ -275,8 +268,7 @@ public machine candidates_may_match(
     nodes: @[TypeRefDesc],
     start_ref: u32
 ) -> bool
-    requires layout_count <= layout_syms.length && instance_count <= instance_syms.length
-{
+    requires layout_count <= layout_syms.length && instance_count <= instance_syms.length {
     match layout_count == 0u64 {
         true -> false,
         _ -> {
@@ -304,8 +296,7 @@ public machine candidates_may_match(
         cur: u32,
         rem_hops: u64
     ) -> u32
-        terminates by rem_hops
-    {
+        terminates by rem_hops {
         let idx: u64 = cur as u64;
         match rem_hops == 0u64 || idx >= nodes.length {
             true -> cur,
@@ -331,8 +322,7 @@ public machine collect_reflect_callable_targets_checked(
     state_symbols: @[u32],
     out_targets: @mutable [u32]
 ) -> ReflectTargetsOutcome
-    ensures result.count <= out_targets.length
-{
+    ensures result.count <= out_targets.length {
     walk_machines(machines, state_symbols, out_targets, 0u64, 0u64)
 
     machine copy_states(
@@ -344,8 +334,7 @@ public machine collect_reflect_callable_targets_checked(
     ) -> ReflectTargetsOutcome
         requires end_idx <= state_symbols.length && idx <= end_idx && out_len <= out_targets.length
         ensures result.count <= out_targets.length
-        terminates by end_idx - idx
-    {
+        terminates by end_idx - idx {
         transition idx < end_idx {
             false -> ReflectTargetsOutcome { ok: true, count: out_len },
             true ->
@@ -368,8 +357,7 @@ public machine collect_reflect_callable_targets_checked(
     ) -> ReflectTargetsOutcome
         requires idx <= machines.length && out_len <= out_targets.length
         ensures result.count <= out_targets.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false -> ReflectTargetsOutcome { ok: true, count: out_len },
             true -> {
@@ -387,13 +375,7 @@ public machine collect_reflect_callable_targets_checked(
                                 match s_start <= state_symbols.length && s_count <= state_symbols.length - s_start {
                                     false -> ReflectTargetsOutcome { ok: false, count: after_m },
                                     true -> {
-                                        let copied: ReflectTargetsOutcome = copy_states(
-                                            state_symbols,
-                                            s_start + s_count,
-                                            s_start,
-                                            out_targets,
-                                            after_m
-                                        );
+                                        let copied: ReflectTargetsOutcome = copy_states(state_symbols, s_start + s_count, s_start, out_targets, after_m);
                                         match !copied.ok {
                                             true -> copied,
                                             false -> walk_machines(machines, state_symbols, out_targets, idx + 1u64, copied.count)
@@ -413,8 +395,7 @@ machine clear_bool_flags_loop(
     idx: u64
 )
     requires idx <= flags.length
-    terminates by flags.length - idx
-{
+    terminates by flags.length - idx {
     transition idx < flags.length {
         false -> {},
         true -> {
@@ -430,8 +411,7 @@ machine sym_in_indexed_set(
     flags: @[bool],
     needle: u32
 ) -> bool
-    requires len <= syms.length
-{
+    requires len <= syms.length {
     let idx: u64 = needle as u64;
     match idx < flags.length {
         true -> flags[idx],
@@ -448,8 +428,7 @@ public machine build_layout_storage_candidates_indexed(
     out_layout_syms: @mutable [u32],
     out_instance_syms: @mutable [u32]
 ) -> CandidateCounts
-    ensures result.layout_count <= out_layout_syms.length && result.instance_count <= out_instance_syms.length
-{
+    ensures result.layout_count <= out_layout_syms.length && result.instance_count <= out_instance_syms.length {
     clear_bool_flags_loop(is_layout_flags, 0u64);
     let layout_res: CollectSymsOutcome = collect_layout_data(defs, is_layout_flags, out_layout_syms, 0u64, 0u64);
     match !layout_res.ok {
@@ -492,8 +471,7 @@ public machine build_layout_storage_candidates_indexed(
     ) -> CollectSymsOutcome
         requires idx <= defs.length && out_len <= out_syms.length
         ensures result.count <= out_syms.length
-        terminates by defs.length - idx
-    {
+        terminates by defs.length - idx {
         transition idx < defs.length {
             false -> CollectSymsOutcome { ok: true, count: out_len },
             true -> {
@@ -531,8 +509,7 @@ public machine build_layout_storage_candidates_indexed(
     ) -> CollectSymsOutcome
         requires idx <= defs.length && layout_count <= layout_syms.length && out_len <= out_insts.length
         ensures result.count <= out_insts.length
-        terminates by defs.length - idx
-    {
+        terminates by defs.length - idx {
         transition idx < defs.length {
             false -> CollectSymsOutcome { ok: true, count: out_len },
             true -> {
@@ -565,8 +542,7 @@ public machine propagate_specialized_scope_entries(
     scope_entries: @mutable [u32],
     initial_count: u64
 ) -> ScopePropOutcome
-    requires initial_count <= scope_entries.length
-{
+    requires initial_count <= scope_entries.length {
     let after_spec: ScopePropOutcome = apply_specialized(entries, scope_entries, initial_count, 0u64);
     match after_spec.status != SCOPE_OK {
         true -> after_spec,
@@ -585,8 +561,7 @@ public machine propagate_specialized_scope_entries(
     ) -> ScopePropOutcome
         requires count <= scope_entries.length && idx <= entries.length
         ensures result.entry_count <= scope_entries.length
-        terminates by entries.length - idx
-    {
+        terminates by entries.length - idx {
         match idx >= entries.length {
             true -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
             _ -> {
@@ -619,8 +594,7 @@ public machine propagate_specialized_scope_entries(
     ) -> ScopePropOutcome
         requires end_idx <= captured_instances.length && idx <= end_idx && count <= scope_entries.length
         ensures result.entry_count <= scope_entries.length
-        terminates by end_idx - idx
-    {
+        terminates by end_idx - idx {
         match idx >= end_idx {
             true -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
             _ -> {
@@ -650,8 +624,7 @@ public machine propagate_specialized_scope_entries(
     ) -> ScopePropOutcome
         requires count <= scope_entries.length && c_idx <= captures.length
         ensures result.entry_count <= scope_entries.length
-        terminates by captures.length - c_idx
-    {
+        terminates by captures.length - c_idx {
         match c_idx >= captures.length {
             true -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
             _ -> {
@@ -686,8 +659,7 @@ public machine propagate_specialized_scope_entries(
         p_idx: u64
     ) -> ScopePropOutcome
         requires count <= scope_entries.length && p_idx <= providers.length
-        terminates by providers.length - p_idx
-    {
+        terminates by providers.length - p_idx {
         match p_idx >= providers.length {
             true -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
             _ -> {
@@ -720,8 +692,7 @@ public machine propagate_specialized_scope_entries_indexed(
     in_scope_flags: @mutable [bool]
 ) -> ScopePropOutcome
     requires initial_count <= scope_entries.length
-    ensures result.entry_count <= scope_entries.length
-{
+    ensures result.entry_count <= scope_entries.length {
     clear_bool_flags_loop(in_scope_flags, 0u64);
     seed_flags(@scope_entries[..], initial_count, in_scope_flags, 0u64);
     let after_spec: ScopePropOutcome = apply_specialized(entries, scope_entries, in_scope_flags, initial_count, 0u64);
@@ -741,8 +712,7 @@ public machine propagate_specialized_scope_entries_indexed(
         idx: u64
     )
         requires count <= scope_entries.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -767,8 +737,7 @@ public machine propagate_specialized_scope_entries_indexed(
     ) -> ScopePropOutcome
         requires count <= scope_entries.length && idx <= entries.length
         ensures result.entry_count <= scope_entries.length
-        terminates by entries.length - idx
-    {
+        terminates by entries.length - idx {
         transition idx < entries.length {
             false -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
             true -> {
@@ -776,7 +745,12 @@ public machine propagate_specialized_scope_entries_indexed(
                 match !e.in_source {
                     true -> ScopePropOutcome { status: SCOPE_ERR_FOREIGN_ENTRY, entry_count: count },
                     false ->
-                        match sym_in_indexed_set(@scope_entries[..], count, @flags[..], e.template_symbol) && !sym_in_indexed_set(@scope_entries[..], count, @flags[..], e.closed_symbol) {
+                        match sym_in_indexed_set(@scope_entries[..], count, @flags[..], e.template_symbol) && !sym_in_indexed_set(
+                                @scope_entries[..],
+                                count,
+                                @flags[..],
+                                e.closed_symbol
+                            ) {
                             true ->
                                 match count < scope_entries.length {
                                     false -> ScopePropOutcome { status: SCOPE_ERR_CAPACITY, entry_count: count },
@@ -809,8 +783,7 @@ public machine propagate_specialized_scope_entries_indexed(
     ) -> ScopePropOutcome
         requires end_idx <= captured_instances.length && idx <= end_idx && count <= scope_entries.length
         ensures result.entry_count <= scope_entries.length
-        terminates by end_idx - idx
-    {
+        terminates by end_idx - idx {
         transition idx < end_idx {
             false -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
             true -> {
@@ -848,8 +821,7 @@ public machine propagate_specialized_scope_entries_indexed(
     ) -> ScopePropOutcome
         requires count <= scope_entries.length && c_idx <= captures.length
         ensures result.entry_count <= scope_entries.length
-        terminates by captures.length - c_idx
-    {
+        terminates by captures.length - c_idx {
         transition c_idx < captures.length {
             false -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
             true -> {
@@ -886,8 +858,7 @@ public machine propagate_specialized_scope_entries_indexed(
     ) -> ScopePropOutcome
         requires count <= scope_entries.length && p_idx <= providers.length
         ensures result.entry_count <= scope_entries.length
-        terminates by providers.length - p_idx
-    {
+        terminates by providers.length - p_idx {
         transition p_idx < providers.length {
             false -> ScopePropOutcome { status: SCOPE_OK, entry_count: count },
             true -> {
@@ -906,4 +877,3 @@ public machine propagate_specialized_scope_entries_indexed(
         }
     }
 }
-

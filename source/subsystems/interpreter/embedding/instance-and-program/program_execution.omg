@@ -152,8 +152,7 @@ machine supplies_equal_checked_providers_step(
     entry_count: u64
 ) -> bool
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count {
         true -> true,
         false ->
@@ -195,8 +194,7 @@ machine supplies_cover_checked_providers_step(
 ) -> bool
     requires installed_index <= installed_count
     requires expected_index <= expected_count
-    terminates by installed_count - installed_index
-{
+    terminates by installed_count - installed_index {
     match expected_index == expected_count {
         true -> true,
         false ->
@@ -283,8 +281,7 @@ machine verify_readiness_callers(
     caller_count: u64
 ) -> u32
     requires caller_index <= caller_count
-    terminates by caller_count - caller_index
-{
+    terminates by caller_count - caller_index {
     match caller_index == caller_count {
         true -> EXEC_OK,
         false ->
@@ -325,8 +322,7 @@ machine prior_layout_arguments_contain(
     target_identity: u64
 ) -> bool
     requires prior_index <= current_index
-    terminates by current_index - prior_index
-{
+    terminates by current_index - prior_index {
     match prior_index == current_index || prior_index >= arguments.length {
         true -> false,
         false ->
@@ -343,8 +339,7 @@ machine scan_issued_layout_arguments(
     entry_count: u64
 ) -> u32
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count {
         true -> EXEC_OK,
         false ->
@@ -571,8 +566,7 @@ public machine merge_entry_scalar_fields(
     )
         requires src.length <= dst.length
         requires index <= src.length
-        terminates by src.length - index
-    {
+        terminates by src.length - index {
         transition index < src.length {
             false -> {},
             true -> {
@@ -591,8 +585,7 @@ public machine merge_entry_scalar_fields(
         requires base <= dst.length
         requires src.length <= dst.length - base
         requires index <= src.length
-        terminates by src.length - index
-    {
+        terminates by src.length - index {
         transition index < src.length {
             false -> {},
             true -> {
@@ -638,8 +631,7 @@ public machine classify_scalar_field_argument_error(
         index: u64
     ) -> bool
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition index < fields.length {
             false -> false,
             true -> {

@@ -96,8 +96,7 @@ machine snake_case_loop(
     prev_underscore: bool
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx >= bytes.length {
         true -> true,
         false -> {
@@ -284,8 +283,7 @@ machine bytes_eq_loop(
 ) -> bool
     requires left.length == right.length
     requires index <= left.length
-    terminates by left.length - index
-{
+    terminates by left.length - index {
     transition index >= left.length {
         true -> true,
         false ->
@@ -327,8 +325,7 @@ machine github_owner_loop(
     index: u64
 ) -> bool
     requires index <= bytes.length
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index >= bytes.length {
         true -> true,
         false -> {
@@ -359,8 +356,7 @@ machine github_repo_loop(
     index: u64
 ) -> bool
     requires index <= bytes.length
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index >= bytes.length {
         true -> true,
         false -> {
@@ -398,8 +394,7 @@ machine relative_path_loop(
 ) -> bool
     requires comp_start <= index
     requires index <= bytes.length
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index >= bytes.length {
         true ->
             match comp_start >= index {
@@ -454,8 +449,7 @@ machine ssh_user_loop(
     index: u64
 ) -> bool
     requires index <= bytes.length
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index >= bytes.length {
         true -> true,
         false -> {
@@ -484,8 +478,7 @@ machine git_host_loop(
 ) -> bool
     requires label_start <= index
     requires index <= bytes.length
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index >= bytes.length {
         true ->
             match label_start < index {
@@ -530,8 +523,7 @@ machine external_path_loop(
 ) -> bool
     requires comp_start <= index
     requires index <= bytes.length
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index >= bytes.length {
         true ->
             match comp_start >= index {
@@ -608,8 +600,7 @@ machine copy_digest32(
     index: u64
 )
     requires index <= 32u64
-    terminates by 32u64 - index
-{
+    terminates by 32u64 - index {
     transition index >= 32u64 {
         true -> {},
         false -> {
@@ -624,8 +615,7 @@ machine digest32_is_nonzero(
     index: u64
 ) -> bool
     requires index <= 32u64
-    terminates by 32u64 - index
-{
+    terminates by 32u64 - index {
     transition index >= 32u64 {
         true -> false,
         false ->
@@ -642,8 +632,7 @@ machine digest32_strictly_less(
     index: u64
 ) -> bool
     requires index <= 32u64
-    terminates by 32u64 - index
-{
+    terminates by 32u64 - index {
     transition index >= 32u64 {
         true -> false,
         false ->
@@ -666,8 +655,7 @@ machine read_ocreq_u32(
     requires cursor <= limit
     requires limit <= bytes.length
     ensures result.next_offset <= limit
-    ensures result.error_offset <= limit
-{
+    ensures result.error_offset <= limit {
     match limit >= 4u64 && cursor <= limit - 4u64 {
         false -> DecodeU32Result {
                 ok: false,
@@ -708,8 +696,7 @@ machine read_ocreq_span(
     ensures result.start <= result.end
     ensures result.end <= limit
     ensures result.next_offset <= limit
-    ensures result.error_offset <= limit
-{
+    ensures result.error_offset <= limit {
     let len_res: DecodeU32Result = read_ocreq_u32(bytes, cursor, limit);
     match !len_res.ok {
         true -> DecodeSpanResult {
@@ -745,8 +732,7 @@ machine hash_port_u16_be(
     hasher: @mutable |blake3|::Hasher,
     port_value: u64
 )
-    requires port_value >= 1u64 && port_value <= 65535u64
-{
+    requires port_value >= 1u64 && port_value <= 65535u64 {
     mutable digits: [u8; 5];
     let count: u64 = fill_port_digits(port_value, @mutable digits, 0u64);
     let len_be: [u8; 8] = u64_to_be_bytes(count);
@@ -762,8 +748,7 @@ machine fill_port_digits(
     requires remaining >= 1u64 && remaining <= 65535u64
     requires count < 5u64
     ensures result <= 5u64
-    terminates by 5u64 - count
-{
+    terminates by 5u64 - count {
     let q: u64 = remaining / 10u64;
     let d: u64 = remaining % 10u64;
     digits[count] = (48u64 + d) as u8;
@@ -779,8 +764,7 @@ machine emit_port_digits_reverse(
     remaining: u64
 )
     requires remaining <= 5u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -797,8 +781,7 @@ machine decode_and_hash_ocreq_lineage(
     lineage: @[u8],
     digest_out: @mutable [u8; 32]
 ) -> KeyDecodeResult
-    ensures result.error_offset <= lineage.length
-{
+    ensures result.error_offset <= lineage.length {
     match !is_snake_case(name) {
         true -> KeyDecodeResult { ok: false, in_name: true, error_offset: 0u64 },
         false ->
@@ -841,8 +824,7 @@ machine decode_hash_github(
     lineage: @[u8]
 ) -> KeyDecodeResult
     requires lineage.length >= 1u64
-    ensures result.error_offset <= lineage.length
-{
+    ensures result.error_offset <= lineage.length {
     let owner_res: DecodeSpanResult = read_ocreq_span(lineage, 1u64, lineage.length);
     match !owner_res.ok {
         true -> KeyDecodeResult {
@@ -890,8 +872,7 @@ machine decode_hash_gitlab(
     lineage: @[u8]
 ) -> KeyDecodeResult
     requires lineage.length >= 1u64
-    ensures result.error_offset <= lineage.length
-{
+    ensures result.error_offset <= lineage.length {
     let path_res: DecodeSpanResult = read_ocreq_span(lineage, 1u64, lineage.length);
     match !path_res.ok {
         true -> KeyDecodeResult {
@@ -926,8 +907,7 @@ machine decode_hash_git(
     lineage: @[u8]
 ) -> KeyDecodeResult
     requires lineage.length >= 1u64
-    ensures result.error_offset <= lineage.length
-{
+    ensures result.error_offset <= lineage.length {
     match lineage.length < 2u64 {
         true -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
         false -> {
@@ -995,8 +975,7 @@ machine decode_hash_git_host(
     cursor: u64
 ) -> KeyDecodeResult
     requires cursor <= lineage.length
-    ensures result.error_offset <= lineage.length
-{
+    ensures result.error_offset <= lineage.length {
     let host_res: DecodeSpanResult = read_ocreq_span(lineage, cursor, lineage.length);
     match !host_res.ok {
         true -> KeyDecodeResult {
@@ -1061,8 +1040,7 @@ machine decode_hash_git_path(
     cursor: u64
 ) -> KeyDecodeResult
     requires cursor <= lineage.length
-    ensures result.error_offset <= lineage.length
-{
+    ensures result.error_offset <= lineage.length {
     let path_res: DecodeSpanResult = read_ocreq_span(lineage, cursor, lineage.length);
     match !path_res.ok {
         true -> KeyDecodeResult {
@@ -1098,8 +1076,7 @@ machine decode_hash_digest_path(
     is_external: bool
 ) -> KeyDecodeResult
     requires lineage.length >= 1u64
-    ensures result.error_offset <= lineage.length
-{
+    ensures result.error_offset <= lineage.length {
     match lineage.length < 33u64 {
         true -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
         false -> {
@@ -1161,8 +1138,7 @@ machine skip_ocreq_snapshots_loop(
     requires cursor <= limit
     requires limit <= request.length
     ensures result.next_offset <= limit
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> DecodeU32Result {
                 ok: true,
@@ -1253,8 +1229,7 @@ machine phase3_packages_loop(
     requires limit <= request.length
     requires index <= total_count
     requires named_count <= index
-    terminates by total_count - index
-{
+    terminates by total_count - index {
     transition index >= total_count {
         true -> Phase3Outcome {
                 complete: true,
@@ -1481,8 +1456,7 @@ public machine validate_ocreq_package_identities_phase3(
     subject_end: u64
 ) -> Phase3Outcome
     requires subject_start <= subject_end
-    requires subject_end <= request.length
-{
+    requires subject_end <= request.length {
     let count_res: DecodeU32Result = read_ocreq_u32(request, subject_start, subject_end);
     match !count_res.ok {
         true -> fail_phase3(count_res.error_offset, 0u64),

@@ -158,8 +158,7 @@ machine find_live_byte_field_loop(
     idx: u64
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition (idx == fields.length) {
         true -> false,
         false -> {

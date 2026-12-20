@@ -110,8 +110,7 @@ machine wrapping_shl_u64(
     shift: u64
 ) -> u64
     requires shift < 64u64
-    terminates by shift
-{
+    terminates by shift {
     match shift == 0u64 {
         true -> value,
         false -> {
@@ -130,8 +129,7 @@ public machine extract_fragment_bits(
     requires destination_lsb < 64u64
     requires source_lsb < 64u64
     requires width >= 1u64
-    requires width <= 64u64
-{
+    requires width <= 64u64 {
     let shifted: u64 = container_word >> destination_lsb;
     let masked: u64 = shifted & low_bit_mask_u64(width);
     wrapping_shl_u64(masked, source_lsb)
@@ -147,8 +145,7 @@ public machine insert_fragment_bits(
     requires destination_lsb < 64u64
     requires source_lsb < 64u64
     requires width >= 1u64
-    requires width <= 64u64
-{
+    requires width <= 64u64 {
     let source_mask: u64 = low_bit_mask_u64(width);
     let destination_mask: u64 = wrapping_shl_u64(source_mask, destination_lsb);
     let preserved: u64 = container_word & (destination_mask ^ 18446744073709551615u64);

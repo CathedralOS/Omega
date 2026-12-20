@@ -87,8 +87,7 @@ public machine validate_installation_assumptions(
     installed_operations: @[u64],
     assumptions: @[InstallationAssumptionRow]
 ) -> u64
-    reaches none
-{
+    reaches none {
     mutable bootstrap_keys: [AssumptionKey; 16];
     mutable delivery_keys: [AssumptionKey; 16];
     validate_installation_assumptions_with_scratch(
@@ -117,8 +116,7 @@ public machine validate_installation_assumptions_with_scratch(
     bootstrap_keys: @mutable [AssumptionKey],
     delivery_keys: @mutable [AssumptionKey]
 ) -> u64
-    reaches none
-{
+    reaches none {
     match assumptions.length == 0u64 {
         true -> ASSUMPTION_OK,
         false -> {
@@ -147,8 +145,7 @@ public machine validate_installation_assumptions_with_scratch(
     ) -> bool
         reaches none
         requires value_index <= values.length
-        terminates by values.length - value_index
-    {
+        terminates by values.length - value_index {
         match value_index < values.length {
             false -> false,
             true ->
@@ -166,8 +163,7 @@ public machine validate_installation_assumptions_with_scratch(
     ) -> bool
         reaches none
         requires key_index <= keys.length
-        terminates by keys.length - key_index
-    {
+        terminates by keys.length - key_index {
         match key_index < keys.length {
             false -> false,
             true -> {
@@ -185,8 +181,7 @@ public machine validate_installation_assumptions_with_scratch(
         count_ref: @mutable u64,
         candidate: AssumptionKey
     ) -> u64
-        reaches none
-    {
+        reaches none {
         match $count_ref > keys.length {
             true -> ASSUMPTION_ERR_CAPACITY,
             false -> {
@@ -222,8 +217,7 @@ public machine validate_installation_assumptions_with_scratch(
     ) -> u64
         reaches none
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         match row_index < rows.length {
             false -> ASSUMPTION_OK,
             true -> {
@@ -286,8 +280,7 @@ public machine verify_supplier_dag_closure(
     catalog: @[SupplierNodeSpec],
     output: @mutable SupplierVerificationResult
 )
-    reaches none
-{
+    reaches none {
     mutable stack: [SupplierVisitFrame; 64];
     mutable stack_count: u64 = 0u64;
     mutable open_set: [u64; 16];
@@ -312,8 +305,7 @@ public machine verify_supplier_dag_closure(
     ) -> bool
         reaches none
         requires value_index <= values.length
-        terminates by values.length - value_index
-    {
+        terminates by values.length - value_index {
         match value_index < values.length {
             false -> false,
             true ->
@@ -333,8 +325,7 @@ public machine verify_supplier_dag_closure(
     )
         reaches none
         requires node_index <= nodes.length
-        terminates by nodes.length - node_index
-    {
+        terminates by nodes.length - node_index {
         match node_index < nodes.length {
             false -> {
                 $found_ref = false;
@@ -356,8 +347,7 @@ public machine verify_supplier_dag_closure(
         stack_buf: @mutable [SupplierVisitFrame],
         count_ref: @mutable u64
     )
-        reaches none
-    {
+        reaches none {
         let current: u64 = $count_ref;
         match current < stack_buf.length {
             true -> {
@@ -376,8 +366,7 @@ public machine verify_supplier_dag_closure(
     )
         reaches none
         requires root_index <= root_ids.length
-        terminates by root_ids.length - root_index
-    {
+        terminates by root_ids.length - root_index {
         match root_index < root_ids.length {
             false -> {},
             true -> {
@@ -397,8 +386,7 @@ public machine verify_supplier_dag_closure(
         reaches none
         requires dep_count <= dep_ids.length
         requires dep_index <= dep_count
-        terminates by dep_count - dep_index
-    {
+        terminates by dep_count - dep_index {
         match dep_index < dep_count {
             false -> {},
             true -> {
@@ -413,8 +401,7 @@ public machine verify_supplier_dag_closure(
         open_count_ref: @mutable u64,
         target_id: u64
     )
-        reaches none
-    {
+        reaches none {
         let bounded: u64 = match $open_count_ref <= open_buf.length {
             true -> $open_count_ref,
             false -> open_buf.length
@@ -429,8 +416,7 @@ public machine verify_supplier_dag_closure(
             reaches none
             requires limit <= buf.length
             requires cursor <= limit
-            terminates by limit - cursor
-        {
+            terminates by limit - cursor {
             match limit > 0u64 && cursor < limit - 1u64 {
                 false -> {},
                 true -> {
@@ -450,8 +436,7 @@ public machine verify_supplier_dag_closure(
             reaches none
             requires limit <= buf.length
             requires cursor <= limit
-            terminates by limit - cursor
-        {
+            terminates by limit - cursor {
             match cursor < limit {
                 false -> {},
                 true ->
@@ -476,8 +461,7 @@ public machine verify_supplier_dag_closure(
         remaining_steps: u64
     )
         reaches none
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match $stack_count_ref == 0u64 {
             true -> {},
             false ->
@@ -633,8 +617,7 @@ public machine verify_supplier_dag_closure_csr(
     verified_out: @mutable [u64]
 ) -> SupplierCsrVerificationOutcome
     reaches none
-    ensures result.verified_count <= verified_out.length
-{
+    ensures result.verified_count <= verified_out.length {
     let color_white: u8 = 0u8;
     let color_gray: u8 = 1u8;
     let color_black: u8 = 2u8;
@@ -696,8 +679,7 @@ public machine verify_supplier_dag_closure_csr(
     )
         reaches none
         requires idx <= nodes.length
-        terminates by nodes.length - idx
-    {
+        terminates by nodes.length - idx {
         match idx < nodes.length {
             false -> {},
             true -> {
@@ -731,8 +713,7 @@ public machine verify_supplier_dag_closure_csr(
     )
         reaches none
         requires count <= colors.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> {},
             true -> {
@@ -748,8 +729,7 @@ public machine verify_supplier_dag_closure_csr(
     ) -> bool
         reaches none
         requires idx >= 1u64 && idx <= nodes.length
-        terminates by nodes.length - idx
-    {
+        terminates by nodes.length - idx {
         match idx >= nodes.length {
             true -> true,
             false ->
@@ -769,8 +749,7 @@ public machine verify_supplier_dag_closure_csr(
         reaches none
         requires low <= nodes.length && span <= nodes.length - low
         ensures result <= nodes.length
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> nodes.length,
             false -> {
@@ -810,8 +789,7 @@ public machine verify_supplier_dag_closure_csr(
         reaches none
         requires idx <= nodes.length
         ensures result <= nodes.length
-        terminates by nodes.length - idx
-    {
+        terminates by nodes.length - idx {
         match idx < nodes.length {
             false -> nodes.length,
             true ->
@@ -828,8 +806,7 @@ public machine verify_supplier_dag_closure_csr(
         target_id: u64
     ) -> u64
         reaches none
-        ensures result <= nodes.length
-    {
+        ensures result <= nodes.length {
         match sorted {
             true -> binary_search_catalog(nodes, target_id, 0u64, nodes.length),
             false -> linear_search_catalog(nodes, target_id, 0u64)
@@ -857,8 +834,7 @@ public machine verify_supplier_dag_closure_csr(
             && nodes.length <= frame_cursors.length
             && sp <= frame_nodes.length
             && sp <= frame_cursors.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match sp == 0u64 {
             true -> SUPPLIER_VERIFY_OK,
             false ->
@@ -991,8 +967,7 @@ public machine verify_supplier_dag_closure_csr(
     ) -> u64
         reaches none
         requires root_idx <= root_ids.length && nodes.length <= colors.length && nodes.length <= frame_nodes.length && nodes.length <= frame_cursors.length
-        terminates by root_ids.length - root_idx
-    {
+        terminates by root_ids.length - root_idx {
         match root_idx < root_ids.length {
             false -> SUPPLIER_VERIFY_OK,
             true -> {
@@ -1074,8 +1049,7 @@ public machine should_complete_scalars(
     demand_count: u64,
     condition_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     demand_count > 0u64 || condition_count > 0u64
 }
 
@@ -1083,8 +1057,7 @@ public machine decide_portable_description_mode(
     provider_export_count: u64,
     has_package_candidate: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match provider_export_count > 0u64 || has_package_candidate {
         true -> DESCRIPTION_MODE_REQUIRED,
         false -> DESCRIPTION_MODE_NONE
@@ -1095,8 +1068,7 @@ public machine classify_shared_library_export_match(
     matching_data_count: u64,
     matching_machine_count: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match matching_data_count == 1u64 && matching_machine_count == 0u64 {
         true -> EXPORT_MATCH_UNIQUE_DATA,
         false ->
@@ -1116,8 +1088,7 @@ public machine select_data_only_anchor_machine(
     has_anchor_ref: @mutable bool,
     anchor_id_ref: @mutable u64
 )
-    reaches none
-{
+    reaches none {
     match machines.length == 0u64 {
         true -> {
             $has_anchor_ref = false;
@@ -1157,8 +1128,7 @@ public machine select_data_only_anchor_machine(
     )
         reaches none
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         match row_index < rows.length {
             false -> {
                 $found_flag = false;
@@ -1183,8 +1153,7 @@ public machine select_data_only_anchor_machine(
     )
         reaches none
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         match row_index < rows.length {
             false -> {
                 $found_flag = false;
@@ -1269,8 +1238,7 @@ public machine select_side_table_entry_root(
     has_module_entry_machine: bool,
     module_entry_machine_id: u64
 ) -> SideTableEntryRootSummary
-    reaches none
-{
+    reaches none {
     match has_target_entry_contract {
         true -> SideTableEntryRootSummary { has_root: true, entry_machine_id: target_entry_machine_id },
         false ->
@@ -1314,8 +1282,7 @@ public machine evaluate_side_table_provider_demand_with_scratch(
     independent_packages_out: @mutable [u64]
 ) -> SideTableDemandSummary
     reaches none
-    ensures result.independent_package_count <= independent_packages_out.length
-{
+    ensures result.independent_package_count <= independent_packages_out.length {
     let entry_root: SideTableEntryRootSummary = select_side_table_entry_root(
         has_target_entry_contract,
         target_entry_machine_id,
@@ -1375,8 +1342,7 @@ public machine evaluate_side_table_provider_demand_with_scratch(
     ) -> u64
         reaches none
         requires provider_index <= provider_rows.length
-        terminates by provider_rows.length - provider_index
-    {
+        terminates by provider_rows.length - provider_index {
         match provider_index < provider_rows.length {
             false -> SIDE_TABLE_DEMAND_OK,
             true -> {
@@ -1410,8 +1376,7 @@ public machine evaluate_side_table_provider_demand_with_scratch(
     )
         reaches none
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -1448,8 +1413,7 @@ public machine evaluate_side_table_provider_demand_with_scratch(
     )
         reaches none
         requires count <= values.length && remaining_roots <= count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -1466,8 +1430,7 @@ public machine evaluate_side_table_provider_demand_with_scratch(
     )
         reaches none
         requires heap_size <= values.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         match heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -1486,8 +1449,7 @@ public machine evaluate_side_table_provider_demand_with_scratch(
         count: u64
     )
         reaches none
-        requires count <= values.length
-    {
+        requires count <= values.length {
         match count <= 1u64 {
             true -> {},
             false -> {
@@ -1506,8 +1468,7 @@ public machine evaluate_side_table_provider_demand_with_scratch(
         reaches none
         requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= values.length
         ensures result <= values.length
-        terminates by total_count - read_index
-    {
+        terminates by total_count - read_index {
         match read_index < total_count {
             false -> write_index,
             true -> {
@@ -1539,8 +1500,7 @@ public machine evaluate_side_table_provider_demand(
     closed_providers: @[SideTableProviderChoiceRow],
     output: @mutable SideTableDemandResult
 )
-    reaches none
-{
+    reaches none {
     let summary: SideTableDemandSummary = evaluate_side_table_provider_demand_with_scratch(
         reach_succeeded,
         has_target_entry_contract,
@@ -1565,8 +1525,7 @@ public machine review_side_table_providers_plan_with_scratch(
     independent_packages_out: @mutable [u64]
 ) -> SideTableProviderReviewSummary
     reaches none
-    ensures result.independent_package_count <= independent_packages_out.length
-{
+    ensures result.independent_package_count <= independent_packages_out.length {
     let demand: SideTableDemandSummary = evaluate_side_table_provider_demand_with_scratch(
         spec.reach_succeeded,
         spec.has_target_entry_contract,
@@ -1636,8 +1595,7 @@ public machine review_side_table_providers_plan(
     closed_providers: @[SideTableProviderChoiceRow],
     output: @mutable SideTableProviderReviewResult
 )
-    reaches none
-{
+    reaches none {
     let summary: SideTableProviderReviewSummary = review_side_table_providers_plan_with_scratch(
         spec,
         closed_providers,

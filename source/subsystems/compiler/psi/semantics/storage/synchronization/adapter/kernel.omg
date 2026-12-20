@@ -68,8 +68,7 @@ public machine check_lock_order_acyclic(
     edges: @[LockEdge],
     edge_count: u64
 ) -> u32
-    requires node_count <= |mc|::MAX_BLOCKS && node_count <= conflict_masks.length && edge_count <= edges.length
-{
+    requires node_count <= |mc|::MAX_BLOCKS && node_count <= conflict_masks.length && edge_count <= edges.length {
     mutable targets: [u64; 64];
     // A computed mask always includes the requested lock. Zero means
     // this request has not yet needed a reverse conflict scan.
@@ -89,8 +88,7 @@ public machine check_lock_order_acyclic(
         count: u64,
         mask: u64
     ) -> u64
-        terminates by count
-    {
+        terminates by count {
         transition count > 0 {
             true -> node_mask(count - 1, mask | |mc|::bit_u64(count - 1)),
             _ -> mask
@@ -105,8 +103,7 @@ public machine check_lock_order_acyclic(
         mask: u64
     ) -> u64
         requires remaining <= conflicts.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             true -> {
                 let candidate: u64 = remaining - 1;
@@ -130,8 +127,7 @@ public machine check_lock_order_acyclic(
         valid: u64
     ) -> u32
         requires count <= conflicts.length && count <= targets.length && count <= holders_by_request.length && remaining <= edges.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             true -> {
                 let edge: LockEdge = edges[remaining - 1];
@@ -181,8 +177,7 @@ public machine check_wait_discharge(
         && participant_count <= flags.length
         && n_init <= initial_writes.length
         && n_writes <= part_writes.length
-        && n_waits <= waits.length
-{
+        && n_waits <= waits.length {
     let unblocked_mask: u64 = fixpoint(participant_count, flags, exact_res_mask, initial_writes, n_init, part_writes, n_writes, waits, n_waits, 0u64, 0u64);
     match all_waits_satisfied(exact_res_mask, initial_writes, n_init, part_writes, n_writes, unblocked_mask, waits, n_waits, 0u64) {
         true -> RES_OK,
@@ -206,8 +201,7 @@ public machine check_wait_discharge(
         i: u64
     ) -> bool
         requires n_init <= initial_writes.length && i <= n_init
-        terminates by n_init - i
-    {
+        terminates by n_init - i {
         transition i < n_init {
             true -> {
                 let w: WriteItem = initial_writes[i];
@@ -229,8 +223,7 @@ public machine check_wait_discharge(
         i: u64
     ) -> bool
         requires n_writes <= part_writes.length && i <= n_writes
-        terminates by n_writes - i
-    {
+        terminates by n_writes - i {
         transition i < n_writes {
             true -> {
                 let w: WriteItem = part_writes[i];
@@ -257,8 +250,7 @@ public machine check_wait_discharge(
         i: u64
     ) -> bool
         requires n_init <= initial_writes.length && n_writes <= part_writes.length && n_waits <= waits.length && i <= n_waits
-        terminates by n_waits - i
-    {
+        terminates by n_waits - i {
         transition i < n_waits {
             true -> {
                 let w: WaitItem = waits[i];
@@ -304,8 +296,7 @@ public machine check_wait_discharge(
             && n_writes <= part_writes.length
             && n_waits <= waits.length
             && p <= participant_count
-        terminates by participant_count - p
-    {
+        terminates by participant_count - p {
         transition p < participant_count {
             true -> {
                 let f: ParticipantFlags = flags[p];
@@ -344,8 +335,7 @@ public machine check_wait_discharge(
             && n_writes <= part_writes.length
             && n_waits <= waits.length
             && iter <= participant_count
-        terminates by participant_count - iter
-    {
+        terminates by participant_count - iter {
         transition iter < participant_count {
             true -> {
                 let next_mask: u64 = sweep(
@@ -395,8 +385,7 @@ public machine check_wait_discharge(
         i: u64
     ) -> bool
         requires n_init <= initial_writes.length && n_writes <= part_writes.length && n_waits <= waits.length && i <= n_waits
-        terminates by n_waits - i
-    {
+        terminates by n_waits - i {
         transition i < n_waits {
             true -> {
                 let w: WaitItem = waits[i];
@@ -465,8 +454,7 @@ public machine check_protocol_progress_with_scratch(
         n: u64
     )
         requires n <= src.length && n <= dst.length
-        terminates by n
-    {
+        terminates by n {
         match n > 0u64 {
             false -> {},
             true -> {
@@ -482,8 +470,7 @@ public machine check_protocol_progress_with_scratch(
         n: u64
     )
         requires n <= src.length && n <= dst.length
-        terminates by n
-    {
+        terminates by n {
         match n > 0u64 {
             false -> {},
             true -> {
@@ -501,8 +488,7 @@ public machine check_protocol_progress_with_scratch(
         i: u64
     )
         requires i <= src.length && src.length <= dst.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         match i < src.length {
             false -> {},
             true -> {
@@ -556,8 +542,7 @@ public machine check_protocol_progress(
     participants: @[ParticipantSlice],
     part_count: u64
 ) -> u32
-    requires pool_count <= 16u64 && pool_count <= pool_caps.length && part_count <= 16u64 && part_count <= participants.length && steps.length <= 64u64
-{
+    requires pool_count <= 16u64 && pool_count <= pool_caps.length && part_count <= 16u64 && part_count <= participants.length && steps.length <= 64u64 {
     mutable rows: [|sm|::ProtocolStepRow; 64];
     mutable slices: [|sm|::ParticipantProtocolRow; 16];
     mutable pc: [u64; 16];
@@ -652,8 +637,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
         idx: u64
     )
         requires limit <= buf.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -669,8 +653,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
         idx: u64
     )
         requires limit <= buf.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -687,8 +670,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
         target: u64
     ) -> bool
         requires cursor <= end_pos && end_pos <= nodes.length
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         transition cursor < end_pos {
             false -> false,
             true ->
@@ -706,8 +688,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
         end_pos: u64
     ) -> bool
         requires cursor <= end_pos && end_pos <= nodes.length
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         transition cursor < end_pos {
             false -> true,
             true ->
@@ -725,8 +706,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
         node: u64
     ) -> bool
         requires node_count <= 1000000u64 && node_count + 1u64 <= offsets.length && node <= node_count
-        terminates by node_count - node
-    {
+        terminates by node_count - node {
         transition node < node_count {
             false -> true,
             true -> {
@@ -760,8 +740,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
             && cap <= 10000000u64
             && acc <= cap
         ensures result.total <= cap
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         transition cursor == end_pos {
             true -> CountWaitOutcome { status: RES_OK, total: acc },
             false -> {
@@ -802,8 +781,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
             && cap <= 10000000u64
             && acc <= cap
         ensures result.total <= cap
-        terminates by node_count - candidate
-    {
+        terminates by node_count - candidate {
         transition candidate == node_count {
             true -> CountWaitOutcome { status: RES_OK, total: acc },
             false -> {
@@ -858,8 +836,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
             && cap <= 10000000u64
             && acc <= cap
         ensures result.total <= cap
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx == edges.length {
             true -> CountWaitOutcome { status: RES_OK, total: acc },
             false -> {
@@ -940,8 +917,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
         running: u64
     )
         requires node_count <= 1000000u64 && node_count + 1u64 <= wait_offsets.length && node_count <= cursors.length && idx <= node_count
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx == node_count {
             true -> {
                 wait_offsets[node_count] = running;
@@ -968,8 +944,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
         wait_targets: @mutable [u64]
     ) -> u32
         requires before < cursors.length && cursor <= end_pos && end_pos <= conflict_nodes.length
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         transition cursor == end_pos {
             true -> RES_OK,
             false -> {
@@ -997,8 +972,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
         candidate: u64
     ) -> u32
         requires node_count <= 1000000u64 && node_count + 1u64 <= conflict_offsets.length && before < cursors.length && candidate <= node_count
-        terminates by node_count - candidate
-    {
+        terminates by node_count - candidate {
         transition candidate == node_count {
             true -> RES_OK,
             false -> {
@@ -1033,8 +1007,7 @@ public machine check_lock_order_acyclic_csr_with_scratch(
         idx: u64
     ) -> u32
         requires node_count <= 1000000u64 && node_count + 1u64 <= conflict_offsets.length && node_count <= cursors.length && idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx == edges.length {
             true -> RES_OK,
             false -> {
@@ -1126,8 +1099,7 @@ public machine check_wait_discharge_with_scratch(
         idx: u64
     )
         requires limit <= buf.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -1153,8 +1125,7 @@ public machine check_wait_discharge_with_scratch(
         i: u64
     ) -> bool
         requires i <= initial_writes.length
-        terminates by initial_writes.length - i
-    {
+        terminates by initial_writes.length - i {
         transition i < initial_writes.length {
             true -> {
                 let w: WriteItem = initial_writes[i];
@@ -1176,8 +1147,7 @@ public machine check_wait_discharge_with_scratch(
         i: u64
     ) -> bool
         requires participant_count <= unblocked.length && i <= part_writes.length
-        terminates by part_writes.length - i
-    {
+        terminates by part_writes.length - i {
         transition i < part_writes.length {
             true -> {
                 let w: WriteItem = part_writes[i];
@@ -1202,8 +1172,7 @@ public machine check_wait_discharge_with_scratch(
         i: u64
     ) -> bool
         requires participant_count <= unblocked.length && i <= waits.length
-        terminates by waits.length - i
-    {
+        terminates by waits.length - i {
         transition i < waits.length {
             true -> {
                 let w: WaitItem = waits[i];
@@ -1241,8 +1210,7 @@ public machine check_wait_discharge_with_scratch(
         changed: bool
     ) -> bool
         requires participant_count <= flags.length && participant_count <= unblocked.length && p <= participant_count
-        terminates by participant_count - p
-    {
+        terminates by participant_count - p {
         transition p < participant_count {
             false -> changed,
             true -> {
@@ -1275,8 +1243,7 @@ public machine check_wait_discharge_with_scratch(
         remaining: u64
     )
         requires participant_count <= flags.length && participant_count <= unblocked.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -1299,8 +1266,7 @@ public machine check_wait_discharge_with_scratch(
         i: u64
     ) -> bool
         requires participant_count <= unblocked.length && i <= waits.length
-        terminates by waits.length - i
-    {
+        terminates by waits.length - i {
         transition i < waits.length {
             true -> {
                 let w: WaitItem = waits[i];

@@ -63,8 +63,7 @@ public machine bv_build_aggregate_plan_with_scratch(
     requires root_decl_index < decl_count
     requires out_nodes.length >= |ap|::IDENTITY_NODE_MAX_ENTRIES
     ensures !result.is_valid
-        || (result.node_count > 0u64 && result.node_count <= |ap|::IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64)
-{
+        || (result.node_count > 0u64 && result.node_count <= |ap|::IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64) {
     |ap|::build_aggregate_plan_with_scratch(
         declarations,
         decl_count,
@@ -96,8 +95,7 @@ public machine bv_expand_aggregate_scalar_fields_with_scratch(
 ) -> |ap|::ExpandScalarFieldsResult
     requires node_count <= nodes.length
     requires root_index < node_count
-    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
-{
+    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length) {
     |ap|::expand_aggregate_scalar_fields_with_scratch(
         declarations,
         fields,
@@ -137,8 +135,7 @@ public machine bv_validate_aggregate_scalar_fields_with_scratch(
 ) -> bool
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    requires supplied_count <= supplied_fields.length
-{
+    requires supplied_count <= supplied_fields.length {
     |ap|::validate_aggregate_scalar_fields_with_scratch(
         declarations,
         decl_count,

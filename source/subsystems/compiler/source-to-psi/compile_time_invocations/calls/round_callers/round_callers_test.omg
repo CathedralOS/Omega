@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -46,8 +45,7 @@ machine make_plan(
 
 public machine test_round_callers_dedup_singleton_bypass_replay_and_take()
     satisfies CompileTimeCallsRoundCallersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p1: |rc|::PlannedCallRow = make_plan(1u64, 1u64, 101u64, false, 0u64, |rc|::PUB_NONE, false, false);
     let p2: |rc|::PlannedCallRow = make_plan(2u64, 2u64, 202u64, false, 0u64, |rc|::PUB_NONE, false, false);
     let p_bad: |rc|::PlannedCallRow = make_plan(3u64, 3u64, 303u64, false, 0u64, |rc|::PUB_NONE, true, false);
@@ -84,8 +82,7 @@ public machine test_round_callers_dedup_singleton_bypass_replay_and_take()
 
 public machine test_policy_judging_and_shared_layout_policies()
     satisfies CompileTimeCallsRoundCallersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pol_a: |rc|::PlannedCallRow = make_plan(10u64, 100u64, 1u64, true, 7u64, |rc|::PUB_LAYOUT_POLICY_INVOCATION, false, true);
     let pol_b: |rc|::PlannedCallRow = make_plan(11u64, 100u64, 2u64, true, 7u64, |rc|::PUB_LAYOUT_POLICY_INVOCATION, false, true);
     let pol_noschema: |rc|::PlannedCallRow = make_plan(12u64, 100u64, 3u64, true, 7u64, |rc|::PUB_LAYOUT_POLICY_INVOCATION, false, false);
@@ -139,8 +136,7 @@ public machine test_policy_judging_and_shared_layout_policies()
 
 public machine test_rejects_unknown_publication_and_malformed_caller_span()
     satisfies CompileTimeCallsRoundCallersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plan: |rc|::PlannedCallRow = make_plan(70u64, 700u64, 9u64, true, 11u64, 99u8, false, true);
     mutable callers: [|rc|::FrozenCallerRow; 2] = [
         |rc|::FrozenCallerRow { group_index: 0u64, plan: plan, remaining: 2u64 },
@@ -179,8 +175,7 @@ machine fill_48_policy_plans(
     index: u64
 )
     requires plans.length == 48u64 && index <= 48u64
-    terminates by 48u64 - index
-{
+    terminates by 48u64 - index {
     transition index < 48u64 {
         true -> {
             let target_id: u64 = match index < 24u64 {
@@ -196,8 +191,7 @@ machine fill_48_policy_plans(
 
 public machine test_round_callers_with_scratch_above_32_plans()
     satisfies CompileTimeCallsRoundCallersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable plans: [|rc|::PlannedCallRow; 48];
     fill_48_policy_plans(@mutable plans[..], 0u64);
 
@@ -265,8 +259,7 @@ public machine test_round_callers_with_scratch_above_32_plans()
 
 public machine test_heapsort_round_callers_preserves_first_appearance_order()
     satisfies CompileTimeCallsRoundCallersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 96 reverse-ordered interleaved plans across 24 distinct partitions (target_id 24..1),
     // each partition having 2 distinct members (m_a, m_b) appearing in two waves (2x each = 4 demands/group):
     // Wave 0 (0..24): target=24-i, requester=2000+(24-i) (member A)
@@ -315,8 +308,7 @@ public machine test_heapsort_round_callers_preserves_first_appearance_order()
         i: u64
     )
         requires buf.length >= 96u64 && i <= 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             false -> {},
             true -> {
@@ -362,8 +354,7 @@ public machine test_heapsort_round_callers_preserves_first_appearance_order()
     )
         requires pols.length >= 48u64 && i <= 24u64
         terminates by 24u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 24u64 {
             false -> {},
             true -> {
@@ -382,8 +373,7 @@ public machine test_heapsort_round_callers_preserves_first_appearance_order()
     )
         requires groups.length >= 24u64 && callers.length >= 48u64 && i <= 24u64
         terminates by 24u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 24u64 {
             false -> {},
             true -> {

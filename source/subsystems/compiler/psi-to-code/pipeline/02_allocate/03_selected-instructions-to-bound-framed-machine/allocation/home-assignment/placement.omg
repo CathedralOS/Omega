@@ -66,8 +66,7 @@ machine fill_tree_empty(
     idx: u64
 )
     requires idx <= tree.length
-    terminates by tree.length - idx
-{
+    terminates by tree.length - idx {
     transition idx < tree.length {
         true -> {
             tree[idx] = PACKED_EMPTY;
@@ -84,8 +83,7 @@ machine copy_leaves_loop(
     tree: @mutable [u64]
 )
     requires idx <= keys.length && base <= 65536u64 && keys.length <= base && base + keys.length <= tree.length
-    terminates by keys.length - idx
-{
+    terminates by keys.length - idx {
     transition idx < keys.length {
         true -> {
             tree[base + idx] = keys[idx];
@@ -100,8 +98,7 @@ machine build_internal_nodes_loop(
     tree: @mutable [u64]
 )
     requires idx <= 65536u64
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let left_idx: u64 = 2u64 * idx;
@@ -123,8 +120,7 @@ public machine tree_init(
     base: u64,
     tree: @mutable [u64]
 )
-    requires base > 0u64 && base <= 65536u64 && keys.length <= base && 2u64 * base <= tree.length
-{
+    requires base > 0u64 && base <= 65536u64 && keys.length <= base && 2u64 * base <= tree.length {
     fill_tree_empty(tree, 0u64);
     copy_leaves_loop(keys, base, 0u64, tree);
     build_internal_nodes_loop(base - 1u64, tree);
@@ -134,8 +130,7 @@ machine sift_up_loop(
     idx: u64,
     tree: @mutable [u64]
 )
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 && idx <= 65536u64 {
         true -> {
             let left_idx: u64 = 2u64 * idx;
@@ -168,8 +163,7 @@ public machine tree_set_key(
     domain_index: u64,
     key: u64
 )
-    requires base > 0u64 && base <= 65536u64 && domain_index < base && 2u64 * base <= tree.length
-{
+    requires base > 0u64 && base <= 65536u64 && domain_index < base && 2u64 * base <= tree.length {
     let leaf: u64 = base + domain_index;
     tree[leaf] = key;
     sift_up_loop(leaf >> 1u64, tree);
@@ -180,8 +174,7 @@ machine sift_up_increased_loop(
     old_key: u64,
     tree: @mutable [u64]
 )
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 && idx <= 65536u64 {
         true -> {
             let left_idx: u64 = 2u64 * idx;
@@ -219,8 +212,7 @@ public machine tree_set_key_increased(
     domain_index: u64,
     key: u64
 )
-    requires base > 0u64 && base <= 65536u64 && domain_index < base && 2u64 * base <= tree.length
-{
+    requires base > 0u64 && base <= 65536u64 && domain_index < base && 2u64 * base <= tree.length {
     let leaf: u64 = base + domain_index;
     let old_key: u64 = tree[leaf];
     tree[leaf] = key;
@@ -231,8 +223,7 @@ public machine tree_pop_first(
     base: u64,
     tree: @mutable [u64]
 ) -> u64
-    requires base > 0u64 && base <= 65536u64 && 2u64 * base <= tree.length
-{
+    requires base > 0u64 && base <= 65536u64 && 2u64 * base <= tree.length {
     let best: u64 = tree[1u64];
     match best == PACKED_EMPTY {
         true -> POP_NONE,
@@ -302,8 +293,7 @@ machine matching_cross_class_view_loop(
     view: u64
 ) -> u16
     requires view <= 64u64
-    terminates by 64u64 - view
-{
+    terminates by 64u64 - view {
     transition view < 64u64 {
         false -> VIEW_NONE,
         true -> {
@@ -328,8 +318,7 @@ public machine matching_cross_class_view(
 public machine popcount_u64(
     x: u64
 ) -> u8
-    ensures result <= 64u8
-{
+    ensures result <= 64u8 {
     let x1: u64 = (x & 0x5555555555555555u64) +% ((x >> 1u64) & 0x5555555555555555u64);
     let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
     let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
@@ -349,8 +338,7 @@ machine strands_any_neighbor_loop(
     scan: u64
 ) -> bool
     requires scan <= domain_count && domain_count <= 64u64 && domain_count <= active.length && domain_count <= viable_masks.length
-    terminates by domain_count - scan
-{
+    terminates by domain_count - scan {
     transition scan < domain_count {
         true -> {
             let interferes: bool = (conflict_mask & (1u64 << scan)) != 0u64;
@@ -379,8 +367,7 @@ machine compute_non_stranding_mask_loop(
     acc: u64
 ) -> u64
     requires view <= 64u64 && domain_count <= 64u64 && domain_count <= active.length && domain_count <= viable_masks.length
-    terminates by 64u64 - view
-{
+    terminates by 64u64 - view {
     transition view < 64u64 {
         true -> {
             let bit: u64 = 1u64 << view;
@@ -413,8 +400,7 @@ machine pick_best_view_loop(
     best_score: u64
 ) -> u16
     requires view <= 64u64
-    terminates by 64u64 - view
-{
+    terminates by 64u64 - view {
     transition view < 64u64 {
         true -> {
             let bit: u64 = 1u64 << view;
@@ -463,8 +449,7 @@ machine update_neighbors_loop(
         && domain_count <= viable_masks.length
         && domain_count <= degrees.length
         && 32u64 <= tree.length
-    terminates by domain_count - scan
-{
+    terminates by domain_count - scan {
     transition scan < domain_count {
         true -> {
             let interferes: bool = (conflict_mask & (1u64 << scan)) != 0u64;
@@ -514,8 +499,7 @@ machine init_domains_loop(
         && specs.length <= degrees.length
         && specs.length <= init_keys.length
         && specs.length <= homes.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     transition idx < specs.length {
         true -> {
             let s: DomainSpec = specs[idx];
@@ -550,8 +534,7 @@ machine assign_loop(
         && specs.length <= degrees.length
         && 32u64 <= tree.length
         && specs.length <= homes.length
-    terminates by steps
-{
+    terminates by steps {
     transition steps > 0u64 {
         true -> {
             let dom: u64 = tree_pop_first(16u64, tree);
@@ -657,8 +640,7 @@ machine check_spec_symmetry_inner_loop(
     j: u64
 ) -> bool
     requires specs.length <= 16u64 && i < specs.length && j <= specs.length
-    terminates by specs.length - j
-{
+    terminates by specs.length - j {
     transition j < specs.length {
         false -> true,
         true -> {
@@ -677,8 +659,7 @@ machine specs_conflicts_valid_loop(
     idx: u64
 ) -> bool
     requires specs.length <= 16u64 && idx <= specs.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     transition idx < specs.length {
         false -> true,
         true -> {
@@ -699,8 +680,7 @@ public machine assign_homes_packed_with_views(
     callee_saved_mask: u64,
     homes_out: @mutable [u16]
 ) -> u32
-    requires specs.length <= 16u64 && specs.length <= homes_out.length
-{
+    requires specs.length <= 16u64 && specs.length <= homes_out.length {
     match !specs_conflicts_valid_loop(specs, 0u64) {
         true -> ASSIGN_NO_COMPATIBLE_HOME,
         false -> {
@@ -833,8 +813,7 @@ public machine assign_homes_packed(
     callee_saved_mask: u64,
     homes_out: @mutable [u16]
 ) -> u32
-    requires specs.length <= 16u64 && specs.length <= homes_out.length
-{
+    requires specs.length <= 16u64 && specs.length <= homes_out.length {
     let empty_views: [PhysicalViewUnit; 1] = [PhysicalViewUnit { class_id: 0u16, has_base_unit: false, base_unit: 0u16 }];
     assign_homes_packed_with_views(specs, @empty_views[0u64..0u64], callee_saved_mask, homes_out)
 }
@@ -866,8 +845,7 @@ machine append_two_address_edge(
     written: u64
 ) -> u64
     requires written <= edges_out.length
-    ensures result <= edges_out.length
-{
+    ensures result <= edges_out.length {
     match src_domain == dst_domain || domains_conflict(conflict_masks, src_domain, dst_domain) || written >= edges_out.length {
         true -> written,
         false -> {
@@ -891,8 +869,7 @@ machine collect_two_address_loop(
     requires inst_index <= insts.length
     requires written <= edges_out.length
     ensures result <= edges_out.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index < insts.length {
         false -> written,
         true -> {
@@ -927,8 +904,7 @@ public machine collect_x86_64_two_address_preferences(
     conflict_masks: @[u64],
     edges_out: @mutable [TwoAddressPreferenceEdge]
 ) -> u64
-    ensures result <= edges_out.length
-{
+    ensures result <= edges_out.length {
     collect_two_address_loop(insts, conflict_masks, 0u64, edges_out, 0u64)
 }
 
@@ -945,8 +921,7 @@ machine two_address_view_bonus_loop(
     requires edge_index <= edge_count
     requires bonus <= edge_index * 2u64
     requires edge_count <= 1073741823u64
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index < edge_count {
         false -> bonus,
         true -> {
@@ -986,8 +961,7 @@ machine pick_preferred_view_with_two_address_loop(
     requires edge_count <= edges.length
     requires edge_count <= 1073741823u64
     requires view <= 64u64
-    terminates by 64u64 - view
-{
+    terminates by 64u64 - view {
     transition view < 64u64 {
         false -> best_view,
         true -> {
@@ -1027,8 +1001,7 @@ public machine preferred_view_for_two_address_domain(
     edge_count: u64
 ) -> u16
     requires edge_count <= edges.length
-    requires edge_count <= 1073741823u64
-{
+    requires edge_count <= 1073741823u64 {
     pick_preferred_view_with_two_address_loop(domain_index, candidate_mask, homes, edges, edge_count, 0u64, VIEW_NONE, 0u64)
 }
 
@@ -1043,8 +1016,7 @@ machine csr_contains_neighbor_loop(
     target: u64
 ) -> bool
     requires end <= neighbors.length && cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor < end {
         false -> false,
         true ->
@@ -1062,8 +1034,7 @@ machine csr_offsets_valid_loop(
     idx: u64
 ) -> bool
     requires domain_count < offsets.length && idx <= domain_count
-    terminates by domain_count - idx
-{
+    terminates by domain_count - idx {
     transition idx < domain_count {
         false -> (offsets[domain_count] as u64) <= neighbor_len,
         true -> {
@@ -1086,8 +1057,7 @@ machine csr_edges_symmetric_inner_loop(
     end: u64
 ) -> bool
     requires domain_count < offsets.length && end <= neighbors.length && cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor < end {
         false -> true,
         true -> {
@@ -1114,8 +1084,7 @@ machine csr_conflicts_valid_loop(
     u: u64
 ) -> bool
     requires domain_count < offsets.length && u <= domain_count
-    terminates by domain_count - u
-{
+    terminates by domain_count - u {
     transition u < domain_count {
         false -> true,
         true -> {
@@ -1138,8 +1107,7 @@ machine strands_any_neighbor_csr_loop(
     viable_masks: @[u64]
 ) -> bool
     requires end <= neighbors.length && cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor < end {
         false -> false,
         true -> {
@@ -1169,8 +1137,7 @@ machine compute_non_stranding_mask_csr_loop(
     acc: u64
 ) -> u64
     requires end <= neighbors.length && start <= end && view <= 64u64
-    terminates by 64u64 - view
-{
+    terminates by 64u64 - view {
     transition view < 64u64 {
         false -> acc,
         true -> {
@@ -1200,8 +1167,7 @@ machine update_neighbors_csr_loop(
     tree: @mutable [u64]
 )
     requires base > 0u64 && base <= 65536u64 && 2u64 * base <= tree.length && end <= neighbors.length && cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor < end {
         false -> {},
         true -> {
@@ -1257,8 +1223,7 @@ machine init_domains_csr_loop(
         && specs.length <= degrees.length
         && specs.length <= init_keys.length
         && specs.length <= homes.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     transition idx < specs.length {
         false -> {},
         true -> {
@@ -1288,8 +1253,7 @@ machine pool_has_affinity_match_loop(
     view: u64
 ) -> bool
     requires view <= 64u64
-    terminates by 64u64 - view
-{
+    terminates by 64u64 - view {
     transition view < 64u64 {
         false -> false,
         true -> {
@@ -1316,8 +1280,7 @@ machine compute_entry_stolen_mask_csr_loop(
     stolen_acc: u64
 ) -> u64
     requires end <= neighbors.length && cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor < end {
         false -> stolen_acc,
         true -> {
@@ -1368,8 +1331,7 @@ machine assign_loop_csr(
         && specs.length <= degrees.length
         && 2u64 * base <= tree.length
         && specs.length <= homes.length
-    terminates by steps
-{
+    terminates by steps {
     transition steps > 0u64 {
         true -> {
             let dom: u64 = tree_pop_first(base, tree);
@@ -1644,8 +1606,7 @@ machine append_two_address_edge_csr(
     written: u64
 ) -> u64
     requires written <= edges_out.length
-    ensures result <= edges_out.length
-{
+    ensures result <= edges_out.length {
     match src_domain == dst_domain || domains_conflict_csr(conflict_offsets, conflict_neighbors, src_domain, dst_domain) || written >= edges_out.length {
         true -> written,
         false -> {
@@ -1670,8 +1631,7 @@ machine collect_two_address_csr_loop(
     requires inst_index <= insts.length
     requires written <= edges_out.length
     ensures result <= edges_out.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index < insts.length {
         false -> written,
         true -> {
@@ -1758,7 +1718,6 @@ public machine collect_x86_64_two_address_preferences_csr(
     conflict_neighbors: @[u32],
     edges_out: @mutable [TwoAddressPreferenceEdge]
 ) -> u64
-    ensures result <= edges_out.length
-{
+    ensures result <= edges_out.length {
     collect_two_address_csr_loop(insts, conflict_offsets, conflict_neighbors, 0u64, edges_out, 0u64)
 }

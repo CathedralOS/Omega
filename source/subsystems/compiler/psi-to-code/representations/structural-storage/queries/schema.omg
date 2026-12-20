@@ -160,8 +160,7 @@ machine unique_decl_loop(
     found_idx: u64
 ) -> OptIndex
     requires i <= decls.length
-    terminates by decls.length - i
-{
+    terminates by decls.length - i {
     match i < decls.length {
         false -> OptIndex { found: seen, index: found_idx },
         _ ->
@@ -190,8 +189,7 @@ machine find_decl_loop(
     i: u64
 ) -> OptIndex
     requires i <= decls.length
-    terminates by decls.length - i
-{
+    terminates by decls.length - i {
     match i < decls.length {
         false -> OptIndex { found: false, index: 0u64 },
         _ ->
@@ -218,8 +216,7 @@ machine unique_owned_byte_loop(
     found_id: u64
 ) -> OptTypeId
     requires i <= decls.length
-    terminates by decls.length - i
-{
+    terminates by decls.length - i {
     match i < decls.length {
         false -> OptTypeId { found: seen, type_id: found_id },
         _ -> {
@@ -252,8 +249,7 @@ machine unique_scalar_loop(
     found_id: u64
 ) -> OptTypeId
     requires i <= decls.length
-    terminates by decls.length - i
-{
+    terminates by decls.length - i {
     match i < decls.length {
         false -> OptTypeId { found: seen, type_id: found_id },
         _ -> {
@@ -286,8 +282,7 @@ machine live_field_loop(
     found_idx: u64
 ) -> OptIndex
     requires i <= fields.length
-    terminates by fields.length - i
-{
+    terminates by fields.length - i {
     match i < fields.length {
         false -> OptIndex { found: seen, index: found_idx },
         _ -> {
@@ -320,8 +315,7 @@ machine find_case_loop(
     found_idx: u64
 ) -> OptIndex
     requires i <= cases.length
-    terminates by cases.length - i
-{
+    terminates by cases.length - i {
     match i < cases.length {
         false -> OptIndex { found: seen, index: found_idx },
         _ ->

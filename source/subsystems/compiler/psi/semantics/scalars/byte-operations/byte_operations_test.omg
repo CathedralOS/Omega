@@ -14,8 +14,7 @@ public trait PsiSemanticsByteOperationsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 
 public machine byte_carrier_layout_and_fit_test()
     satisfies PsiSemanticsByteOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|bc|::layout_fits_at(8u64, 4u64, 12u64));
     assert_true(!|bc|::layout_fits_at(9u64, 4u64, 12u64));
     // Overflow-safe check near u64::MAX.
@@ -66,8 +64,7 @@ public machine byte_carrier_layout_and_fit_test()
 
 public machine fixed_array_consequences_test()
     satisfies PsiSemanticsByteOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: [u8; 3] = [255u8, 255u8, 99u8];
     let non_empty: u8 = |predicates|::BP_NON_EMPTY;
     let ascii: u8 = |predicates|::BP_ASCII_ONLY | |predicates|::BP_VALID_UTF8;
@@ -99,8 +96,7 @@ public machine fixed_array_consequences_test()
 
 public machine fixed_array_large_and_repeated_bounds()
     satisfies PsiSemanticsByteOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bounds: [|fa|::CellBoundRow; 65];
     mutable scratch: [u8; 65] = zero_value::<[u8; 65]>();
     fill(@mutable bounds[..], 0);
@@ -114,8 +110,7 @@ public machine fixed_array_large_and_repeated_bounds()
         position: u64
     )
         requires position <= bounds.length
-        terminates by bounds.length - position
-    {
+        terminates by bounds.length - position {
         transition position < bounds.length {
             false -> {},
             true -> {
@@ -128,8 +123,7 @@ public machine fixed_array_large_and_repeated_bounds()
 
 public machine operation_bounds_width_and_goals_test()
     satisfies PsiSemanticsByteOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_READ, false, true, true, false, 8u16) == 1u64);
     assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_READ, false, true, true, false, 32u16) == 4u64);
     assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_WRITE, true, true, true, false, 64u16) == 8u64);
@@ -153,8 +147,7 @@ public machine operation_bounds_width_and_goals_test()
 // field prefixes and pure field suffixes.
 public machine fixed_array_enclosing_field_prefix_consequences_test()
     satisfies PsiSemanticsByteOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ascii: u8 = |predicates|::BP_ASCII_ONLY | |predicates|::BP_VALID_UTF8;
     let non_empty: u8 = |predicates|::BP_NON_EMPTY;
     let steps: [|fa|::EnclosingFieldStep; 3] = [
@@ -215,8 +208,7 @@ public machine fixed_array_enclosing_field_prefix_consequences_test()
 
 public machine test_wired_byte_operations_entrypoints()
     satisfies PsiSemanticsByteOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|boe|::bo_layout_fits_at(4u64, 4u64, 8u64));
     assert_true(!|boe|::bo_layout_fits_at(4u64, 6u64, 8u64));
     let empty_steps: [|fa|::EnclosingFieldStep; 0] = [];

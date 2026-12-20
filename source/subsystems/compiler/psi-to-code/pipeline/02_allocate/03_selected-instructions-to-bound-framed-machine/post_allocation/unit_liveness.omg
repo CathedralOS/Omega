@@ -56,8 +56,7 @@ machine suffix_effects_loop(
     suffix_out: @mutable [u8]
 ) -> u8
     requires remaining <= insts.length && insts.length <= suffix_out.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let idx: u64 = remaining - 1u64;
@@ -83,8 +82,7 @@ public machine compute_block_and_suffix_effects(
     units_mask: u64,
     suffix_out: @mutable [u8]
 ) -> u8
-    requires insts.length <= suffix_out.length
-{
+    requires insts.length <= suffix_out.length {
     suffix_effects_loop(insts, units_mask, insts.length, EFFECT_TRANSPARENT, suffix_out)
 }
 
@@ -101,8 +99,7 @@ machine seed_reads_loop(
 ) -> u64
     requires idx <= block_effects.length && block_effects.length <= live_in.length && wl_len <= worklist.length
     ensures result <= worklist.length
-    terminates by block_effects.length - idx
-{
+    terminates by block_effects.length - idx {
     transition idx < block_effects.length {
         true -> {
             match block_effects[idx] == EFFECT_READS {
@@ -137,8 +134,7 @@ machine propagate_preds_loop(
 ) -> u64
     requires edge_idx <= edges.length && block_effects.length <= live_in.length && wl_len <= worklist.length
     ensures result <= worklist.length
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     transition edge_idx < edges.length {
         true -> {
             let e: CfgEdge = edges[edge_idx];
@@ -170,8 +166,7 @@ machine worklist_loop(
     q_tail: u64
 )
     requires block_effects.length <= live_in.length && q_head <= q_tail && q_tail <= worklist.length
-    terminates by worklist.length - q_head
-{
+    terminates by worklist.length - q_head {
     transition q_head < q_tail {
         true -> {
             let node: u32 = worklist[q_head];
@@ -190,8 +185,7 @@ machine block_effects_valid_loop(
     idx: u64
 ) -> bool
     requires idx <= block_effects.length
-    terminates by block_effects.length - idx
-{
+    terminates by block_effects.length - idx {
     transition idx < block_effects.length {
         false -> true,
         true ->
@@ -208,8 +202,7 @@ machine cfg_edges_valid_loop(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         false -> true,
         true -> {
@@ -228,8 +221,7 @@ machine fill_all_live_loop(
     idx: u64
 )
     requires len <= live_in_out.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -244,8 +236,7 @@ public machine compute_unit_liveness_worklist(
     edges: @[CfgEdge],
     live_in_out: @mutable [bool]
 )
-    requires block_effects.length <= 16u64 && block_effects.length <= live_in_out.length
-{
+    requires block_effects.length <= 16u64 && block_effects.length <= live_in_out.length {
     match !block_effects_valid_loop(block_effects, 0u64) || !cfg_edges_valid_loop(block_effects.length, edges, 0u64) {
         true -> {
             fill_all_live_loop(live_in_out, block_effects.length, 0u64);
@@ -287,8 +278,7 @@ machine any_succ_live_loop(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: CfgEdge = edges[idx];
@@ -339,8 +329,7 @@ machine suffix_effects_range_loop(
     suffix_out: @mutable [u8]
 ) -> u8
     requires start <= pos && pos <= insts.length && pos <= suffix_out.length
-    terminates by pos - start
-{
+    terminates by pos - start {
     transition pos > start {
         false -> running,
         true -> {
@@ -373,8 +362,7 @@ machine compute_fn_suffix_blocks_loop(
         && block_idx <= block_count
         && block_count <= block_effects_out.length
         && insts.length <= suffix_effects_out.length
-    terminates by block_count - block_idx
-{
+    terminates by block_count - block_idx {
     transition block_idx < block_count {
         false -> true,
         true -> {
@@ -432,8 +420,7 @@ machine seed_csr_worklist_loop(
         && block_effects.length <= 4294967294u64
         && wl_len <= idx
     ensures result.wl_len <= block_effects.length
-    terminates by block_effects.length - idx
-{
+    terminates by block_effects.length - idx {
     transition idx < block_effects.length {
         false -> SeedCsrOutcome { wl_len: wl_len, has_transparent: has_transparent },
         true -> {
@@ -461,8 +448,7 @@ machine validate_succ_targets_range_loop(
     end: u64
 ) -> bool
     requires idx <= end && end <= succ_targets.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> true,
         true ->
@@ -480,8 +466,7 @@ machine validate_succ_csr_loop(
     block_idx: u64
 ) -> bool
     requires block_count < succ_offsets.length && block_idx <= block_count
-    terminates by block_count - block_idx
-{
+    terminates by block_count - block_idx {
     transition block_idx < block_count {
         false -> true,
         true -> {
@@ -505,8 +490,7 @@ machine zero_u32_prefix_loop(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -523,8 +507,7 @@ machine count_transparent_succ_range_loop(
     pred_counts: @mutable [u32]
 ) -> bool
     requires idx <= end && end <= succ_targets.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> true,
         true -> {
@@ -554,8 +537,7 @@ machine count_transparent_preds_loop(
     pred_counts: @mutable [u32]
 ) -> bool
     requires block_effects.length < succ_offsets.length && block_idx <= block_effects.length && block_effects.length <= pred_counts.length
-    terminates by block_effects.length - block_idx
-{
+    terminates by block_effects.length - block_idx {
     transition block_idx < block_effects.length {
         false -> true,
         true ->
@@ -591,8 +573,7 @@ machine build_pred_offsets_loop(
 ) -> PrefixSumOutcome
     requires block_count <= pred_counts.length && block_count < pred_offsets.length && idx <= block_count && running <= 4294967295u64
     ensures result.total <= 4294967295u64
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> {
             pred_offsets[block_count] = running as u32;
@@ -619,8 +600,7 @@ machine fill_transparent_succ_range_loop(
     pred_blocks: @mutable [u32]
 ) -> bool
     requires idx <= end && end <= succ_targets.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> true,
         true -> {
@@ -655,8 +635,7 @@ machine fill_transparent_preds_loop(
         && block_effects.length <= 4294967294u64
         && block_idx <= block_effects.length
         && block_effects.length <= pred_cursors.length
-    terminates by block_effects.length - block_idx
-{
+    terminates by block_effects.length - block_idx {
     transition block_idx < block_effects.length {
         false -> true,
         true ->
@@ -689,8 +668,7 @@ machine propagate_pred_csr_range_loop(
 ) -> u64
     requires idx <= end && end <= pred_blocks.length && block_count <= live_in.length && wl_tail <= worklist.length
     ensures result >= wl_tail && result <= worklist.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> wl_tail,
         true -> {
@@ -722,8 +700,7 @@ machine csr_worklist_loop(
     q_tail: u64
 )
     requires block_count < pred_offsets.length && block_count <= live_in.length && q_head <= q_tail && q_tail <= worklist.length
-    terminates by worklist.length - q_head
-{
+    terminates by worklist.length - q_head {
     transition q_head < q_tail {
         false -> {},
         true -> {
@@ -849,8 +826,7 @@ machine any_succ_csr_live_loop(
     live_in: @[bool]
 ) -> bool
     requires idx <= end && end <= succ_targets.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> false,
         true -> {

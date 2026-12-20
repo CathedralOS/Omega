@@ -193,8 +193,7 @@ public machine hash_logical(
         h: u64
     ) -> u64
         requires idx <= children.length
-        terminates by children.length - idx
-    {
+        terminates by children.length - idx {
         transition idx < children.length {
             true -> {
                 let stepped: u64 = (rotl64_5(h) ^ (children[idx] as u64)) *% LOGICAL_HASH_MIX;
@@ -219,8 +218,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b
-{
+    ensures result <= a && result <= b {
     match a < b {
         true -> a,
         false -> b
@@ -266,8 +264,7 @@ public machine logical_table_intern_atom_into(
         idx: u64
     ) -> LogicalInternResult
         requires limit <= ids.length && limit <= keys.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true ->
                 match ids[idx] == atom_id {
@@ -311,8 +308,7 @@ machine pool_slice_equals(
     requires start <= pool.length
     requires children.length <= pool.length - start
     requires idx <= children.length
-    terminates by children.length - idx
-{
+    terminates by children.length - idx {
     transition idx < children.length {
         true ->
             match pool[start + idx] == children[idx] {
@@ -332,8 +328,7 @@ machine copy_to_pool(
     requires dst_start <= pool.length
     requires children.length <= pool.length - dst_start
     requires idx <= children.length
-    terminates by children.length - idx
-{
+    terminates by children.length - idx {
     transition idx < children.length {
         true -> {
             pool[dst_start + idx] = children[idx];
@@ -403,8 +398,7 @@ public machine logical_table_intern_logical_into(
         requires logical_buckets.length > 0u64
         requires slot < logical_buckets.length
         requires term_cap <= term_present.length && term_cap <= term_handles.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let bucket: u32 = logical_buckets[slot];
@@ -663,8 +657,7 @@ public machine denote_logical_dag_into(
         requires work_cap <= work_is_close.length && work_cap <= work_arg0.length && work_cap <= work_arg1.length
         requires wsp <= work_cap
         ensures result <= work_cap
-        terminates by end_offset - start
-    {
+        terminates by end_offset - start {
         transition start < end_offset && wsp < work_cap {
             true -> {
                 let prev_end: u64 = end_offset - 1u64;
@@ -706,8 +699,7 @@ public machine denote_logical_dag_into(
         requires val_cap <= val_keys.length && val_cap <= val_terms.length
         requires work_cap > 0u64 && val_cap > 0u64
         requires wsp <= work_cap && vsp <= val_cap
-        terminates by rem
-    {
+        terminates by rem {
         transition wsp == 0u64 {
             true ->
                 match vsp == 1u64 {
@@ -1041,8 +1033,7 @@ public machine neutral_atom_is_two(
         ty: u32,
         apps: u64
     ) -> bool
-        terminates by apps
-    {
+        terminates by apps {
         transition apps > 0u64 {
             true -> {
                 let idx: u64 = ty as u64;
@@ -1064,8 +1055,7 @@ public machine neutral_atom_is_two(
         rem: u64
     ) -> bool
         requires rem <= max_depth
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let idx: u64 = cur as u64;
@@ -1135,8 +1125,7 @@ public machine boolean_eval_into(
     ) -> BooleanEvalResult
         requires cont_cap <= cont_kind.length && cont_cap <= cont_a.length && cont_cap <= cont_b.length
         requires csp <= cont_cap
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> BooleanEvalResult {
                     kind: BooleanEvalKind::Unsupported,
@@ -1389,8 +1378,7 @@ public machine first_boolean_atom_into(
         rem: u64
     ) -> FirstAtomResult
         requires sp <= stack.length
-        terminates by rem
-    {
+        terminates by rem {
         transition sp > 0u64 && rem > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;

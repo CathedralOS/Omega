@@ -6,8 +6,7 @@ public machine build_field_coordinates(
     field_ids: @[u64],
     out: @mutable [|rl|::FieldCoord]
 ) -> |rl|::CoordBuildResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     |rl|::build_field_coordinates(symbols, field_ids, out)
 }
 
@@ -16,8 +15,7 @@ public machine lookup_field_coordinate(
     count: u64,
     symbol: u64
 ) -> |rl|::CoordLookupResult
-    requires count <= coords.length
-{
+    requires count <= coords.length {
     |rl|::lookup_field_coordinate(coords, count, symbol)
 }
 

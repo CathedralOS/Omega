@@ -96,8 +96,7 @@ machine sort_review_indices(
     n: u64,
     order: @mutable [u64]
 )
-    requires n <= reviews.length && n <= order.length
-{
+    requires n <= reviews.length && n <= order.length {
     init_order(order, n, 0u64);
     match n > 1u64 {
         true -> {
@@ -113,8 +112,7 @@ machine sort_review_indices(
         i: u64
     )
         requires n <= order.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 order[i] = i;
@@ -131,8 +129,7 @@ machine sort_review_indices(
         end: u64
     )
         requires root < end && end <= order.length
-        terminates by end - root
-    {
+        terminates by end - root {
         let tail_count: u64 = end - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -169,8 +166,7 @@ machine sort_review_indices(
         pos: u64
     )
         requires n <= order.length && pos <= n
-        terminates by pos
-    {
+        terminates by pos {
         transition pos > 0u64 {
             true -> {
                 sift_down(reviews, order, pos - 1u64, n);
@@ -186,8 +182,7 @@ machine sort_review_indices(
         end: u64
     )
         requires end <= order.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -221,8 +216,7 @@ machine sort_custody_indices(
     n: u64,
     order: @mutable [u64]
 )
-    requires n <= custodies.length && n <= order.length
-{
+    requires n <= custodies.length && n <= order.length {
     init_order(order, n, 0u64);
     match n > 1u64 {
         true -> {
@@ -238,8 +232,7 @@ machine sort_custody_indices(
         i: u64
     )
         requires n <= order.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 order[i] = i;
@@ -256,8 +249,7 @@ machine sort_custody_indices(
         end: u64
     )
         requires root < end && end <= order.length
-        terminates by end - root
-    {
+        terminates by end - root {
         let tail_count: u64 = end - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -294,8 +286,7 @@ machine sort_custody_indices(
         pos: u64
     )
         requires n <= order.length && pos <= n
-        terminates by pos
-    {
+        terminates by pos {
         transition pos > 0u64 {
             true -> {
                 sift_down(custodies, order, pos - 1u64, n);
@@ -311,8 +302,7 @@ machine sort_custody_indices(
         end: u64
     )
         requires end <= order.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -353,8 +343,7 @@ machine is_roster_sorted(
     i: u64
 ) -> bool
     requires i <= roster.length
-    terminates by roster.length - i
-{
+    terminates by roster.length - i {
     transition i < roster.length && i > 0u64 {
         true ->
             match roster_key_cmp(@roster[i - 1u64].key_digest, roster[i - 1u64].purpose, @roster[i].key_digest, roster[i].purpose) <= 0i8 {
@@ -373,8 +362,7 @@ machine roster_contains_bsearch(
     remaining_span: u64
 ) -> bool
     requires low_index <= roster.length && remaining_span <= roster.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -423,8 +411,7 @@ machine roster_contains(
         i: u64
     ) -> bool
         requires i <= roster.length
-        terminates by roster.length - i
-    {
+        terminates by roster.length - i {
         transition i < roster.length {
             true ->
                 match roster[i].purpose == purpose && |rep|::digest32_cmp(@roster[i].key_digest, key) == 0i8 {
@@ -561,8 +548,7 @@ public machine validate_candidate_reviews_unbounded(
         i: u64
     ) -> CandidateProjectionResult
         requires n <= reviews.length && n <= order.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition n >= 2u64 && i < n - 1u64 {
             true -> {
                 let a_idx: u64 = order[i];
@@ -591,8 +577,7 @@ public machine validate_candidate_reviews_unbounded(
         i: u64
     ) -> CandidateProjectionResult
         requires reviews.length <= order.length && i <= reviews.length
-        terminates by reviews.length - i
-    {
+        terminates by reviews.length - i {
         transition i < reviews.length {
             true -> {
                 let r_idx: u64 = order[i];
@@ -696,8 +681,7 @@ public machine validate_candidate_reviews_unbounded(
     ) -> SkipLessResult
         requires reviews.length <= rev_ord.length && ri <= reviews.length
         ensures result.next_ri <= reviews.length
-        terminates by reviews.length - ri
-    {
+        terminates by reviews.length - ri {
         transition ri < reviews.length {
             true -> {
                 let r_idx: u64 = rev_ord[ri];
@@ -733,8 +717,7 @@ public machine validate_candidate_reviews_unbounded(
     ) -> MatchEqResult
         requires reviews.length <= rev_ord.length && ri <= reviews.length
         ensures result.next_ri <= reviews.length
-        terminates by reviews.length - ri
-    {
+        terminates by reviews.length - ri {
         transition ri < reviews.length {
             true -> {
                 let r_idx: u64 = rev_ord[ri];
@@ -762,8 +745,7 @@ public machine validate_candidate_reviews_unbounded(
         unexp_idx: u64
     ) -> CandidateProjectionResult
         requires reviews.length <= rev_ord.length && custodies.length <= cust_ord.length && ci <= custodies.length && ri <= reviews.length
-        terminates by custodies.length - ci
-    {
+        terminates by custodies.length - ci {
         transition ci < custodies.length {
             true -> {
                 let c_idx: u64 = cust_ord[ci];

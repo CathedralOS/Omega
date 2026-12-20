@@ -46,8 +46,7 @@ public machine is_valid_label(
     ) -> bool
         requires end <= src.length
         requires idx <= end
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             false -> true,
             true -> {
@@ -108,8 +107,7 @@ public machine scan_and_decode_quoted(
         decoded_len: u64
     ) -> QuotedScanResult
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: 0u64 },
             true -> {
@@ -185,8 +183,7 @@ public machine scan_and_decode_quoted(
         decoded_len: u64
     ) -> QuotedScanResult
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: 0u64 },
             true -> {
@@ -297,8 +294,7 @@ public machine decode_hex_digest(
         step: u64
     ) -> bool
         requires step <= 64u64
-        terminates by 64u64 - step
-    {
+        terminates by 64u64 - step {
         transition step < 64u64 {
             false -> true,
             true ->
@@ -321,8 +317,7 @@ public machine decode_hex_digest(
         step: u64
     ) -> bool
         requires step <= 32u64
-        terminates by 32u64 - step
-    {
+        terminates by 32u64 - step {
         transition step < 32u64 {
             false -> true,
             true ->

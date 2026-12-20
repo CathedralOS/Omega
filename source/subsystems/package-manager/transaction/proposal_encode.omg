@@ -157,8 +157,7 @@ machine digest_less_than_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         false -> false,
         true -> {
@@ -180,8 +179,7 @@ machine bytes_start_with_loop(
 ) -> bool
     requires prefix.length <= text.length
     requires byte_index <= prefix.length
-    terminates by prefix.length - byte_index
-{
+    terminates by prefix.length - byte_index {
     transition byte_index < prefix.length {
         false -> true,
         true ->
@@ -200,8 +198,7 @@ machine bytes_strictly_less_loop(
 ) -> bool
     requires shared_limit <= left.length && shared_limit <= right.length
     requires byte_index <= shared_limit
-    terminates by shared_limit - byte_index
-{
+    terminates by shared_limit - byte_index {
     transition byte_index < shared_limit {
         false -> left.length < right.length,
         true -> {
@@ -233,8 +230,7 @@ machine find_newline_loop(
 ) -> u64
     requires offset <= bytes.length
     ensures result >= offset && result <= bytes.length
-    terminates by bytes.length - offset
-{
+    terminates by bytes.length - offset {
     transition offset < bytes.length {
         false -> bytes.length,
         true ->
@@ -278,8 +274,7 @@ machine validate_targets_loop(
     previous_id: u64
 ) -> ProposalEncodeError
     requires target_index <= target_ids.length
-    terminates by target_ids.length - target_index
-{
+    terminates by target_ids.length - target_index {
     transition target_index < target_ids.length {
         false -> ProposalEncodeError::None,
         true -> {
@@ -298,8 +293,7 @@ machine validate_refresh_keys_loop(
     key_index: u64
 ) -> ProposalEncodeError
     requires key_index <= refresh_keys.length
-    terminates by refresh_keys.length - key_index
-{
+    terminates by refresh_keys.length - key_index {
     transition key_index < refresh_keys.length {
         false -> ProposalEncodeError::None,
         true -> {
@@ -323,8 +317,7 @@ machine unwind_input_prefix_stack_loop(
 ) -> PrefixCheckOutcome
     requires stack_depth <= prefix_stack.length
     ensures result.next_depth <= stack_depth
-    terminates by stack_depth
-{
+    terminates by stack_depth {
     transition stack_depth == 0u64 {
         true -> PrefixCheckOutcome { nested: false, next_depth: 0u64 },
         false -> {
@@ -364,8 +357,7 @@ machine validate_build_inputs_loop(
 ) -> ProposalEncodeError
     requires entry_index <= build_inputs.length
     requires stack_depth <= prefix_stack.length
-    terminates by build_inputs.length - entry_index
-{
+    terminates by build_inputs.length - entry_index {
     transition entry_index < build_inputs.length {
         false -> ProposalEncodeError::None,
         true -> {
@@ -427,8 +419,7 @@ machine validate_build_requests_loop(
     request_index: u64
 ) -> ProposalEncodeError
     requires request_index <= requests.length
-    terminates by requests.length - request_index
-{
+    terminates by requests.length - request_index {
     transition request_index < requests.length {
         false -> ProposalEncodeError::None,
         true -> {
@@ -503,8 +494,7 @@ machine write_targets_loop(
     target_index: u64
 ) -> bool
     requires target_index <= target_ids.length
-    terminates by target_ids.length - target_index
-{
+    terminates by target_ids.length - target_index {
     transition target_index < target_ids.length {
         false -> true,
         true ->
@@ -522,8 +512,7 @@ machine write_refresh_keys_loop(
     key_index: u64
 ) -> bool
     requires key_index <= refresh_keys.length
-    terminates by refresh_keys.length - key_index
-{
+    terminates by refresh_keys.length - key_index {
     transition key_index < refresh_keys.length {
         false -> true,
         true ->
@@ -542,8 +531,7 @@ machine write_build_inputs_loop(
     entry_index: u64
 ) -> bool
     requires entry_index <= build_inputs.length
-    terminates by build_inputs.length - entry_index
-{
+    terminates by build_inputs.length - entry_index {
     transition entry_index < build_inputs.length {
         false -> true,
         true -> {
@@ -574,8 +562,7 @@ machine write_build_requests_loop(
     request_index: u64
 ) -> bool
     requires request_index <= requests.length
-    terminates by requests.length - request_index
-{
+    terminates by requests.length - request_index {
     transition request_index < requests.length {
         false -> true,
         true -> {
@@ -676,8 +663,7 @@ machine validate_proposal_collections(
     source_text: @[u8],
     prefix_stack: @mutable [|views|::FieldSpan]
 ) -> ProposalEncodeError
-    requires target_ids.length > 0u64
-{
+    requires target_ids.length > 0u64 {
     let target_error: ProposalEncodeError = validate_targets_loop(target_ids, 0u64, false, 0u64);
     transition target_error {
         ProposalEncodeError::None -> {

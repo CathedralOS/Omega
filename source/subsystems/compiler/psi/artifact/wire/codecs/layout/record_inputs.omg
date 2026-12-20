@@ -125,14 +125,14 @@ public machine may_replace(
     place: u64
 ) -> bool {
     touches(records, span, place, span.count as u64)
+
     machine touches(
         records: @Table,
         inputs: Span,
         place: u64,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         let at: u64 = (inputs.first as u64) +| (count -| 1);
         transition {
             count == 0 -> false,
@@ -255,8 +255,7 @@ public machine matches(
         b: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             a >= table.count || b >= table.count || a >= table.rows.length || b >= table.rows.length -> false,
@@ -292,8 +291,7 @@ public machine forward_origins(
         remaining: |sets|::PlaceSet,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             |sets|::empty(remaining) -> true,
             count == 0 -> false,
@@ -338,8 +336,7 @@ public machine link_loans(
     callee: Span,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         remaining >(actual.count as u64) || remaining >(callee.count as u64) -> false,
@@ -374,8 +371,7 @@ public machine resolve_loans(
     table: @mutable Table,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let count: u64 = table.count;
     mutable changed: bool = false;
     transition {
@@ -391,8 +387,7 @@ public machine resolve_loans(
         changed: @mutable bool,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             count > links.rows.length || count > table.rows.length -> false,

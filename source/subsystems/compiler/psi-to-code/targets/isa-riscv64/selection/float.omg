@@ -75,8 +75,7 @@ machine push_selected(
     inst: |bnd|::RvSelectedInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition count < out.length {
         true -> {
             out[count] = inst;
@@ -284,8 +283,7 @@ public machine rv_select_float_predicate_into(
     pred_op: u8
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let mask: i64 = rv_float_predicate_mask(pred_op);
     transition mask == 0i64 {
         true -> count,
@@ -368,8 +366,7 @@ machine emit_mask_bool_into(
     bitmask: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let c1: u64 = push_selected(
         out,
@@ -430,8 +427,7 @@ public machine rv_select_float_classify_word_into(
     dest: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second_reg: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
@@ -570,8 +566,7 @@ public machine rv_select_float_result_policy_into(
     label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
@@ -814,8 +809,7 @@ public machine rv_select_float_minmax_into(
     done_label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
@@ -891,8 +885,7 @@ machine emit_saturating_narrow_clamp_into(
     in_range_label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second_reg: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
@@ -1125,8 +1118,7 @@ public machine rv_select_truncate_float_to_integer_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let bounds: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(carrier);
     transition !bounds.valid {
         true -> count,
@@ -1398,8 +1390,7 @@ public machine rv_select_float_nearest_op_into(
     arg2: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
     match arith_op {

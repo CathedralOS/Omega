@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_envelope_and_endian_bit_conflicts()
     satisfies StructuralTypeFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f_with_storage: [|stf|::FieldDeclSpec; 1] = [|stf|::FieldDeclSpec { field_id: 1u64, identity: 10u32, is_erased_relevance: false, field_kind: |stf|::FIELD_SCALAR, has_valid_atomic_scalar: false, structural_type_id: 0u64, erased_type_identity: 0u32, has_storage: true, has_byte_offset: true, byte_offset: 0u64, has_element_stride: false, element_stride: 0u64, bit_start: 0u64, bit_end: 8u64, has_bit_range: true, overlay_group: 0u32, has_overlay_group: false }];
     let no_fields: [|stf|::FieldDeclSpec; 0] = [];
 
@@ -79,8 +77,7 @@ public machine test_envelope_and_endian_bit_conflicts()
 
 public machine test_catalog_type_shape_validation()
     satisfies StructuralTypeFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [u64; 2] = [1u64, 2u64];
     let referents: [u64; 1] = [10u64];
     let attachments: [u64; 1] = [2u64];

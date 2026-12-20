@@ -83,8 +83,7 @@ public machine insert_body(
     item: BodyBindingPair
 ) -> u64
     requires count < 18446744073709551615u64
-    ensures result <= count + 1
-{
+    ensures result <= count + 1 {
     transition count <= out.length {
         false -> count + 1,
         true -> {
@@ -109,8 +108,7 @@ public machine insert_body(
     ) -> u64
         requires len <= out.length && idx <= len
         ensures result <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> len,
             true ->
@@ -127,8 +125,7 @@ public machine insert_body(
         cursor: u64
     )
         requires pos <= cursor && cursor < out.length
-        terminates by cursor - pos
-    {
+        terminates by cursor - pos {
         transition cursor > pos {
             false -> {},
             true -> {
@@ -145,8 +142,7 @@ public machine body_bindings_equal(
     right: @[BodyBindingPair],
     right_len: u64
 ) -> bool
-    requires left_len <= left.length && right_len <= right.length
-{
+    requires left_len <= left.length && right_len <= right.length {
     match left_len != right_len {
         true -> false,
         false -> cmp_loop(left, right, left_len, 0u64)
@@ -159,8 +155,7 @@ public machine body_bindings_equal(
         idx: u64
     ) -> bool
         requires len <= left.length && len <= right.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->
@@ -189,8 +184,7 @@ machine count_executable_machines(
 ) -> u64
     requires machine_index <= machines.length
     requires executable_count <= machine_index
-    terminates by (machines.length - machine_index) -> |nat|::Nat::Descending
-{
+    terminates by (machines.length - machine_index) -> |nat|::Nat::Descending {
     transition machine_index >= machines.length {
         true -> {
             executable_count
@@ -233,8 +227,7 @@ public machine contains_identifier(
     identifier_index: u64
 ) -> bool
     requires identifier_index <= identifiers.length
-    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending
-{
+    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending {
     transition identifier_index >= identifiers.length {
         true -> {
             false
@@ -322,8 +315,7 @@ machine collect(
     current: FoldedClosure
 ) -> FoldedClosure
     requires i <= rows.length && plans.length == independent.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition {
         i == rows.length || current.status != FOLD_OK -> current,
         _ -> {
@@ -368,8 +360,7 @@ machine bind_row(
     current: FoldedClosure
 ) -> FoldedClosure
     requires i <= choices.length
-    terminates by choices.length - i
-{
+    terminates by choices.length - i {
     transition {
         i == choices.length -> current,
         current.body_count == 18446744073709551615u64 -> FoldedClosure { status: FOLD_ERR_OUTPUT_CAPACITY, .. },
@@ -445,8 +436,7 @@ machine insert_dependency(
     i: u64
 ) -> u64
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition {
         count > output.length -> count,
         i < count && precedes(output[i], dep) -> insert_dependency(output, count, dep, i + 1),
@@ -465,8 +455,7 @@ machine insert_dependency(
         i: u64
     )
         requires start <= i && i < output.length
-        terminates by i - start
-    {
+        terminates by i - start {
         transition i > start {
             false -> {},
             true -> {

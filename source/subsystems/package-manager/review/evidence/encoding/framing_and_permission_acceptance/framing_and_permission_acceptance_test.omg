@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_bounded_reader_accounting_and_escaped_atoms()
     satisfies FramingAndPermissionAcceptanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Bounded reader: empty field fast-path, non-empty field, bool, zero-count sequence fast-path, nesting limits
     // Buffer: [len=0 (8 bytes), len=3 (8 bytes), 'a', 'b', 'c', bool=1, seq_count=0 (8 bytes)]
     let stream: [u8; 28] = [
@@ -169,8 +167,7 @@ public machine test_bounded_reader_accounting_and_escaped_atoms()
 
 public machine test_foreign_locators_and_permission_acceptance()
     satisfies FramingAndPermissionAcceptanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Foreign locator target/NUL validation
     let lib: [u8; 4] = [108u8, 105u8, 98u8, 99u8];
     let sym: [u8; 4] = [114u8, 101u8, 97u8, 100u8];
@@ -230,8 +227,7 @@ public machine test_foreign_locators_and_permission_acceptance()
 
 public machine test_wired_framing_and_permission_acceptance_entrypoints()
     satisfies FramingAndPermissionAcceptanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::framing_matches_escaped_bytes("abc", "abc"));
     require_true(!|ep|::framing_matches_escaped_bytes("abc", "xyz"));
 

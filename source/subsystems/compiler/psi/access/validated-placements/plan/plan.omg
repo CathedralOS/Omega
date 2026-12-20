@@ -77,8 +77,7 @@ machine any_observation_has_demand(
     observation_index: u64
 ) -> bool
     requires observation_index <= observations.length
-    terminates by observations.length - observation_index
-{
+    terminates by observations.length - observation_index {
     match observation_index == observations.length {
         true -> false,
         false ->
@@ -109,8 +108,7 @@ machine validate_callers_slice(
     caller_offset: u64
 ) -> bool
     requires slice_start <= caller_pool.length && slice_count <= caller_pool.length - slice_start && caller_offset <= slice_count
-    terminates by slice_count - caller_offset
-{
+    terminates by slice_count - caller_offset {
     match caller_offset == slice_count {
         true -> true,
         false -> {
@@ -131,8 +129,7 @@ machine find_governed_field_loop(
     search_span: u64
 ) -> u64
     requires low_index <= fields.length && search_span <= fields.length - low_index
-    terminates by search_span
-{
+    terminates by search_span {
     match search_span == 0u64 {
         true -> fields.length,
         false -> {
@@ -211,8 +208,7 @@ machine validate_caller_rows(
     row_index: u64
 ) -> u8
     requires row_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     match row_index == rows.length {
         true -> PLAN_OK,
         false -> {
@@ -243,8 +239,7 @@ machine validate_observation_rows(
     observation_index: u64
 ) -> u8
     requires observation_index <= observations.length
-    terminates by observations.length - observation_index
-{
+    terminates by observations.length - observation_index {
     match observation_index == observations.length {
         true -> PLAN_OK,
         false -> {
@@ -270,8 +265,7 @@ machine governed_fields_strictly_ascending_step(
 ) -> bool
     requires field_index >= 1u64
     requires field_index <= fields.length
-    terminates by fields.length - field_index
-{
+    terminates by fields.length - field_index {
     transition field_index == fields.length {
         true -> true,
         false -> {

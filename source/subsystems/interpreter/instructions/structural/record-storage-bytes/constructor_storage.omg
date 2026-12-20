@@ -62,8 +62,7 @@ machine prefix_matches_slice_loop(
     requires prefix_len <= prefix.length
     requires prefix_len <= full.length
     requires idx <= prefix_len
-    terminates by prefix_len - idx
-{
+    terminates by prefix_len - idx {
     transition (idx >= prefix_len) {
         true -> true,
         false -> {
@@ -88,8 +87,7 @@ machine copy_u64_slice_loop(
     requires dst_offset <= dst.length
     requires count <= dst.length - dst_offset
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -110,8 +108,7 @@ public machine relocate_place_into(
     home_segments: @[u64],
     out_segments: @mutable [u64]
 ) -> RelocateSliceResult
-    ensures !result.matched || result.len <= out_segments.length
-{
+    ensures !result.matched || result.len <= out_segments.length {
     transition (home_identity != source_identity || home_segments.length < source_segments.length) {
         true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
         false -> {
@@ -152,8 +149,7 @@ public machine relocate_place(
 ) -> RelocateResult
     requires source.len <= 8u64
     requires destination.len <= 8u64
-    requires home.len <= 8u64
-{
+    requires home.len <= 8u64 {
     mutable out_segs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let res: RelocateSliceResult = relocate_place_into(
         source.opaque_identity,
@@ -223,8 +219,7 @@ public machine packed_scalars_slice_step(
     requires total_count <= 65536u64
     requires axis_length <= 65536u64
     ensures result.start <= 65536u64
-    ensures result.count <= 65536u64
-{
+    ensures result.count <= 65536u64 {
     let step: PackedSliceResult = packed_scalars_slice_step_unbounded(start, total_count, axis_length, axis_index);
     transition (step.ok && step.start <= 65536u64 && step.count <= 65536u64) {
         true -> step,
@@ -240,8 +235,7 @@ machine decompose_coords_slice_loop(
 ) -> bool
     requires dims.length <= out_coords.length
     requires pos_from_end <= dims.length
-    terminates by dims.length - pos_from_end
-{
+    terminates by dims.length - pos_from_end {
     transition (pos_from_end >= dims.length) {
         true -> remaining == 0u64,
         false -> {
@@ -279,8 +273,7 @@ public machine leaf_coords_for_ordinal(
     rank: u64,
     leaf_ordinal: u64
 ) -> LeafCoords
-    requires rank <= 4u64
-{
+    requires rank <= 4u64 {
     mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let res: LeafCoordsSliceResult = leaf_coords_for_ordinal_into(@dims[0u64..rank], leaf_ordinal, @mutable out[..]);
     LeafCoords { ok: res.ok, rank: rank, coords: out }
@@ -291,8 +284,7 @@ machine min_u64(
     b: u64
 ) -> u64
     ensures result <= a
-    ensures result <= b
-{
+    ensures result <= b {
     transition (a <= b) {
         true -> a,
         false -> b
@@ -323,8 +315,7 @@ machine any_place_overlaps_slice_loop(
 ) -> bool
     requires binding_count <= bindings.length
     requires idx <= binding_count
-    terminates by binding_count - idx
-{
+    terminates by binding_count - idx {
     transition (idx >= binding_count) {
         true -> false,
         false -> {
@@ -355,8 +346,7 @@ machine any_place_overlaps_csr_loop(
     requires binding_identities.length == binding_offsets.length
     requires binding_identities.length == binding_lengths.length
     requires idx <= binding_identities.length
-    terminates by binding_identities.length - idx
-{
+    terminates by binding_identities.length - idx {
     transition (idx >= binding_identities.length) {
         true -> false,
         false -> {
@@ -419,8 +409,7 @@ public machine resident_field_has_bindings_check_csr(
     target_segments: @[u64]
 ) -> bool
     requires binding_identities.length == binding_offsets.length
-    requires binding_identities.length == binding_lengths.length
-{
+    requires binding_identities.length == binding_lengths.length {
     transition (owner_writes_count > 0u64) {
         true -> true,
         false -> any_place_overlaps_csr_loop(binding_identities, binding_offsets, binding_lengths, binding_segments, target_identity, target_segments, 0u64)
@@ -435,8 +424,7 @@ public machine resident_field_has_bindings_check_slice(
     target_identity: u64,
     target_segments: @[u64]
 ) -> bool
-    requires binding_count <= bindings.length
-{
+    requires binding_count <= bindings.length {
     transition (owner_writes_count > 0u64) {
         true -> true,
         false -> any_place_overlaps_slice_loop(bindings, binding_count, target_identity, target_segments, 0u64)
@@ -451,8 +439,7 @@ public machine resident_field_has_bindings_check(
     target: RuntimePlace
 ) -> bool
     requires bindings.len <= 8u64
-    requires target.len <= 8u64
-{
+    requires target.len <= 8u64 {
     resident_field_has_bindings_check_slice(owner_writes_count, @bindings.places[..], bindings.len, target.opaque_identity, @target.segments[0u64..target.len])
 }
 

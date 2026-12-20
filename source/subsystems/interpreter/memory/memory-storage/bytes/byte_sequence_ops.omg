@@ -263,8 +263,7 @@ machine validate_byte_cells_step(
     idx: u64
 ) -> u32
     requires idx <= cells.length
-    terminates by cells.length - idx
-{
+    terminates by cells.length - idx {
     match idx == cells.length {
         true -> BSO_OK,
         false -> {
@@ -310,8 +309,7 @@ machine copy_u8_slice_step(
     idx: u64
 ) -> u32
     requires src.length == dst.length && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx == src.length {
         true -> BSO_OK,
         false -> {
@@ -337,8 +335,7 @@ machine copy_cells_to_u8_step(
     idx: u64
 ) -> u32
     requires cells.length == dst.length && idx <= cells.length
-    terminates by cells.length - idx
-{
+    terminates by cells.length - idx {
     match idx == cells.length {
         true -> BSO_OK,
         false -> {
@@ -374,8 +371,7 @@ machine bytes_equal_step(
     idx: u64
 ) -> bool
     requires left.length == right.length && idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     match idx == left.length {
         true -> true,
         false ->
@@ -403,8 +399,7 @@ machine bytes_equal_cells_step(
     idx: u64
 ) -> bool
     requires bytes.length == cells.length && idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx == bytes.length {
         true -> true,
         false -> {
@@ -526,8 +521,7 @@ machine copy_into_offset_step(
     idx: u64
 ) -> u32
     requires dst_base <= dst.length && src.length <= dst.length - dst_base && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx == src.length {
         true -> BSO_OK,
         false -> {
@@ -808,8 +802,7 @@ machine write_le_lanes_step(
     shifted_value: u64
 ) -> u32
     requires remaining <= bytes.length && cursor <= bytes.length - remaining
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> BSO_OK,
         false -> {
@@ -969,8 +962,7 @@ machine field_identity_exists_step(
     idx: u64
 ) -> bool
     requires idx <= field_identities.length
-    terminates by field_identities.length - idx
-{
+    terminates by field_identities.length - idx {
     match idx == field_identities.length {
         true -> false,
         false ->
@@ -1002,8 +994,7 @@ machine all_root_claims_disjoint_step(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match idx == claims.length {
         true -> true,
         false -> {

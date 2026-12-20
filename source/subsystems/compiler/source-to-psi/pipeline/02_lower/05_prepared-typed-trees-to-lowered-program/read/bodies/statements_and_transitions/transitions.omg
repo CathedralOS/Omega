@@ -66,8 +66,7 @@ machine count_present_tests(
     requires idx <= test_present.length
     requires acc <= idx
     ensures result <= test_present.length
-    terminates by test_present.length - idx
-{
+    terminates by test_present.length - idx {
     match idx < test_present.length {
         false -> acc,
         true -> {

@@ -13,8 +13,7 @@ public trait Stage07PackageCallablesTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_empty_and_unnamed_openings_short_circuit()
     satisfies Stage07PackageCallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let openings: [|pc|::PackageOpeningRow; 1] = [|pc|::PackageOpeningRow { state_symbol: 10u64, witness_start: 0u64, witness_count: 1u64 }];
     let unnamed_witness: [|pc|::WitnessRefRow; 1] = [|pc|::WitnessRefRow { is_named: false, symbol: 0u64 }];
     let projections: [|pc|::PackageProjectionRow; 1] = [|pc|::PackageProjectionRow { opening_index: 0u64, result_type_id: 1u64, is_callable: true, callable_symbol: 99u64 }];
@@ -79,8 +77,7 @@ public machine test_empty_and_unnamed_openings_short_circuit()
 
 public machine test_projected_and_repacked_bindings_deduplicate()
     satisfies Stage07PackageCallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Opening 0 in state 10 binds named witness 200 (duplicated to test dedup) and 201.
     let openings: [|pc|::PackageOpeningRow; 1] = [|pc|::PackageOpeningRow { state_symbol: 10u64, witness_start: 0u64, witness_count: 3u64 }];
     let witnesses: [|pc|::WitnessRefRow; 3] = [

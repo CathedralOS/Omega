@@ -5,6 +5,7 @@ public const REUSE_MAX_SNAPSHOTS: u64 = 4096u64;
 
 public data ReuseSnapshotKey [copy] {
     machine: u64;
+
     model_sig: u64;
     keys_sig: u64;
     ranges_sig: u64;
@@ -43,6 +44,7 @@ public machine reuse_snapshot_key_eq(
     right: ReuseSnapshotKey
 ) -> bool {
     left.
+
     machine == right.machine && left.class_id == right.class_id && left.model_sig == right.model_sig && left.keys_sig == right.keys_sig && left.has_ranges == right.has_ranges && left.ranges_sig == right.ranges_sig && left.input_sig == right.input_sig && left.env_sig == right.env_sig
 }
 
@@ -52,8 +54,7 @@ machine u64_is_sorted_loop(
     idx: u64
 ) -> bool
     requires len <= items.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition len < 2u64 || idx >= len - 1u64 {
         true -> true,
         _ -> {
@@ -71,8 +72,7 @@ machine u64_sift_down(
     root: u64
 )
     requires len <= items.length && root < len
-    terminates by len - root
-{
+    terminates by len - root {
     let tail_count: u64 = len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -108,8 +108,7 @@ machine u64_heapify_loop(
     rem: u64
 )
     requires len <= items.length && rem <= len
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> {},
         _ -> {
@@ -125,8 +124,7 @@ machine u64_drain_heap_loop(
     end: u64
 )
     requires end <= items.length
-    terminates by end
-{
+    terminates by end {
     transition end <= 1u64 {
         true -> {},
         _ -> {
@@ -143,8 +141,7 @@ machine u64_drain_heap_loop(
 machine safe_half(
     n: u64
 ) -> u64
-    ensures result <= n
-{
+    ensures result <= n {
     let h: u64 = n / 2u64;
     transition h <= n {
         true -> h,
@@ -156,8 +153,7 @@ public machine reuse_sort_u64_heapsort(
     items: @mutable [u64],
     len: u64
 )
-    requires len <= items.length
-{
+    requires len <= items.length {
     transition len <= 1u64 {
         true -> {},
         _ -> {
@@ -179,8 +175,7 @@ machine contains_sorted_u64_loop(
     needle: u64
 ) -> bool
     requires low_index <= items.length && remaining_span <= items.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> false,
         _ -> {
@@ -210,8 +205,7 @@ public machine reuse_contains_sorted_u64(
     len: u64,
     needle: u64
 ) -> bool
-    requires len <= items.length
-{
+    requires len <= items.length {
     contains_sorted_u64_loop(items, 0u64, len, needle)
 }
 
@@ -221,8 +215,7 @@ machine snapshots_is_sorted_loop(
     idx: u64
 ) -> bool
     requires len <= rows.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition len < 2u64 || idx >= len - 1u64 {
         true -> true,
         _ -> {
@@ -240,8 +233,7 @@ machine snapshots_sift_down(
     root: u64
 )
     requires len <= rows.length && root < len
-    terminates by len - root
-{
+    terminates by len - root {
     let tail_count: u64 = len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -277,8 +269,7 @@ machine snapshots_heapify_loop(
     rem: u64
 )
     requires len <= rows.length && rem <= len
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> {},
         _ -> {
@@ -294,8 +285,7 @@ machine snapshots_drain_heap_loop(
     end: u64
 )
     requires end <= rows.length
-    terminates by end
-{
+    terminates by end {
     transition end <= 1u64 {
         true -> {},
         _ -> {
@@ -313,8 +303,7 @@ public machine reuse_sort_snapshots_heapsort(
     rows: @mutable [ReuseSnapshot],
     len: u64
 )
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     transition len <= 1u64 {
         true -> {},
         _ -> {
@@ -339,8 +328,7 @@ machine compact_non_excluded_loop(
 ) -> u64
     requires row_count <= rows.length && excluded_len <= excluded.length && write_idx <= read_idx && read_idx <= row_count
     ensures result <= row_count
-    terminates by row_count - read_idx
-{
+    terminates by row_count - read_idx {
     transition read_idx >= row_count {
         true -> write_idx,
         _ -> {
@@ -364,8 +352,7 @@ public machine reuse_prepare_into(
     excluded_len: u64
 ) -> u64
     requires row_count <= rows.length && excluded_len <= excluded_machines.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     reuse_sort_u64_heapsort(excluded_machines, excluded_len);
     let kept: u64 = retain_if_excluded(rows, row_count, excluded_machines, excluded_len);
     reuse_sort_snapshots_heapsort(rows, kept);
@@ -379,8 +366,7 @@ machine retain_if_excluded(
     excluded_len: u64
 ) -> u64
     requires row_count <= rows.length && excluded_len <= excluded.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     transition excluded_len == 0u64 {
         true -> row_count,
         _ -> compact_non_excluded_loop(rows, row_count, excluded, excluded_len, 0u64, 0u64)
@@ -396,8 +382,7 @@ machine partition_point_loop(
 ) -> u64
     requires row_count <= rows.length && low_index <= row_count && remaining_span <= row_count - low_index
     ensures result <= row_count
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         _ -> {
@@ -422,8 +407,7 @@ public machine reuse_partition_point(
     machine_id: u64
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     partition_point_loop(rows, row_count, 0u64, row_count, machine_id)
 }
 
@@ -434,8 +418,7 @@ machine lookup_scan_machine_loop(
     query: ReuseSnapshotKey
 ) -> ReuseLookupResult
     requires row_count <= rows.length && idx <= row_count
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     transition idx >= row_count {
         true -> ReuseLookupResult { index: 0u64, output_sig: 0u64, hit: false, changed: false },
         _ -> {
@@ -473,8 +456,7 @@ public machine reuse_lookup(
     query: ReuseSnapshotKey,
     counters: @mutable ReuseCounters
 ) -> ReuseLookupResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     counters.eligible = row_count;
     let start: u64 = reuse_partition_point(rows, row_count, query.machine);
     let res: ReuseLookupResult = lookup_scan_machine_loop(rows, row_count, start, query);
@@ -499,8 +481,7 @@ public machine reuse_capture_into(
     changed: bool
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     let effective_cap: u64 = min_u64(capacity_cap, REUSE_MAX_SNAPSHOTS);
     transition row_count < effective_cap && row_count < rows.length {
         true -> {

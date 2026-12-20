@@ -89,8 +89,7 @@ public machine align_up_8(
 ) -> u64
     reaches none
     requires value <= 1000000000u64
-    ensures result >= value && result <= value + 8u64
-{
+    ensures result >= value && result <= value + 8u64 {
     let rem: u64 = value % 8u64;
     match rem == 0u64 {
         true -> value,
@@ -108,8 +107,7 @@ public machine plan_function_meta_signature(
 ) -> FunctionSignatureSummary
     reaches none
     requires scalar_param_count <= 1000u64
-    requires structural_param_count <= 1000u64
-{
+    requires structural_param_count <= 1000u64 {
     let base_params: u64 = scalar_param_count + structural_param_count;
     match result_kind == RESULT_UNIT {
         true -> FunctionSignatureSummary {
@@ -179,8 +177,7 @@ public machine register_indirect_table_target_slices(
     machine_id: u64,
     wasm_func_index: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let count: u64 = $entry_count;
     match count > machine_ids.length || count > wasm_func_indices.length {
         true -> 0u64,
@@ -212,8 +209,7 @@ public machine register_indirect_table_target_slices(
         reaches none
         requires count <= ids.length
         requires entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         transition entry_index < count {
             false -> 0u64,
             true ->
@@ -230,8 +226,7 @@ public machine register_indirect_table_target(
     machine_id: u64,
     wasm_func_index: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     mutable count: u64 = match registry.entry_count <= MAX_TABLE_SLOTS {
         true -> registry.entry_count,
         false -> MAX_TABLE_SLOTS
@@ -255,8 +250,7 @@ public machine plan_coroutine_arg_result_layout(
 ) -> CoroutineArgResultLayout
     reaches none
     requires scalar_param_count <= 1000u64
-    requires sret_size_bytes <= 1000000u64
-{
+    requires sret_size_bytes <= 1000000u64 {
     let invalid: CoroutineArgResultLayout = CoroutineArgResultLayout {
         ok: false,
         result_offset_bytes: 0u64,
@@ -303,8 +297,7 @@ public machine plan_coroutine_arg_result_layout(
     ) -> u64
         reaches none
         requires param_index <= sizes.length
-        terminates by sizes.length - param_index
-    {
+        terminates by sizes.length - param_index {
         match param_index < sizes.length {
             false -> cursor,
             true -> {
@@ -330,8 +323,7 @@ public machine compute_atomic_scalar_geometry(
     int_bit_width: u64,
     int_is_signed: bool
 ) -> AtomicScalarGeometry
-    reaches none
-{
+    reaches none {
     let invalid: AtomicScalarGeometry = AtomicScalarGeometry {
         byte_size: 0u8,
         align_log2: 0u32,
@@ -404,8 +396,7 @@ public machine decide_atomic_result_adapt(
     target_is_i64: bool,
     target_is_i32: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match !is_64_bit && target_is_i64 {
         true ->
             match is_signed {
@@ -436,8 +427,7 @@ public machine toposort_worker_machines_csr(
     stack_buf: @mutable [WorkerVisitFrame],
     out_ordered_ids: @mutable [u64]
 ) -> WorkerTopoOutcome
-    reaches none
-{
+    reaches none {
     let total: u64 = nodes.length;
     let invalid: WorkerTopoOutcome = WorkerTopoOutcome { ok: false, ordered_count: 0u64 };
     match total > 1048576u64 || total > state_buf.length || total > out_ordered_ids.length || total > stack_buf.length {
@@ -487,8 +477,7 @@ public machine toposort_worker_machines_csr(
         reaches none
         requires cursor <= rows.length && acc_deps <= 4194304u64
         ensures !result.ok || result.total_deps <= 4194304u64
-        terminates by rows.length - cursor
-    {
+        terminates by rows.length - cursor {
         transition cursor < rows.length {
             false -> WorkerDepScan { ok: true, total_deps: acc_deps },
             true -> {
@@ -508,8 +497,7 @@ public machine toposort_worker_machines_csr(
     )
         reaches none
         requires count <= buf.length && cursor <= count
-        terminates by count - cursor
-    {
+        terminates by count - cursor {
         transition cursor < count {
             false -> {},
             true -> {
@@ -525,8 +513,7 @@ public machine toposort_worker_machines_csr(
         count_ref: @mutable u64,
         ok_ref: @mutable bool
     )
-        reaches none
-    {
+        reaches none {
         let current: u64 = $count_ref;
         match current < stack_buf.length {
             true -> {
@@ -548,8 +535,7 @@ public machine toposort_worker_machines_csr(
     )
         reaches none
         requires remaining <= total_count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -568,8 +554,7 @@ public machine toposort_worker_machines_csr(
         reaches none
         requires count <= rows.length && cursor <= count
         ensures result <= count
-        terminates by count - cursor
-    {
+        terminates by count - cursor {
         transition cursor < count {
             false -> count,
             true ->
@@ -593,8 +578,7 @@ public machine toposort_worker_machines_csr(
         reaches none
         requires count <= rows.length && count <= state_buf.length
         requires remaining <= node_deps.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -635,8 +619,7 @@ public machine toposort_worker_machines_csr(
         reaches none
         requires count <= rows.length && count <= state_buf.length && count <= out_ordered_ids.length
         requires stack_buf.length > 0u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && $stack_count_ref > 0u64 && $ok_ref {
             false -> {},
             true -> {
@@ -754,8 +737,7 @@ public machine toposort_worker_machines(
     nodes: @[WorkerDepNode],
     output: @mutable WorkerTopoOrder
 )
-    reaches none
-{
+    reaches none {
     output.ordered_count = 0u64;
     match nodes.length > MAX_WORKER_NODES || !validate_worker_deps(nodes, 0u64) {
         true -> {
@@ -786,8 +768,7 @@ public machine toposort_worker_machines(
     ) -> bool
         reaches none
         requires cursor <= rows.length
-        terminates by rows.length - cursor
-    {
+        terminates by rows.length - cursor {
         transition cursor < rows.length {
             false -> true,
             true ->
@@ -808,8 +789,7 @@ public machine toposort_worker_machines(
         reaches none
         requires dep_count <= 4u64 && dep_count <= src.length && dep_idx <= dep_count
         requires dst.length == 64u64 && base_cursor <= 60u64
-        terminates by dep_count - dep_idx
-    {
+        terminates by dep_count - dep_idx {
         transition dep_idx < dep_count {
             false -> {},
             true -> {
@@ -830,8 +810,7 @@ public machine toposort_worker_machines(
         requires rows.length <= 16u64 && rows.length <= out_rows.length && idx <= rows.length
         requires out_deps.length == 64u64 && dep_cursor <= idx * 4u64
         ensures result <= 64u64
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> dep_cursor,
             true -> {

@@ -13,8 +13,7 @@ public machine validate_witness_tuple(
     openings: @[|cons|::OpeningWitnessRow],
     machine_id: u64
 ) -> |cons|::WitnessCheckResult
-    requires witnesses.length == witness_resolved.length
-{
+    requires witnesses.length == witness_resolved.length {
     |cons|::validate_witness_tuple(schema_witness_count, witnesses, witness_resolved, abstract_types, openings, machine_id)
 }
 

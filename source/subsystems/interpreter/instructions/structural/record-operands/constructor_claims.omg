@@ -94,8 +94,7 @@ machine find_transported(
     claim_id: u64
 ) -> u64
     requires idx <= MAX_OP_CLAIMS
-    terminates by MAX_OP_CLAIMS - idx
-{
+    terminates by MAX_OP_CLAIMS - idx {
     transition (idx >= len || idx >= MAX_OP_CLAIMS) {
         true -> MAX_OP_CLAIMS,
         false -> {
@@ -117,8 +116,7 @@ machine count_unconsumed(
     requires claim_index <= MAX_OP_CLAIMS
     requires unconsumed_count <= claim_index
     ensures result <= MAX_OP_CLAIMS
-    terminates by MAX_OP_CLAIMS - claim_index
-{
+    terminates by MAX_OP_CLAIMS - claim_index {
     transition (claim_index >= transported_count || claim_index >= MAX_OP_CLAIMS) {
         true -> unconsumed_count,
         false -> {
@@ -138,8 +136,7 @@ machine contains_bound_id(
     claim_id: u64
 ) -> bool
     requires idx <= MAX_OP_CLAIMS
-    terminates by MAX_OP_CLAIMS - idx
-{
+    terminates by MAX_OP_CLAIMS - idx {
     transition (idx >= len || idx >= MAX_OP_CLAIMS) {
         true -> false,
         false -> {
@@ -185,8 +182,7 @@ machine bind_loop(
 ) -> BoundClaimResult
     requires idx <= MAX_OP_CLAIMS
     requires b_len <= MAX_OP_CLAIMS
-    terminates by MAX_OP_CLAIMS - idx
-{
+    terminates by MAX_OP_CLAIMS - idx {
     transition (idx >= count || idx >= MAX_OP_CLAIMS) {
         true -> {
             transition (remaining_unconsumed != 0u64) {
@@ -303,8 +299,7 @@ machine find_transported_slice(
     requires transported_count <= transported.length
     requires claim_index <= transported_count
     ensures result <= transported_count
-    terminates by transported_count - claim_index
-{
+    terminates by transported_count - claim_index {
     transition (claim_index >= transported_count) {
         true -> transported_count,
         false -> {
@@ -327,8 +322,7 @@ machine count_unconsumed_slice(
     requires claim_index <= transported_count
     requires unconsumed_count <= claim_index
     ensures result <= transported_count
-    terminates by transported_count - claim_index
-{
+    terminates by transported_count - claim_index {
     transition (claim_index >= transported_count) {
         true -> unconsumed_count,
         false -> {
@@ -349,8 +343,7 @@ machine contains_bound_id_slice(
 ) -> bool
     requires bound_count <= bound_ids.length
     requires entry_index <= bound_count
-    terminates by bound_count - entry_index
-{
+    terminates by bound_count - entry_index {
     transition (entry_index >= bound_count) {
         true -> false,
         false -> {
@@ -378,8 +371,7 @@ machine bind_claims_slice_loop(
     requires binding_index <= binding_count
     requires transported_count <= transported.length
     requires bound_count <= out_bound_ids.length
-    terminates by binding_count - binding_index
-{
+    terminates by binding_count - binding_index {
     transition (binding_index >= binding_count) {
         true -> {
             transition (remaining_unconsumed != 0u64) {

@@ -33,8 +33,7 @@ public machine planning_and_proposal_resolve_command_targets_into(
     scratch_req: @mutable [u64],
     output: @mutable [u64]
 ) -> |cl|::TargetResolveOutcome
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     |cl|::resolve_command_targets_into(requested, accepted, has_host_target, host_target, scratch_req, output)
 }
 
@@ -51,7 +50,6 @@ public machine planning_and_proposal_format_published_footer(
     target_count: u64,
     output: @mutable [u8]
 ) -> |cl|::FooterWriteOutcome
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |cl|::format_published_footer(package_count, target_count, output)
 }

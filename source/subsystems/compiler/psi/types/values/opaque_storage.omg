@@ -47,8 +47,7 @@ machine bsearch_type_id(
 ) -> u64
     requires low <= high
     requires high <= types.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> types.length,
         false -> {
@@ -83,8 +82,7 @@ machine find_type_id_sorted(
     types_len: u64,
     id: u64
 ) -> u64
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     match types_len == 0u64 {
         true -> types.length,
         false ->
@@ -105,8 +103,7 @@ machine find_type_id_sorted(
         types_len: u64,
         id: u64
     ) -> u64
-        requires types_len > 0u64 && types_len <= types.length
-    {
+        requires types_len > 0u64 && types_len <= types.length {
         let first: u64 = types[0u64].id;
         match id <= first {
             true ->
@@ -148,8 +145,7 @@ machine plan_opaque_step(
     requires opaque_index <= opaque_len
     requires opaque_len <= opaque_ids.length
     requires opaque_len <= output.length
-    terminates by opaque_len - opaque_index
-{
+    terminates by opaque_len - opaque_index {
     transition opaque_index == opaque_len {
         true -> OPAQUE_OK,
         false -> {
@@ -193,8 +189,7 @@ machine apply_hide_step(
     requires types_len <= types.length
     requires saved_index <= saved_count
     requires saved_count <= saved.length
-    terminates by saved_count - saved_index
-{
+    terminates by saved_count - saved_index {
     transition saved_index == saved_count {
         true -> true,
         false -> {
@@ -221,8 +216,7 @@ machine types_sorted_unique_nonzero_step(
     requires idx >= 1u64
     requires idx <= types_len
     requires types_len <= types.length
-    terminates by types_len - idx
-{
+    terminates by types_len - idx {
     transition idx == types_len {
         true -> true,
         false -> {
@@ -238,8 +232,7 @@ machine types_sorted_unique_nonzero(
     types: @[StructuralTypeRow],
     types_len: u64
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     transition types_len == 0u64 {
         true -> true,
         false -> {
@@ -259,8 +252,7 @@ machine saved_index_seen_before(
 ) -> bool
     requires idx <= limit
     requires limit <= saved.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> false,
         false -> {
@@ -281,8 +273,7 @@ public machine take_opaque_storage_shapes_into(
     out_items: @mutable [SavedOpaqueShape]
 ) -> SavedOpaqueShapesHeader
     requires types_len <= types.length
-    requires opaque_len <= opaque_ids.length
-{
+    requires opaque_len <= opaque_ids.length {
     transition opaque_len <= out_items.length {
         false -> SavedOpaqueShapesHeader { status: OPAQUE_ERR_BUFFER_TOO_SMALL, len: 0u64 },
         true -> {
@@ -312,8 +303,7 @@ public machine take_opaque_storage_shapes(
 ) -> SavedOpaqueShapes
     requires types_len <= types.length
     requires opaque_len <= opaque_ids.length
-    requires opaque_len <= 16u64
-{
+    requires opaque_len <= 16u64 {
     mutable items: [SavedOpaqueShape; 16];
     let header: SavedOpaqueShapesHeader = take_opaque_storage_shapes_into(types, types_len, opaque_ids, opaque_len, @mutable items[..]);
     SavedOpaqueShapes { status: header.status, len: header.len, items: items }
@@ -326,8 +316,7 @@ machine zero_bool_slice(
 )
     requires idx <= limit
     requires limit <= buf.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -349,8 +338,7 @@ machine verify_restore_step_with_seen(
     requires types_len <= seen_slots.length
     requires saved_index <= saved_count
     requires saved_count <= saved.length
-    terminates by saved_count - saved_index
-{
+    terminates by saved_count - saved_index {
     transition saved_index == saved_count {
         true -> true,
         false -> {
@@ -381,8 +369,7 @@ machine verify_restore_step(
     requires types_len <= types.length
     requires saved_index <= saved_count
     requires saved_count <= saved.length
-    terminates by saved_count - saved_index
-{
+    terminates by saved_count - saved_index {
     transition saved_index == saved_count {
         true -> true,
         false -> {
@@ -412,8 +399,7 @@ machine apply_restore_step(
     requires types_len <= types.length
     requires saved_index <= saved_count
     requires saved_count <= saved.length
-    terminates by saved_count - saved_index
-{
+    terminates by saved_count - saved_index {
     transition saved_index == saved_count {
         true -> true,
         false -> {
@@ -441,8 +427,7 @@ public machine restore_opaque_storage_shapes_into(
     types_len: u64,
     seen_slots: @mutable [bool]
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     let saved_count: u64 = header.len;
     transition header.status == OPAQUE_OK && saved_count <= saved.length {
         false -> OPAQUE_ERR_CHANGED_DURING_CHECK,
@@ -470,8 +455,7 @@ public machine restore_opaque_storage_shapes(
     types: @mutable [StructuralTypeRow],
     types_len: u64
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     let saved_count: u64 = saved.len;
     transition saved.status == OPAQUE_OK && saved_count <= 16u64 {
         false -> OPAQUE_ERR_CHANGED_DURING_CHECK,

@@ -13,8 +13,7 @@ public trait Stage06CallsTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine expect(
 
 public machine test_nominal_calls_positive_and_refusals()
     satisfies Stage06CallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine 1 (caller, has RecordIndexCompatibility) calls Machine 2 (callee with 2 total params, 1 value param, 1 structural param type 10, structural result type 20)
     // via normal operation site 100 and tail-call edge site 200.
     let machines: [|nc|::MachineRosterRow; 2] = [
@@ -318,8 +316,7 @@ public machine test_nominal_calls_positive_and_refusals()
 
 public machine test_generic_storage_binder_and_permission_checks()
     satisfies Stage06CallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|gs|::StructuralTypeRow; 3] = [
         |gs|::StructuralTypeRow {
             type_id: 1u32,
@@ -418,8 +415,7 @@ public machine test_generic_storage_binder_and_permission_checks()
 
 public machine test_machine_inputs_linear_association()
     satisfies Stage06CallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sources: [|mi|::SourceBranchRange; 3] = [
         |mi|::SourceBranchRange { branches_start: 0u64, branches_count: 2u64 },
         |mi|::SourceBranchRange { branches_start: 2u64, branches_count: 0u64 },
@@ -453,8 +449,7 @@ public machine test_machine_inputs_linear_association()
 
 public machine test_stage06_calls_and_storage_orphaned_and_unordered_refusals()
     satisfies Stage06CallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unordered machines must fail fast.
     let bad_machines: [|nc|::MachineRosterRow; 2] = [
         |nc|::MachineRosterRow {
@@ -551,8 +546,7 @@ public machine test_stage06_calls_and_storage_orphaned_and_unordered_refusals()
 
 public machine test_wired_arrivals_and_captured_contracts_entrypoints()
     satisfies Stage06CallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // arrivals::block_exists positive + negative twins
     expect(|entrypoints|::arrival_block_exists_in_dense_table(3u64, 2u64));
     expect(!|entrypoints|::arrival_block_exists_in_dense_table(3u64, 0u64));
@@ -571,8 +565,7 @@ public machine test_wired_arrivals_and_captured_contracts_entrypoints()
 
 public machine test_wired_local_calls_entrypoints()
     satisfies Stage06CallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. generic_storage: empty/valid positive + unordered types fail-closed twin
     let types_ok: [|gs|::StructuralTypeRow; 1] = [|gs|::StructuralTypeRow { identity_hash: 10u64, declaration_identity_hash: 10u64, type_id: 1u32, requires_count: 0u32, shape: |gs|::SHAPE_CONCRETE, multiplicity: 0u8, owns_linear_claim: false, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: false, has_quotient_carrier: false, has_scalar_restriction: false }];
     let types_unordered: [|gs|::StructuralTypeRow; 2] = [

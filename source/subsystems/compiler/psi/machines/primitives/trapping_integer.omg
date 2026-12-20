@@ -49,8 +49,7 @@ public machine trapping_int_map_operands_add(
 )
     requires delta <= 1000000u64
     requires op.op0 <= 1000000u64
-    requires op.op1 <= 1000000u64
-{
+    requires op.op1 <= 1000000u64 {
     transition op.kind == TRAP_INT_CONVERT {
         true -> {
             op.op0 = op.op0 + delta;

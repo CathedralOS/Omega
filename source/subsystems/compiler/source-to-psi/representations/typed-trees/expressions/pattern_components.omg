@@ -83,8 +83,7 @@ public data OpenVisitedBeginOutcome [copy] {
 public machine pc_visited_reset(
     tbl: @mutable PatternVisitedTable
 )
-    reaches none
-{
+    reaches none {
     tbl.len = 0u64;
     tbl.depth = 0u64;
 }
@@ -94,8 +93,7 @@ public machine pattern_coordinate_slot_hash(
     arena_index: u32,
     generation: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     let low: u64 = arena_index as u64;
     let generation_part: u64 = generation as u64;
     let mixed_a: u64 = low ^ (low << 17u64) ^ (low >> 7u64) ^ (generation_part << 29u64) ^ (generation_part >> 3u64);
@@ -121,8 +119,7 @@ machine probe_open_visited_begin_loop(
     requires slot_index < table_len
     ensures result.entry_index <= entry_count
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> OpenVisitedBeginOutcome { already_present: true, entry_index: 0u64, component: PC_NONE },
         false ->
@@ -195,8 +192,7 @@ public machine open_visited_begin(
     requires table_len <= slot_occupied.length
     requires table_len <= slot_entries.length
     ensures result.entry_index <= entry_count
-    reaches none
-{
+    reaches none {
     let start_slot: u64 = pattern_coordinate_slot_hash(arena_index, generation) % table_len;
     probe_open_visited_begin_loop(entries, entry_count, slot_occupied, slot_entries, table_len, start_slot, arena_index, generation, table_len)
 }
@@ -208,8 +204,7 @@ public machine open_visited_finish(
     component: u8
 )
     requires entry_index < entries.length
-    reaches none
-{
+    reaches none {
     let prev: PatternVisitedEntry = entries[entry_index];
     entries[entry_index] = PatternVisitedEntry {
         arena_index: prev.arena_index,
@@ -225,8 +220,7 @@ machine pc_clear_occupied_slice(
 )
     requires n <= slot_occupied.length && i <= n
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             slot_occupied[i] = false;
@@ -241,8 +235,7 @@ machine pc_is_leaf_source_slice(
     src_idx: u64
 ) -> bool
     requires src_idx < nodes.length
-    reaches none
-{
+    reaches none {
     let s: PatternExprNode = nodes[src_idx];
     transition s.kind == EXPR_BORROW || s.kind == EXPR_CAST || s.kind == EXPR_MATCH {
         true -> false,
@@ -286,8 +279,7 @@ machine pc_step_slices(
     requires depth <= frames.length
     requires substep <= 2u64
     reaches none
-    terminates by 4294967296u64 * rem_unvisited + 3u64 * rem_slots + substep
-{
+    terminates by 4294967296u64 * rem_unvisited + 3u64 * rem_slots + substep {
     match substep > 0u64 {
         false -> {
             transition depth == 0u64 {
@@ -823,8 +815,7 @@ public machine pattern_component_query_slices(
     frames: @mutable [PatternFrame],
     expr_idx: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     let table_len: u64 = match slot_occupied.length <= slot_entries.length {
         true -> slot_occupied.length,
         false -> slot_entries.length
@@ -860,8 +851,7 @@ public machine pattern_component_query(
     visited: @mutable PatternVisitedTable,
     expr_idx: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     pc_visited_reset(visited);
     mutable slot_occupied: [bool; 128] = zero_value::<[bool; 128]>();
     mutable slot_entries: [u64; 128] = zero_value::<[u64; 128]>();

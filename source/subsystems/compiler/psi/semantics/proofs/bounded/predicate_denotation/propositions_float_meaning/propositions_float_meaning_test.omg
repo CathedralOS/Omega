@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_congruence_and_timestamped_proof_forest()
     satisfies PropositionsFloatMeaningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable g: |pfm|::FloatEGraphState;
     |pfm|::egraph_init(@mutable g);
 
@@ -122,8 +120,7 @@ public machine test_congruence_and_timestamped_proof_forest()
 
 public machine test_multiply_then_add_and_widen_narrow_roundtrip()
     satisfies PropositionsFloatMeaningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable g: |pfm|::FloatEGraphState;
     |pfm|::egraph_init(@mutable g);
 
@@ -251,8 +248,7 @@ public machine test_multiply_then_add_and_widen_narrow_roundtrip()
 
 public machine test_literal_projection_closed_eval_and_balanced_join()
     satisfies PropositionsFloatMeaningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable g: |pfm|::FloatEGraphState;
     |pfm|::egraph_init(@mutable g);
 
@@ -370,8 +366,7 @@ public machine test_literal_projection_closed_eval_and_balanced_join()
 
 public machine test_float_egraph_unbounded_slices()
     satisfies PropositionsFloatMeaningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Allocate a 64-node / 128-edge / 256-adj / 128-user / 256-queue slice E-graph (> old 32/64/128 caps).
     mutable h: |pfm|::FloatEGraphHeader = zero_value::<|pfm|::FloatEGraphHeader>();
     mutable nodes: [|pfm|::FloatEGraphNode; 64] = zero_value::<[|pfm|::FloatEGraphNode; 64]>();
@@ -666,8 +661,7 @@ public machine test_float_egraph_unbounded_slices()
         i: u32
     )
         requires i <= 48u32
-        terminates by 48u32 - i
-    {
+        terminates by 48u32 - i {
         transition i < 48u32 {
             false -> {},
             true -> {
@@ -705,8 +699,7 @@ public machine test_float_egraph_unbounded_slices()
         i: u32
     )
         requires i <= 47u32
-        terminates by 47u32 - i
-    {
+        terminates by 47u32 - i {
         transition i < 47u32 {
             false -> {},
             true -> {

@@ -17,8 +17,7 @@ public machine formation_check_clause_applications(
     pool: @[u64],
     checkpoints: @mutable [|clauses|::CheckpointRow]
 ) -> |clauses|::ClauseCheckOut
-    requires call_count <= calls.length
-{
+    requires call_count <= calls.length {
     |clauses|::check_clause_applications(calls, call_count, pool, checkpoints)
 }
 
@@ -32,8 +31,7 @@ public machine formation_check_clause_applications_slices(
     checkpoints: @mutable [|clauses|::ClauseCheckpointHeader],
     checkpoint_words: @mutable [u64]
 ) -> |clauses|::ClauseCheckOut
-    requires call_count <= calls.length
-{
+    requires call_count <= calls.length {
     |clauses|::check_clause_applications_slices(calls, call_count, pool, completion_only_min, words_per_checkpoint, active_words, checkpoints, checkpoint_words)
 }
 
@@ -71,8 +69,7 @@ public machine formation_parse_decimal_natural(
     len: u64
 ) -> |proj|::DecimalParseOut
     requires start <= bytes.length
-    requires len <= bytes.length - start
-{
+    requires len <= bytes.length - start {
     |proj|::parse_decimal_natural(bytes, start, len)
 }
 
@@ -80,7 +77,6 @@ public machine formation_validate_interval_set(
     intervals: @[|proj|::IntervalPair],
     count: u64
 ) -> u64
-    requires count <= intervals.length
-{
+    requires count <= intervals.length {
     |proj|::validate_interval_set(intervals, count)
 }

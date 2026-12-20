@@ -182,8 +182,7 @@ machine debt_mask_loop(
     acc: u64
 ) -> u64
     requires pos <= 8u64
-    terminates by 8u64 - pos
-{
+    terminates by 8u64 - pos {
     transition (pos < formal_count && pos < 8u64) {
         false -> acc,
         true -> {

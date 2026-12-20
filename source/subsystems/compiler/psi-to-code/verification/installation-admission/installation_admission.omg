@@ -41,8 +41,7 @@ public machine ia_compute_simultaneous_placements_csr(
 ) -> u32
     requires entries.length <= |arr|::MAX_ARRIVAL_ENTRIES
     requires entries.length + 1u64 <= sim_offsets.length
-    requires sim_placements.length <= |arr|::MAX_SIMULTANEOUS_PLACEMENTS
-{
+    requires sim_placements.length <= |arr|::MAX_SIMULTANEOUS_PLACEMENTS {
     |arr|::compute_simultaneous_placements_csr(entries, sim_offsets, sim_placements)
 }
 
@@ -78,7 +77,6 @@ public machine ia_validate_installed_ram(
 public machine ia_bit_for_block(
     block_idx: u64
 ) -> u64
-    requires block_idx < 64u64
-{
+    requires block_idx < 64u64 {
     |sel|::bit_for_block(block_idx)
 }

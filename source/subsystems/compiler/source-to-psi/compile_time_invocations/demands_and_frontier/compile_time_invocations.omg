@@ -118,8 +118,7 @@ public data EvaluationOrchestrationSummary [copy] {
 public machine driver_refusal_is_none(
     refusal: DriverRefusalTag
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         DriverRefusalTag::None -> true,
         _ -> false
@@ -129,15 +128,13 @@ public machine driver_refusal_is_none(
 public machine specialized_scope_header_empty(
     entries_per_scope: u64
 ) -> SpecializedScopeHeader
-    reaches none
-{
+    reaches none {
     SpecializedScopeHeader { scope_count: 0u64, entries_per_scope: entries_per_scope }
 }
 
 public machine specialized_scope_table_empty(
 ) -> SpecializedScopeTable
-    reaches none
-{
+    reaches none {
     SpecializedScopeTable { scope_count: 0u64, .. }
 }
 
@@ -149,8 +146,7 @@ public machine specialized_scope_entry_at_slices(
     scope_index: u64,
     entry_offset: u64
 ) -> |demand_types|::SymbolKey
-    reaches none
-{
+    reaches none {
     match scope_index < header.scope_count && scope_index < scopes.length && scope_index < entry_counts.length {
         false -> |demand_types|::NO_SYMBOL_KEY,
         true -> {
@@ -174,8 +170,7 @@ public machine specialized_scope_entry_at_slices(
     ) -> |demand_types|::SymbolKey
         reaches none
         requires entry_start <= entries.length
-        requires entry_offset < entries.length - entry_start
-    {
+        requires entry_offset < entries.length - entry_start {
         let flat_index: u64 = entry_start + entry_offset;
         entries[flat_index]
     }
@@ -186,8 +181,7 @@ public machine specialized_scope_entry_at(
     scope_index: u64,
     entry_offset: u64
 ) -> |demand_types|::SymbolKey
-    reaches none
-{
+    reaches none {
     let header: SpecializedScopeHeader = SpecializedScopeHeader {
         scope_count: table.scope_count,
         entries_per_scope: SPECIALIZED_MAX_ENTRIES_PER_SCOPE
@@ -203,8 +197,7 @@ public machine specialized_scope_contains_entry_slices(
     scope_index: u64,
     target_symbol: |demand_types|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match scope_index < header.scope_count && scope_index < scopes.length && scope_index < entry_counts.length {
         false -> false,
         true -> {
@@ -239,8 +232,7 @@ public machine specialized_scope_contains_entry_slices(
         requires entry_start <= entries.length
         requires entry_count <= entries.length - entry_start
         requires entry_offset <= entry_count
-        terminates by entry_count - entry_offset
-    {
+        terminates by entry_count - entry_offset {
         transition entry_offset < entry_count {
             false -> false,
             true -> {
@@ -259,8 +251,7 @@ public machine specialized_scope_contains_entry(
     scope_index: u64,
     target_symbol: |demand_types|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     let header: SpecializedScopeHeader = SpecializedScopeHeader {
         scope_count: table.scope_count,
         entries_per_scope: SPECIALIZED_MAX_ENTRIES_PER_SCOPE
@@ -279,8 +270,7 @@ machine append_unique_scope_entry_slices(
     reaches none
     requires scope_index < header.scope_count
     requires scope_index < scopes.length
-    requires scope_index < entry_counts.length
-{
+    requires scope_index < entry_counts.length {
     match specialized_scope_contains_entry_slices(header, scopes, entry_counts, entries, scope_index, symbol) {
         true -> true,
         false -> {
@@ -309,8 +299,7 @@ machine find_product_operand(
     product_operands: @[ProductOperandRecord],
     application: |demand_types|::SymbolKey
 ) -> OperandLookup
-    reaches none
-{
+    reaches none {
     scan(product_operands, 0u64, application)
 
     machine scan(
@@ -320,8 +309,7 @@ machine find_product_operand(
     ) -> OperandLookup
         reaches none
         requires operand_index <= product_operands.length
-        terminates by product_operands.length - operand_index
-    {
+        terminates by product_operands.length - operand_index {
         transition operand_index < product_operands.length {
             false -> OperandLookup { found: false, operand_index: 0u64 },
             true ->
@@ -349,8 +337,7 @@ public machine extend_specialized_scopes_slices(
     output_entry_counts: @mutable [u64],
     output_entries: @mutable [|demand_types|::SymbolKey]
 ) -> SpecializedScopeOutcome
-    reaches none
-{
+    reaches none {
     match base_scopes.length <= output_scopes.length && base_scopes.length <= output_entry_counts.length {
         false -> SpecializedScopeOutcome {
                 refusal: DriverRefusalTag::FixedLayoutScopeInvalid,
@@ -430,8 +417,7 @@ public machine extend_specialized_scopes_slices(
         requires entry_start <= output_entries.length
         requires source_count <= output_entries.length - entry_start
         requires entry_offset <= source_count
-        terminates by source_count - entry_offset
-    {
+        terminates by source_count - entry_offset {
         transition entry_offset < source_count {
             false -> true,
             true ->
@@ -462,8 +448,7 @@ public machine extend_specialized_scopes_slices(
         requires base_scopes.length <= output_entry_counts.length
         requires scope_index <= base_scopes.length
         requires next_entry_start <= output_entries.length
-        terminates by base_scopes.length - scope_index
-    {
+        terminates by base_scopes.length - scope_index {
         transition scope_index < base_scopes.length {
             false -> true,
             true -> {
@@ -514,8 +499,7 @@ public machine extend_specialized_scopes_slices(
         requires output_header.scope_count <= output_scopes.length
         requires output_header.scope_count <= output_entry_counts.length
         requires scope_index <= output_header.scope_count
-        terminates by output_header.scope_count - scope_index
-    {
+        terminates by output_header.scope_count - scope_index {
         transition scope_index < output_header.scope_count {
             false -> true,
             true ->
@@ -568,8 +552,7 @@ public machine extend_specialized_scopes_slices(
         requires output_header.scope_count <= output_scopes.length
         requires output_header.scope_count <= output_entry_counts.length
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index < entries.length {
             false -> DriverRefusalTag::None,
             true -> {
@@ -620,8 +603,7 @@ public machine extend_specialized_scopes_slices(
         requires scope_index < output_scopes.length
         requires scope_index < output_entry_counts.length
         requires member_offset <= member_count
-        terminates by member_count - member_offset
-    {
+        terminates by member_count - member_offset {
         transition member_offset < member_count {
             false -> true,
             true ->
@@ -672,8 +654,7 @@ public machine extend_specialized_scopes_slices(
         requires scope_index < output_scopes.length
         requires scope_index < output_entry_counts.length
         requires capture_index <= captured_applications.length
-        terminates by captured_applications.length - capture_index
-    {
+        terminates by captured_applications.length - capture_index {
         transition capture_index < captured_applications.length {
             false -> true,
             true -> {
@@ -744,8 +725,7 @@ public machine extend_specialized_scopes_slices(
         requires scope_index < output_scopes.length
         requires scope_index < output_entry_counts.length
         requires provider_offset <= provider_count
-        terminates by provider_count - provider_offset
-    {
+        terminates by provider_count - provider_offset {
         transition provider_offset < provider_count {
             false -> true,
             true ->
@@ -874,8 +854,7 @@ public machine extend_specialized_scopes_slices(
         requires output_header.scope_count <= output_scopes.length
         requires output_header.scope_count <= output_entry_counts.length
         requires scope_index <= output_header.scope_count
-        terminates by output_header.scope_count - scope_index
-    {
+        terminates by output_header.scope_count - scope_index {
         transition scope_index < output_header.scope_count {
             false -> true,
             true -> {
@@ -921,8 +900,7 @@ public machine extend_specialized_scopes_slices(
         reaches none
         requires scope_count <= output_entry_counts.length
         requires scope_index <= scope_count
-        terminates by scope_count - scope_index
-    {
+        terminates by scope_count - scope_index {
         transition scope_index < scope_count {
             false -> running_total,
             true ->
@@ -948,8 +926,7 @@ public machine extend_specialized_scopes(
     captured_member_instances: @[|demand_types|::SymbolKey],
     output_table: @mutable SpecializedScopeTable
 ) -> SpecializedScopeOutcome
-    reaches none
-{
+    reaches none {
     mutable header: SpecializedScopeHeader = specialized_scope_header_empty(SPECIALIZED_MAX_ENTRIES_PER_SCOPE);
     let outcome: SpecializedScopeOutcome = extend_specialized_scopes_slices(
         program_identity,
@@ -973,8 +950,7 @@ public machine extend_specialized_scopes(
 machine map_settlement_status_to_refusal(
     settle_status: u8
 ) -> DriverRefusalTag
-    reaches none
-{
+    reaches none {
     match settle_status == |value_engine|::SETTLE_STATUS_OK {
         true -> DriverRefusalTag::None,
         false ->
@@ -1038,8 +1014,7 @@ machine retain_missing_targets(
     requires kept_count <= missing_behaviors.length
     ensures result.count <= missing_descriptors.length
     ensures result.count <= missing_behaviors.length
-    terminates by inventory_layouts.length - layout_index
-{
+    terminates by inventory_layouts.length - layout_index {
     transition layout_index < inventory_layouts.length {
         false -> RetainedTargetsOutcome { count: kept_count, overflowed: false },
         true -> {
@@ -1085,8 +1060,7 @@ machine slices_intersect(
 ) -> bool
     reaches none
     requires left_count <= left_symbols.length
-    requires right_count <= right_symbols.length
-{
+    requires right_count <= right_symbols.length {
     scan(left_symbols, left_count, 0u64, right_symbols, right_count)
 
     machine scan(
@@ -1100,8 +1074,7 @@ machine slices_intersect(
         requires left_count <= left_symbols.length
         requires right_count <= right_symbols.length
         requires left_index <= left_count
-        terminates by left_count - left_index
-    {
+        terminates by left_count - left_index {
         transition left_index < left_count {
             false -> false,
             true ->
@@ -1125,8 +1098,7 @@ machine append_symbol_subslice(
     requires range_end <= source_symbols.length
     requires written_count <= output_symbols.length
     ensures result <= output_symbols.length
-    terminates by range_end - range_offset
-{
+    terminates by range_end - range_offset {
     transition range_offset < range_end {
         false -> written_count,
         true ->
@@ -1152,8 +1124,7 @@ machine collect_descriptor_symbols(
     requires descriptor_index <= descriptors.length
     requires collected.count <= output_symbols.length
     ensures result.count <= output_symbols.length
-    terminates by descriptors.length - descriptor_index
-{
+    terminates by descriptors.length - descriptor_index {
     transition descriptor_index < descriptors.length && collected.complete {
         false -> collected,
         true -> {
@@ -1206,8 +1177,7 @@ machine count_precompilable_layout_policies_with_scratch(
     requires layout_index <= layout_descriptors.length
     requires non_layout_holder_count <= non_layout_holders.length
     requires precompiled_count <= layout_index
-    terminates by layout_descriptors.length - layout_index
-{
+    terminates by layout_descriptors.length - layout_index {
     transition layout_index < layout_descriptors.length {
         false -> precompiled_count,
         true -> {
@@ -1272,8 +1242,7 @@ machine append_kind_slice(
     requires written_count <= destination_behaviors.length
     ensures result <= destination_descriptors.length
     ensures result <= destination_behaviors.length
-    terminates by source_descriptors.length - source_index
-{
+    terminates by source_descriptors.length - source_index {
     transition source_index < source_descriptors.length {
         false -> written_count,
         true ->
@@ -1320,8 +1289,7 @@ machine append_evaluated_inputs(
     requires source_descriptors.length <= source_behaviors.length
     requires written_count <= output_inputs.length
     ensures result <= output_inputs.length
-    terminates by source_descriptors.length - source_index
-{
+    terminates by source_descriptors.length - source_index {
     transition source_index < source_descriptors.length {
         false -> written_count,
         true ->
@@ -1343,8 +1311,7 @@ machine count_initializer_reaches_slice(
     recorded_reaches: @[|value_engine|::RecordedReachEntry],
     recorded_reach_count: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match recorded_reach_count <= recorded_reaches.length {
         false -> 0u64,
         true -> scan(recorded_reaches, recorded_reach_count, 0u64, 0u64)
@@ -1360,8 +1327,7 @@ machine count_initializer_reaches_slice(
         requires recorded_reach_count <= recorded_reaches.length
         requires record_index <= recorded_reach_count
         requires matching_count <= record_index
-        terminates by recorded_reach_count - record_index
-    {
+        terminates by recorded_reach_count - record_index {
         transition record_index < recorded_reach_count {
             false -> matching_count,
             true -> {
@@ -1456,8 +1422,7 @@ public machine evaluate_specialized_const_arguments_slices(
     round_demands_scratch: @mutable [|value_engine|::RoundDemandRow],
     batch_judgments_scratch: @mutable [|value_engine|::JudgedCallRecord]
 ) -> SpecializedConstArgumentsOutcome
-    reaches none
-{
+    reaches none {
     mutable scope_header: SpecializedScopeHeader = specialized_scope_header_empty(entries_per_scope);
     let scope_outcome: SpecializedScopeOutcome = extend_specialized_scopes_slices(
         program_identity,
@@ -1643,8 +1608,7 @@ public machine evaluate_specialized_const_arguments(
     worker_count: u64,
     settlement_log: @mutable |value_engine|::SettlementExecutionLog
 ) -> SpecializedConstArgumentsOutcome
-    reaches none
-{
+    reaches none {
     mutable expanded_scopes: SpecializedScopeTable = specialized_scope_table_empty();
     let scope_outcome: SpecializedScopeOutcome = extend_specialized_scopes(
         program_identity,
@@ -1841,8 +1805,7 @@ public machine evaluate_specialized_layouts_slices(
     round_demands_scratch: @mutable [|value_engine|::RoundDemandRow],
     batch_judgments_scratch: @mutable [|value_engine|::JudgedCallRecord]
 ) -> SpecializedLayoutsOutcome
-    reaches none
-{
+    reaches none {
     mutable scope_header: SpecializedScopeHeader = specialized_scope_header_empty(entries_per_scope);
     let scope_outcome: SpecializedScopeOutcome = extend_specialized_scopes_slices(
         program_identity,
@@ -2066,8 +2029,7 @@ public machine evaluate_specialized_layouts(
     worker_count: u64,
     settlement_log: @mutable |value_engine|::SettlementExecutionLog
 ) -> SpecializedLayoutsOutcome
-    reaches none
-{
+    reaches none {
     mutable expanded_scopes: SpecializedScopeTable = specialized_scope_table_empty();
     let scope_outcome: SpecializedScopeOutcome = extend_specialized_scopes(
         program_identity,
@@ -2299,8 +2261,7 @@ public machine evaluate_demanded_values_with_timings_slices(
     round_demands_scratch: @mutable [|value_engine|::RoundDemandRow],
     batch_judgments_scratch: @mutable [|value_engine|::JudgedCallRecord]
 ) -> EvaluationOrchestrationSummary
-    reaches none
-{
+    reaches none {
     match dependency_slots.length <= visited_slot_scratch.length && machine_specializations.length <= visited_specialization_scratch.length {
         false -> EvaluationOrchestrationSummary { refusal: DriverRefusalTag::CompileTimeInvocationFailed, .. },
         true -> {
@@ -2619,8 +2580,7 @@ public machine evaluate_demanded_values_with_timings(
     evaluated_inputs_output: @mutable [EvaluatedInputEntry],
     settlement_log: @mutable |value_engine|::SettlementExecutionLog
 ) -> EvaluationOrchestrationSummary
-    reaches none
-{
+    reaches none {
     mutable scratch: DemandClosureScratch = DemandClosureScratch { .. };
     match dependency_slots.length <= 128u64 && machine_specializations.length <= 128u64 {
         false -> EvaluationOrchestrationSummary { refusal: DriverRefusalTag::CompileTimeInvocationFailed, .. },

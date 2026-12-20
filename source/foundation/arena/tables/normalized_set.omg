@@ -79,8 +79,7 @@ public machine norm_set_contains_id(
         high: u64
     ) -> bool
         requires low <= high && high <= NORMALIZED_SET_MAX
-        terminates by high - low
-    {
+        terminates by high - low {
         transition low < high {
             true -> {
                 let mid: u64 = low + ((high - low) / 2u64);
@@ -178,8 +177,7 @@ public machine norm_set_insert(
         high: u64
     ) -> u64
         requires low <= high && high <= NORMALIZED_SET_MAX
-        terminates by high - low
-    {
+        terminates by high - low {
         transition low < high {
             true -> {
                 let mid: u64 = low + ((high - low) / 2u64);
@@ -209,8 +207,7 @@ public machine norm_set_insert(
         stop_index: u64
     )
         requires stop_index <= current_index && current_index < NORMALIZED_SET_MAX
-        terminates by current_index - stop_index
-    {
+        terminates by current_index - stop_index {
         transition current_index > stop_index {
             true -> {
                 let previous_index: u64 = current_index - 1u64;
@@ -235,8 +232,7 @@ public machine norm_set_from_slice(
         entry_index: u64
     ) -> bool
         requires entry_index <= ids.length
-        terminates by ids.length - entry_index
-    {
+        terminates by ids.length - entry_index {
         transition entry_index < ids.length {
             true ->
                 match norm_set_insert(output, ids[entry_index]) {
@@ -301,8 +297,7 @@ public machine norm_set_union(
             && right_index <= right_count
             && right_count <= NORMALIZED_SET_MAX
             && output_index <= NORMALIZED_SET_MAX
-        terminates by NORMALIZED_SET_MAX - output_index
-    {
+        terminates by NORMALIZED_SET_MAX - output_index {
         transition left_index < left_count && right_index < right_count {
             true -> {
                 let left_value: u64 = left.items[left_index];
@@ -348,8 +343,7 @@ public machine norm_set_union(
             && right_index <= right_count
             && right_count <= NORMALIZED_SET_MAX
             && output_index <= NORMALIZED_SET_MAX
-        terminates by left_count - left_index
-    {
+        terminates by left_count - left_index {
         transition left_index < left_count {
             true ->
                 match output_index < NORMALIZED_SET_MAX {
@@ -371,8 +365,7 @@ public machine norm_set_union(
         output_index: u64
     ) -> bool
         requires right_index <= right_count && right_count <= NORMALIZED_SET_MAX && output_index <= NORMALIZED_SET_MAX
-        terminates by right_count - right_index
-    {
+        terminates by right_count - right_index {
         transition right_index < right_count {
             true ->
                 match output_index < NORMALIZED_SET_MAX {
@@ -436,8 +429,7 @@ public machine norm_set_contains_subset(
             && superset_count <= NORMALIZED_SET_MAX
             && required_index <= required_count
             && required_count <= NORMALIZED_SET_MAX
-        terminates by superset_count - superset_index
-    {
+        terminates by superset_count - superset_index {
         transition required_index < required_count {
             true ->
                 match superset_count - superset_index >= required_count - required_index && superset_index < superset_count {
@@ -476,8 +468,7 @@ public machine norm_set_eq(
         item_index: u64
     ) -> bool
         requires item_index <= item_count && item_count <= NORMALIZED_SET_MAX
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true ->
                 match left.items[item_index] == right.items[item_index] {
@@ -524,8 +515,7 @@ public machine norm_set_view_contains_id(
         high: u64
     ) -> bool
         requires low <= high && high <= items.length
-        terminates by high - low
-    {
+        terminates by high - low {
         transition low < high {
             true -> {
                 let mid: u64 = low + ((high - low) / 2u64);
@@ -624,8 +614,7 @@ public machine norm_set_view_insert(
     ) -> u64
         requires low <= high && high <= items.length
         ensures result <= high
-        terminates by high - low
-    {
+        terminates by high - low {
         transition low < high {
             true -> {
                 let mid: u64 = low + ((high - low) / 2u64);
@@ -655,8 +644,7 @@ public machine norm_set_view_insert(
         stop_index: u64
     )
         requires stop_index <= write_index && write_index < items.length
-        terminates by write_index - stop_index
-    {
+        terminates by write_index - stop_index {
         transition write_index > stop_index {
             true -> {
                 items[write_index] = items[write_index - 1u64];
@@ -688,8 +676,7 @@ public machine norm_set_view_grow(
         item_count: u64
     )
         requires item_index <= item_count && item_count <= src.length && item_count <= dst.length
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true -> {
                 dst[item_index] = src[item_index];
@@ -728,8 +715,7 @@ public machine norm_set_view_union_into(
         requires left_index <= left_count && left_count <= left_items.length
         requires right_index <= right_count && right_count <= right_items.length
         requires out_index <= out_items.length
-        terminates by out_items.length - out_index
-    {
+        terminates by out_items.length - out_index {
         transition left_index < left_count && right_index < right_count {
             true -> {
                 transition out_index < out_items.length {

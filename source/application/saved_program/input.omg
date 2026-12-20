@@ -42,8 +42,7 @@ public machine snapshot(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |bytes|::no_nul(path) {
         false -> Snapshot::Failed { reason: ReadError::InvalidPath },
         true -> blocks? open_snapshot(path, limited, limit)
@@ -60,8 +59,7 @@ machine open_snapshot(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> Snapshot::Failed { reason: ReadError::Io { kind: kind } },
         |fs|::OpenResult::Ok { file } -> {
@@ -81,8 +79,7 @@ machine read_snapshot(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let stop: u64 = match limited && limit < 18446744073709551615u64 {
         true -> limit + 1,
         false -> 18446744073709551615u64
@@ -132,8 +129,7 @@ public machine read_artifact(
 ) -> Result
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         false -> Result::Failed { reason: ReadError::InvalidPath },
         true -> blocks? open_and_read(path, output, has_limit, limit)
@@ -149,8 +145,7 @@ machine open_and_read(
     requires |bytes|::no_nul(path)
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
         |fs|::OpenResult::Ok { file } -> {
@@ -169,8 +164,7 @@ machine read_open(
 ) -> Result
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     let window: |policy|::ArtifactReadWindow = |policy|::artifact_read_window(has_limit, limit, output.length);
     transition has_limit {
         false -> blocks? fill(file, output, window, 0),
@@ -197,8 +191,7 @@ machine fill(
     requires pos <= window.length && window.length <= output.length
     reaches |auth|::FilesystemContentRead
     blocks?
-    terminates?
-{
+    terminates? {
     // Probe EOF at equality, even for an explicit zero-byte limit.
     let remaining: u64 = window.length - pos;
     let step: u64 = match remaining > 65536u64 {
@@ -236,8 +229,7 @@ machine fill(
 public machine report(
     reason: ReadError
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match reason {
         ReadError::InvalidPath -> |err|::ErrorConsole::write_line("path contains a NUL byte"),
         ReadError::Io { kind } -> |err|::ErrorConsole::write_line(|errors|::message(kind, "could not read file")),

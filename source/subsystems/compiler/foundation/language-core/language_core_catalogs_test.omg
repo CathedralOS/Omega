@@ -23,8 +23,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition condition {
         true -> {},
         _ -> {
@@ -37,8 +36,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition left_bytes.length != right_bytes.length {
         true -> false,
         _ -> compare_from(left_bytes, right_bytes, 0u64)
@@ -51,8 +49,7 @@ machine bytes_equal(
     ) -> bool
         requires left_bytes.length == right_bytes.length, byte_index <= left_bytes.length
         reaches none
-        terminates by left_bytes.length - byte_index
-    {
+        terminates by left_bytes.length - byte_index {
         transition {
             byte_index >= left_bytes.length -> true,
             left_bytes[byte_index] != right_bytes[byte_index] -> false,
@@ -63,8 +60,7 @@ machine bytes_equal(
 
 public machine test_cpu_features_x86_and_aarch64_metadata()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     walk_x86_features(0u64);
     walk_aarch64_features(0u64);
 
@@ -86,8 +82,7 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
     )
         requires feature_index <= |cpu_features|::X86_FEATURE_COUNT
         crashes? Trap
-        terminates by |cpu_features|::X86_FEATURE_COUNT - feature_index
-    {
+        terminates by |cpu_features|::X86_FEATURE_COUNT - feature_index {
         transition feature_index >= |cpu_features|::X86_FEATURE_COUNT {
             true -> {},
             _ -> {
@@ -125,8 +120,7 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
     )
         requires feature_index <= |cpu_features|::AARCH64_FEATURE_COUNT
         crashes? Trap
-        terminates by |cpu_features|::AARCH64_FEATURE_COUNT - feature_index
-    {
+        terminates by |cpu_features|::AARCH64_FEATURE_COUNT - feature_index {
         transition feature_index >= |cpu_features|::AARCH64_FEATURE_COUNT {
             true -> {},
             _ -> {
@@ -162,8 +156,7 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
 
 public machine test_cpu_feature_sets_implications_and_policies()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // X86 implication closure tests.
     let empty_x86: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_empty();
     let avx512bw_closed: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_with_implied(|cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_AVX512BW));
@@ -277,8 +270,7 @@ public machine test_cpu_feature_sets_implications_and_policies()
 
 public machine test_packed_integer_intrinsics_exhaustive_catalog()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let immediate_total: u64 = walk_primitives(0u64, 0u64);
 
     // Interleaved lanes exact checks.
@@ -342,8 +334,7 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
     ) -> u64
         requires ordinal <= |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT, immediate_accumulator <= ordinal
         crashes? Trap
-        terminates by |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT - ordinal
-    {
+        terminates by |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT - ordinal {
         transition ordinal >= |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT {
             true -> immediate_accumulator,
             _ -> {
@@ -384,8 +375,7 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
 
 public machine test_inline_assembly_register_views_targets_and_flags_env()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     walk_register_views(0u64);
 
     // Pin exact x86 parent GPR hardware indices (RBX=3, RCX=1, RDX=2, RSI=6, RDI=7).
@@ -456,8 +446,7 @@ public machine test_inline_assembly_register_views_targets_and_flags_env()
     )
         requires scratch_slot <= |scratch_regs|::ASM_SCRATCH_SLOT_COUNT
         crashes? Trap
-        terminates by |scratch_regs|::ASM_SCRATCH_SLOT_COUNT - scratch_slot
-    {
+        terminates by |scratch_regs|::ASM_SCRATCH_SLOT_COUNT - scratch_slot {
         transition scratch_slot >= |scratch_regs|::ASM_SCRATCH_SLOT_COUNT {
             true -> {},
             _ -> {
@@ -482,8 +471,7 @@ public machine test_inline_assembly_register_views_targets_and_flags_env()
 
 public machine test_inline_assembly_contracts_and_intrinsics()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Availability, authority, operands, and clobbers (`inline_assembly/tests.rs`).
     let hlt: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry("hlt");
     let iretq: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry("iretq");
@@ -590,8 +578,7 @@ public machine test_inline_assembly_contracts_and_intrinsics()
     )
         requires register_index <= |inline_asm|::ASM_CTRL_REG_COUNT
         crashes? Trap
-        terminates by |inline_asm|::ASM_CTRL_REG_COUNT - register_index
-    {
+        terminates by |inline_asm|::ASM_CTRL_REG_COUNT - register_index {
         transition register_index >= |inline_asm|::ASM_CTRL_REG_COUNT {
             true -> {},
             _ -> {
@@ -626,8 +613,7 @@ public machine test_inline_assembly_contracts_and_intrinsics()
     )
         requires register_index <= 9u64
         crashes? Trap
-        terminates by 9u64 - register_index
-    {
+        terminates by 9u64 - register_index {
         transition register_index >= 9u64 {
             true -> {},
             _ -> {
@@ -658,8 +644,7 @@ public machine test_inline_assembly_contracts_and_intrinsics()
 
 public machine test_inline_assembly_refusal_classes()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let hidden_exits_ok: bool = is_refused("retq", |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT) && is_refused(
         "call",
         |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT
@@ -696,8 +681,7 @@ public machine test_inline_assembly_refusal_classes()
         mnemonic: @[u8],
         expected_refusal: u8
     ) -> bool
-        reaches none
-    {
+        reaches none {
         let entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic);
         entry.entry_kind == |inline_asm|::ASM_CATALOG_REFUSED && entry.refusal == expected_refusal
     }

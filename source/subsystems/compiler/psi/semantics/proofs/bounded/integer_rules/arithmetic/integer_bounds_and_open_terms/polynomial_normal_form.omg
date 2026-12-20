@@ -142,8 +142,7 @@ machine monomial_cmp_slices_loop(
     idx: u64
 ) -> i8
     requires idx <= a.length && idx <= b.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     match idx == a.length && idx == b.length {
         true -> 0i8,
         false ->
@@ -207,8 +206,7 @@ machine multiply_monomials_slice_loop(
     requires rem_l <= left.length
     requires rem_r <= right.length
     requires out_len <= out.length
-    terminates by rem_l + rem_r
-{
+    terminates by rem_l + rem_r {
     match rem_l == 0u64 && rem_r == 0u64 {
         true -> MonomialSliceResult { status: POLY_OK, len: out_len },
         false ->
@@ -300,8 +298,7 @@ machine copy_factors_csr_loop(
     requires src_start <= src.length && len <= src.length - src_start
     requires dst_start <= dst.length && len <= dst.length - dst_start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {},
         false -> {
@@ -324,8 +321,7 @@ machine append_term_csr(
     factor_len: u64
 ) -> PolySliceResult
     requires term_len <= out_terms.length
-    requires factor_len <= out_factors.length
-{
+    requires factor_len <= out_factors.length {
     let value: i64 = match subtract {
         true -> left -% right,
         false -> left +% right
@@ -382,8 +378,7 @@ machine poly_merge_csr_loop(
     requires second <= right_terms.length
     requires term_len <= out_terms.length
     requires factor_len <= out_factors.length
-    terminates by ((left_terms.length - first) + (right_terms.length - second))
-{
+    terminates by ((left_terms.length - first) + (right_terms.length - second)) {
     let fail: PolySliceResult = PolySliceResult {
         status: POLY_ERR_LIMIT,
         term_len: term_len,
@@ -696,8 +691,7 @@ public machine poly_merge(
         out: @mutable PolyNormalForm
     ) -> bool
         requires first <= left_count, second <= right_count, left_count <= POLY_MAX_TERMS, right_count <= POLY_MAX_TERMS
-        terminates by ((left_count - first) + (right_count - second))
-    {
+        terminates by ((left_count - first) + (right_count - second)) {
         let left_term: PolyTerm = match first < left_count {
             true -> left.terms[first],
             _ -> PolyTerm { .. }
@@ -749,8 +743,7 @@ machine poly_product_inner(
     acc: PolyNormalForm
 ) -> PolyResult
     requires r_len <= 16u64 && ri <= r_len
-    terminates by r_len - ri
-{
+    terminates by r_len - ri {
     match ri == r_len {
         true -> PolyResult { status: POLY_OK, form: acc },
         false -> {
@@ -791,8 +784,7 @@ machine poly_product_outer(
     acc: PolyNormalForm
 ) -> PolyResult
     requires l_len <= 16u64 && r_len <= 16u64 && li <= l_len
-    terminates by l_len - li
-{
+    terminates by l_len - li {
     match li == l_len {
         true -> PolyResult { status: POLY_OK, form: acc },
         false -> {

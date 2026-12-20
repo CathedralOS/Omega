@@ -70,8 +70,7 @@ public machine x86_import_thunk_footprint_state(
 public machine x86_write_line_layout(
     literal_bytes: u64
 ) -> |wl|::WriteLineLayout
-    ensures result.data_start <= result.total_end
-{
+    ensures result.data_start <= result.total_end {
     |wl|::layout(literal_bytes)
 }
 

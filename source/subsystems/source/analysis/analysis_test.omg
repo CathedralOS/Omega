@@ -27,17 +27,17 @@ public trait SourceAnalysisTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> passed(),
         _ -> failed()
     }
+
     machine passed() {
     }
+
     machine failed()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -48,8 +48,7 @@ machine push_text(
     used: @mutable u32,
     bytes: @[u8]
 ) -> |model|::TextSlice
-    crashes? Trap
-{
+    crashes? Trap {
     let out: |model|::AppendTextOutcome = |model|::append_text_bytes(pool, $used, bytes);
     require_true(out.ok);
     $used = out.next_used;
@@ -65,8 +64,7 @@ machine count_substring_occurrences(
 ) -> u64
     requires haystack_len <= haystack.length
     requires cursor <= haystack_len
-    terminates by haystack_len - cursor
-{
+    terminates by haystack_len - cursor {
     transition cursor == haystack_len {
         true -> found_count,
         false -> {
@@ -101,8 +99,7 @@ machine slice_matches_at(
     requires start <= end_limit
     requires needle.length <= end_limit - start
     requires offset <= needle.length
-    terminates by needle.length - offset
-{
+    terminates by needle.length - offset {
     transition offset == needle.length {
         true -> true,
         false -> {
@@ -123,8 +120,7 @@ machine bytes_equal_len(
     requires length <= left.length
     requires length <= right.length
     requires cursor <= length
-    terminates by length - cursor
-{
+    terminates by length - cursor {
     transition cursor == length {
         true -> true,
         false -> {
@@ -143,8 +139,7 @@ machine verify_all_prefix_cuts_rejected(
 ) -> bool
     requires full_length <= encoded.length
     requires cut_length <= full_length
-    terminates by full_length - cut_length
-{
+    terminates by full_length - cut_length {
     transition cut_length == full_length {
         true -> true,
         false -> {
@@ -179,8 +174,7 @@ machine verify_all_prefix_cuts_rejected(
 // matrix, malformed header/table/frame mutations, and duplicate ordinal rejection.
 public machine test_wire_codec_round_trip_and_golden_layout()
     satisfies SourceAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 512];
     mutable pool_used: u32 = 0u32;
 
@@ -758,8 +752,7 @@ machine verify_allocation_wire_matrix(
     requires has_vias.length == 8u64
     requires index <= 8u64
     crashes? Trap
-    terminates by 8u64 - index
-{
+    terminates by 8u64 - index {
     transition index == 8u64 {
         true -> {},
         false -> {
@@ -889,8 +882,7 @@ machine brute_force_min_pack_four(
     fields: @[|ordering|::Placement],
     record_alignment: u32
 ) -> u32
-    requires fields.length >= 4u64
-{
+    requires fields.length >= 4u64 {
     // All 24 permutations of [0, 1, 2, 3].
     let perms: [[u32; 4]; 24] = [
         [0u32, 1u32, 2u32, 3u32],
@@ -929,8 +921,7 @@ machine min_pack_four_step(
     best_size: u32
 ) -> u32
     requires cursor <= perms.length
-    terminates by perms.length - cursor
-{
+    terminates by perms.length - cursor {
     transition cursor == perms.length {
         true -> best_size,
         false -> {
@@ -955,8 +946,7 @@ machine sweep_all_four_field_shapes(
     requires choice_sizes.length == 5u64
     requires choice_aligns.length == 5u64
     requires code <= total_codes
-    terminates by total_codes - code
-{
+    terminates by total_codes - code {
     transition code == total_codes {
         true -> true,
         false -> {
@@ -1032,8 +1022,7 @@ machine sweep_all_four_field_shapes(
 // Mirrors `layout/tests.rs` + `layout/constraints.omg`.
 public machine test_layout_ordering_constraints_and_standalone_padding()
     satisfies SourceAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `layout/tests.rs::alignment_sort_alone_misses_gaps_after_two_u24_fields`.
     let u24_fields: [|ordering|::Placement; 4] = [
         |ordering|::Placement {
@@ -1428,8 +1417,7 @@ machine direct_forward_exists(
 ) -> bool
     requires edge_count <= edges.length
     requires cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor == edge_count {
         true -> false,
         false -> {
@@ -1448,8 +1436,7 @@ machine forwarded_three_vertex(
     from_id: u64,
     to_id: u64
 ) -> bool
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     from_id == to_id || direct_forward_exists(edges, 0u64, edge_count, from_id, to_id) || (direct_forward_exists(edges, 0u64, edge_count, from_id, 1u64)
         && direct_forward_exists(edges, 0u64, edge_count, 1u64, to_id)) || (direct_forward_exists(edges, 0u64, edge_count, from_id, 2u64) && direct_forward_exists(
         edges,
@@ -1468,8 +1455,7 @@ machine witness_exists_three_vertex(
 ) -> bool
     requires edge_count <= edges.length
     requires cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor == edge_count {
         true -> false,
         false -> {
@@ -1493,8 +1479,7 @@ machine check_three_vertex_graph_sweep(
     stride: u64
 ) -> bool
     requires step_index <= total_samples
-    terminates by total_samples - step_index
-{
+    terminates by total_samples - step_index {
     transition step_index == total_samples {
         true -> true,
         false -> {
@@ -1656,8 +1641,7 @@ machine check_three_vertex_graph_sweep(
 // Mirrors `access.rs` and `access/induction.rs` tests.
 public machine test_access_induction_and_sparse_findings()
     satisfies SourceAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `access.rs::unknown_boundary_effects_preclude_a_direct_access_summary`.
     require_true(!|access|::operation_is_independent(|access|::ACCESS_OP_BOUNDARY_CALL, false));
     require_true(!|access|::operation_is_independent(|access|::ACCESS_OP_BORROW_AT, false));
@@ -1808,8 +1792,7 @@ public machine test_access_induction_and_sparse_findings()
 // Mirrors `allocation.rs`, `allocation/lifetime.rs`, and `allocation/visits.rs` tests.
 public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
     satisfies SourceAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `allocation.rs::thresholds_use_the_request_and_exclude_rejected_attempts`.
     require_true(|allocation|::allocation_eligible(true, 64u64, true, 64u64, 64u64));
     require_true(!|allocation|::allocation_eligible(true, 63u64, true, 128u64, 64u64));
@@ -2163,8 +2146,7 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
 // Mirrors `analysis.rs::duplicate` and `timings.rs` behavior.
 public machine test_timings_and_finding_deduplication()
     satisfies SourceAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Timings counters only increment when enabled, while peak scratch always updates monotonically.
     mutable stage: |timings|::StageTiming = |timings|::stage_timing_default();
     stage = |timings|::stage_record_measurement(stage, false, 100u64, 256u64);
@@ -2251,8 +2233,7 @@ public machine test_timings_and_finding_deduplication()
 
 public machine test_wired_all_source_analysis_modules()
     satisfies SourceAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. access/access + allocation/allocation
     require_true(!|analysis|::analysis_operation_is_independent(0u8, true));
     require_true(|analysis|::analysis_allocation_eligible(true, 1024u64, false, 0u64, 64u64));
@@ -2305,8 +2286,7 @@ public machine test_wired_all_source_analysis_modules()
 
 public machine test_wired_source_analysis_entrypoints()
     satisfies SourceAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entrypoints|::analysis_allocation_eligible(true, 1024u64, false, 0u64, 64u64));
     require_true(!|entrypoints|::analysis_allocation_eligible(true, 16u64, false, 0u64, 64u64));
 
@@ -2345,8 +2325,7 @@ machine fill_rev_induction_ops_loop(
     idx: u64
 )
     requires idx <= count && count <= 64u64 && count <= ops.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -2369,8 +2348,7 @@ machine fill_rev_forwards_loop(
     idx: u64
 )
     requires idx <= count && count <= 64u64 && count <= forwards.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -2392,8 +2370,7 @@ machine fill_rev_forwards_loop(
 
 public machine test_induction_heapsort_reverse_ordered_64_units_and_transfers()
     satisfies SourceAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 64 reverse-ordered unit constants + 1 exact_add step (value 500 = 163 + unit_1000).
     mutable ops: [|induction|::CycleScalarOp; 65];
     fill_rev_induction_ops_loop(@mutable ops[..], 64u64, 0u64);
@@ -2456,8 +2433,7 @@ machine fill_rev_claims_loop(
     idx: u64
 )
     requires idx <= count && count <= 64u64 && count <= claims.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -2484,8 +2460,7 @@ machine fill_rev_findings_loop(
     idx: u64
 )
     requires idx <= count && count <= 64u64 && count <= findings.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -2505,8 +2480,7 @@ machine fill_mixed_placements_loop(
     idx: u64
 )
     requires idx <= count && count <= 64u64 && count <= fields.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -2530,8 +2504,7 @@ machine fill_mixed_placements_loop(
 
 public machine test_source_analysis_64_item_heapsorts_claims_findings_layout()
     satisfies SourceAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 64 reverse-ordered ActivationClaims sorted by (machine_id, operation_id).
     mutable claims: [|allocation|::ActivationClaim; 64];
     fill_rev_claims_loop(@mutable claims[..], 64u64, 0u64);

@@ -159,8 +159,7 @@ public machine declare_propagate_closed_specializations_worklist(
     requires owner_count + 1u64 <= reverse_offsets.length
     requires owner_count <= rows.length
     requires owner_count <= in_worklist.length
-    requires owner_count <= worklist.length
-{
+    requires owner_count <= worklist.length {
     |spec|::propagate_closed_specializations_worklist(
         owner_count,
         apply_conservative,
@@ -180,8 +179,7 @@ public machine declare_template_commitment_insert(
     slots: @mutable [u64],
     incoming: |spec|::TemplateCommitmentEntry
 ) -> bool
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     |spec|::template_commitment_insert(table, entries, slots, incoming)
 }
 
@@ -191,7 +189,6 @@ public machine declare_template_commitment_lookup(
     slots: @[u64],
     template_key: |spec|::TemplateCommitmentKey
 ) -> |spec|::TemplateCommitmentLookup
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     |spec|::template_commitment_lookup(table, entries, slots, template_key)
 }

@@ -89,8 +89,7 @@ machine find_entry_loop(
     idx: u64
 ) -> u64
     requires idx <= 12u64
-    terminates by 12u64 - idx
-{
+    terminates by 12u64 - idx {
     let count: u64 = state.entry_count;
     match (idx < count) && (idx < 12u64) {
         false -> 12u64,
@@ -112,8 +111,7 @@ machine applied_boundaries_loop(
     idx: u64
 ) -> bool
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     let count: u64 = state.closed_app_count;
     match (idx < count) && (idx < 8u64) {
         false -> true,
@@ -233,8 +231,7 @@ machine selected_loop(
     idx: u64
 ) -> u64
     requires idx <= selected.length
-    terminates by selected.length - idx
-{
+    terminates by selected.length - idx {
     match (idx < selected_len) && (idx < selected.length) {
         false -> 0u64,
         true -> {

@@ -94,8 +94,7 @@ public machine lookup_value_handle(
         end: u64
     ) -> u64
         requires start <= end && end <= rows.length
-        terminates by end - start
-    {
+        terminates by end - start {
         transition start == end {
             true -> 0u64,
             false -> {
@@ -209,8 +208,7 @@ machine complete_value(
     rows: @mutable [ScalarConstant],
     active: u64
 ) -> Step
-    requires active > 0 && active <= rows.length
-{
+    requires active > 0 && active <= rows.length {
     let position: u64 = active - 1;
     let parent: u64 = rows[position].parent;
     rows[position].parent = 0;
@@ -236,8 +234,7 @@ machine abandon_active(
     active: u64,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || active == 0 || active > rows.length -> {},
         _ -> {
@@ -256,8 +253,7 @@ machine resolve_steps(
     step: Step,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         step.active == 0 && step.visit == 0 -> {},
         remaining == 0 -> {
@@ -281,8 +277,7 @@ public machine resolve_constant(
     target: u64,
     budget: u64
 ) -> ConstantResolution
-    requires budget <= STEP_LIMIT
-{
+    requires budget <= STEP_LIMIT {
     transition {
         table.invalid || table.count > rows.length -> ConstantResolution { .. },
         _ -> {

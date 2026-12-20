@@ -174,8 +174,7 @@ public machine decode_limits(
     allow_shared_or_mem64: bool
 ) -> LimitsDecoded
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let err_eof: LimitsDecoded = LimitsDecoded {
         min_pages: 0u64,
         max_pages: 0u64,
@@ -237,8 +236,7 @@ machine decode_limits_bounds(
     is_memory64: bool
 ) -> LimitsDecoded
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let min_res: |leb|::DecodeU64Result = match is_memory64 {
         true -> |leb|::decode_u64(bytes[..end], cursor),
         false -> {
@@ -334,8 +332,7 @@ public machine decode_table_type(
     end: u64
 ) -> TableTypeDecoded
     requires end <= bytes.length && cursor <= end
-    ensures result.limits.next_cursor <= end
-{
+    ensures result.limits.next_cursor <= end {
     let empty_lim: LimitsDecoded = LimitsDecoded {
         min_pages: 0u64,
         max_pages: 0u64,
@@ -380,8 +377,7 @@ public machine decode_global_type(
     end: u64
 ) -> GlobalTypeDecoded
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     transition cursor >= end {
         true -> GlobalTypeDecoded {
                 next_cursor: cursor,
@@ -447,8 +443,7 @@ machine read_val_type_vec_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end && pool_len <= out_val_types.length
     ensures result.next_cursor <= end && result.state.val_type_pool_len <= out_val_types.length
-    terminates by remaining
-{
+    terminates by remaining {
     let base_state: ModuleSectionState = ModuleSectionState {
         type_count: 0u64,
         val_type_pool_len: pool_len,
@@ -505,8 +500,7 @@ machine decode_type_entries_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end && state.type_count <= out_types.length && state.val_type_pool_len <= out_val_types.length
     ensures result.next_cursor <= end && result.state.type_count <= out_types.length && result.state.val_type_pool_len <= out_val_types.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
@@ -655,8 +649,7 @@ public machine decode_type_section(
     out_val_types: @mutable [u8]
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     transition state.type_count > out_types.length || state.val_type_pool_len > out_val_types.length {
         true -> SectionDecodeResult {
                 next_cursor: cursor,
@@ -699,8 +692,7 @@ machine decode_import_entries_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end && state.imported_func_count <= out_imported_func_types.length && state.global_count <= out_globals.length
     ensures result.next_cursor <= end && result.state.imported_func_count <= out_imported_func_types.length && result.state.global_count <= out_globals.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
@@ -919,8 +911,7 @@ public machine decode_import_section(
     out_globals: @mutable [DecodedGlobal]
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     transition state.imported_func_count > out_imported_func_types.length || state.global_count > out_globals.length {
         true -> SectionDecodeResult {
                 next_cursor: cursor,
@@ -951,8 +942,7 @@ machine decode_function_entries_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end && state.defined_func_count <= out_defined_func_types.length
     ensures result.next_cursor <= end && result.state.defined_func_count <= out_defined_func_types.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
@@ -1011,8 +1001,7 @@ public machine decode_function_section(
     out_defined_func_types: @mutable [u32]
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     transition state.defined_func_count > out_defined_func_types.length {
         true -> SectionDecodeResult {
                 next_cursor: cursor,
@@ -1052,8 +1041,7 @@ machine decode_table_entries_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
@@ -1092,8 +1080,7 @@ public machine decode_table_section(
     state: ModuleSectionState
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let cnt_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
     transition cnt_res.status != |leb|::CODEC_OK || cnt_res.next_cursor > end {
         true -> SectionDecodeResult {
@@ -1114,8 +1101,7 @@ machine decode_memory_entries_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {
             transition state.memory_count > 1u64 {
@@ -1168,8 +1154,7 @@ public machine decode_memory_section(
     state: ModuleSectionState
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let cnt_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
     transition cnt_res.status != |leb|::CODEC_OK || cnt_res.next_cursor > end {
         true -> SectionDecodeResult {
@@ -1189,8 +1174,7 @@ machine finish_const_expr(
     produced_val_type: u8
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let dummy: ModuleSectionState = empty_module_section_state();
     transition cursor >= end {
         true -> SectionDecodeResult { next_cursor: cursor, state: dummy, status: SEC_ERR_EOF },
@@ -1228,8 +1212,7 @@ public machine validate_const_expr(
     total_funcs: u64
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let dummy: ModuleSectionState = empty_module_section_state();
     let bound: u64 = match global_bound <= globals.length {
         true -> global_bound,
@@ -1347,8 +1330,7 @@ machine decode_global_entries_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end && state.global_count <= globals.length
     ensures result.next_cursor <= end && result.state.global_count <= globals.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
@@ -1417,8 +1399,7 @@ public machine decode_global_section(
     globals: @mutable [DecodedGlobal]
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     transition state.global_count > globals.length {
         true -> SectionDecodeResult {
                 next_cursor: cursor,
@@ -1447,8 +1428,7 @@ machine fnv1a_span_hash_loop(
     acc: u64
 ) -> u64
     requires start <= bytes.length && len <= bytes.length - start && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> acc,
         _ -> {
@@ -1467,8 +1447,7 @@ machine spans_equal_loop(
     len: u64
 ) -> bool
     requires a_start <= bytes.length && b_start <= bytes.length && len <= bytes.length - a_start && len <= bytes.length - b_start && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         _ -> {
@@ -1490,8 +1469,7 @@ machine export_name_is_duplicate_loop(
     cand_len: u64
 ) -> bool
     requires seen_count <= seen.length && idx <= seen_count && cand_start <= bytes.length && cand_len <= bytes.length - cand_start
-    terminates by seen_count - idx
-{
+    terminates by seen_count - idx {
     transition idx >= seen_count {
         true -> false,
         _ -> {
@@ -1519,8 +1497,7 @@ machine decode_export_entries_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end && seen_count <= seen.length
     ensures result.next_cursor <= end
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
@@ -1625,8 +1602,7 @@ public machine decode_export_section(
     seen_spans: @mutable [ExportNameSpan]
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let cnt_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
     transition cnt_res.status != |leb|::CODEC_OK || cnt_res.next_cursor > end {
         true -> SectionDecodeResult {
@@ -1649,8 +1625,7 @@ public machine decode_start_section(
     defined_func_types: @[u32]
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
     transition res.status != |leb|::CODEC_OK || res.next_cursor > end {
         true -> SectionDecodeResult {
@@ -1729,8 +1704,7 @@ machine validate_elem_func_indices_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
@@ -1766,8 +1740,7 @@ machine decode_element_entries_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
@@ -1976,8 +1949,7 @@ public machine decode_element_section(
     globals: @[DecodedGlobal]
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let cnt_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
     transition cnt_res.status != |leb|::CODEC_OK || cnt_res.next_cursor > end {
         true -> SectionDecodeResult {
@@ -1996,8 +1968,7 @@ machine skip_data_payload(
     state: ModuleSectionState
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let len_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
     transition len_res.status != |leb|::CODEC_OK || len_res.next_cursor > end {
         true -> SectionDecodeResult {
@@ -2036,8 +2007,7 @@ machine decode_data_entries_loop(
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
@@ -2185,8 +2155,7 @@ public machine decode_data_section(
     globals: @[DecodedGlobal]
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
-    ensures result.next_cursor <= end
-{
+    ensures result.next_cursor <= end {
     let cnt_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
     transition cnt_res.status != |leb|::CODEC_OK || cnt_res.next_cursor > end {
         true -> SectionDecodeResult {

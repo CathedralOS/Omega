@@ -11,8 +11,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_untyped_array_index_and_formation_retention()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let idx_ok: |hlp|::IndexTypeSpec = |hlp|::IndexTypeSpec {
         is_scalar: true,
         is_integer: true,
@@ -93,8 +91,7 @@ public machine test_untyped_array_index_and_formation_retention()
 
 public machine test_within_clause_call_planning()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable guards: [bool; 4];
     guards[0] = true;
     let call_in: |hlp|::WithinClauseCallInput = |hlp|::WithinClauseCallInput {
@@ -133,8 +130,7 @@ public machine test_within_clause_call_planning()
 
 public machine test_vouched_realized_member_and_bool_comparison()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pure_env: |ao|::RequirementEnvelopeSpec = |ao|::RequirementEnvelopeSpec {
         reach_closed_empty: true,
         invocations_empty: true,
@@ -195,8 +191,7 @@ public machine test_vouched_realized_member_and_bool_comparison()
 
 public machine test_callback_result_relation_planning()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine parameter with 2 formals, 1 enclosing const binder, and a result -> expects 4 total, 3 actuals.
     let mp_in: |ao|::CallbackRelationInput = |ao|::CallbackRelationInput {
         is_machine_param: true,
@@ -236,8 +231,7 @@ public machine test_callback_result_relation_planning()
 
 public machine test_terms_helpers_and_applied_entrypoints_wiring()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let idx_ok: |hlp|::IndexTypeSpec = |hlp|::IndexTypeSpec {
         is_scalar: true,
         is_integer: true,
@@ -260,8 +254,7 @@ machine init_deep_formation_tree_step(
     requires depth <= 20u64
     requires nodes.length >= 41u64
     requires idx <= depth
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx == depth {
         true -> {
             nodes[depth + depth] = |hlp|::FormationNode {
@@ -295,8 +288,7 @@ machine init_deep_formation_tree_step(
 
 public machine test_formation_retention_unbounded_stack_and_crash_guards_twins()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Depth-20 binary tree: pushes stack depth to 21 (>16) and takes 41 steps (>32).
     mutable nodes: [|hlp|::FormationNode; 41];
     init_deep_formation_tree_step(@mutable nodes[..], 20u64, 0u64);

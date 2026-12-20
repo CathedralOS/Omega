@@ -9,8 +9,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine assert_eq_u64(
 
 public machine test_git_canonical_tree_entry_ordering()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "foo" (dir -> "foo/", '/'=47) vs "foo-bar" (file, '-'=45) -> foo-bar < foo/
     let foo: [u8; 16] = [
         102u8,
@@ -90,8 +88,7 @@ public machine test_git_canonical_tree_entry_ordering()
 
 public machine test_portable_component_and_reserved_windows_devices()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "main.omg" -> OK
     let main_omg: [u8; 16] = [
         109u8,
@@ -238,8 +235,7 @@ public machine test_portable_component_and_reserved_windows_devices()
 
 public machine test_mode_classification_and_symlink_depth_confinement()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_GITLINK, true), |goat|::CLASS_GITLINK_REJECT);
     assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_GITLINK, false), |goat|::CLASS_GITLINK_SELECTED);
     assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_TREE, true), |goat|::CLASS_TREE);
@@ -290,8 +286,7 @@ public machine test_mode_classification_and_symlink_depth_confinement()
 
 public machine test_entries_already_in_git_tree_order()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let foo: [u8; 16] = [
         102u8,
         111u8,
@@ -401,8 +396,7 @@ machine push_entries_loop(
 )
     requires idx <= limit
     crashes? Trap
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition (idx >= limit || idx >= 20u64) {
         true -> {},
         false -> {
@@ -428,8 +422,7 @@ machine verify_entries_loop(
 )
     requires idx <= limit
     crashes? Trap
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition (idx >= limit || idx >= 20u64) {
         true -> {},
         false -> {
@@ -450,8 +443,7 @@ machine verify_entries_loop(
 
 public machine test_flat_git_directory_index_linear_and_open_addressed()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable dir: |goat|::FlatGitDirectoryIndex = zero_value::<|goat|::FlatGitDirectoryIndex>();
     |goat|::flat_git_dir_reset(@mutable dir);
 
@@ -493,8 +485,7 @@ public machine test_flat_git_directory_index_linear_and_open_addressed()
 
 public machine test_git_auth_and_tree_fail_closed_boundaries()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let main_omg: [u8; 16] = [
         109u8,
         97u8,
@@ -559,8 +550,7 @@ machine fill_pool_name_24_loop(
     pos: u64
 )
     requires base <= 1200u64 && base <= pool.length && 24u64 <= pool.length - base && id < 100u64 && pos <= 24u64
-    terminates by 24u64 - pos
-{
+    terminates by 24u64 - pos {
     transition (pos < 24u64) {
         false -> {},
         true -> {
@@ -588,8 +578,7 @@ machine init_pool_and_push_48_loop(
 )
     requires pool.length >= 1200u64 && entries.length >= 48u64 && hashes.length >= 48u64 && buckets.length >= 128u64 && idx <= 48u64
     terminates by 48u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition (idx < 48u64) {
         false -> {},
         true -> {
@@ -616,8 +605,7 @@ machine verify_lookup_48_loop(
 )
     requires pool.length >= 1200u64 && idx <= 48u64
     terminates by 48u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition (idx < 48u64) {
         false -> {},
         true -> {
@@ -634,8 +622,7 @@ machine init_steps_20_loop(
     idx: u64
 )
     requires steps.length >= 20u64 && idx <= 20u64
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     transition (idx < 20u64) {
         false -> {},
         true -> {
@@ -650,8 +637,7 @@ machine init_steps_20_loop(
 
 public machine test_unbounded_slice_tree_auth_and_48_entry_flat_dir()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 24-byte filenames (> 16-byte legacy cap) in validate_portable_git_component_slice & git_tree_entry_order_slice.
     mutable name_a: [u8; 24];
     mutable name_b: [u8; 24];

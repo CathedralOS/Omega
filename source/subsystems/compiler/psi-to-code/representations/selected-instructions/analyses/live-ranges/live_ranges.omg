@@ -29,8 +29,7 @@ public machine lr_unit_in_mask_or_slice(
     unit_count: u64,
     mask: |ca|::UnitLowMask128
 ) -> bool
-    requires unit_count <= units.length
-{
+    requires unit_count <= units.length {
     |ca|::unit_in_mask_or_slice(unit_id, units, unit_count, mask)
 }
 
@@ -51,8 +50,7 @@ public machine lr_build_register_fragment_csr(
 ) -> |fr|::RegisterFragmentCsrOutcome
     requires pair_count <= pairs.length
     requires register_count < offsets_out.length && write_scratch.length >= register_count
-    ensures result.total_fragments <= items_out.length
-{
+    ensures result.total_fragments <= items_out.length {
     |fr|::build_register_fragment_csr(register_count, pairs, pair_count, offsets_out, write_scratch, items_out)
 }
 

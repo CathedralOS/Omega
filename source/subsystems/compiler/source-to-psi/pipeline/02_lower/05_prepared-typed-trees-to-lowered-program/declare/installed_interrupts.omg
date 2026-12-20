@@ -129,8 +129,7 @@ machine sym_decls_is_sorted_loop(
     idx: u64
 ) -> bool
     requires len <= decls.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false ->
@@ -147,8 +146,7 @@ machine sym_decls_sift_down(
     heap_len: u64
 )
     requires heap_len <= decls.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -194,8 +192,7 @@ machine sym_decls_heapify_loop(
     len: u64
 )
     requires len <= decls.length && idx <= len
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -211,8 +208,7 @@ machine sym_decls_extract_loop(
     end: u64
 )
     requires end <= decls.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -231,8 +227,7 @@ public machine sort_symbol_decls_step(
     count: u64,
     _idx: u64
 ) -> u64
-    requires _idx <= count
-{
+    requires _idx <= count {
     let len: u64 = match count <= decls.length {
         true -> count,
         false -> decls.length
@@ -255,8 +250,7 @@ machine partition_point_decls_step(
     hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> lo,
         false -> {
@@ -310,8 +304,7 @@ machine any_static_interrupt_boundary_step(
     idx: u64
 ) -> bool
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match idx == boundaries.length {
         true -> false,
         false -> {
@@ -330,8 +323,7 @@ machine find_boundary_step(
     idx: u64
 ) -> u64
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match idx == boundaries.length {
         true -> boundaries.length,
         false ->
@@ -349,8 +341,7 @@ machine find_site_step(
     idx: u64
 ) -> u64
     requires idx <= sites.length
-    terminates by sites.length - idx
-{
+    terminates by sites.length - idx {
     match idx == sites.length {
         true -> sites.length,
         false ->
@@ -374,8 +365,7 @@ machine max_app_index_step(
     cur_max: u32
 ) -> MaxAppIdxOut
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> MaxAppIdxOut { has_any: has_any, max_val: cur_max },
         false ->
@@ -412,8 +402,7 @@ machine emit_native_callbacks_for_boundary_step(
     matched_any: bool
 ) -> EmitCallbacksOut
     requires idx <= native_cbs.length
-    terminates by native_cbs.length - idx
-{
+    terminates by native_cbs.length - idx {
     match idx == native_cbs.length {
         true -> EmitCallbacksOut {
                 status: PUB_OK,
@@ -490,8 +479,7 @@ machine emit_helper_callbacks_step(
     next_app_idx: u32
 ) -> EmitCallbacksOut
     requires offset <= helper_count
-    terminates by helper_count - offset
-{
+    terminates by helper_count - offset {
     match offset == helper_count {
         true -> EmitCallbacksOut {
                 status: PUB_OK,
@@ -627,8 +615,7 @@ machine emit_site_callbacks_step(
     next_app_idx: u32
 ) -> EmitCallbacksOut
     requires offset <= cb_count
-    terminates by cb_count - offset
-{
+    terminates by cb_count - offset {
     match offset == cb_count {
         true -> EmitCallbacksOut {
                 status: PUB_OK,
@@ -701,8 +688,7 @@ machine publish_calls_step(
     next_app_idx: u32
 ) -> PublishLoopOut
     requires idx <= calls.length
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     match idx == calls.length {
         true -> PublishLoopOut {
                 status: PUB_OK,

@@ -409,8 +409,7 @@ machine init_slots_step(
 ) -> u64
     requires end <= slots.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> end,
         true -> {
@@ -429,8 +428,7 @@ machine runtime_order_step(
     requires end <= storage.length
     requires end <= slots.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> RuntimeOrderResult { status: STATUS_OK, len: end },
         true -> {
@@ -457,8 +455,7 @@ public machine compute_runtime_order(
     maximum: u64,
     slots_out: @mutable [u64]
 ) -> RuntimeOrderResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     match storage_count > maximum || maximum > 8u64 {
         true -> RuntimeOrderResult { status: STATUS_RECEIVER_EXCEEDS_REGISTERS, len: 0u64 },
         false ->
@@ -626,8 +623,7 @@ machine emit_init_rows_step(
 ) -> EmitStepResult
     requires end <= storage.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
@@ -672,8 +668,7 @@ machine emit_a64_order_step(
 ) -> EmitStepResult
     requires end <= slots.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
@@ -757,8 +752,7 @@ machine emit_a64_obs_step(
 ) -> EmitStepResult
     requires end <= storage.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
@@ -809,8 +803,7 @@ machine plan_aarch64(
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     let darwin: bool = target == TARGET_MACOS_ARM64;
     match !darwin && target != TARGET_LINUX_ARM64 && storage_count > 0u64 {
         true -> EmitStepResult { status: STATUS_UNSUPPORTED_A64_RECEIVER, op_count: op_count },
@@ -920,8 +913,7 @@ machine emit_linux_x64_order_step(
 ) -> EmitStepResult
     requires end <= slots.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
@@ -1007,8 +999,7 @@ machine emit_linux_x64_obs_step(
 ) -> EmitStepResult
     requires end <= storage.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
@@ -1058,8 +1049,7 @@ machine plan_linux(
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_STORE_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
     match r0.status == STATUS_OK {
         false -> r0,
@@ -1191,8 +1181,7 @@ machine emit_win_a64_obs_step(
 ) -> EmitStepResult
     requires end <= storage.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
@@ -1272,8 +1261,7 @@ machine plan_windows_aarch64(
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     let r0: EmitStepResult = push_a64_fixed(ops, op_count, A64_TPL_SAVE_LOADER_FRAME);
     match r0.status == STATUS_OK {
         false -> r0,
@@ -1352,8 +1340,7 @@ machine plan_windows_aarch64_body(
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     let r0: EmitStepResult = push_a64_fixed(ops, op_count, A64_TPL_WIN_CHECK_FILE_HANDLE);
     match r0.status == STATUS_OK {
         false -> r0,
@@ -1421,8 +1408,7 @@ machine plan_windows_aarch64_tail(
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     let r0: EmitStepResult = push_call(ops, op_count, SYM_BODY, 0u64);
     match r0.status == STATUS_OK {
         false -> r0,
@@ -1518,8 +1504,7 @@ machine emit_win_x64_order_step(
 ) -> EmitStepResult
     requires end <= slots.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
@@ -1638,8 +1623,7 @@ machine emit_win_x64_obs_step(
 ) -> EmitStepResult
     requires end <= storage.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
@@ -1735,8 +1719,7 @@ machine plan_windows_x64(
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_STORE_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
     match r0.status == STATUS_OK {
         false -> r0,
@@ -1798,8 +1781,7 @@ machine plan_windows_x64_open(
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     let r0: EmitStepResult = push_x86_fixed(ops, op_count, X86_TPL_OPEN_FILE_ARGS);
     match r0.status == STATUS_OK {
         false -> r0,
@@ -1863,8 +1845,7 @@ machine plan_windows_x64_body(
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_ADDRESS, REG_X86_RSP, SYM_STACK_TOP, 0u64, 0i64);
     match r0.status == STATUS_OK {
         false -> r0,
@@ -1916,8 +1897,7 @@ machine plan_windows_x64_tail(
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     let r0: EmitStepResult = push_call(ops, op_count, SYM_BODY, 0u64);
     match r0.status == STATUS_OK {
         false -> r0,
@@ -2511,8 +2491,7 @@ machine accumulate_effects_step(
 ) -> StateEffectsMask
     requires end <= ops.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> acc,
         true -> {
@@ -2527,8 +2506,7 @@ public machine compute_operation_effects(
     ops: @[HostedOpRow],
     op_count: u64
 ) -> StateEffectsMask
-    requires op_count <= ops.length
-{
+    requires op_count <= ops.length {
     accumulate_effects_step(arch, ops, 0u64, op_count, empty_effects())
 }
 
@@ -2610,8 +2588,7 @@ public machine plan_hosted_entry(
     storage_count: u64,
     ops_out: @mutable [HostedOpRow]
 ) -> HostedEntryPlanResult
-    requires storage_count <= storage.length
-{
+    requires storage_count <= storage.length {
     // Reject unknown mode tags before dispatching so callers cannot fall
     // through into owned-stack overhead paired with receiver op emission.
     let bad_mode: bool = !supports_unit_entry(target) || mode > MODE_RECEIVER || (mode != MODE_RECEIVER && storage_count > 0u64) || (mode == MODE_RECEIVER

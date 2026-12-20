@@ -10,8 +10,7 @@ public trait Stage03AccessBorrowFactoryTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -57,8 +56,7 @@ machine make_valid_prototype(
 
 public machine test_ordinary_factory_and_fast_path_skips()
     satisfies Stage03AccessBorrowFactoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let extent_symbol: |abf|::SymbolKey = make_symbol(10u32, 1u32);
     let placement_formal: |abf|::SymbolKey = make_symbol(11u32, 1u32);
     let schema_formal: |abf|::SymbolKey = make_symbol(12u32, 1u32);
@@ -120,8 +118,7 @@ public machine test_ordinary_factory_and_fast_path_skips()
 
 public machine test_resident_backing_single_pass_domains_and_constraints()
     satisfies Stage03AccessBorrowFactoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let extent_symbol: |abf|::SymbolKey = make_symbol(30u32, 1u32);
     let other_extent: |abf|::SymbolKey = make_symbol(31u32, 1u32);
     let granted_symbol: |abf|::SymbolKey = make_symbol(40u32, 1u32);
@@ -220,8 +217,7 @@ public machine test_resident_backing_single_pass_domains_and_constraints()
 
 public machine test_target_lookup_gates_short_circuit_non_intrinsic_symbols()
     satisfies Stage03AccessBorrowFactoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let non_intrinsic_operator: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
         symbol_kind: |abf|::SYMBOL_KIND_OPERATOR,
         target_is_sealed_resident_view: false,

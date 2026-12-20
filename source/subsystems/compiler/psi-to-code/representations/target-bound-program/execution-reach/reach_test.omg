@@ -16,8 +16,7 @@ public trait ExecutionReachTests {
 public data ReachTestFn = machine(bufs: @mutable ReachTestBufs) crashes? Trap;
 
 public machine with_reach_bufs<const Test: ReachTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ReachTestBufs;
     Test(@mutable bufs);
 }
@@ -25,17 +24,17 @@ public machine with_reach_bufs<const Test: ReachTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -44,8 +43,7 @@ public machine test_execution_reach_sorts_and_queries(
     bufs: @mutable ReachTestBufs
 )
     satisfies ExecutionReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machines: [u64; 4] = [30u64, 10u64, 40u64, 20u64];
     let boundaries: [u64; 3] = [9u64, 3u64, 6u64];
     let cbs: [|er|::ReachedCallback; 2] = [
@@ -83,8 +81,7 @@ public machine test_execution_reach_overflow_and_unsorted_queries(
     bufs: @mutable ReachTestBufs
 )
     satisfies ExecutionReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let initial_machines: [u64; 2] = [10u64, 20u64];
     let initial_boundaries: [u64; 2] = [3u64, 6u64];
     let empty_cb: [|er|::ReachedCallback; 0] = [];
@@ -120,8 +117,7 @@ machine fill_dense_ids(
     count: u64
 )
     requires count <= out_ids.length && idx <= count && count <= 1024u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -137,8 +133,7 @@ machine fill_sparse_descending_ids(
     count: u64
 )
     requires count <= out_ids.length && idx <= count && count <= 1024u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -155,8 +150,7 @@ machine fill_callbacks(
     count: u64
 )
     requires count <= out_cbs.length && idx <= count && count <= 1024u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -173,8 +167,7 @@ public machine test_execution_reach_unbounded_slices_above_caps(
     bufs: @mutable ReachTestBufs
 )
     satisfies ExecutionReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch: u64 = bufs.reach.machine_count;
     // 1. 160 dense machines (> 128), 160 sparse descending boundaries (> 128), 80 callbacks (> 64).
     mutable src_machines: [u64; 160];

@@ -83,8 +83,7 @@ machine validate_bucket_alternatives_single_pass_loop(
 ) -> bool
     requires alternative_end_index <= alternatives.length
     requires alternative_index <= alternative_end_index
-    terminates by alternative_end_index - alternative_index
-{
+    terminates by alternative_end_index - alternative_index {
     match alternative_index < alternative_end_index {
         false -> true,
         true -> {
@@ -117,8 +116,7 @@ machine validate_crash_route_buckets_loop(
 ) -> bool
     requires bucket_count <= buckets.length
     requires bucket_index <= bucket_count
-    terminates by bucket_count - bucket_index
-{
+    terminates by bucket_count - bucket_index {
     match bucket_index < bucket_count {
         false -> true,
         true -> {
@@ -167,8 +165,7 @@ machine binary_search_crash_bucket_loop(
     requires low_index <= count
     requires span <= count - low_index
     ensures !result.found || result.bucket_index < count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> BucketLookup { found: false, bucket_index: 0u64 },
         false -> {
@@ -202,8 +199,7 @@ machine probe_crash_bucket_at(
     requires last_index < sorted_buckets.length
     requires 1u64 <= last_index
     requires probe_index < last_index
-    ensures !result.found || result.bucket_index < last_index
-{
+    ensures !result.found || result.bucket_index < last_index {
     match sorted_buckets[probe_index].cause_id == target_cause_id {
         true -> BucketLookup { found: true, bucket_index: probe_index },
         false -> binary_search_crash_bucket_loop(sorted_buckets, last_index, target_cause_id, 1u64, last_index - 1u64)
@@ -216,8 +212,7 @@ machine lookup_crash_bucket(
     target_cause_id: u32
 ) -> BucketLookup
     requires count <= sorted_buckets.length
-    ensures !result.found || result.bucket_index < count
-{
+    ensures !result.found || result.bucket_index < count {
     let missing: BucketLookup = BucketLookup { found: false, bucket_index: 0u64 };
     match count == 0u64 {
         true -> missing,
@@ -272,8 +267,7 @@ machine evaluate_bucket_alternatives_loop(
 ) -> u8
     requires alternative_end_index <= alternatives.length
     requires alternative_index <= alternative_end_index
-    terminates by alternative_end_index - alternative_index
-{
+    terminates by alternative_end_index - alternative_index {
     match alternative_index < alternative_end_index {
         false ->
             match saw_limit_exceeded {
@@ -305,8 +299,7 @@ public machine validate_boundary_crash_outcome(
     arguments_valid: bool,
     target_cause_id: u32
 ) -> u8
-    requires bucket_count <= buckets.length
-{
+    requires bucket_count <= buckets.length {
     match validate_crash_route_buckets_loop(buckets, bucket_count, 0u64, alternatives, false, 0u32) {
         false -> CRASH_OUTCOME_INVALID_DECLARATION,
         true ->
@@ -512,8 +505,7 @@ public machine validate_scalar_loan_writeback_batch(
         index: u64
     ) -> u8
         requires buffers.length == bindings.length && index <= buffers.length
-        terminates by buffers.length - index
-    {
+        terminates by buffers.length - index {
         transition index < buffers.length {
             false -> SCALAR_LOAN_OK,
             true -> {
@@ -580,8 +572,7 @@ public machine validate_storage_loan_restoration_targets(
         index: u64
     ) -> u8
         requires index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index < entries.length {
             false -> SCALAR_LOAN_OK,
             true -> {
@@ -605,8 +596,7 @@ public machine validate_storage_loan_restoration_targets(
         index: u64
     ) -> u8
         requires index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index < entries.length {
             false -> SCALAR_LOAN_OK,
             true -> {
@@ -634,8 +624,7 @@ public machine validate_projected_scalar_fragments_restrictions(
         index: u64
     ) -> u8
         requires index <= fragments.length
-        terminates by fragments.length - index
-    {
+        terminates by fragments.length - index {
         transition index < fragments.length {
             false -> SCALAR_LOAN_OK,
             true -> {
@@ -702,8 +691,7 @@ public machine resolve_scalar_qualification_owner(
         index: u64
     ) -> bool
         requires index <= fragment_owners.length
-        terminates by fragment_owners.length - index
-    {
+        terminates by fragment_owners.length - index {
         transition index < fragment_owners.length {
             false -> true,
             true -> {

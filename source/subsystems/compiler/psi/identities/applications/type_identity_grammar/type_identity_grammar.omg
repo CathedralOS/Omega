@@ -101,8 +101,7 @@ machine peek_token_end(
 ) -> u64
     requires pos <= text.length
     ensures result >= pos
-    ensures result <= text.length
-{
+    ensures result <= text.length {
     scan(text, pos)
 
     machine scan(
@@ -112,8 +111,7 @@ machine peek_token_end(
         requires idx <= text.length
         ensures result >= idx
         ensures result <= text.length
-        terminates by text.length - idx
-    {
+        terminates by text.length - idx {
         match idx >= text.length {
             true -> idx,
             false ->
@@ -136,8 +134,7 @@ machine slice_eq(
     requires a_start <= a_end
     requires a_end <= a.length
     requires b_start <= b_end
-    requires b_end <= b.length
-{
+    requires b_end <= b.length {
     let len_a: u64 = a_end - a_start;
     let len_b: u64 = b_end - b_start;
     match len_a != len_b {
@@ -157,8 +154,7 @@ machine slice_eq(
         requires a_end <= a.length
         requires b_idx <= b_end
         requires b_end <= b.length
-        terminates by a_end - a_idx
-    {
+        terminates by a_end - a_idx {
         match a_idx >= a_end || b_idx >= b_end {
             true -> a_idx == a_end && b_idx == b_end,
             false ->
@@ -177,8 +173,7 @@ machine token_eq(
     pat: @[u8]
 ) -> bool
     requires start <= end
-    requires end <= text.length
-{
+    requires end <= text.length {
     slice_eq(text, start, end, pat, 0u64, pat.length)
 }
 
@@ -207,8 +202,7 @@ machine bytes_contains(
         requires limit <= haystack.length
         requires limit - 1u64 <= haystack.length - needle.length
         requires idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx >= limit {
             true -> false,
             false ->
@@ -232,8 +226,7 @@ machine scan_raw_value(
     requires pos <= text.length
     ensures result.start <= result.end
     ensures result.end <= text.length
-    ensures result.next_pos <= text.length
-{
+    ensures result.next_pos <= text.length {
     match pos >= text.length {
         true -> RawValueResult { status: ERR_MALFORMED, start: pos, end: pos, next_pos: pos },
         false ->
@@ -253,8 +246,7 @@ machine scan_raw_value(
         ensures result.start <= result.end
         ensures result.end <= text.length
         ensures result.next_pos <= text.length
-        terminates by text.length - idx
-    {
+        terminates by text.length - idx {
         match idx >= text.length {
             true -> RawValueResult { status: ERR_MALFORMED, start: start, end: idx, next_pos: idx },
             false -> {
@@ -294,8 +286,7 @@ machine parse_u32_decimal(
 ) -> U32Result
     requires start <= end
     requires end <= text.length
-    ensures result.pos <= text.length
-{
+    ensures result.pos <= text.length {
     match start >= end {
         true -> U32Result { status: ERR_MALFORMED, pos: start, value: 0u32 },
         false ->
@@ -315,8 +306,7 @@ machine parse_u32_decimal(
         requires end <= text.length
         requires acc <= 4294967295u64
         ensures result.pos <= text.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> U32Result { status: ERR_OK, pos: end, value: acc as u32 },
             false -> {
@@ -348,8 +338,7 @@ machine validate_digest_atom(
     pos: u64
 ) -> U32Result
     requires pos <= text.length
-    ensures result.pos <= text.length
-{
+    ensures result.pos <= text.length {
     let raw: RawValueResult = scan_raw_value(text, pos);
     match raw.status != ERR_OK {
         true -> U32Result { status: ERR_MALFORMED, pos: raw.next_pos, value: 0u32 },
@@ -379,8 +368,7 @@ machine validate_digest_atom(
         requires end <= text.length
         requires next_pos <= text.length
         ensures result.pos <= text.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> {
                 let z_flag: u32 = match all_zero {
@@ -409,8 +397,7 @@ machine expect_tagged_atom(
     requires pos <= text.length
     ensures result.start <= result.end
     ensures result.end <= text.length
-    ensures result.next_pos <= text.length
-{
+    ensures result.next_pos <= text.length {
     let tok_end: u64 = peek_token_end(text, pos);
     match token_eq(text, pos, tok_end, tag) {
         false -> RawValueResult { status: ERR_MALFORMED, start: pos, end: pos, next_pos: pos },
@@ -427,8 +414,7 @@ machine parse_nominal_body(
     edit_count: @mutable [u64]
 ) -> ParseResult
     requires pos <= text.length && edit_count.length >= 1u64
-    ensures result.position <= text.length
-{
+    ensures result.position <= text.length {
     let tok_end: u64 = peek_token_end(text, pos);
     let owner_start: u64 = pos;
     let is_pkg: bool = token_eq(text, pos, tok_end, "package-owner");
@@ -488,8 +474,7 @@ machine parse_nominal_body(
         p: u64
     ) -> ParseResult
         requires p <= text.length
-        ensures result.position <= text.length
-    {
+        ensures result.position <= text.length {
         match p >= text.length {
             true -> ParseResult { status: ERR_MALFORMED, position: p },
             false ->
@@ -519,8 +504,7 @@ machine parse_declared_region(
     edit_count: @mutable [u64]
 ) -> ParseResult
     requires pos <= text.length && region_count.length >= 1u64 && edit_count.length >= 1u64
-    ensures result.position <= text.length
-{
+    ensures result.position <= text.length {
     let tok_end: u64 = peek_token_end(text, pos);
     let is_region: bool = token_eq(text, pos, tok_end, "region");
     let is_elided: bool = token_eq(text, pos, tok_end, "elided-region");
@@ -641,8 +625,7 @@ machine parse_array_length_leaf(
     pos: u64
 ) -> ParseResult
     requires pos <= text.length
-    ensures result.position <= text.length
-{
+    ensures result.position <= text.length {
     let tok_end: u64 = peek_token_end(text, pos);
     match token_eq(text, pos, tok_end, "invalid-array-expression") {
         true -> ParseResult { status: ERR_UNADMITTED_INVALID, position: tok_end },
@@ -670,8 +653,7 @@ machine grammar_parser_rank(
     requires text_len <= 1000000000000u64
     requires pos <= text_len
     requires carrier_rem <= 1u64
-    requires sp <= 128u64
-{
+    requires sp <= 128u64 {
     1024u64 * (text_len - pos) + 256u64 * carrier_rem + sp
 }
 
@@ -686,8 +668,7 @@ machine run_type_parser(
     edit_count: @mutable [u64],
     carrier_span: @mutable [u64]
 ) -> ParseResult
-    requires region_count.length >= 1u64 && edit_count.length >= 1u64 && carrier_span.length >= 2u64
-{
+    requires region_count.length >= 1u64 && edit_count.length >= 1u64 && carrier_span.length >= 2u64 {
     match text.length > 1000000000000u64 {
         true -> ParseResult { status: ERR_RESOURCE_LIMIT, position: 0u64 },
         false -> {
@@ -733,8 +714,7 @@ machine run_type_parser(
         requires region_count.length >= 1u64
         requires edit_count.length >= 1u64
         requires carrier_span.length >= 2u64
-        terminates by cur_rank
-    {
+        terminates by cur_rank {
         match mode == 0u32 {
             true -> {
                 // Parse a TypeForm at `pos`.
@@ -2132,8 +2112,7 @@ machine sort_regions(
     regions: @mutable [RegionRec],
     count: u64
 )
-    requires count <= regions.length
-{
+    requires count <= regions.length {
     match count <= 1u64 {
         true -> {},
         false ->
@@ -2153,8 +2132,7 @@ machine sort_regions(
     ) -> bool
         requires count <= regions.length
         requires i >= 1u64 && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         match i >= count {
             true -> true,
             false ->
@@ -2172,8 +2150,7 @@ machine sort_regions(
     )
         requires end <= regions.length
         requires root < end
-        terminates by end - root
-    {
+        terminates by end - root {
         let tail_count: u64 = end - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -2210,8 +2187,7 @@ machine sort_regions(
     )
         requires count <= regions.length
         requires rem <= count
-        terminates by rem
-    {
+        terminates by rem {
         match rem == 0u64 {
             true -> {},
             false -> {
@@ -2227,8 +2203,7 @@ machine sort_regions(
         end: u64
     )
         requires end < regions.length
-        terminates by end
-    {
+        terminates by end {
         match end == 0u64 {
             true -> {},
             false -> {
@@ -2248,8 +2223,7 @@ machine sort_edits(
     edits: @mutable [EditRec],
     count: u64
 )
-    requires count <= edits.length
-{
+    requires count <= edits.length {
     match count <= 1u64 {
         true -> {},
         false ->
@@ -2269,8 +2243,7 @@ machine sort_edits(
     ) -> bool
         requires count <= edits.length
         requires i >= 1u64 && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         match i >= count {
             true -> true,
             false ->
@@ -2288,8 +2261,7 @@ machine sort_edits(
     )
         requires end <= edits.length
         requires root < end
-        terminates by end - root
-    {
+        terminates by end - root {
         let tail_count: u64 = end - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -2326,8 +2298,7 @@ machine sort_edits(
     )
         requires count <= edits.length
         requires rem <= count
-        terminates by rem
-    {
+        terminates by rem {
         match rem == 0u64 {
             true -> {},
             false -> {
@@ -2343,8 +2314,7 @@ machine sort_edits(
         end: u64
     )
         requires end < edits.length
-        terminates by end
-    {
+        terminates by end {
         match end == 0u64 {
             true -> {},
             false -> {
@@ -2365,8 +2335,7 @@ machine matches_with_edits(
     edits: @[EditRec],
     edit_count: u64
 ) -> bool
-    requires edit_count <= edits.length
-{
+    requires edit_count <= edits.length {
     walk(source, target, edits, edit_count, 0u64, 0u64, 0u64)
 
     machine walk(
@@ -2382,8 +2351,7 @@ machine matches_with_edits(
         requires idx <= edit_count
         requires src_pos <= source.length
         requires tgt_pos <= target.length
-        terminates by edit_count - idx
-    {
+        terminates by edit_count - idx {
         match idx >= edit_count {
             true -> slice_eq(source, src_pos, source.length, target, tgt_pos, target.length),
             false -> {
@@ -2686,8 +2654,7 @@ public machine schema_carrier_region_count_slice(
     ) -> bool
         requires count <= regions.length
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx >= count {
             true -> true,
             false -> {

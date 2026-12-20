@@ -70,8 +70,7 @@ machine contains_sorted_u64_loop(
     rem: u64
 ) -> bool
     requires len <= arr.length && lo <= hi && hi <= len
-    terminates by rem
-{
+    terminates by rem {
     match rem > 0u64 && lo < hi {
         false -> false,
         true -> {
@@ -101,8 +100,7 @@ machine u64_sift_down(
 )
     requires heap_len <= arr.length
     requires root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -138,8 +136,7 @@ machine u64_build_heap(
     cursor: u64
 )
     requires len <= arr.length && cursor <= len
-    terminates by cursor
-{
+    terminates by cursor {
     match cursor > 0u64 {
         false -> {},
         true -> {
@@ -155,8 +152,7 @@ machine u64_drain_heap(
     remaining: u64
 )
     requires remaining <= arr.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining > 1u64 {
         false -> {},
         true -> {
@@ -178,8 +174,7 @@ machine u64_compact_sorted(
 ) -> u64
     requires len <= arr.length && write_len >= 1u64 && write_len <= read_index && read_index <= len
     ensures result <= len
-    terminates by len - read_index
-{
+    terminates by len - read_index {
     transition read_index < len {
         false -> write_len,
         true -> {
@@ -200,8 +195,7 @@ machine sort_dedup_u64(
     len: u64
 ) -> u64
     requires len <= arr.length
-    ensures result <= len
-{
+    ensures result <= len {
     match len <= 1u64 {
         true -> len,
         false -> {
@@ -254,8 +248,7 @@ machine collect_boundary_results_loop(
     out_count: @mutable u64
 ) -> u8
     requires i <= boundaries.length
-    terminates by boundaries.length - i
-{
+    terminates by boundaries.length - i {
     transition i < boundaries.length {
         true -> {
             let b: PlanBoundaryEntry = boundaries[i];
@@ -283,8 +276,7 @@ machine collect_result_referents_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires result_count <= results.length && i <= types.length
-    terminates by types.length - i
-{
+    terminates by types.length - i {
     transition i < types.length {
         true -> {
             let ty: StructuralTypeEntry = types[i];
@@ -318,8 +310,7 @@ machine insert_u64_slice_into_roots_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires start <= src.length && len <= src.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let st: u8 = append_u64_compacting(out_roots, out_root_count, src[start + i]);
@@ -342,8 +333,7 @@ machine collect_boundary_param_slice_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires start <= params.length && len <= params.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let p: BoundaryStructuralParam = params[start + i];
@@ -368,8 +358,7 @@ machine collect_all_boundary_params_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires bi <= boundaries.length
-    terminates by boundaries.length - bi
-{
+    terminates by boundaries.length - bi {
     transition bi < boundaries.length {
         true -> {
             let b: PlanBoundaryEntry = boundaries[bi];
@@ -404,8 +393,7 @@ machine collect_backing_functions_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires fi <= functions.length
-    terminates by functions.length - fi
-{
+    terminates by functions.length - fi {
     transition fi < functions.length {
         true -> {
             let f: PlanFunctionStorageEntry = functions[fi];
@@ -446,8 +434,7 @@ machine find_type_entry_loop(
     i: u64
 ) -> u64
     requires i <= types.length
-    terminates by types.length - i
-{
+    terminates by types.length - i {
     transition i < types.length {
         true -> {
             transition types[i].id == type_id {
@@ -472,8 +459,7 @@ machine check_dense_ids_loop(
     i: u64
 ) -> bool
     requires i <= types.length
-    terminates by types.length - i
-{
+    terminates by types.length - i {
     transition i < types.length {
         true -> {
             transition types[i].id != i + 1u64 {
@@ -494,8 +480,7 @@ machine seal_roots_loop(
     digest_acc: u64
 ) -> AdmittedBorrowedStorageSummary
     requires root_count <= roots.length && i <= root_count && layout_count <= i
-    terminates by root_count - i
-{
+    terminates by root_count - i {
     transition i < root_count {
         true -> {
             let tid: u64 = roots[i];
@@ -520,8 +505,7 @@ public machine resolve_borrowed_storage(
     roots: @[u64],
     root_count: u64
 ) -> AdmittedBorrowedStorageSummary
-    requires root_count <= roots.length
-{
+    requires root_count <= roots.length {
     transition root_count == 0u64 {
         true -> AdmittedBorrowedStorageSummary {
                 status: BS_OK,
@@ -635,8 +619,7 @@ machine maybe_collect_result_referents_and_results(
     out_roots: @mutable [u64],
     out_root_count: @mutable u64
 ) -> u8
-    requires result_count <= results.length
-{
+    requires result_count <= results.length {
     transition result_count == 0u64 {
         true -> BS_OK,
         _ -> {

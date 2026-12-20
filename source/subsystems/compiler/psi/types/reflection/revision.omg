@@ -9,8 +9,7 @@ machine hash_span_framed_slice(
     bytes: @[u8],
     sp: |n|::TextSpan
 )
-    reaches none
-{
+    reaches none {
     let start: u64 = sp.start as u64;
     let length: u64 = sp.len as u64;
     match start <= bytes.length && length <= bytes.length - start {
@@ -24,8 +23,7 @@ machine hash_opt_text_slice(
     bytes: @[u8],
     sp: |n|::TextSpan
 )
-    reaches none
-{
+    reaches none {
     |f|::fnv1a_flag(h, sp.some);
     match sp.some {
         true -> hash_span_framed_slice(h, bytes, sp),
@@ -38,8 +36,7 @@ machine hash_opt_u64(
     present: bool,
     value: u64
 )
-    reaches none
-{
+    reaches none {
     |f|::fnv1a_flag(h, present);
     match present {
         true -> |f|::fnv1a_u64(h, value),
@@ -52,8 +49,7 @@ machine hash_handles_slice(
     handles: @[u32],
     range: |n|::RangeSpan
 )
-    reaches none
-{
+    reaches none {
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
     |f|::fnv1a_u64(h, length);
@@ -71,8 +67,7 @@ machine hash_handles_slice(
     )
         requires handle_index <= length && start <= handles.length && length <= handles.length - start
         reaches none
-        terminates by length - handle_index
-    {
+        terminates by length - handle_index {
         transition handle_index < length {
             true -> {
                 |f|::fnv1a_u64(h, handles[start + handle_index] as u64);
@@ -88,8 +83,7 @@ machine hash_u64s_slice(
     u64s: @[u64],
     range: |n|::RangeSpan
 )
-    reaches none
-{
+    reaches none {
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
     |f|::fnv1a_u64(h, length);
@@ -107,8 +101,7 @@ machine hash_u64s_slice(
     )
         requires value_index <= length && start <= u64s.length && length <= u64s.length - start
         reaches none
-        terminates by length - value_index
-    {
+        terminates by length - value_index {
         transition value_index < length {
             true -> {
                 |f|::fnv1a_u64(h, u64s[start + value_index]);
@@ -125,8 +118,7 @@ machine hash_tparams_slice(
     tparams: @[|n|::TypeParamRow],
     range: |n|::RangeSpan
 )
-    reaches none
-{
+    reaches none {
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
     |f|::fnv1a_u64(h, length);
@@ -145,8 +137,7 @@ machine hash_tparams_slice(
     )
         requires parameter_index <= length && start <= tparams.length && length <= tparams.length - start
         reaches none
-        terminates by length - parameter_index
-    {
+        terminates by length - parameter_index {
         transition parameter_index < length {
             true -> {
                 let param: |n|::TypeParamRow = tparams[start + parameter_index];
@@ -167,8 +158,7 @@ machine hash_lifetimes_slice(
     lifetimes: @[|n|::TextSpan],
     range: |n|::RangeSpan
 )
-    reaches none
-{
+    reaches none {
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
     |f|::fnv1a_u64(h, length);
@@ -187,8 +177,7 @@ machine hash_lifetimes_slice(
     )
         requires lifetime_index <= length && start <= lifetimes.length && length <= lifetimes.length - start
         reaches none
-        terminates by length - lifetime_index
-    {
+        terminates by length - lifetime_index {
         transition lifetime_index < length {
             true -> {
                 hash_span_framed_slice(h, bytes, lifetimes[start + lifetime_index]);
@@ -208,8 +197,7 @@ public machine schema_graph_revision_slice(
     tparams: @[|n|::TypeParamRow],
     lifetimes: @[|n|::TextSpan]
 ) -> u64
-    reaches none
-{
+    reaches none {
     mutable h: |f|::Fnv1a = |f|::fnv1a_new();
     let domain: [u8; 23] = "omega.reflect.schema.v2";
     |f|::fnv1a_bytes(@mutable h, @domain[..]);
@@ -240,8 +228,7 @@ public machine schema_graph_revision_slice(
     )
         requires node_index <= node_count && node_count <= nodes.length
         reaches none
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         transition node_index < node_count {
             true -> {
                 hash_node(h, bytes, handles, u64s, tparams, lifetimes, nodes[node_index]);
@@ -260,8 +247,7 @@ public machine schema_graph_revision_slice(
         lifetimes: @[|n|::TextSpan],
         nd: |n|::SchemaNode
     )
-        reaches none
-    {
+        reaches none {
         match nd.kind {
             0u8 -> |f|::fnv1a_byte(h, 0u8),
             1u8 -> {
@@ -334,7 +320,6 @@ public machine schema_graph_revision_slice(
 public machine schema_graph_revision(
     g: @|n|::SchemaGraph
 ) -> u64
-    reaches none
-{
+    reaches none {
     schema_graph_revision_slice(|n|::schema_header_of(g), @g.nodes[..], @g.bytes[..], @g.handles[..], @g.u64s[..], @g.tparams[..], @g.lifetimes[..])
 }

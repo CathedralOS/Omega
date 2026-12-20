@@ -35,8 +35,7 @@ machine validate_utf8_loop(
 ) -> bool
     requires cursor <= byte_length
     requires byte_length <= bytes.length
-    terminates by byte_length - cursor
-{
+    terminates by byte_length - cursor {
     match cursor >= byte_length {
         true -> remaining_continuations == 0u8,
         false -> {
@@ -102,8 +101,7 @@ machine bytes_have_no_nul_loop(
 ) -> bool
     requires cursor <= byte_length
     requires byte_length <= bytes.length
-    terminates by byte_length - cursor
-{
+    terminates by byte_length - cursor {
     match cursor >= byte_length {
         true -> true,
         false ->
@@ -131,8 +129,7 @@ machine bytes_are_ascii_only_loop(
 ) -> bool
     requires cursor <= byte_length
     requires byte_length <= bytes.length
-    terminates by byte_length - cursor
-{
+    terminates by byte_length - cursor {
     match cursor >= byte_length {
         true -> true,
         false ->

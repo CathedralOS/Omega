@@ -16,8 +16,7 @@ public machine prepare_retirement_vacancy(
     root: |ai|::InitPlace
 ) -> |ai|::VacancyResult
     requires table.len <= 8u64
-    requires root.len <= 8u64
-{
+    requires root.len <= 8u64 {
     |ai|::prepare_retirement_vacancy(table, root)
 }
 
@@ -27,8 +26,7 @@ public machine fixed_array_indices_cover_extent(
     array_length: u64
 ) -> |ai|::FixedArrayIndexCoverage
     requires entry_count <= observed_indices.length
-    requires array_length <= 64u64
-{
+    requires array_length <= 64u64 {
     |ai|::fixed_array_indices_cover_extent(observed_indices, entry_count, array_length)
 }
 
@@ -112,8 +110,7 @@ public machine prepare_retirement_vacancy_csr(
     root_identity: u64,
     root_segments: @[u64]
 ) -> |ai|::VacancyResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |ai|::prepare_retirement_vacancy_csr(rows, row_count, row_segments, root_identity, root_segments)
 }
 
@@ -127,8 +124,7 @@ public machine resolve_zero_byte_array_csr(
     is_byte_array: bool,
     declared_byte_length: u64
 ) -> |ai|::ZeroByteArrayResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |ai|::resolve_zero_byte_array_csr(rows, row_count, row_segments, home_identity, home_segments, element_structural_type, is_byte_array, declared_byte_length)
 }
 
@@ -142,8 +138,7 @@ public machine zero_primitive_allowed_csr(
     parent_is_byte_array: bool,
     parent_byte_length: u64
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |ai|::zero_primitive_allowed_csr(
         rows,
         row_count,
@@ -162,8 +157,7 @@ public machine fixed_array_indices_cover_extent_with_scratch(
     array_length: u64,
     seen: @mutable [bool]
 ) -> |ai|::FixedArrayIndexCoverage
-    requires entry_count <= observed_indices.length
-{
+    requires entry_count <= observed_indices.length {
     |ai|::fixed_array_indices_cover_extent_with_scratch(observed_indices, entry_count, array_length, seen)
 }
 
@@ -174,8 +168,7 @@ public machine find_containing_row_slice(
     home_segments: @[u64],
     strict: bool
 ) -> |ai|::ContainingMatch
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |ai|::find_containing_row_slice(rows, row_count, home_identity, home_segments, strict)
 }
 
@@ -187,8 +180,7 @@ public machine find_containing_row_csr(
     home_segments: @[u64],
     strict: bool
 ) -> |ai|::ContainingMatch
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |ai|::find_containing_row_csr(rows, row_count, row_segments, home_identity, home_segments, strict)
 }
 
@@ -199,7 +191,6 @@ public machine is_zeroed_element_csr(
     home_identity: u64,
     home_segments: @[u64]
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |ai|::is_zeroed_element_csr(rows, row_count, row_segments, home_identity, home_segments)
 }

@@ -79,8 +79,7 @@ machine place_wasm64_parameters(
         align: u64
     ) -> u64
         requires value <= 1000000, align >= 1, align <= 1024
-        ensures result <= 1001024
-    {
+        ensures result <= 1001024 {
         let rem: u64 = value % align;
         transition rem == 0 {
             true -> value,
@@ -95,8 +94,7 @@ machine place_wasm64_parameters(
         offset: u64
     ) -> bool
         requires index <= signature.parameter_count, signature.parameter_count <= 32
-        terminates by signature.parameter_count - index
-    {
+        terminates by signature.parameter_count - index {
         transition index < signature.parameter_count {
             true -> {
                 transition index < 32 && signature.parameters[index] < signature.shape_count && signature.parameters[index] < 256 {
@@ -142,8 +140,7 @@ machine place_wasm64_parameters(
         plan: @mutable |abi|::BoundaryEntryPlan,
         count: u64
     ) -> bool
-        requires count <= 32
-    {
+        requires count <= 32 {
         plan.call.parameter_count = count;
         true
     }

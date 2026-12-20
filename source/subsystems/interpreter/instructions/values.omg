@@ -150,8 +150,7 @@ public machine effective_width(
     sign: u8,
     width_bits: u16
 ) -> u16
-    ensures result >= 1u16, result <= 128u16
-{
+    ensures result >= 1u16, result <= 128u16 {
     transition {
         sign == |places|::INT_WIRE_ADDRESS -> 64u16,
         sign == |places|::INT_WIRE_UNBOUNDED_SIGNED || sign == |places|::INT_WIRE_UNBOUNDED_UNSIGNED -> 128u16,
@@ -412,8 +411,7 @@ machine u128_divmod_loop(
     bit: u16
 ) -> U128DivMod
     requires bit <= 128u16
-    terminates by bit
-{
+    terminates by bit {
     transition bit == 0u16 {
         true -> U128DivMod { q_lo: q_lo, q_hi: q_hi, r_lo: r_lo, r_hi: r_hi },
         false -> {
@@ -844,8 +842,7 @@ machine shift_count_residue(
     count: ScalarVal,
     width: u64
 ) -> u64
-    requires width > 0u64 && width <= 128u64
-{
+    requires width > 0u64 && width <= 128u64 {
     // A power-of-two width divides the limb radix, so neither the high
     // limb nor sign extension can change the remainder.
     transition count.hi == 0u64 || (width & (width - 1u64)) == 0u64 {
@@ -941,8 +938,7 @@ public machine int_bitwise(
 machine ctz64(
     x: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match x == 0u64 {
         true -> 64u64,
         false -> {
@@ -1002,8 +998,7 @@ machine ctz64(
 machine msb64(
     x: u64
 ) -> u64
-    ensures result <= 63u64
-{
+    ensures result <= 63u64 {
     match x == 0u64 {
         true -> 0u64,
         false -> {
@@ -1066,8 +1061,7 @@ machine ctz128(
     limit: u16
 ) -> u64
     requires limit <= 128u16
-    ensures result <= 128u64
-{
+    ensures result <= 128u64 {
     let lim: u64 = limit as u64;
     match lim <= 64u64 {
         true -> {
@@ -1098,8 +1092,7 @@ machine clz128(
     width: u16
 ) -> u64
     requires width <= 128u16
-    ensures result <= 128u64
-{
+    ensures result <= 128u64 {
     let w64: u64 = width as u64;
     match w64 >= 1u64 {
         false -> 0u64,
@@ -1149,8 +1142,7 @@ machine bswap_bytes(
     acc_hi: u64
 ) -> U128Pair
     requires idx <= byte_count, byte_count <= 16u16
-    terminates by byte_count - idx
-{
+    terminates by byte_count - idx {
     transition idx >= byte_count {
         true -> U128Pair { lo: acc_lo, hi: acc_hi },
         false -> {

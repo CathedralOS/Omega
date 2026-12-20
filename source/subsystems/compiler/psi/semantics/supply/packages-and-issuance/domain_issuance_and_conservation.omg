@@ -47,8 +47,7 @@ machine any_route_authorizes_loop(
 ) -> bool
     requires len <= routes.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -67,8 +66,7 @@ public machine excludes_machine(
     routes: @[IssuerRouteCheck],
     len: u64
 ) -> bool
-    requires len <= routes.length
-{
+    requires len <= routes.length {
     has_checked_declaration && !any_route_authorizes_loop(routes, len, 0u64)
 }
 
@@ -91,8 +89,7 @@ machine check_param_rows_loop(
 ) -> u64
     requires len <= rows.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> 0u64,
         false -> {
@@ -118,8 +115,7 @@ machine has_dup_place_against_loop(
 ) -> bool
     requires len <= rows.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -139,8 +135,7 @@ machine places_unique_loop(
 ) -> bool
     requires len <= rows.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
@@ -163,8 +158,7 @@ public machine validate_formal_places_mapping(
     boundary_result_type: u64,
     actual_result_type: u64
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     let param_status: u64 = check_param_rows_loop(rows, len, 0u64);
     transition (param_status != 0u64) {
         true -> param_status,

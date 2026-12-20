@@ -64,8 +64,7 @@ machine find_type_row_loop(
 ) -> u64
     requires idx <= types.length
     ensures result <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx == types.length) {
         true -> types.length,
         false -> {
@@ -82,8 +81,7 @@ machine types_sorted_by_id_loop(
     idx: u64
 ) -> bool
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx == types.length) {
         true -> true,
         false -> {
@@ -107,8 +105,7 @@ machine bsearch_type_row_loop(
 ) -> u64
     requires lo <= types.length && span <= types.length - lo
     ensures result <= types.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> types.length,
         false -> {
@@ -138,8 +135,7 @@ machine lookup_type_row(
     type_id: u64,
     types_sorted: bool
 ) -> u64
-    ensures result <= types.length
-{
+    ensures result <= types.length {
     match types_sorted {
         true -> bsearch_type_row_loop(types, type_id, 0u64, types.length),
         false -> find_type_row_loop(types, type_id, 0u64)
@@ -155,8 +151,7 @@ machine next_child(
 ) -> u64
     requires position <= end && end <= fields.length
     ensures result <= end
-    terminates by end - position
-{
+    terminates by end - position {
     transition position == end {
         true -> end,
         false -> {
@@ -188,8 +183,7 @@ machine expand_type(
     count: u64
 ) -> ExtentProgress
     requires depth < stack.length
-    requires count <= apps.length
-{
+    requires count <= apps.length {
     let active: u64 = depth + 1u64;
     let capacity: ExtentProgress = ExtentProgress { error: EXT_ERR_CAPACITY, .. };
     stack[depth] = DfsStepFrame { slot: slot, .. };
@@ -241,8 +235,7 @@ machine enter_type(
     count: u64
 ) -> ExtentProgress
     requires states.length == types.length
-    requires count <= apps.length
-{
+    requires count <= apps.length {
     let slot: u64 = lookup_type_row(types, type_id, types_sorted);
     transition {
         depth >= stack.length -> ExtentProgress { error: EXT_ERR_CAPACITY, .. },
@@ -274,8 +267,7 @@ machine resume_record(
 ) -> ExtentProgress
     requires states.length == types.length
     requires depth > 0u64 && depth <= stack.length
-    requires count <= apps.length
-{
+    requires count <= apps.length {
     let top: u64 = depth - 1u64;
     let cursor: DfsStepFrame = stack[top];
     let position: u64 = cursor.position;
@@ -314,8 +306,7 @@ machine dfs_extent_loop(
     requires progress.depth <= stack.length
     requires progress.count <= apps.length
     ensures result.count <= apps.length
-    terminates by fuel
-{
+    terminates by fuel {
     let depth: u64 = progress.depth;
     let count: u64 = progress.count;
     let pending: u64 = progress.pending;
@@ -344,8 +335,7 @@ machine sift_down_u64(
 )
     requires heap_length <= arr.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -386,8 +376,7 @@ machine build_u64_heap(
 )
     requires heap_length <= arr.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -403,8 +392,7 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= arr.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -422,8 +410,7 @@ machine sort_u64_heapsort(
     arr: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= arr.length
-{
+    requires value_count <= arr.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -443,8 +430,7 @@ machine dedup_sorted_u64_loop(
     requires read_idx <= count
     requires write_idx <= count
     ensures result <= arr.length
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition (read_idx >= count || write_idx >= count) {
         true -> write_idx,
         false -> {
@@ -484,8 +470,7 @@ machine run_roots_loop(
     requires root_index <= roots.length
     requires app_count <= apps.length
     ensures result.count <= apps.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition (root_index == roots.length) {
         true -> ExtentDepResult { error: EXT_OK, count: app_count },
         false -> {
@@ -518,8 +503,7 @@ public machine foreign_storage_extent_dependencies(
     fuel: u64
 ) -> ExtentDepResult
     requires states.length == types.length
-    ensures result.count <= apps.length
-{
+    ensures result.count <= apps.length {
     transition (roots.length == 0u64) {
         true -> ExtentDepResult { error: EXT_OK, count: 0u64 },
         false -> {
@@ -564,8 +548,7 @@ machine reset_visits(
     count: u64
 )
     requires count <= words.length
-    terminates by count
-{
+    terminates by count {
     transition count == 0u64 {
         true -> {},
         false -> {
@@ -623,8 +606,7 @@ machine callback_step(
     depth: u64,
     visits: @mutable [u64]
 ) -> CallbackStep
-    requires depth > 0u64 && depth <= stack.length
-{
+    requires depth > 0u64 && depth <= stack.length {
     let top: u64 = depth - 1u64;
     let frame: SlotFrame = stack[top];
     let word: u64 = frame.slot / 32u64;
@@ -657,8 +639,7 @@ machine walk_callback_records(
     step: CallbackStep,
     fuel: u64
 ) -> u8
-    terminates by fuel
-{
+    terminates by fuel {
     match step {
         CallbackStep::Stop { status } -> status,
         CallbackStep::Resume { depth } -> {

@@ -172,8 +172,7 @@ public machine is_valid_application_name(
         byte_index: u64
     ) -> bool
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             false -> true,
             true -> {
@@ -210,8 +209,7 @@ machine all_component_paths_valid(
     entry_index: u64
 ) -> bool
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     transition entry_index < entries.length {
         false -> true,
         true -> {
@@ -270,8 +268,7 @@ public machine native_package_evidence_digest(
         entry_index: u64
     )
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index < entries.length {
             false -> {},
             true -> {
@@ -294,8 +291,7 @@ machine slice_matches_at(
     requires offset <= haystack.length
     requires needle.length <= haystack.length - offset
     requires needle_index <= needle.length
-    terminates by needle.length - needle_index
-{
+    terminates by needle.length - needle_index {
     transition needle_index < needle.length {
         false -> true,
         true ->
@@ -312,8 +308,7 @@ machine find_subslice(
     scan_offset: u64
 ) -> u64
     requires scan_offset <= haystack.length
-    terminates by haystack.length - scan_offset
-{
+    terminates by haystack.length - scan_offset {
     transition needle.length <= haystack.length - scan_offset {
         false -> haystack.length,
         true ->
@@ -377,8 +372,7 @@ machine write_decimal_u64(
     out_bytes: @mutable [u8],
     write_offset: u64
 ) -> |pi|::EncodeResult
-    requires write_offset <= out_bytes.length
-{
+    requires write_offset <= out_bytes.length {
     mutable digits: [u8; 20];
     let digit_count: u64 = extract_digits(value, @mutable digits[..], 0u64);
     transition digit_count <= 20u64 && digit_count <= out_bytes.length - write_offset {
@@ -395,8 +389,7 @@ machine write_decimal_u64(
         written: u64
     ) -> u64
         requires buf.length == 20u64 && written <= 20u64
-        terminates by 20u64 - written
-    {
+        terminates by 20u64 - written {
         transition written < 20u64 {
             false -> written,
             true -> {
@@ -421,8 +414,7 @@ machine write_decimal_u64(
         requires count <= src.length
         requires dst_off <= dst.length && count <= dst.length - dst_off
         requires digit_index <= count
-        terminates by count - digit_index
-    {
+        terminates by count - digit_index {
         transition digit_index < count {
             false -> {},
             true -> {
@@ -439,8 +431,7 @@ machine append_literal(
     out_bytes: @mutable [u8],
     write_offset: u64
 ) -> |pi|::EncodeResult
-    requires write_offset <= out_bytes.length
-{
+    requires write_offset <= out_bytes.length {
     transition literal.length <= out_bytes.length - write_offset {
         false -> |pi|::EncodeResult { ok: false, len: write_offset },
         true -> {
@@ -457,8 +448,7 @@ machine append_literal(
     )
         requires dst_off <= dst.length && src.length <= dst.length - dst_off
         requires byte_index <= src.length
-        terminates by src.length - byte_index
-    {
+        terminates by src.length - byte_index {
         transition byte_index < src.length {
             false -> {},
             true -> {

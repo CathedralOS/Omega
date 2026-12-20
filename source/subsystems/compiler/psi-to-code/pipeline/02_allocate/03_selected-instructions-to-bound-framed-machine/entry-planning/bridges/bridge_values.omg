@@ -195,8 +195,7 @@ machine expand_stack_pieces_step(
     out_pieces: @mutable [ValuePiece]
 ) -> BuildPiecesResult
     requires written <= out_pieces.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u32 {
         true -> BuildPiecesResult { status: BR_STATUS_OK, piece_count: written },
         false -> {
@@ -247,8 +246,7 @@ machine collect_location_pieces_step(
     requires end <= locations.length
     requires cursor <= end
     requires written <= out_pieces.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> BuildPiecesResult { status: BR_STATUS_OK, piece_count: written },
         true -> {
@@ -338,8 +336,7 @@ machine pieces_sorted_step(
     requires count <= pieces.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true -> {
@@ -357,8 +354,7 @@ machine sift_down_pieces(
     root_index: u64
 )
     requires heap_count <= pieces.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -395,8 +391,7 @@ machine build_pieces_heap(
 )
     requires heap_count <= pieces.length
     requires remaining <= heap_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -412,8 +407,7 @@ machine drain_pieces_heap(
     remaining: u64
 )
     requires remaining <= pieces.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
@@ -432,8 +426,7 @@ machine sort_pieces_step(
     count: u64,
     _idx: u64
 )
-    requires count <= pieces.length
-{
+    requires count <= pieces.length {
     match count > 1u64 {
         true -> {
             build_pieces_heap(pieces, count, count / 2u64);
@@ -452,8 +445,7 @@ machine verify_piece_coverage_step(
 ) -> u64
     requires end <= pieces.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> {
             match (byte_end as u64) == (expected_bytes as u64) {
@@ -652,8 +644,7 @@ machine find_aligned_home_step(
 ) -> FindAlignedHomeResult
     requires end <= homes.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> FindAlignedHomeResult { found: false, home: empty_aligned_home() },
         true -> {
@@ -674,8 +665,7 @@ public machine find_aligned_home(
     home_count: u64,
     offset: u32
 ) -> FindAlignedHomeResult
-    requires home_count <= homes.length
-{
+    requires home_count <= homes.length {
     match home_count == 0u64 {
         true -> FindAlignedHomeResult { found: false, home: empty_aligned_home() },
         false -> find_aligned_home_step(homes, 0u64, home_count, offset)
@@ -725,8 +715,7 @@ public machine emit_address_register(
     ops: @mutable [AdapterOpRow],
     op_count: u64
 ) -> EmitOpsResult
-    requires home_count <= homes.length
-{
+    requires home_count <= homes.length {
     match reg_id == REG_X86_RSP {
         true -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
         false -> {
@@ -785,8 +774,7 @@ public machine emit_memory(
     ops: @mutable [AdapterOpRow],
     op_count: u64
 ) -> EmitOpsResult
-    requires home_count <= homes.length
-{
+    requires home_count <= homes.length {
     match validate_memory(cfg.arch, reg_id, offset, size) {
         false -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
         true -> {
@@ -888,8 +876,7 @@ public machine emit_copy_word(
     ops: @mutable [AdapterOpRow],
     op_count: u64
 ) -> EmitOpsResult
-    requires home_count <= homes.length
-{
+    requires home_count <= homes.length {
     let r1: EmitOpsResult = emit_memory(cfg, homes, home_count, cfg.scratch, source, size, true, ops, op_count);
     match r1.status == BR_STATUS_OK {
         false -> r1,
@@ -911,8 +898,7 @@ public machine emit_copy_indirect_at_step(
     op_count: u64
 ) -> EmitOpsResult
     requires home_count <= homes.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u32 {
         true -> EmitOpsResult { status: BR_STATUS_OK, op_count: op_count },
         false -> {

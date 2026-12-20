@@ -23,8 +23,7 @@ public trait SourcePatchAuditTests {
 public data TestFn = machine(bufs: @mutable AuditTestBufs) crashes? Trap;
 
 public machine with_audit_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: AuditTestBufs;
     Test(@mutable bufs);
 }
@@ -32,8 +31,7 @@ public machine with_audit_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -48,8 +46,7 @@ machine eq_out_lit_loop(
     idx: u64
 ) -> bool
     requires lit.length <= buf.length, idx <= lit.length
-    terminates by lit.length - idx
-{
+    terminates by lit.length - idx {
     transition idx < lit.length {
         true -> {
             match buf[idx] == lit[idx] {
@@ -76,8 +73,7 @@ public machine test_bounded_output_and_escaping(
     bufs: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |spa|::bounded_out_init(@mutable bufs.out, 256u64);
     require_true(|spa|::bounded_out_push(@mutable bufs.out, "count=") == |spa|::AUDIT_OK);
     require_true(|spa|::bounded_out_push_u64(@mutable bufs.out, 4096u64) == |spa|::AUDIT_OK);
@@ -123,8 +119,7 @@ public machine test_lines_snapshot_merge_and_hunks(
     bufs: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|spa|::source_line_count("") == 0u64);
     require_true(|spa|::source_line_count("a\nb\n") == 2u64);
     require_true(|spa|::source_line_count("a\nb") == 2u64);
@@ -214,8 +209,7 @@ public machine test_inspect_source_request_parsing(
     bufs: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |spa|::bounded_out_init(@mutable bufs.out, 8u64);
     require_true(|spa|::parse_source_adapter("local") == |spa|::ADAPTER_LOCAL);
     require_true(|spa|::parse_source_adapter("git") == |spa|::ADAPTER_GIT);
@@ -243,8 +237,7 @@ public machine test_path_depth_scan_and_snapshot_compaction(
     bufs: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let file_scan: |spa|::PathDepthScanResult = |spa|::scan_relative_path_depth("src/sub/main.omg", false);
     require_true(file_scan.component_count == 3u64 && file_scan.directory_depth == 2u64);
 
@@ -292,8 +285,7 @@ machine fill_edits_20_hunks(
     idx: u64
 )
     requires edits.length == 200u64 && idx <= 200u64
-    terminates by 200u64 - idx
-{
+    terminates by 200u64 - idx {
     transition idx < 200u64 {
         true -> {
             // Every 10th edit (0, 10, ..., 190) is EDIT_ADD; gap of 9 > 2 * CONTEXT_LINES (6) => 20 distinct hunks (> 16).
@@ -313,8 +305,7 @@ machine fill_raw_bytes600(
     idx: u64
 )
     requires buf.length == 600u64 && idx <= 600u64
-    terminates by 600u64 - idx
-{
+    terminates by 600u64 - idx {
     transition idx < 600u64 {
         true -> {
             buf[idx] = match idx == 599u64 {
@@ -331,8 +322,7 @@ public machine test_unbounded_source_patch_audit_slices(
     _bufs: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Escaped output past MAX_OUT_BUF = 512: 600 input bytes with trailing '\\' -> 601 escaped bytes.
     mutable raw600: [u8; 600];
     fill_raw_bytes600(@mutable raw600[..], 0u64);

@@ -8,8 +8,7 @@ public trait PackageFieldPathsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_package_field_paths_records_arrays_and_cycles()
     satisfies PackageFieldPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types:
     //   1: Record(decl=100, fields 0..2: [field_id=11 (scalar), field_id=12 (erased)])
     //   2: Record(decl=100, fields 2..4: [field_id=21 (scalar), field_id=22 (erased)])
@@ -373,8 +370,7 @@ public machine test_package_field_paths_records_arrays_and_cycles()
 
 public machine test_incoming_fixed_array_membership_selection()
     satisfies PackageFieldPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Uniform qualifications (no leading FixedIndex): succeeds even for length 10000 > 4096.
     let unif_quals: [|pfp|::ProjectedQual; 2] = [
         |pfp|::ProjectedQual {
@@ -423,8 +419,7 @@ machine fill_dummy_types(
     idx: u64
 )
     requires count <= types.length && idx <= count && count <= 1000u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             types[idx] = |pfp|::TypeDecl {
@@ -444,8 +439,7 @@ machine fill_dummy_types(
 
 public machine test_unbounded_field_paths_and_memberships_above_64()
     satisfies PackageFieldPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|pfp|::TypeDecl; 72];
     fill_dummy_types(@mutable types[..], 66u64, 0u64);
 

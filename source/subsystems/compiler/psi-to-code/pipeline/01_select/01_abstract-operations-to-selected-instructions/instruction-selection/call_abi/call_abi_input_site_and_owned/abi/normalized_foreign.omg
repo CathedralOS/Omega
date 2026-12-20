@@ -64,8 +64,7 @@ public machine abi_shape_eq(
     a: AbiValueShape,
     b: AbiValueShape
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.value_class == b.value_class && a.byte_size == b.byte_size && a.alignment == b.alignment
 }
 
@@ -73,8 +72,7 @@ public machine abi_shape_integer(
     byte_size: u32,
     alignment: u16
 ) -> AbiValueShape
-    reaches none
-{
+    reaches none {
     AbiValueShape {
         value_class: |cabi|::CLASS_INTEGER,
         byte_size: byte_size,
@@ -86,8 +84,7 @@ public machine abi_shape_borrowed_ref(
     byte_size: u32,
     alignment: u16
 ) -> AbiValueShape
-    reaches none
-{
+    reaches none {
     AbiValueShape {
         value_class: |cabi|::CLASS_BORROWED_REF,
         byte_size: byte_size,
@@ -99,8 +96,7 @@ public machine abi_shape_borrowed_ref(
 public machine entry_family(
     mechanism: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match mechanism {
         0u8 -> FAMILY_CALL,
         1u8 -> FAMILY_CALL,
@@ -129,8 +125,7 @@ public machine select_call_key(
     mechanism: u8,
     rows: @[ForeignCallKeyRow]
 ) -> OptKeyId
-    reaches none
-{
+    reaches none {
     let fam: u8 = entry_family(mechanism);
     match fam == FAMILY_INVALID {
         true -> OptKeyId { found: false, key_id: 0u64 },
@@ -144,8 +139,7 @@ public machine select_call_key(
     ) -> OptKeyId
         requires idx <= rs.length
         terminates by rs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rs.length {
             true -> OptKeyId { found: false, key_id: 0u64 },
             false -> {
@@ -260,8 +254,7 @@ machine is_nondecreasing_u64(
 ) -> bool
     requires count <= values.length && scan_index <= count
     terminates by count - scan_index
-    reaches none
-{
+    reaches none {
     transition scan_index < count {
         false -> true,
         true ->
@@ -279,8 +272,7 @@ machine sift_down_u64_heap(
 )
     requires heap_size <= values.length && root_index < heap_size
     terminates by heap_size - root_index
-    reaches none
-{
+    reaches none {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -315,8 +307,7 @@ machine sort_u64_heapsort(
     count: u64
 )
     requires count <= values.length
-    reaches none
-{
+    reaches none {
     match count <= 1u64 || is_nondecreasing_u64(@values[..], count, 1u64) {
         true -> {},
         false -> {
@@ -332,8 +323,7 @@ machine sort_u64_heapsort(
     )
         requires heap_size <= heap_values.length && remaining_roots <= heap_size
         terminates by remaining_roots
-        reaches none
-    {
+        reaches none {
         transition remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -350,8 +340,7 @@ machine sort_u64_heapsort(
     )
         requires heap_size <= heap_values.length
         terminates by heap_size
-        reaches none
-    {
+        reaches none {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -372,8 +361,7 @@ machine sorted_contains_u64(
     target: u64
 ) -> bool
     requires count <= arr.length
-    reaches none
-{
+    reaches none {
     search(arr, 0u64, count, target)
 
     machine search(
@@ -384,8 +372,7 @@ machine sorted_contains_u64(
     ) -> bool
         requires low_index <= high_index && high_index <= values.length
         terminates by high_index - low_index
-        reaches none
-    {
+        reaches none {
         transition low_index < high_index {
             false -> false,
             true -> {
@@ -421,8 +408,7 @@ public machine collect_private_callback_ordinals(
     ordinals_out: @mutable [u64]
 ) -> u64
     ensures result <= ordinals_out.length
-    reaches none
-{
+    reaches none {
     let written: u64 = walk(callbacks, ordinals_out, 0u64, 0u64);
     sort_u64_heapsort(ordinals_out, written);
     written
@@ -436,8 +422,7 @@ public machine collect_private_callback_ordinals(
         requires idx <= cbs.length && written <= out.length
         ensures result <= out.length
         terminates by cbs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= cbs.length {
             true -> written,
             false -> {
@@ -461,8 +446,7 @@ machine scalar_args_contain_param(
 ) -> bool
     requires idx <= scalars.length
     terminates by scalars.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= scalars.length {
         true -> false,
         false ->
@@ -485,8 +469,7 @@ public machine collect_structural_parameter_positions(
 ) -> u64
     requires private_count <= sorted_private_ordinals.length
     ensures result <= positions_out.length
-    reaches none
-{
+    reaches none {
     walk(0u64, operand_count, sorted_private_ordinals, private_count, scalars, positions_out, 0u64)
 
     machine walk(
@@ -501,8 +484,7 @@ public machine collect_structural_parameter_positions(
         requires pos <= lim && priv_n <= priv_ords.length && written <= out.length
         ensures result <= out.length
         terminates by lim - pos
-        reaches none
-    {
+        reaches none {
         match pos >= lim {
             true -> written,
             false -> {
@@ -536,8 +518,7 @@ public machine validate_callbacks(
     private_ordinals_out: @mutable [u64]
 ) -> ValidateCallbacksResult
     ensures result.private_count <= private_ordinals_out.length
-    reaches none
-{
+    reaches none {
     match callbacks.length != plan_callback_count {
         true -> ValidateCallbacksResult { status: NF_ERR_CALLBACK_COUNT, private_count: 0u64 },
         false ->
@@ -565,8 +546,7 @@ public machine validate_callbacks(
     ) -> bool
         requires scan_idx <= cur_idx && cur_idx < cbs.length
         terminates by cur_idx - scan_idx
-        reaches none
-    {
+        reaches none {
         match scan_idx >= cur_idx {
             true -> false,
             false -> {
@@ -596,8 +576,7 @@ public machine validate_callbacks(
         requires idx <= cbs.length && priv_written <= out.length
         ensures result.private_count <= out.length
         terminates by cbs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= cbs.length {
             true -> {
                 sort_u64_heapsort(out, priv_written);
@@ -644,8 +623,7 @@ public machine validate_scalar_arguments(
     scalars: @[ScalarArgEntry]
 ) -> bool
     requires private_count <= sorted_private_ordinals.length
-    reaches none
-{
+    reaches none {
     walk(operand_count, sorted_private_ordinals, private_count, scalars, 0u64, false, 0u64)
 
     machine walk(
@@ -659,8 +637,7 @@ public machine validate_scalar_arguments(
     ) -> bool
         requires idx <= sc.length && priv_n <= priv_ords.length
         terminates by sc.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= sc.length {
             true -> true,
             false -> {
@@ -680,16 +657,14 @@ public machine validate_scalar_arguments(
 machine is_reading_borrow(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     access == ACCESS_SHARED_BORROW
 }
 
 machine is_borrow_access(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
 
@@ -701,8 +676,7 @@ public machine validate_structural_argument(
     has_structural_signature: bool,
     arg: StructuralArgEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !has_structural_signature || arg.has_opened_referent || arg.source_kind == SRC_UNKNOWN {
         true -> false,
         false -> {
@@ -772,8 +746,7 @@ public machine validate_structural_argument(
 public machine validate_result(
     header: ForeignCallHeader
 ) -> bool
-    reaches none
-{
+    reaches none {
     match header.result_kind {
         0u8 -> !header.plan_has_result && !header.has_scalar_result,
         1u8 ->
@@ -800,8 +773,7 @@ public machine validate_normalized_foreign_call(
     structurals: @[StructuralArgEntry],
     private_ordinals_scratch: @mutable [u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let non_op_bad: bool = !header.has_invocation_op && (header.result_kind != RESULT_UNIT || header.has_scalar_result || callbacks.length != 0u64
         || structurals.length != 0u64);
     match non_op_bad {
@@ -865,8 +837,7 @@ public machine validate_normalized_foreign_call(
     ) -> bool
         requires idx <= args.length
         terminates by args.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= args.length {
             true -> true,
             false ->

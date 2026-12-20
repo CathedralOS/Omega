@@ -76,8 +76,7 @@ machine collect(
     index: u64
 ) -> Result
     requires index <= imports.package_count && imports.package_count <= imports.packages.length
-    terminates by imports.package_count - index
-{
+    terminates by imports.package_count - index {
     let used: u64 = next.prepared.import_count;
     transition {
         index >= imports.package_count -> Result::Bound { count: index },
@@ -160,8 +159,7 @@ machine insert(
     edge: |selected|::SourceImportBinding
 )
     requires end < rows.length
-    terminates by end
-{
+    terminates by end {
     transition end > 0 && rows[end - 1].importer_source_id > edge.importer_source_id {
         true -> {
             rows[end] = rows[end - 1];

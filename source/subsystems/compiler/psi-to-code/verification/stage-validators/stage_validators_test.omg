@@ -8,8 +8,7 @@ public trait StageValidatorsTests {
 public data StageValidatorsTestFn = machine() crashes? Trap;
 
 public machine run_stage_validators_test<const Test: StageValidatorsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -21,17 +20,17 @@ data PoolWrite [copy] {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -45,8 +44,7 @@ machine copy_literal(
     requires dst <= pool.length
     requires src.length <= pool.length - dst
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx == src.length {
         true -> {},
         false -> {
@@ -63,8 +61,7 @@ machine append_literal(
 ) -> PoolWrite
     requires pool_len <= pool.length
     ensures result.next_len <= pool.length
-    crashes? Trap
-{
+    crashes? Trap {
     transition text.length <= pool.length - pool_len {
         false -> {
             crash Trap;
@@ -79,8 +76,7 @@ machine append_literal(
 
 public machine test_request_parsing_and_stages_not_produced()
     satisfies StageValidatorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 256];
     let p_target_op: PoolWrite = append_literal(@mutable pool[..], 0u64, "TargetOperationCorrespondence");
     let p_fixed: PoolWrite = append_literal(@mutable pool[..], p_target_op.next_len, "FixedFrameCorrespondence");
@@ -140,8 +136,7 @@ public machine test_request_parsing_and_stages_not_produced()
 
 public machine test_check_execution_components_wasm_and_error_precedence()
     satisfies StageValidatorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
     let named_fixed: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 2u8, every: false };
     let named_fixed_and_every: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 2u8, every: true };

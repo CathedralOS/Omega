@@ -317,8 +317,7 @@ machine find_boundary_index(
 ) -> u64
     requires index <= boundaries.length
     ensures result <= boundaries.length
-    terminates by boundaries.length - index
-{
+    terminates by boundaries.length - index {
     transition index < boundaries.length {
         false -> boundaries.length,
         true ->
@@ -463,8 +462,7 @@ machine find_machine_index(
 ) -> u64
     requires lo <= hi && hi <= machines.length
     ensures result <= machines.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> machines.length,
         true -> {
@@ -501,8 +499,7 @@ machine scan_block_ops(
     machines_empty: bool
 ) -> SyncReviewResult
     requires op_end <= ops.length && op_index <= op_end
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index < op_end {
         false -> SyncReviewResult { admitted: true, machine_id: 0u64, tag: 0u8 },
         true -> {
@@ -587,8 +584,7 @@ machine scan_machine_blocks(
 ) -> SyncReviewResult
     requires block_end <=
     blocks.length && block_index <= block_end
-    terminates by block_end - block_index
-{
+    terminates by block_end - block_index {
     transition block_index < block_end {
         false -> SyncReviewResult { admitted: true, machine_id: 0u64, tag: 0u8 },
         true -> {
@@ -684,8 +680,7 @@ machine scan_machines(
     catalog_all_local: bool
 ) -> SyncReviewResult
     requires machine_index <= machines.length
-    terminates by machines.length - machine_index
-{
+    terminates by machines.length - machine_index {
     transition machine_index < machines.length {
         false -> SyncReviewResult { admitted: true, machine_id: 0u64, tag: 0u8 },
         true -> {
@@ -960,8 +955,7 @@ machine clear_seen_flags(
     idx: u64
 )
     requires count <= seen.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -978,8 +972,7 @@ machine seed_policy_queue(
     queue: @mutable [u64]
 ) -> bool
     requires root_count <= roots.length && idx <= root_count
-    terminates by root_count - idx
-{
+    terminates by root_count - idx {
     transition idx < root_count {
         false -> true,
         true ->
@@ -1004,8 +997,7 @@ machine review_policy_block_ops(
 ) -> u64
     requires op_end <= ops.length && op_index <= op_end && min_tail <= queue_tail && queue_tail <= queue.length
     ensures result <= queue.length && result >= min_tail
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index < op_end {
         false -> queue_tail,
         true -> {
@@ -1049,8 +1041,7 @@ machine review_policy_machine_blocks(
     requires block_end <=
     blocks.length && block_index <= block_end && min_tail <= queue_tail && queue_tail <= queue.length
     ensures result <= queue.length && result >= min_tail
-    terminates by block_end - block_index
-{
+    terminates by block_end - block_index {
     transition block_index < block_end {
         false -> queue_tail,
         true -> {
@@ -1097,8 +1088,7 @@ machine review_policy_queue_loop(
     tail: u64
 ) -> PolicyReviewResult
     requires machines.length <= seen.length && head <= tail && tail <= queue.length
-    terminates by queue.length - head
-{
+    terminates by queue.length - head {
     transition head < tail {
         false -> PolicyReviewResult {
                 status: POLICY_OK,
@@ -1183,8 +1173,7 @@ public machine review_policy_bodies(
     seen_scratch: @mutable [bool],
     queue_scratch: @mutable [u64]
 ) -> PolicyReviewResult
-    requires root_count <= roots.length && machines.length <= seen_scratch.length
-{
+    requires root_count <= roots.length && machines.length <= seen_scratch.length {
     match root_count > queue_scratch.length {
         true -> PolicyReviewResult {
                 status: POLICY_ERR_SCRATCH_OVERFLOW,
@@ -1214,8 +1203,7 @@ machine is_declared_policy(
     entry_machine_id: u64
 ) -> bool
     requires idx <= declared.length
-    terminates by declared.length - idx
-{
+    terminates by declared.length - idx {
     transition idx < declared.length {
         false -> false,
         true ->
@@ -1242,8 +1230,7 @@ public machine admits_published_policy(
     seen_scratch: @mutable [bool],
     queue_scratch: @mutable [u64]
 ) -> bool
-    requires machines.length <= seen_scratch.length
-{
+    requires machines.length <= seen_scratch.length {
     match requires_host_trust || summary.entry_kind == ENTRY_NONE || !is_declared_policy(declared, 0u64, entry_machine_id) {
         true -> false,
         false -> {
@@ -1271,8 +1258,7 @@ machine u64_sift_down(
     heap_len: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -1308,8 +1294,7 @@ machine u64_heapify(
     len: u64
 )
     requires len <= arr.length && idx <= len
-    terminates by idx
-{
+    terminates by idx {
     transition idx == 0u64 {
         true -> {},
         false -> {
@@ -1325,8 +1310,7 @@ machine u64_drain_heap(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end <= 1u64 {
         true -> {},
         false -> {
@@ -1348,8 +1332,7 @@ machine u64_dedup_sorted(
 ) -> u64
     requires len <= arr.length && len > 0u64 && read_idx <= len && write_idx < read_idx
     ensures result <= len
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition read_idx < len {
         false -> write_idx + 1u64,
         true -> {
@@ -1371,8 +1354,7 @@ machine compact_sorted_unique_u64(
     len: u64
 ) -> u64
     requires len <= arr.length
-    ensures result <= len
-{
+    ensures result <= len {
     transition len <= 1u64 {
         true -> len,
         false -> {
@@ -1391,8 +1373,7 @@ machine bsearch_sorted_u64(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> lo,
         true -> {
@@ -1417,8 +1398,7 @@ machine collect_declared_policy_roots_loop(
 ) -> CollectRootsResult
     requires idx <= declared.length && count <= out_roots.length
     ensures result.count <= out_roots.length
-    terminates by declared.length - idx
-{
+    terminates by declared.length - idx {
     transition idx < declared.length {
         false -> {
             let final_count: u64 = compact_sorted_unique_u64(out_roots, count);
@@ -1464,8 +1444,7 @@ machine collect_declared_policy_roots(
     count: u64
 ) -> CollectRootsResult
     requires idx <= declared.length && count <= out_roots.length
-    ensures result.count <= out_roots.length
-{
+    ensures result.count <= out_roots.length {
     collect_declared_policy_roots_loop(declared, idx, out_roots, count)
 }
 
@@ -1486,8 +1465,7 @@ public machine package_policies(
     queue_scratch: @mutable [u64]
 ) -> PolicyReviewResult
     requires machines.length <= seen_scratch.length
-    ensures result.root_count <= roots_out.length
-{
+    ensures result.root_count <= roots_out.length {
     match summary.entry_kind != ENTRY_NONE {
         true -> PolicyReviewResult {
                 status: POLICY_ERR_REQUIRES_ENTRYLESS,
@@ -1634,8 +1612,7 @@ machine find_transfer_boundary_index(
 ) -> u64
     requires index <= boundaries.length
     ensures result <= boundaries.length
-    terminates by boundaries.length - index
-{
+    terminates by boundaries.length - index {
     transition index < boundaries.length {
         false -> boundaries.length,
         true ->
@@ -1656,8 +1633,7 @@ machine find_suspension_plan_index(
 ) -> u64
     requires lo <= hi && hi <= plans.length
     ensures result <= plans.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> plans.length,
         true -> {
@@ -1686,8 +1662,7 @@ machine all_flags_true(
     idx: u64
 ) -> bool
     requires count <= flags.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -1717,8 +1692,7 @@ machine scan_transfer_ops(
     requires wait_cursor <= waits.length
     requires plans.length == sites.length && plans.length <= covered.length
     ensures result <= waits.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index < op_end {
         false -> wait_cursor,
         true -> {
@@ -1934,8 +1908,7 @@ machine scan_transfer_blocks(
     requires wait_cursor <= waits.length
     requires plans.length == sites.length && plans.length <= covered.length
     ensures result <= waits.length
-    terminates by block_end - block_index
-{
+    terminates by block_end - block_index {
     transition block_index < block_end {
         false -> wait_cursor,
         true -> {
@@ -2004,8 +1977,7 @@ machine scan_transfer_machines(
     requires wait_cursor <= waits.length
     requires plans.length == sites.length && plans.length <= covered.length
     ensures result <= waits.length
-    terminates by machines.length - machine_index
-{
+    terminates by machines.length - machine_index {
     transition machine_index < machines.length {
         false -> wait_cursor,
         true -> {
@@ -2069,8 +2041,7 @@ public machine direct_suspension_graph_valid(
     sites: @[SuspensionCallSiteRow],
     covered_scratch: @mutable [bool]
 ) -> bool
-    requires plans.length <= covered_scratch.length
-{
+    requires plans.length <= covered_scratch.length {
     let tables_ok: bool = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callable_descriptors
         && !tables.has_provider_candidates && !tables.has_callback_applications && !tables.has_installed_interrupts;
     match !tables_ok {
@@ -2121,8 +2092,7 @@ machine scan_portable_ops(
     requires ops.length == op_checks.length
     requires op_end <= ops.length && op_index <= op_end
     requires plans.length == sites.length && plans.length <= covered.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index < op_end {
         false -> {},
         true -> {
@@ -2329,8 +2299,7 @@ machine scan_portable_blocks(
     requires block_end <=
     blocks.length && block_index <= block_end
     requires plans.length == sites.length && plans.length <= covered.length
-    terminates by block_end - block_index
-{
+    terminates by block_end - block_index {
     transition block_index < block_end {
         false -> {},
         true -> {
@@ -2395,8 +2364,7 @@ machine scan_portable_machines(
     requires ops.length == op_checks.length
     requires machine_index <= machines.length
     requires plans.length == sites.length && plans.length <= covered.length
-    terminates by machines.length - machine_index
-{
+    terminates by machines.length - machine_index {
     transition machine_index < machines.length {
         false -> {},
         true -> {
@@ -2459,8 +2427,7 @@ public machine portable_provider_calls_valid(
     sites: @[SuspensionCallSiteRow],
     covered_scratch: @mutable [bool]
 ) -> bool
-    requires ops.length == op_checks.length && plans.length <= covered_scratch.length
-{
+    requires ops.length == op_checks.length && plans.length <= covered_scratch.length {
     let tables_ok: bool = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callable_descriptors
         && !tables.has_provider_candidates && !tables.has_callback_applications && !tables.has_installed_interrupts;
     match !tables_ok {
@@ -2504,8 +2471,7 @@ public machine admit_psi_publication_portable(
     sites: @[SuspensionCallSiteRow],
     covered_scratch: @mutable [bool]
 ) -> SyncReviewResult
-    requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length
-{
+    requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length {
     let eff_kind: u8 = match summary.entry_kind != ENTRY_NONE {
         true -> summary.entry_kind,
         false ->
@@ -2548,8 +2514,7 @@ public machine review_build_waits(
     sites: @[SuspensionCallSiteRow],
     covered_scratch: @mutable [bool]
 ) -> SyncReviewResult
-    requires plans.length <= covered_scratch.length
-{
+    requires plans.length <= covered_scratch.length {
     match summary.entry_kind != ENTRY_MACHINE || waits.length == 0u64 || !tables.has_invocation_scope {
         true -> SyncReviewResult { admitted: false, machine_id: 0u64, tag: TAG_SUSPENSION },
         false -> {
@@ -2664,8 +2629,7 @@ machine sync_digest32_eq(
     idx: u64
 ) -> bool
     requires idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx < 32u64 {
         false -> true,
         true ->
@@ -2681,8 +2645,7 @@ machine sync_digest32_is_zero(
     idx: u64
 ) -> bool
     requires idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx < 32u64 {
         false -> true,
         true ->
@@ -2707,8 +2670,7 @@ machine has_duplicate_app_slot(
     idx: u64
 ) -> bool
     requires idx <= apps.length
-    terminates by apps.length - idx
-{
+    terminates by apps.length - idx {
     transition idx < apps.length {
         false -> false,
         true -> {
@@ -2729,8 +2691,7 @@ machine has_duplicate_app_slot(
         ordinal: u32
     ) -> bool
         requires limit <= arr.length && probe <= limit
-        terminates by limit - probe
-    {
+        terminates by limit - probe {
         transition probe < limit {
             false -> false,
             true ->
@@ -2751,8 +2712,7 @@ machine find_app_slot(
 ) -> u64
     requires idx <= apps.length
     ensures result <= apps.length
-    terminates by apps.length - idx
-{
+    terminates by apps.length - idx {
     transition idx < apps.length {
         false -> apps.length,
         true ->
@@ -2770,8 +2730,7 @@ machine find_inbound_boundary(
 ) -> u64
     requires idx <= inbounds.length
     ensures result <= inbounds.length
-    terminates by inbounds.length - idx
-{
+    terminates by inbounds.length - idx {
     transition idx < inbounds.length {
         false -> inbounds.length,
         true ->
@@ -2796,8 +2755,7 @@ machine find_unique_callback_body(
     matched_machine: u64
 ) -> BodyLookupResult
     requires idx <= bodies.length
-    terminates by bodies.length - idx
-{
+    terminates by bodies.length - idx {
     transition idx < bodies.length {
         false -> BodyLookupResult { unique: matches == 1u64, machine_id: matched_machine },
         true -> {
@@ -2821,8 +2779,7 @@ machine has_provider_candidate(
     machine_id: u64
 ) -> bool
     requires idx <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     transition idx < candidates.length {
         false -> false,
         true ->
@@ -2843,8 +2800,7 @@ machine review_binders_loop(
     candidates: @[CallbackProviderCandidateRow]
 ) -> u8
     requires idx <= binders.length && apps.length <= matched_apps.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     transition idx < binders.length {
         false -> CALLBACK_REVIEW_OK,
         true -> {
@@ -2950,8 +2906,7 @@ public machine review_callback_registrations(
     candidates: @[CallbackProviderCandidateRow],
     matched_apps_scratch: @mutable [bool]
 ) -> u8
-    requires apps.length <= matched_apps_scratch.length
-{
+    requires apps.length <= matched_apps_scratch.length {
     match has_duplicate_app_slot(apps, 0u64) {
         true -> CALLBACK_ERR_DUPLICATE,
         false -> {
@@ -3040,8 +2995,7 @@ machine boundary_belongs_to_interrupt_reg(
     boundary_id: u64
 ) -> bool
     requires idx <= registrations.length
-    terminates by registrations.length - idx
-{
+    terminates by registrations.length - idx {
     transition idx < registrations.length {
         false -> false,
         true ->
@@ -3066,8 +3020,7 @@ machine has_duplicate_helper_slot(
     idx: u64
 ) -> bool
     requires idx <= helpers.length
-    terminates by helpers.length - idx
-{
+    terminates by helpers.length - idx {
     transition idx < helpers.length {
         false -> false,
         true -> {
@@ -3088,8 +3041,7 @@ machine has_duplicate_helper_slot(
         ordinal: u32
     ) -> bool
         requires limit <= arr.length && probe <= limit
-        terminates by limit - probe
-    {
+        terminates by limit - probe {
         transition probe < limit {
             false -> false,
             true ->
@@ -3110,8 +3062,7 @@ machine find_helper_slot(
 ) -> u64
     requires idx <= helpers.length
     ensures result <= helpers.length
-    terminates by helpers.length - idx
-{
+    terminates by helpers.length - idx {
     transition idx < helpers.length {
         false -> helpers.length,
         true ->
@@ -3129,8 +3080,7 @@ machine match_helper_ordinal(
     helpers: @[InterruptHelperAppRow],
     matched_flags: @mutable [bool]
 ) -> bool
-    requires helpers.length <= matched_flags.length
-{
+    requires helpers.length <= matched_flags.length {
     let h_idx: u64 = find_helper_slot(helpers, 0u64, call.machine_id, call.operation_id, ordinal);
     match h_idx < helpers.length && !matched_flags[h_idx] {
         false -> false,
@@ -3171,8 +3121,7 @@ machine match_interrupt_helper_calls(
     matched_flags: @mutable [bool]
 ) -> bool
     requires idx <= calls.length && helpers.length <= matched_flags.length
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     transition idx < calls.length {
         false -> true,
         true -> {
@@ -3216,8 +3165,7 @@ public machine review_static_interrupt_helpers(
     helpers: @[InterruptHelperAppRow],
     matched_flags_scratch: @mutable [bool]
 ) -> bool
-    requires helpers.length <= matched_flags_scratch.length
-{
+    requires helpers.length <= matched_flags_scratch.length {
     match has_duplicate_helper_slot(helpers, 0u64) {
         true -> false,
         false -> {
@@ -3237,8 +3185,7 @@ machine verify_interrupt_helper_bodies(
     bodies: @[CallbackBodyDeclRow]
 ) -> bool
     requires idx <= helpers.length
-    terminates by helpers.length - idx
-{
+    terminates by helpers.length - idx {
     transition idx < helpers.length {
         false -> true,
         true -> {
@@ -3269,8 +3216,7 @@ machine verify_registration_callbacks(
     requires reg.registrar_selection_start <= selections.length && reg.registrar_selection_count <= selections.length - reg.registrar_selection_start
     requires reg.callback_start <= reg_callbacks.length && reg.callback_count <= reg_callbacks.length - reg.callback_start
     requires cb_offset <= reg.callback_count
-    terminates by reg.callback_count - cb_offset
-{
+    terminates by reg.callback_count - cb_offset {
     transition cb_offset < reg.callback_count {
         false -> true,
         true -> {
@@ -3322,8 +3268,7 @@ machine verify_interrupt_registrations_loop(
     bodies: @[CallbackBodyDeclRow]
 ) -> bool
     requires idx <= registrations.length
-    terminates by registrations.length - idx
-{
+    terminates by registrations.length - idx {
     transition idx < registrations.length {
         false -> true,
         true -> {
@@ -3356,8 +3301,7 @@ public machine review_static_interrupt_scope(
     bodies: @[CallbackBodyDeclRow],
     matched_flags_scratch: @mutable [bool]
 ) -> bool
-    requires helpers.length <= matched_flags_scratch.length
-{
+    requires helpers.length <= matched_flags_scratch.length {
     registrations.length > 0u64 && sealing_valid && review_static_interrupt_helpers(calls, registrations, selections, helpers, matched_flags_scratch)
         && verify_interrupt_helper_bodies(helpers, 0u64, bodies) && verify_interrupt_registrations_loop(
         registrations,

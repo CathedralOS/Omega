@@ -97,8 +97,7 @@ public machine patch_aarch64_import_thunk(
         imm21: u32,
         page_offset: u64
     ) -> u8
-        requires bytes.length == 12u64 && imm21 <= 2097151u32 && page_offset <= 4095u64
-    {
+        requires bytes.length == 12u64 && imm21 <= 2097151u32 && page_offset <= 4095u64 {
         let immlo: u32 = imm21 & 3u32;
         let immhi: u32 = (imm21 >> 2u32) & 524287u32;
         let new_adrp: u32 = adrp | (immlo << 29u32) | (immhi << 5u32);

@@ -33,8 +33,7 @@ public machine opaque_owner(
         slot_one_based: u64,
         budget: u64
     ) -> u32
-        terminates by budget
-    {
+        terminates by budget {
         transition {
             slot_one_based == 0u64 || budget == 0u64 -> 0,
             slot_one_based > program.field_bounds.length -> owner,
@@ -53,8 +52,7 @@ public machine opaque_owner(
         owner: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> 0,
             remaining > program.field_bounds.length -> owner,
@@ -110,8 +108,7 @@ public machine receiver_is_clean(
         value: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         let id: u64 = value as u64;
         transition id == 0u64 || id > program.insts.length {
             true -> |ir|::LOCAL_NONE,
@@ -158,8 +155,7 @@ public machine receiver_is_clean(
         index: u64
     ) -> bool
         requires index <= |ir|::MAX_LOWERED_INSTS
-        terminates by |ir|::MAX_LOWERED_INSTS - index
-    {
+        terminates by |ir|::MAX_LOWERED_INSTS - index {
         transition index >= pending.count || index >= pending.stores.length {
             true -> true,
             false -> {
@@ -222,8 +218,7 @@ public machine establishes(
         slot_one_based: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition {
             slot_one_based == 0u64 || budget == 0u64 -> true,
             slot_one_based > program.field_bounds.length -> false,
@@ -260,8 +255,7 @@ public machine establishes(
         verdict: @|checks|::CheckedProgramVerdict,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             remaining > program.field_bounds.length -> false,
@@ -289,8 +283,7 @@ machine establishes_path(
     bits: @[u64],
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool
-    terminates by depth
-{
+    terminates by depth {
     let kind: u8 = |types|::type_kind(pool, inst.type_id);
     let owner: u32 = |types|::type_data_a(pool, inst.type_id);
     transition {
@@ -374,8 +367,7 @@ public machine write(
     bits: @[u64],
     verdict: @|checks|::CheckedProgramVerdict
 )
-    requires id > 0 && (id as u64) <= |ir|::MAX_LOWERED_INSTS
-{
+    requires id > 0 && (id as u64) <= |ir|::MAX_LOWERED_INSTS {
     transition program.field_bound_count > 0 && |checks|::is_ok(verdict) {
         true -> {
             let valid: bool = restored(program, @typed.pool, store, 0, masks, bits, verdict, 0) || restored_case(program, typed, block, store, id, verdict);
@@ -416,8 +408,7 @@ machine find_store(
     index: u64
 ) -> u64
     requires index <= |ir|::MAX_LOWERED_INSTS
-    terminates by |ir|::MAX_LOWERED_INSTS - index
-{
+    terminates by |ir|::MAX_LOWERED_INSTS - index {
     transition {
         index >= pending.count || index >= pending.stores.length -> index,
         _ -> {
@@ -442,8 +433,7 @@ machine same_place(
     second: u32,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let a: u64 = first as u64;
     let b: u64 = second as u64;
     transition {
@@ -503,8 +493,7 @@ machine previous_write(
     program: @|ir|::LoweredProgram,
     cursor: u64
 ) -> u64
-    terminates by cursor
-{
+    terminates by cursor {
     transition {
         cursor == 0 || cursor > program.insts.length -> 0,
         _ -> {
@@ -588,8 +577,7 @@ machine restored(
     index: u64
 ) -> bool
     requires index <= |ir|::MAX_FIELD_BOUNDS
-    terminates by |ir|::MAX_FIELD_BOUNDS - index
-{
+    terminates by |ir|::MAX_FIELD_BOUNDS - index {
     transition {
         index == program.field_bound_count -> true,
         index >= program.field_bounds.length -> false,
@@ -672,8 +660,7 @@ machine affected(
     depth: u64
 ) -> bool
     requires depth <= |ir|::MAX_LOWERED_INSTS
-    terminates by |ir|::MAX_LOWERED_INSTS - depth
-{
+    terminates by |ir|::MAX_LOWERED_INSTS - depth {
     transition {
         receiver == 0 || receiver > program.insts.length -> false,
         _ -> {
@@ -707,8 +694,7 @@ machine path_matches(
     receiver: u64
 ) -> bool
     requires index <= |ir|::MAX_LOWERED_INSTS
-    terminates by |ir|::MAX_LOWERED_INSTS - index
-{
+    terminates by |ir|::MAX_LOWERED_INSTS - index {
     transition {
         index >= |ir|::MAX_LOWERED_INSTS || index >= bound.offsets.length || (bound.offsets[index] as u64) != offset -> false,
         index + 1 == bound.depth -> true,
@@ -755,8 +741,7 @@ public machine payload_established(
         slot_one_based: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition {
             slot_one_based == 0u64 || budget == 0u64 -> true,
             slot_one_based > program.field_bounds.length -> false,
@@ -782,8 +767,7 @@ public machine payload_established(
         verdict: @|checks|::CheckedProgramVerdict,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             remaining > program.field_bounds.length -> false,
@@ -870,8 +854,7 @@ machine restored_case(
         slot_one_based: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition {
             owner == 0 || slot_one_based > program.field_bounds.length -> false,
             slot_one_based == 0u64 || budget == 0u64 -> true,
@@ -898,8 +881,7 @@ machine restored_case(
         verdict: @|checks|::CheckedProgramVerdict,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             owner == 0 || remaining > program.field_bounds.length -> false,
             remaining == 0 -> true,

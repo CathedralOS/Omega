@@ -79,8 +79,7 @@ machine clear_index(
     i: u64
 )
     requires i <= keys.length
-    terminates by keys.length - i
-{
+    terminates by keys.length - i {
     transition i < keys.length {
         false -> {},
         true -> {
@@ -114,8 +113,7 @@ machine read_seals(
     work: @mutable |loading|::LoadAccount,
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     let start: u64 = reader.offset;
     transition {
         remaining == 0 && start == bytes.length -> |codec|::CODEC_OK,
@@ -304,8 +302,7 @@ machine bucket(
         remaining: u64,
         work: @mutable |loading|::LoadAccount
     ) -> ProbeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || index >= slots.length -> ProbeResult { index: slots.length, exhausted: false },
             !charge(work, 1) -> ProbeResult { index: slots.length, exhausted: true },
@@ -401,8 +398,7 @@ machine value_slot(
         index: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || index >= values.length -> values.length,
             !charge(@mutable sites.work, 1) -> {
@@ -511,8 +507,7 @@ public machine bind_operands(
     goals: @mutable [GoalLink],
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     let head: u64 = sites.goal_head;
     transition {
         head == 0 || sites.exhausted || sites.ambiguous -> {},
@@ -781,8 +776,7 @@ public machine finish_site_matches(
         idx: u64
     ) -> SealAttachmentOutcome
         requires idx <= keys.length
-        terminates by keys.length - idx
-    {
+        terminates by keys.length - idx {
         transition idx < keys.length {
             false ->
                 match sites.matched == expected_seals {

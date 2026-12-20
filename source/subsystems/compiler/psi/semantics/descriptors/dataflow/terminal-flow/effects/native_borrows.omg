@@ -56,8 +56,7 @@ machine find_first_runtime_index_loop(
 ) -> u64
     requires segment_index <= path_segments.length
     ensures result <= path_segments.length
-    terminates by path_segments.length - segment_index
-{
+    terminates by path_segments.length - segment_index {
     match segment_index == path_segments.length {
         true -> path_segments.length,
         false ->
@@ -73,8 +72,7 @@ machine byte_window_suffix_valid_loop(
     segment_index: u64
 ) -> bool
     requires segment_index <= path_segments.length
-    terminates by path_segments.length - segment_index
-{
+    terminates by path_segments.length - segment_index {
     match segment_index == path_segments.length {
         true -> true,
         false -> {
@@ -196,8 +194,7 @@ machine count_enclosing_observations_loop(
     requires source_index <= sources.length
     requires enclosing_count <= source_index
     ensures result <= sources.length
-    terminates by sources.length - source_index
-{
+    terminates by sources.length - source_index {
     match source_index < sources.length {
         false -> enclosing_count,
         true -> {

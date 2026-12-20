@@ -8,8 +8,7 @@ public machine collect_display_segments(
     count: u64
 ) -> u64
     requires count <= segments.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0u64 || current == 0u32 || current == |resolved_table|::ROOT_SYMBOL -> count,
         current > resolved.symbol_count -> 0u64,
@@ -48,8 +47,7 @@ machine match_segments_forward(
     offset: u64
 ) -> bool
     requires remaining <= segments.length, offset <= requested.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> offset == requested.length,
         false -> {

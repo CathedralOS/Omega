@@ -46,8 +46,7 @@ machine validate_param_mappings_step(
     requires len <= boundary_params.length
     requires len <= body_params.length
     requires len <= refinements.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> CONS_OK,
         false -> {
@@ -75,8 +74,7 @@ machine param_place_seen_before(
 ) -> bool
     requires limit <= boundary_params.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> false,
         false -> {
@@ -95,8 +93,7 @@ machine params_strictly_increasing_step(
 ) -> bool
     requires param_count <= boundary_params.length
     requires idx <= param_count
-    terminates by param_count - idx
-{
+    terminates by param_count - idx {
     match idx < param_count {
         false -> true,
         true -> {
@@ -120,8 +117,7 @@ machine params_sorted_contains_place(
     target_place: u32
 ) -> bool
     requires lo <= hi && hi <= boundary_params.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> false,
         true -> {
@@ -157,8 +153,7 @@ machine has_dup_boundary_formal_places_scan(
 ) -> bool
     requires param_count <= boundary_params.length
     requires idx <= param_count
-    terminates by param_count - idx
-{
+    terminates by param_count - idx {
     transition idx == param_count {
         true -> param_place_seen_before(boundary_params, param_count, boundary_result_place, 0u64),
         false -> {
@@ -175,8 +170,7 @@ machine has_dup_boundary_formal_places(
     param_count: u64,
     boundary_result_place: u32
 ) -> bool
-    requires param_count <= boundary_params.length
-{
+    requires param_count <= boundary_params.length {
     match params_strictly_increasing_step(boundary_params, param_count, 0u64) {
         true -> params_sorted_contains_place(boundary_params, 0u64, param_count, boundary_result_place),
         false -> has_dup_boundary_formal_places_scan(boundary_params, param_count, boundary_result_place, 0u64)
@@ -194,8 +188,7 @@ machine write_param_mappings_step(
     requires len <= boundary_params.length
     requires len <= body_params.length
     requires len < out.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {},
         false -> {
@@ -214,8 +207,7 @@ machine mappings_is_sorted_step(
     len: u64
 ) -> bool
     requires idx <= len && len <= arr.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true -> {
@@ -239,8 +231,7 @@ machine sift_down_mapping_heap(
     root: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -276,8 +267,7 @@ machine build_mapping_heap_loop(
     next_root: u64
 )
     requires heap_len <= arr.length && next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root == 0u64 {
         true -> {},
         false -> {
@@ -293,8 +283,7 @@ machine extract_mapping_heap_loop(
     heap_len: u64
 )
     requires heap_len <= arr.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -312,8 +301,7 @@ machine sort_mappings_nlogn(
     arr: @mutable [FormalMapping],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     transition len <= 1u64 {
         true -> {},
         false ->
@@ -342,8 +330,7 @@ public machine build_formal_places(
 ) -> FormalMapResult
     requires param_count <= boundary_params.length
     requires param_count <= body_params.length
-    requires param_count <= refinements.length
-{
+    requires param_count <= refinements.length {
     transition param_count >= out.length {
         true -> FormalMapResult { status: CONS_PARAM_COUNT_MISMATCH, count: 0u64 },
         false -> {
@@ -384,8 +371,7 @@ machine mappings_strictly_sorted(
     arr: @[FormalMapping],
     len: u64
 ) -> bool
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     transition len <= 1u64 {
         true -> true,
         false -> scan(arr, len, 1u64)
@@ -397,8 +383,7 @@ machine mappings_strictly_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> true,
             true -> {
@@ -417,8 +402,7 @@ machine bsearch_mapping_step(
     span: u64,
     formal_place: u32
 ) -> PlaceLookup
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> PlaceLookup { found: false, actual_place: 0u32 },
         false -> {
@@ -463,8 +447,7 @@ machine ensures_contains_step(
     requires idx <=
     ensures.length
     terminates by
-    ensures.length - idx
-{
+    ensures.length - idx {
     transition idx == ensures.length {
         true -> false,
         false -> {
@@ -488,8 +471,7 @@ machine verify_guarantees_step(
     requires idx <= len
     requires len <= guarantees.length
     requires map_len <= mappings.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> CONS_OK,
         false -> {
@@ -513,8 +495,7 @@ public machine match_declared_guarantees(
     ensures: @[ConservationClause]
 ) -> u8
     requires guarantees_len <= guarantees.length
-    requires map_len <= mappings.length
-{
+    requires map_len <= mappings.length {
     transition guarantees_len == 0u64 {
         true -> CONS_NO_GUARANTEES,
         false -> {

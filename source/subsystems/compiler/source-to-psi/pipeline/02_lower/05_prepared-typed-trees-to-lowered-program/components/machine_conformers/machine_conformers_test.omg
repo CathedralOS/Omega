@@ -12,8 +12,7 @@ public trait Stage05MachineConformersTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine test_const_scope_preparation_and_duplicate_rejection()
     satisfies Stage05MachineConformersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formals: [|cs|::FormalShapeRow; 2] = [
         |cs|::FormalShapeRow { declared: true, erased: false, borrowed: false },
         |cs|::FormalShapeRow { declared: true, erased: true, borrowed: false }
@@ -80,8 +78,7 @@ public machine test_const_scope_preparation_and_duplicate_rejection()
 
 public machine test_type_equations_topological_order_and_cycles()
     satisfies Stage05MachineConformersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     // Equation 0 (sym 100) depends on sym 200; Equation 1 (sym 200) has no deps -> order must be [1, 0].
     let eqs_dag: [|cs|::TypeEquationRow; 2] = [
@@ -141,8 +138,7 @@ public machine test_type_equations_topological_order_and_cycles()
 
 public machine test_conformer_satisfies_edge_and_contract_inheritance()
     satisfies Stage05MachineConformersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_edge: |cf|::SatisfiesEdgeSpec = |cf|::SatisfiesEdgeSpec {
         span_non_empty: true,
         edge_count: 1u64,
@@ -218,8 +214,7 @@ public machine test_conformer_satisfies_edge_and_contract_inheritance()
 
 public machine test_value_binder_correspondence_and_sources()
     satisfies Stage05MachineConformersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req: [|cf|::RequiredBinderSpec; 1] = [|cf|::RequiredBinderSpec { symbol: 1u64, expected_scalar_tag: 64u64 }];
     let params_ok: [|cf|::ReqParamRow; 1] = [|cf|::ReqParamRow { symbol_valid: true, symbol: 2u64, kind: |cf|::PARAM_CONST, in_type_scope: false, callable_param_served: false, impl_bounds_served: false, has_property_bounds: false, is_static_record_schema: false, scalar_tag: 64u64 }];
     let params_bad: [|cf|::ReqParamRow; 1] = [|cf|::ReqParamRow { symbol_valid: true, symbol: 2u64, kind: |cf|::PARAM_TYPE, in_type_scope: false, callable_param_served: false, impl_bounds_served: false, has_property_bounds: false, is_static_record_schema: false, scalar_tag: 64u64 }];
@@ -270,8 +265,7 @@ public machine test_value_binder_correspondence_and_sources()
 
 public machine test_machine_conformers_entrypoints_wiring()
     satisfies Stage05MachineConformersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let clauses: [|cf|::ContractClauseRow; 1] = [|cf|::ContractClauseRow { kind: |cf|::CLAUSE_REQUIRES, has_keyword_span: true }];
     let flags: |cf|::AuthoredContractFlags = |entry|::scan_authored_contracts(@clauses[..]);
     assert_true(!flags.inherit_requires && flags.inherit_ensures);
@@ -286,8 +280,7 @@ machine fill_const_binders_rev(
     count: u64
 )
     requires count <= 1000u64 && count <= binders.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -310,17 +303,15 @@ machine fill_eq_chain(
     count: u64
 )
     requires count <= 1000u64 && count <= eqs.length && count <= deps.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
             let has_dep: bool = idx + 1u64 < count;
-            let dep_len: u64 =
-                match has_dep {
-                    true -> 1u64,
-                    false -> 0u64
-                };
+            let dep_len: u64 = match has_dep {
+                true -> 1u64,
+                false -> 0u64
+            };
             eqs[idx] = |cs|::TypeEquationRow {
                 param_valid: true,
                 param_symbol: 1000u64 + idx,
@@ -342,8 +333,7 @@ machine dirty_u64_slice(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         false -> {},
         true -> {
@@ -355,8 +345,7 @@ machine dirty_u64_slice(
 
 public machine test_unbounded_const_scope_and_type_equation_topo()
     satisfies Stage05MachineConformersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 unsorted const binders validated via O(N log N) heapsort scratch check.
     mutable binders: [|cs|::ConstBinderRow; 24];
     mutable scratch_syms: [u64; 24];
@@ -436,4 +425,3 @@ public machine test_unbounded_const_scope_and_type_equation_topo()
     );
     assert_true(stack_ov.status == |cs|::CS_FOREIGN);
 }
-

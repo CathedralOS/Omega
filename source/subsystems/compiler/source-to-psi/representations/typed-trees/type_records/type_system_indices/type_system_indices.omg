@@ -46,8 +46,7 @@ public machine record_slice_view(
     access_slot: u32
 ) -> u64
     requires overflow_count <= overflow_rows.length
-    ensures result <= overflow_rows.length
-{
+    ensures result <= overflow_rows.length {
     |idx|::record_slice_view(slots, overflow_rows, overflow_count, element_handle, access_slot)
 }
 
@@ -57,8 +56,7 @@ public machine lookup_slice_view_accesses(
     overflow_count: u64,
     element_handle: |idx|::TypeHandle
 ) -> |idx|::SliceViewAccessFlags
-    requires overflow_count <= overflow_rows.length
-{
+    requires overflow_count <= overflow_rows.length {
     |idx|::lookup_slice_view_accesses(slots, overflow_rows, overflow_count, element_handle)
 }
 
@@ -69,8 +67,7 @@ public machine note_named_row(
     type_handle: |idx|::TypeHandle
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     |idx|::note_named_row(entries, entry_count, symbol_handle, type_handle)
 }
 
@@ -79,8 +76,7 @@ public machine find_named_type_reference(
     entry_count: u64,
     symbol_handle: |idx|::TypeHandle
 ) -> |idx|::TypeHandle
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     |idx|::find_named_type_reference(entries, entry_count, symbol_handle)
 }
 

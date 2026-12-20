@@ -258,8 +258,7 @@ machine compare_qualification_segments_loop(
     common_limit: u64
 ) -> u8
     requires common_limit <= CAPTURE_MAX_PATH_SEGMENTS && segment_index <= common_limit
-    terminates by common_limit - segment_index
-{
+    terminates by common_limit - segment_index {
     transition (segment_index == common_limit) {
         true -> compare_u64(left_row.segment_count, right_row.segment_count),
         false -> {
@@ -276,8 +275,7 @@ machine min_u64_capture(
     first_value: u64,
     second_value: u64
 ) -> u64
-    ensures result <= first_value && result <= second_value
-{
+    ensures result <= first_value && result <= second_value {
     transition (first_value <= second_value) {
         true -> first_value,
         false -> second_value
@@ -309,8 +307,7 @@ machine binary_search_qualification_slice_loop(
     requires count <= projected.length
     requires lower_bound <= count
     requires span <= count - lower_bound
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -341,8 +338,7 @@ public machine contains_sorted_qualification_slice(
     count: u64,
     target: @PathQualificationRow
 ) -> bool
-    requires count <= projected.length
-{
+    requires count <= projected.length {
     transition (count == 0u64) {
         true -> false,
         false -> {
@@ -367,8 +363,7 @@ public machine contains_sorted_qualification(
     count: u64,
     target: @PathQualificationRow
 ) -> bool
-    requires count <= CAPTURE_MAX_QUALIFICATIONS
-{
+    requires count <= CAPTURE_MAX_QUALIFICATIONS {
     contains_sorted_qualification_slice(@projected[..], count, target)
 }
 
@@ -382,8 +377,7 @@ machine binary_search_domain_slice_loop(
     requires count <= domains.length
     requires lower_bound <= count
     requires span <= count - lower_bound
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
         false -> {
@@ -414,8 +408,7 @@ public machine lookup_structural_domain_slice(
     count: u64,
     domain_identity: u64
 ) -> DomainLookupResult
-    requires count <= domains.length
-{
+    requires count <= domains.length {
     transition (count == 0u64) {
         true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
         false -> {
@@ -480,8 +473,7 @@ public machine lookup_structural_domain(
     count: u64,
     domain_identity: u64
 ) -> DomainLookupResult
-    requires count <= CAPTURE_MAX_DOMAINS
-{
+    requires count <= CAPTURE_MAX_DOMAINS {
     lookup_structural_domain_slice(@domains[..], count, domain_identity)
 }
 
@@ -491,8 +483,7 @@ public machine domain_is_observable_for_shared_borrow_slice(
     count: u64,
     domain_identity: u64
 ) -> bool
-    requires count <= domains.length
-{
+    requires count <= domains.length {
     let lookup: DomainLookupResult = lookup_structural_domain_slice(domains, count, domain_identity);
     transition (!lookup.found) {
         true -> false,
@@ -518,8 +509,7 @@ public machine domain_is_observable_for_shared_borrow(
     count: u64,
     domain_identity: u64
 ) -> bool
-    requires count <= CAPTURE_MAX_DOMAINS
-{
+    requires count <= CAPTURE_MAX_DOMAINS {
     domain_is_observable_for_shared_borrow_slice(@domains[..], count, domain_identity)
 }
 
@@ -554,8 +544,7 @@ machine path_prefix_before_referent_slice_loop(
 ) -> u64
     requires path_length <= path.length && segment_index <= path_length
     ensures result <= path_length
-    terminates by path_length - segment_index
-{
+    terminates by path_length - segment_index {
     transition (segment_index == path_length) {
         true -> path_length,
         false -> {
@@ -603,8 +592,7 @@ machine prefix_starts_with_segments_slice_loop(
     requires prefix_length <= path.length
     requires candidate_length <= prefix_length
     requires segment_index <= candidate_length
-    terminates by candidate_length - segment_index
-{
+    terminates by candidate_length - segment_index {
     transition (segment_index == candidate_length) {
         true -> true,
         false -> {
@@ -639,8 +627,7 @@ machine frontier_covers_prefix_slice_loop(
     requires frontier_count <= frontier.length
     requires entry_index <= frontier_count
     requires prefix_length <= path.length
-    terminates by frontier_count - entry_index
-{
+    terminates by frontier_count - entry_index {
     transition (entry_index == frontier_count) {
         true -> false,
         false -> {
@@ -679,8 +666,7 @@ machine claims_cover_prefix_slice_loop(
     requires claim_count <= claims.length
     requires claim_index <= claim_count
     requires prefix_length <= path.length
-    terminates by claim_count - claim_index
-{
+    terminates by claim_count - claim_index {
     transition (claim_index == claim_count) {
         true -> false,
         false -> {
@@ -731,8 +717,7 @@ public machine storage_carrier_access_slice(
 ) -> CarrierAccessResult
     requires path_length <= path.length
     requires frontier_count <= frontier.length
-    requires claim_count <= claims.length
-{
+    requires claim_count <= claims.length {
     let borrowed: bool = has_parameter && parameter_access != |origin_backings|::ACCESS_OWNED;
     let valid_access: bool = parameter_access == |origin_backings|::ACCESS_SHARED_BORROW || parameter_access == |origin_backings|::ACCESS_MUTABLE_BORROW
         || parameter_access == |origin_backings|::ACCESS_WRITE_ONLY_BORROW;
@@ -803,8 +788,7 @@ public machine storage_carrier_access(
 ) -> CarrierAccessResult
     requires path_length <= CAPTURE_MAX_PATH_SEGMENTS
     requires frontier_count <= CAPTURE_MAX_FRONTIER_ENTRIES
-    requires claim_count <= CAPTURE_MAX_CLAIMS
-{
+    requires claim_count <= CAPTURE_MAX_CLAIMS {
     storage_carrier_access_slice(
         place_id,
         structural_type,
@@ -1110,8 +1094,7 @@ machine path_prefix_matches_slice(
     position: u64
 ) -> bool
     requires position <= length && length <= left.length && length <= right.length
-    terminates by length - position
-{
+    terminates by length - position {
     transition (position == length) {
         true -> true,
         false -> {
@@ -1230,8 +1213,7 @@ machine all_requested_start_with_referent_slice_loop(
     row_index: u64
 ) -> bool
     requires requested_count <= requested.length && row_index <= requested_count
-    terminates by requested_count - row_index
-{
+    terminates by requested_count - row_index {
     transition (row_index == requested_count) {
         true -> true,
         false -> {
@@ -1252,8 +1234,7 @@ machine all_required_in_observed_slice_loop(
 ) -> bool
     requires required_count <= required_rows.length && row_index <= required_count
     requires observed_count <= observed_rows.length
-    terminates by required_count - row_index
-{
+    terminates by required_count - row_index {
     transition (row_index == required_count) {
         true -> true,
         false -> {
@@ -1278,8 +1259,7 @@ machine extra_observed_are_pure_predicates_slice_loop(
     requires observed_count <= observed_rows.length && observed_count <= observed_carrier_matches.length && row_index <= observed_count
     requires required_count <= required_rows.length
     requires domain_count <= domains.length
-    terminates by observed_count - row_index
-{
+    terminates by observed_count - row_index {
     transition (row_index == observed_count) {
         true -> true,
         false -> {
@@ -1338,8 +1318,7 @@ public machine validate_captured_reference_contract_slice(
     requires requested_count <= requested_rows.length
     requires required_count <= required_rows.length
     requires observed_count <= observed_rows.length && observed_count <= observed_carrier_matches.length
-    requires domain_count <= domains.length
-{
+    requires domain_count <= domains.length {
     let base_ok: bool = |origin_backings|::access_covers(source_access, reference_access) && all_requested_start_with_referent_slice_loop(
         requested_rows,
         requested_count,
@@ -1390,8 +1369,7 @@ public machine validate_captured_reference_contract(
     requires requested_count <= CAPTURE_MAX_QUALIFICATIONS
     requires required_count <= CAPTURE_MAX_QUALIFICATIONS
     requires observed_count <= CAPTURE_MAX_QUALIFICATIONS
-    requires domain_count <= CAPTURE_MAX_DOMAINS
-{
+    requires domain_count <= CAPTURE_MAX_DOMAINS {
     validate_captured_reference_contract_slice(
         source_access,
         reference_access,

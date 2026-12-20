@@ -207,8 +207,7 @@ public machine init_observations_slices(
             && app_count <= out_inherited_value.length
             && app_count <= out_reexecuted.length
             && app_index <= app_count
-        terminates by app_count - app_index
-    {
+        terminates by app_count - app_index {
         transition app_index < app_count {
             true -> {
                 out_apps[app_index] = |sa|::ApplicationObservationsHeader {
@@ -282,8 +281,7 @@ public machine configure_uniform_entry_result_spans_slice(
         cursor: u64
     ) -> bool
         requires app_index <= app_count && cursor <= pool_len
-        terminates by app_count - app_index
-    {
+        terminates by app_count - app_index {
         transition app_index < app_count {
             true ->
                 match per_app_cap > pool_len - cursor {
@@ -303,8 +301,7 @@ public machine configure_uniform_entry_result_spans_slice(
         cursor: u64
     )
         requires app_count <= apps.length && app_index <= app_count && cursor <= pool_len
-        terminates by app_count - app_index
-    {
+        terminates by app_count - app_index {
         transition app_index < app_count {
             true ->
                 match per_app_cap <= pool_len - cursor {
@@ -380,8 +377,7 @@ public machine init_observations(
         app_index: u64
     )
         requires app_count <= MAX_APPLICATIONS && app_index <= app_count
-        terminates by app_count - app_index
-    {
+        terminates by app_count - app_index {
         transition app_index < app_count {
             true -> {
                 out.apps[app_index].has_value = false;
@@ -465,8 +461,7 @@ public machine set_invocation_roots_slice(
         root_index: u64
     ) -> u8
         requires root_index <= roots.length
-        terminates by roots.length - root_index
-    {
+        terminates by roots.length - root_index {
         transition root_index < roots.length {
             true -> {
                 let root_id: u64 = roots[root_index];

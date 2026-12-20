@@ -93,8 +93,7 @@ machine measure_record_fields(
     requires cursor <= end_index
     requires written_count <= placements_out.length
     ensures result.written_placements <= placements_out.length
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> MeasureFieldsOutcome {
                 ok: true,
@@ -179,8 +178,7 @@ machine build_layouts_step(
     requires cursor <= decl_count
     requires placement_count <= placements_out.length
     ensures result <= placements_out.length
-    terminates by decl_count - cursor
-{
+    terminates by decl_count - cursor {
     transition cursor == decl_count {
         true -> placement_count,
         false -> {
@@ -275,8 +273,7 @@ public machine build_layouts(
     records_out: @mutable [MeasuredRecord],
     placements_out: @mutable [|ordering|::Placement]
 ) -> BuildLayoutsOutcome
-    requires decl_count <= declarations.length
-{
+    requires decl_count <= declarations.length {
     transition !target_is_hosted_native(target_family) {
         true -> BuildLayoutsOutcome {
                 status: LAYOUT_ERR_UNSUPPORTED_TARGET,
@@ -316,8 +313,7 @@ public machine layout_record_size(
     first_type_id: u64,
     owner_type_id: u64
 ) -> SizeLookup
-    requires record_count <= records.length
-{
+    requires record_count <= records.length {
     transition owner_type_id < first_type_id {
         true -> SizeLookup { found: false, size: 0u32 },
         false -> {
@@ -344,8 +340,7 @@ machine find_placement_size(
 ) -> SizeLookup
     requires end_index <= placements.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> SizeLookup { found: false, size: 0u32 },
         false -> {
@@ -365,8 +360,7 @@ public machine layout_field_size(
     owner_type_id: u64,
     field_id: u64
 ) -> SizeLookup
-    requires record_count <= records.length
-{
+    requires record_count <= records.length {
     transition owner_type_id < first_type_id {
         true -> SizeLookup { found: false, size: 0u32 },
         false -> {
@@ -409,8 +403,7 @@ machine sum_placement_sizes(
 ) -> |ordering|::CheckedU32
     requires end_index <= placements.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> |ordering|::CheckedU32 { ok: true, value: running_total },
         false -> {
@@ -448,8 +441,7 @@ machine copy_placements_slice(
     requires count <= source.length - start
     requires count <= destination.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> {},
         false -> {
@@ -475,8 +467,7 @@ machine emit_padding_fields(
     requires out_start <= out_fields.length
     requires count <= out_fields.length - out_start
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> {},
         false -> {
@@ -563,8 +554,7 @@ machine copy_order_out(
     requires dest_start <= destination.length
     requires count <= destination.length - dest_start
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> {},
         false -> {
@@ -597,8 +587,7 @@ machine try_emit_padding_finding(
 ) -> PaddingEmitOutcome
     requires record.placements_count > 0u64
     requires record.placements_count <= placement_scratch.length
-    requires record.placements_count <= order_scratch.length
-{
+    requires record.placements_count <= order_scratch.length {
     let unchanged: PaddingEmitOutcome = PaddingEmitOutcome {
         finding_count: finding_count,
         padding_fields_used: padding_fields_used,
@@ -728,8 +717,7 @@ machine collect_padding_step(
 ) -> PaddingCollectOutcome
     requires record_count <= records.length
     requires cursor <= record_count
-    terminates by record_count - cursor
-{
+    terminates by record_count - cursor {
     transition cursor == record_count {
         true ->
             PaddingCollectOutcome {
@@ -923,8 +911,7 @@ public machine collect_padding_findings(
     initial_padding_orders_used: u32,
     initial_peak_bytes: u64
 ) -> PaddingCollectOutcome
-    requires record_count <= records.length
-{
+    requires record_count <= records.length {
     let step_result: PaddingCollectOutcome = collect_padding_step(
         declarations,
         field_specs,

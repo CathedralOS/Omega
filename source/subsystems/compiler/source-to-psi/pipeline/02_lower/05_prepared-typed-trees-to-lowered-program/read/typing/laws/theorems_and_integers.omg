@@ -144,8 +144,7 @@ machine slices_equal_loop(
     requires len <= a.length - a_start
     requires b_start <= b.length
     requires len <= b.length - b_start
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos >= len {
         true -> true,
         false ->
@@ -164,8 +163,7 @@ machine contains_law_loop(
 ) -> bool
     requires pos <= count
     requires count <= pointwise_laws.length
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> false,
         false ->
@@ -187,8 +185,7 @@ machine copy_premises_loop(
     requires len <= src.length
     requires dst_start <= dst.length
     requires len <= dst.length - dst_start
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos >= len {
         true -> {},
         false -> {
@@ -216,8 +213,7 @@ public machine seal_law(
     requires pointwise_count <= pointwise_laws.length
     requires declared_premise_cursor <= declared_premises_pool.length
     ensures result.pointwise_count <= pointwise_laws.length
-    ensures result.declared_premise_cursor <= declared_premises_pool.length
-{
+    ensures result.declared_premise_cursor <= declared_premises_pool.length {
     match law_index >= laws.length {
         true ->
             SealOutcome {
@@ -428,8 +424,7 @@ machine find_payload_field_loop(
     pos: u64
 ) -> TermTranslationResult
     requires pos <= payload.length
-    terminates by payload.length - pos
-{
+    terminates by payload.length - pos {
     match pos >= payload.length {
         true -> TermTranslationResult { status: STATUS_VIOLATION, term_id: 0u64 },
         false -> {
@@ -491,8 +486,7 @@ machine lower_math_arena_loop(
 ) -> u64
     requires pos <= nodes.length
     requires nodes.length <= out_terms.length
-    terminates by nodes.length - pos
-{
+    terminates by nodes.length - pos {
     match pos >= nodes.length {
         true -> STATUS_OK,
         false -> {
@@ -706,8 +700,7 @@ machine lower_props_range_loop(
     requires start_idx <= end_idx
     requires end_idx <= props.length
     requires comp_count <= out_components.length
-    terminates by end_idx - start_idx
-{
+    terminates by end_idx - start_idx {
     match start_idx >= end_idx {
         true -> PropLoweringResult { status: STATUS_OK, component_count: comp_count },
         false -> {

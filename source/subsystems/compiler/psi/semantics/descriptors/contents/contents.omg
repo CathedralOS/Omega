@@ -64,8 +64,7 @@ machine all_address_steps(
     step_index: u64
 ) -> bool
     requires step_index <= steps.length
-    terminates by steps.length - step_index
-{
+    terminates by steps.length - step_index {
     transition (step_index == steps.length) {
         true -> true,
         false -> {
@@ -89,8 +88,7 @@ machine scan_symbolic_steps(
     saw_selector: bool
 ) -> bool
     requires step_index <= steps.length
-    terminates by steps.length - step_index
-{
+    terminates by steps.length - step_index {
     transition (step_index == steps.length) {
         true -> saw_selector,
         false -> {
@@ -117,8 +115,7 @@ machine matches_symbolic_slot(
 ) -> bool
     requires steps.length == path.length
     requires step_index <= steps.length
-    terminates by steps.length - step_index
-{
+    terminates by steps.length - step_index {
     transition (step_index == steps.length) {
         true -> saw_selector,
         false -> {
@@ -150,8 +147,7 @@ machine strip_selectors_loop(
 )
     requires output.length >= steps.length
     requires step_index <= steps.length
-    terminates by steps.length - step_index
-{
+    terminates by steps.length - step_index {
     transition (step_index == steps.length) {
         true -> {},
         false -> {
@@ -181,8 +177,7 @@ public machine without_selectors(
     steps: @[ContentsStep],
     output: @mutable [ContentsStep]
 )
-    requires output.length >= steps.length
-{
+    requires output.length >= steps.length {
     strip_selectors_loop(steps, 0u64, output)
 }
 
@@ -197,8 +192,7 @@ machine scan_packet_storage(
     saw_selector: bool
 ) -> bool
     requires step_index <= steps.length
-    terminates by steps.length - step_index
-{
+    terminates by steps.length - step_index {
     transition (step_index == steps.length) {
         true -> {
             all_inline || all_addresses || (saw_selector && !saw_wildcard)

@@ -9,8 +9,7 @@ machine assert_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     transition condition {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine assert_true(
 
 public machine test_ieee_bit_classification_f32_and_f64()
     satisfies FloatFactsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // f32 canonical IEEE-754 patterns (M15 §1.1)
     let pos_zero_32: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(0u32);
     let neg_zero_32: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(2147483648u32);
@@ -51,8 +49,7 @@ public machine test_ieee_bit_classification_f32_and_f64()
 
 public machine test_lattice_join_meet_and_contradiction()
     satisfies FloatFactsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_val: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(0u32);
     let one_val: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(1065353216u32);
     let inf_val: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(2139095040u32);
@@ -81,8 +78,7 @@ public machine test_lattice_join_meet_and_contradiction()
 
 public machine test_policy_and_conversion_transfers()
     satisfies FloatFactsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let finite_nz: |ff|::FloatFactFlags = |ff|::float_facts_from_bits(|ff|::FLT_KNOWN_FINITE | |ff|::FLT_KNOWN_NONZERO);
     let finite_maybe_zero: |ff|::FloatFactFlags = |ff|::float_facts_from_bits(|ff|::FLT_KNOWN_FINITE);
     let nan_val: |ff|::FloatFactFlags = |ff|::float_facts_from_bits(|ff|::FLT_KNOWN_NAN);

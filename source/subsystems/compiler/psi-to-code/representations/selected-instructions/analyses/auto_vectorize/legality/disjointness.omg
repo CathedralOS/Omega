@@ -98,8 +98,7 @@ machine has_exclusive_param_loop(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx < params.length {
         true ->
             match parameter_is_exclusive(@params[idx]) {
@@ -122,8 +121,7 @@ machine slice_contains_u32_loop(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition idx < items.length {
         true ->
             match items[idx] == target {
@@ -140,8 +138,7 @@ machine params_have_exclusive_place_loop(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx < params.length {
         true ->
             match params[idx].place_id == place_id {
@@ -158,8 +155,7 @@ machine params_contain_place_loop(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx < params.length {
         true ->
             match params[idx].place_id == place_id {
@@ -177,8 +173,7 @@ machine all_src_places_declared_loop(
     idx: u64
 ) -> bool
     requires idx <= src_places.length
-    terminates by src_places.length - idx
-{
+    terminates by src_places.length - idx {
     transition idx < src_places.length {
         true -> {
             let p: u32 = src_places[idx];
@@ -306,8 +301,7 @@ machine find_last_def_loop(
 ) -> u64
     requires idx <= insts.length
     requires !found || best_idx < insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx < insts.length {
         true -> {
             let matches_def: bool = insts[idx].has_def && insts[idx].def_vreg == ptr_vreg;
@@ -331,8 +325,7 @@ machine any_def_after_loop(
     ptr_vreg: u32
 ) -> bool
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx < insts.length {
         true -> {
             let clobbers: bool = insts[idx].has_def && (insts[idx].def_vreg == root_vreg || insts[idx].def_vreg == ptr_vreg);

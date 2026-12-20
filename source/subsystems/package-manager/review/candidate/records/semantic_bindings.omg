@@ -117,8 +117,7 @@ machine roster_contains(
         i: u64
     ) -> bool
         requires i <= roster.length
-        terminates by roster.length - i
-    {
+        terminates by roster.length - i {
         transition i < roster.length {
             true ->
                 match roster[i].package_id == package_id && roster[i].purpose == purpose {
@@ -146,8 +145,7 @@ machine group_has_role(
         i: u64
     ) -> bool
         requires limit <= MAX_BINDINGS_PER_CONSUMER && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true ->
                 match group.bindings[i].role == role {
@@ -166,8 +164,7 @@ machine bsearch_consumer_group(
     purpose: u8
 ) -> SearchSlot
     requires count <= groups.length
-    ensures result.slot <= count
-{
+    ensures result.slot <= count {
     match count == 0u64 {
         true -> SearchSlot { found: false, slot: 0u64 },
         _ -> {
@@ -200,8 +197,7 @@ machine bsearch_consumer_group(
     ) -> u64
         requires count <= groups.length && lo <= count && span <= count - lo
         ensures result <= count
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -228,8 +224,7 @@ machine insert_consumer_group_slice(
     slot: u64,
     group: ConsumerBindingGroup
 )
-    requires count < groups.length && slot <= count
-{
+    requires count < groups.length && slot <= count {
     shift_up(groups, slot, count);
     groups[slot] = group;
 
@@ -239,8 +234,7 @@ machine insert_consumer_group_slice(
         k: u64
     )
         requires slot <= k && k < groups.length
-        terminates by k - slot
-    {
+        terminates by k - slot {
         transition k > slot {
             true -> {
                 groups[k] = groups[k - 1u64];
@@ -309,8 +303,7 @@ public machine semantic_bindings_by_consumer_into(
         i: u64
     ) -> SemanticBindingsSliceResult
         requires custody_count <= custody_entries.length && group_count <= out_groups.length && i <= inputs.length
-        terminates by inputs.length - i
-    {
+        terminates by inputs.length - i {
         transition i < inputs.length {
             true -> {
                 let inp: ConsumerScopedSemanticBindingReviewInput = inputs[i];
@@ -508,8 +501,7 @@ public machine candidate_semantic_binding_inputs_slice(
         written: u64
     ) -> CandidateInputsResult
         requires review_limit <= reviews.length && r_idx <= review_limit && written <= out.length
-        terminates by review_limit - r_idx
-    {
+        terminates by review_limit - r_idx {
         transition r_idx < review_limit {
             true -> {
                 let rev: |rs|::CompilerIssuedPackageReview = reviews[r_idx];
@@ -543,8 +535,7 @@ public machine candidate_semantic_binding_inputs_slice(
     ) -> CandidateInputsResult
         requires cand_limit <= |rs|::MAX_CANDIDATES_PER_REVIEW && c_idx <= cand_limit && written <= out.length
         ensures result.count <= out.length
-        terminates by cand_limit - c_idx
-    {
+        terminates by cand_limit - c_idx {
         transition c_idx < cand_limit {
             true -> {
                 let cand: |rs|::SemanticBindingReviewCandidate = rev.candidates[c_idx];

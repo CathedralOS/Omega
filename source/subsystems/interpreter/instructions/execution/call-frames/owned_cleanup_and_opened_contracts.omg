@@ -85,8 +85,7 @@ public data ByteSequenceArgumentRouteCheck [copy] {
 public machine validate_owned_cleanup_target(
     check: OwnedCleanupTargetCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     match check.has_nominal_cleanup_selection {
         false -> CLEANUP_NO_SELECTION,
         true -> {
@@ -113,8 +112,7 @@ public machine validate_owned_cleanup_target(
 public machine validate_opened_contract_result_remap(
     check: OpenedContractResultCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     match (!check.has_opened_contract) || (check.public_type_id == check.concrete_type_id) {
         true -> OPENED_REMAP_SKIP,
         false -> {
@@ -133,8 +131,7 @@ public machine validate_opened_contract_result_remap(
 public machine classify_byte_sequence_argument_route(
     check: ByteSequenceArgumentRouteCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     match check.is_byte_sequence_shape {
         false -> BYTE_ARG_ROUTE_SKIP,
         true ->

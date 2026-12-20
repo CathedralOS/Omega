@@ -25,8 +25,7 @@ public machine operand(
         outer: |spans|::PageHandle,
         current: |spans|::PageHandle
     ) -> |spans|::PageHandle
-        terminates by current.arena_index
-    {
+        terminates by current.arena_index {
         let id: u64 = current.arena_index as u64;
         transition id > 0 && id <= table.count && id <= table.nodes.length && current.generation == outer.generation {
             false -> outer,
@@ -240,8 +239,7 @@ machine domain(
         remaining: u64,
         found: u32
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> found,
             remaining > resolved.domains.length || leaf == 0 -> 0,
@@ -265,8 +263,7 @@ machine zero_bool_slice(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         false -> {},
         true -> {
@@ -352,8 +349,7 @@ machine collect(
     remaining: u64
 ) -> bool
     requires remaining <= sites.length
-    terminates by remaining
-{
+    terminates by remaining {
     let id: u64 = current.arena_index as u64;
     transition {
         current.generation != base.generation -> false,
@@ -400,8 +396,7 @@ machine matches_destination(
     typed: @|types|::TypedSyntaxSideTable,
     result: @mutable [bool]
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         first >= page.constraints.length || remaining > page.constraints.length - first -> false,
@@ -427,8 +422,7 @@ machine publish(
     offset: u64
 ) -> bool
     requires offset <= sites.length
-    terminates by sites.length - offset
-{
+    terminates by sites.length - offset {
     transition offset == sites.length {
         true -> true,
         false -> {

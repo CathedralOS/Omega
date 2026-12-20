@@ -18,8 +18,7 @@ public trait Stage07ProviderSupplyTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -37,8 +36,7 @@ machine make_symbol(
 
 public machine test_applied_receiver_does_not_supply_other()
     satisfies Stage07ProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: |val|::SymbolKey = make_symbol(1u32, 1u32);
     let template: |val|::SymbolKey = make_symbol(2u32, 1u32);
     let recv_17_hash: u64 = 17001u64;
@@ -113,8 +111,7 @@ public machine test_applied_receiver_does_not_supply_other()
 
 public machine test_only_scheduled_activations_need_runtime_provider()
     satisfies Stage07ProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let caller_only: |val|::ModuleDemandCounts = |val|::ModuleDemandCounts {
         provider_instance_count: 0u64,
         applied_candidate_count: 0u64,
@@ -140,8 +137,7 @@ public machine test_only_scheduled_activations_need_runtime_provider()
 
 public machine test_choose_supply_precedence_and_ties()
     satisfies Stage07ProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_supplies: [|res|::ProviderSupplyEntry; 1] = [|res|::ProviderSupplyEntry { authority: 0u64, is_native: false, provider_symbol: make_symbol(0u32, 0u32), has_provider_application: false, provider_application_hash: 0u64, source_index: 0u64 }];
     let none_outcome: |res|::SupplyChoiceOutcome = |res|::choose_supply(@empty_supplies[..], 0u64);
     require_true(none_outcome.kind == |res|::CHOICE_UNSUPPLIED);
@@ -230,8 +226,7 @@ public machine test_choose_supply_precedence_and_ties()
 
 public machine test_explicit_build_requirements_and_target_filtering()
     satisfies Stage07ProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux_hash: u64 = 101u64;
     let macos_hash: u64 = 202u64;
     let declared: [|val|::ReachedBoundaryRequirement; 3] = [
@@ -325,8 +320,7 @@ public machine test_explicit_build_requirements_and_target_filtering()
 
 public machine test_indexed_supply_resolution_and_ordering()
     satisfies Stage07ProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux_hash: u64 = 101u64;
     let declarations: [|val|::BoundaryDeclarationRow; 3] = [
         |val|::BoundaryDeclarationRow {
@@ -510,8 +504,7 @@ public machine test_indexed_supply_resolution_and_ordering()
 
 public machine test_provider_supply_entrypoints_wiring()
     satisfies Stage07ProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable supplies: [|res|::ProviderSupplyEntry; 1];
     let ch: |res|::SupplyChoiceOutcome = |entry|::choose_supply(@supplies[..], 0u64);
     require_true(ch.kind == |res|::CHOICE_UNSUPPLIED);

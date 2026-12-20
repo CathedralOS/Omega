@@ -148,8 +148,7 @@ machine shl_u32(
     val: u32,
     shift: u32
 ) -> u32
-    requires shift < 32u32
-{
+    requires shift < 32u32 {
     let wide: u64 = (val as u64) << (shift as u64);
     (wide & 4294967295u64) as u32
 }
@@ -511,8 +510,7 @@ public machine rv_jal(
 public machine rv_signed_low(
     value: i64
 ) -> i64
-    ensures result >= -2048i64 && result <= 2047i64
-{
+    ensures result >= -2048i64 && result <= 2047i64 {
     let raw12: u64 = rv_i64_to_bits(value) & 4095u64;
     transition raw12 < 2048u64 {
         true -> raw12 as i64,
@@ -529,8 +527,7 @@ public machine rv_signed_low(
 machine arith_shr12(
     value: i64
 ) -> i64
-    ensures result >= -2251799813685248i64 && result <= 2251799813685247i64
-{
+    ensures result >= -2251799813685248i64 && result <= 2251799813685247i64 {
     let bits: u64 = rv_i64_to_bits(value);
     let logical: u64 = bits >> 12u64;
     transition value < 0i64 {
@@ -562,8 +559,7 @@ machine push_word_if_room(
     word: u32
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition count < out.length {
         true -> {
             out[count] = word;
@@ -585,8 +581,7 @@ machine constant_split_loop(
 ) -> SplitConstant
     requires low_count <= lows.length
     ensures result.low_count <= lows.length
-    terminates by lows.length - low_count
-{
+    terminates by lows.length - low_count {
     transition fits_i32(value) || low_count >= lows.length {
         true -> SplitConstant { base_value: value, low_count: low_count },
         _ -> {
@@ -610,8 +605,7 @@ machine emit_base_constant_into(
     value: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition value >= -2048i64 && value <= 2047i64 {
         true -> push_word_if_room(out, count, rv_immediate(rv_fields(19u32, 0u32, destination, RV_ZERO, 0u8), value)),
         _ -> {
@@ -641,8 +635,7 @@ machine constant_drain_loop(
 ) -> u64
     requires count <= out.length && rem <= lows.length
     ensures result <= out.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> count,
         _ -> {
@@ -665,8 +658,7 @@ public machine rv_constant_into(
     value: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     mutable lows: [i64; 4] = [0i64, 0i64, 0i64, 0i64];
     let split: SplitConstant = constant_split_loop(value, @mutable lows[..], 0u64);
     let c1: u64 = emit_base_constant_into(out, count, destination, split.base_value);
@@ -732,8 +724,7 @@ public machine rv_trap_word(
 public machine rv_align_up_8(
     cursor: u64
 ) -> u64
-    requires cursor <= 18446744073709551608u64
-{
+    requires cursor <= 18446744073709551608u64 {
     (cursor + 7u64) & 18446744073709551608u64
 }
 

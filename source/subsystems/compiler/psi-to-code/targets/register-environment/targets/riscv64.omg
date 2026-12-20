@@ -50,8 +50,7 @@ public data Riscv64PhysicalModel {
 public machine riscv64_register(
     view_id: u16
 ) -> Riscv64RegisterLookup
-    reaches none
-{
+    reaches none {
     match view_id < 32u16 {
         true -> Riscv64RegisterLookup { found: true, bank: RISCV64_BANK_X, register: view_id as u8 },
         false ->
@@ -69,16 +68,14 @@ public machine riscv64_register(
 public machine riscv64_is_callee_saved_bank_reg(
     reg: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     reg == 8u8 || reg == 9u8 || (reg >= 18u8 && reg <= 27u8)
 }
 
 public machine riscv64_view_is_allocatable(
     view_id: u16
 ) -> bool
-    reaches none
-{
+    reaches none {
     match view_id < 32u16 {
         true -> {
             let reg: u8 = view_id as u8;
@@ -95,16 +92,14 @@ public machine riscv64_view_is_allocatable(
 public machine riscv64_unit_is_fixed(
     unit_id: u16
 ) -> bool
-    reaches none
-{
+    reaches none {
     unit_id == 0u16 || unit_id == 2u16 || unit_id == 3u16 || unit_id == 4u16
 }
 
 public machine riscv64_unit_is_callee_saved(
     unit_id: u16
 ) -> bool
-    reaches none
-{
+    reaches none {
     match unit_id < 32u16 {
         true -> riscv64_is_callee_saved_bank_reg(unit_id as u8),
         false ->
@@ -118,8 +113,7 @@ public machine riscv64_unit_is_callee_saved(
 public machine riscv64_unit_is_caller_saved(
     unit_id: u16
 ) -> bool
-    reaches none
-{
+    reaches none {
     unit_id < 64u16 && !riscv64_unit_is_fixed(unit_id) && !riscv64_unit_is_callee_saved(unit_id)
 }
 
@@ -129,8 +123,7 @@ machine append_literal(
     src: @[u8]
 ) -> |rv|::SliceRange
     requires cursor <= pool.length && src.length <= pool.length - cursor
-    reaches none
-{
+    reaches none {
     copy_bytes(pool, cursor, src, 0u64);
     |rv|::SliceRange { start: cursor, end: cursor + src.length }
 
@@ -142,8 +135,7 @@ machine append_literal(
     )
         requires base <= dst.length && bytes.length <= dst.length - base && idx <= bytes.length
         terminates by bytes.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= bytes.length {
             true -> {},
             false -> {
@@ -161,8 +153,7 @@ machine append_bank_reg_name(
     reg: u64
 ) -> |rv|::SliceRange
     requires reg < 32u64 && cursor <= 253u64 && pool.length == 256u64
-    reaches none
-{
+    reaches none {
     pool[cursor] = prefix;
     match reg < 10u64 {
         true -> {
@@ -184,8 +175,7 @@ machine append_bank_reg_name(
 public machine build_riscv64_physical_register_model(
     out: @mutable Riscv64PhysicalModel
 )
-    reaches none
-{
+    reaches none {
     let gpr_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 0u64, "gpr64");
     let fpr_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 5u64, "fpr64");
     let conv_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 10u64, "lp64d");
@@ -234,8 +224,7 @@ public machine build_riscv64_physical_register_model(
         requires idx <= RISCV64_REGISTER_COUNT
         requires name_cursor <= 15u64 + idx * 3u64
         terminates by RISCV64_REGISTER_COUNT - idx
-        reaches none
-    {
+        reaches none {
         match idx >= RISCV64_REGISTER_COUNT {
             true -> name_cursor,
             false -> {
@@ -292,8 +281,7 @@ public machine build_riscv64_physical_register_model(
     )
         requires slot <= 8u64
         terminates by 8u64 - slot
-        reaches none
-    {
+        reaches none {
         match slot >= 8u64 {
             true -> {},
             false -> {
@@ -314,8 +302,7 @@ public machine build_riscv64_physical_register_model(
         requires callee_cursor <= RISCV64_CALLEE_SAVED_COUNT
         requires caller_cursor <= RISCV64_CALLER_SAVED_COUNT
         terminates by RISCV64_REGISTER_COUNT - unit_idx
-        reaches none
-    {
+        reaches none {
         match unit_idx >= RISCV64_REGISTER_COUNT {
             true -> {},
             false -> {

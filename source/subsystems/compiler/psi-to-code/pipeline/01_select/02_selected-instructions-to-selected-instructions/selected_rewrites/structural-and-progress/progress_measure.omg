@@ -56,8 +56,7 @@ machine operands_have_valid_access(
 ) -> bool
     requires op_idx <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_idx
-{
+    terminates by op_end - op_idx {
     transition op_idx >= op_end {
         true -> true,
         _ -> {
@@ -78,8 +77,7 @@ machine inst_defines_vreg(
 ) -> bool
     requires op_idx <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_idx
-{
+    terminates by op_end - op_idx {
     transition op_idx >= op_end {
         true -> false,
         _ -> {
@@ -102,8 +100,7 @@ machine fallback_last_def_rank(
 ) -> u64
     requires block_start <= insts.length
     requires cursor <= insts.length - block_start
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0u64 {
         false -> 0u64,
         true -> {
@@ -149,8 +146,7 @@ machine add_ranked_operands_loop(
     requires op_idx <= op_end
     requires op_end <= operands.length
     requires last_def_stamp.length == last_def_rank.length
-    terminates by op_end - op_idx
-{
+    terminates by op_end - op_idx {
     transition op_idx >= op_end {
         true -> CheckedU64 { ok: true, value: acc },
         _ -> {
@@ -196,8 +192,7 @@ machine lookup_rank(
 ) -> u64
     requires block_start <= insts.length
     requires position <= insts.length - block_start
-    requires last_def_stamp.length == last_def_rank.length
-{
+    requires last_def_stamp.length == last_def_rank.length {
     transition v_idx < last_def_stamp.length {
         true -> {
             transition last_def_stamp[v_idx] == block_stamp {
@@ -221,8 +216,7 @@ machine record_defs_loop(
     requires op_idx <= op_end
     requires op_end <= operands.length
     requires last_def_stamp.length == last_def_rank.length
-    terminates by op_end - op_idx
-{
+    terminates by op_end - op_idx {
     transition op_idx >= op_end {
         true -> 0u8,
         _ -> {
@@ -255,8 +249,7 @@ machine score_block_insts(
     requires block_len <= insts.length - block_start
     requires pos <= block_len
     requires last_def_stamp.length == last_def_rank.length
-    terminates by block_len - pos
-{
+    terminates by block_len - pos {
     transition pos >= block_len {
         true -> CheckedU64 { ok: true, value: acc },
         _ -> {
@@ -339,8 +332,7 @@ machine ranked_slice_end(
     len: u64,
     e: u64
 ) -> u64
-    requires s <= e
-{
+    requires s <= e {
     transition inst.is_call_consumer {
         true -> e,
         _ -> {
@@ -387,8 +379,7 @@ machine score_blocks_loop(
     blocks.length
     requires last_def_stamp.length == last_def_rank.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     transition b_idx >= blocks.length {
         true -> ContributionResult { ok: true, total: acc, next_stamp: stamp },
         _ -> {

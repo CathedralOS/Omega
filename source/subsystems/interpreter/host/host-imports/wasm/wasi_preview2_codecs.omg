@@ -40,8 +40,7 @@ machine write_little_endian_u32_window(
     value: u32
 )
     requires window.length == 4u64
-    reaches none
-{
+    reaches none {
     window[0u64] = (value & 255u32) as u8;
     window[1u64] = ((value >> 8u32) & 255u32) as u8;
     window[2u64] = ((value >> 16u32) & 255u32) as u8;
@@ -53,8 +52,7 @@ machine write_little_endian_u64_window(
     value: u64
 )
     requires window.length == 8u64
-    reaches none
-{
+    reaches none {
     window[0u64] = (value & 255u64) as u8;
     window[1u64] = ((value >> 8u64) & 255u64) as u8;
     window[2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -69,8 +67,7 @@ machine saturating_seconds_plus_signed_nanos(
     seconds: u64,
     nanoseconds: i32
 ) -> u64
-    reaches none
-{
+    reaches none {
     let clamped_nanos: u64 = match nanoseconds < 0i32 {
         true -> 0u64,
         false -> nanoseconds as u64
@@ -92,8 +89,7 @@ machine saturating_seconds_plus_signed_nanos(
 public machine translate_wasi_errno_to_preview2(
     wasi_errno: i32
 ) -> u32
-    reaches none
-{
+    reaches none {
     match wasi_errno == WASI_EACCES || wasi_errno == WASI_EPERM || wasi_errno == WASI_ENOTCAPABLE {
         true -> 0u32,
         false ->
@@ -132,8 +128,7 @@ public machine translate_wasi_errno_to_preview2(
 public machine translate_wasi_filetype_to_preview2(
     wasi_filetype: u8
 ) -> u32
-    reaches none
-{
+    reaches none {
     match wasi_filetype == WASI_P1_FILETYPE_DIRECTORY {
         true -> WASI_P2_DESCRIPTOR_DIRECTORY,
         false ->
@@ -159,8 +154,7 @@ public machine encode_preview2_stat(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 112u64
-    reaches none
-{
+    reaches none {
     let preview2_filetype: u64 = translate_wasi_filetype_to_preview2(wasi_filetype) as u64;
     write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 0u64);
     write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], preview2_filetype);
@@ -188,8 +182,7 @@ public machine translate_preview2_set_times(
     modify_seconds: u64,
     modify_nanos: i32
 ) -> Preview2TimesTranslation
-    reaches none
-{
+    reaches none {
     let access_flags: u16 = match access_tag == 1i32 {
         true -> 2u16,
         false ->
@@ -220,8 +213,7 @@ public machine encode_preview2_unit_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 8u64
-    reaches none
-{
+    reaches none {
     match is_error {
         false -> {
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
@@ -240,8 +232,7 @@ public machine encode_preview2_wall_clock(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 16u64
-    reaches none
-{
+    reaches none {
     write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], wall_nanoseconds / NANOSECONDS_PER_SECOND);
     write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], wall_nanoseconds % NANOSECONDS_PER_SECOND);
 }
@@ -255,8 +246,7 @@ public machine encode_preview2_directory_entry_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 20u64
-    reaches none
-{
+    reaches none {
     write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
     match has_entry {
         false -> {
@@ -338,8 +328,7 @@ machine p2_bytes_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     match idx < left.length {
         true ->
             match left[idx] == right[idx] {
@@ -622,8 +611,7 @@ public machine encode_preview2_list_pair_u32(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 8u64
-    reaches none
-{
+    reaches none {
     write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], list_ptr);
     write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], count);
 }
@@ -634,8 +622,7 @@ public machine encode_preview2_preopen_entry(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 12u64
-    reaches none
-{
+    reaches none {
     write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 3u32);
     write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], dot_ptr);
     write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], 1u32);
@@ -648,8 +635,7 @@ public machine encode_preview2_stream_write_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 12u64
-    reaches none
-{
+    reaches none {
     write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], 0u32);
     match is_error {
         false -> {
@@ -672,8 +658,7 @@ public machine encode_preview2_stream_read_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 12u64
-    reaches none
-{
+    reaches none {
     match outcome_kind == WASI_P2_STREAM_READ_OK {
         true -> {
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
@@ -704,8 +689,7 @@ public machine encode_preview2_fs_handle_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 8u64
-    reaches none
-{
+    reaches none {
     match is_error {
         false -> {
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
@@ -728,8 +712,7 @@ public machine encode_preview2_fs_read_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 16u64
-    reaches none
-{
+    reaches none {
     match is_error {
         false -> {
             let eof_flag: u32 = match bytes_read == 0u32 && requested_len > 0u64 {
@@ -758,8 +741,7 @@ public machine encode_preview2_fs_write_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 16u64
-    reaches none
-{
+    reaches none {
     match is_error {
         false -> {
             write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 0u64);
@@ -778,8 +760,7 @@ public machine encode_preview2_fs_stat_error(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 16u64
-    reaches none
-{
+    reaches none {
     write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 1u64);
     write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], translate_wasi_errno_to_preview2(wasi_errno) as u64);
 }
@@ -793,8 +774,7 @@ public machine encode_preview2_readlink_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 12u64
-    reaches none
-{
+    reaches none {
     match is_error {
         false -> {
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
@@ -815,8 +795,7 @@ public machine encode_preview2_directory_entry_error(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 8u64
-    reaches none
-{
+    reaches none {
     write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
     write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], translate_wasi_errno_to_preview2(wasi_errno));
 }
@@ -825,8 +804,7 @@ public machine encode_preview2_directory_entry_error(
 public machine decode_preview2_open_descriptor_flags(
     descriptor_flags: i32
 ) -> Preview2DescriptorAccess
-    reaches none
-{
+    reaches none {
     Preview2DescriptorAccess {
         read: (descriptor_flags & 1i32) != 0i32,
         write: (descriptor_flags & 2i32) != 0i32
@@ -837,7 +815,6 @@ public machine decode_preview2_open_descriptor_flags(
 public machine decode_preview2_stat_follow_symlinks(
     path_flags: i32
 ) -> bool
-    reaches none
-{
+    reaches none {
     (path_flags & 1i32) != 0i32
 }

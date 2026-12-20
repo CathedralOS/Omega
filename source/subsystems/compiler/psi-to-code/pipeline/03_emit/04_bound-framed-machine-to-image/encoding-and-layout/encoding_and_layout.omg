@@ -36,8 +36,7 @@ public machine el_shift_offset_by_insertions(
     insertions: @[|bp|::InsertionPoint],
     ins_count: u64
 ) -> |cb|::OptU64
-    requires ins_count <= insertions.length
-{
+    requires ins_count <= insertions.length {
     |bp|::shift_offset_by_insertions(offset, insertions, ins_count)
 }
 
@@ -53,8 +52,7 @@ public machine el_widen_and_patch_branches_with_scratch(
     insertions: @mutable [|bp|::InsertionPoint]
 ) -> |bp|::PatchOutcome
     requires block_count <=
-    blocks.length && block_count <= offsets.length && inst_count <= insts.length && epilogue_count <= epilogue_offsets.length
-{
+    blocks.length && block_count <= offsets.length && inst_count <= insts.length && epilogue_count <= epilogue_offsets.length {
     |bp|::widen_and_patch_branches_with_scratch(arch, blocks, block_count, insts, inst_count, epilogue_offsets, epilogue_count, offsets, insertions)
 }
 
@@ -64,8 +62,7 @@ public machine el_build_block_index_table(
     indices: @mutable [|jt|::BlockIndexEntry]
 ) -> bool
     requires block_count <=
-    blocks.length && block_count <= indices.length
-{
+    blocks.length && block_count <= indices.length {
     |jt|::build_block_index_table(blocks, block_count, indices)
 }
 
@@ -79,8 +76,7 @@ public machine el_thread_function_jumps_with_scratch(
     budget: |br|::RelaxWorkBudget
 ) -> |jt|::ThreadOutcome
     requires block_count <=
-    blocks.length && block_count <= indices.length && inst_count <= insts.length
-{
+    blocks.length && block_count <= indices.length && inst_count <= insts.length {
     |jt|::thread_function_jumps_with_scratch(blocks, block_count, insts, inst_count, indices, exits, budget)
 }
 
@@ -114,8 +110,7 @@ public machine el_derive_block_order(
     out_order: @mutable [u64]
 ) -> bool
     requires count <=
-    blocks.length && count <= out_order.length
-{
+    blocks.length && count <= out_order.length {
     |oo|::derive_block_order(blocks, count, entry_block_id, single_entry_policy, out_order)
 }
 
@@ -135,8 +130,7 @@ public machine el_derive_block_order_with_scratch(
     out_order: @mutable [u64]
 ) -> bool
     requires count <=
-    blocks.length && count <= out_order.length
-{
+    blocks.length && count <= out_order.length {
     |oo|::derive_block_order_with_scratch(
         blocks,
         count,
@@ -237,8 +231,7 @@ public machine el_aarch64_neon_vector_unused_in_cfg(
     discard_on_return: bool
 ) -> bool
     requires start_block <
-    blocks.length
-{
+    blocks.length {
     |aneon|::vector_unused_in_cfg(blocks, words, succs, start_block, start_offset, tmp, discard_on_return)
 }
 
@@ -294,8 +287,7 @@ public machine el_solve_block_liveness_worklist(
     requires pred_targets.length >= succ_targets.length
     requires worklist.length >= rows.length
     requires in_worklist.length == rows.length
-    reaches none
-{
+    reaches none {
     |pdl|::solve_block_liveness_worklist(rows, succ_targets, live_in_out, live_out_out, pred_counts, pred_offsets, pred_targets, worklist, in_worklist)
 }
 
@@ -317,8 +309,7 @@ public machine el_schedule_region_slice(
     order_out: @mutable [u32]
 ) -> |pas|::ScheduleSliceResult
     ensures result.count <= insns.length
-    reaches none
-{
+    reaches none {
     |pas|::schedule_region_slice(architecture, insns, succ_offsets, edges, in_degree, height, earliest, ready, order_out)
 }
 

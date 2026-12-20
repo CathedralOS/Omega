@@ -11,8 +11,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -25,8 +24,7 @@ machine make_symbol(
     arena_index: u64,
     generation: u64
 ) -> |roots_mod|::EntrySymbolKey
-    reaches none
-{
+    reaches none {
     |roots_mod|::EntrySymbolKey { arena_index: arena_index, generation: generation }
 }
 
@@ -35,8 +33,7 @@ machine make_binding(
     arena_index: u64,
     generation: u64
 ) -> |roots_mod|::EntryRootBinding
-    reaches none
-{
+    reaches none {
     |roots_mod|::EntryRootBinding {
         slot_id: slot_id,
         implementation_symbol: make_symbol(arena_index, generation)
@@ -50,8 +47,7 @@ machine make_application(
     has_specialized: bool,
     specialized_arena: u64
 ) -> |roots_mod|::EntryApplicationRecord
-    reaches none
-{
+    reaches none {
     |roots_mod|::EntryApplicationRecord {
         application_id: application_id,
         belongs_to_source: belongs_to_source,
@@ -63,8 +59,7 @@ machine make_application(
 
 machine empty_slot(
 ) -> |roots_mod|::CohortSlotRecord
-    reaches none
-{
+    reaches none {
     |roots_mod|::CohortSlotRecord {
         is_applied: false,
         binding: |roots_mod|::empty_entry_root_binding(),
@@ -74,8 +69,7 @@ machine empty_slot(
 
 public machine test_entry_roots_cohort_origins_specialization_and_invocation()
     satisfies CompilerDriverEntryRootsAndProductRosterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_binding: |roots_mod|::EntryRootBinding = |roots_mod|::empty_entry_root_binding();
     let empty_cohort_slot: |roots_mod|::CohortSlotRecord = empty_slot();
     let direct_primary: |roots_mod|::EntryRootBinding = make_binding(1u64, 10u64, 1u64);
@@ -176,8 +170,7 @@ public machine test_entry_roots_cohort_origins_specialization_and_invocation()
 
 public machine test_product_roster_roots_policies_frontier_and_inspection()
     satisfies CompilerDriverEntryRootsAndProductRosterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bindings: [|roots_mod|::EntryRootBinding; 4] = [
         make_binding(1u64, 5u64, 2u64),
         make_binding(2u64, 2u64, 1u64),
@@ -281,8 +274,7 @@ public machine test_product_roster_roots_policies_frontier_and_inspection()
 
 public machine test_entry_roots_and_product_roster_entrypoints_wiring()
     satisfies CompilerDriverEntryRootsAndProductRosterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sym: |roots_mod|::EntrySymbolKey = |roots_mod|::EntrySymbolKey { arena_index: 3u64, generation: 1u64 };
     require_true(|entry|::entry_symbol_equals(sym, sym));
     let inv: |roots_mod|::TestInvocationOutcome = |entry|::verify_test_invocation_at_entry(true, true, |roots_mod|::INVOCATION_VERDICT_REQUIRED);
@@ -295,8 +287,7 @@ public machine test_entry_roots_and_product_roster_entrypoints_wiring()
 
 public machine test_entry_roots_and_product_roster_into_exceed_legacy_caps()
     satisfies CompilerDriverEntryRootsAndProductRosterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. direct_roots_into with 12 direct bindings (> MAX_ROOT_SLOTS = 8).
     mutable direct_in: [|roots_mod|::EntryRootBinding; 12];
     fill_direct_bindings(@mutable direct_in[..], 0u64);
@@ -450,8 +441,7 @@ public machine test_entry_roots_and_product_roster_into_exceed_legacy_caps()
         reaches none
         requires idx <= dst.length
         requires dst.length <= 12u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {
@@ -468,8 +458,7 @@ public machine test_entry_roots_and_product_roster_into_exceed_legacy_caps()
         reaches none
         requires idx <= dst.length
         requires dst.length <= 12u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {
@@ -499,8 +488,7 @@ public machine test_entry_roots_and_product_roster_into_exceed_legacy_caps()
         reaches none
         requires idx <= 12u64
         requires dst.length == 14u64
-        terminates by 12u64 - idx
-    {
+        terminates by 12u64 - idx {
         match idx == 12u64 {
             true -> {},
             false -> {
@@ -517,8 +505,7 @@ public machine test_entry_roots_and_product_roster_into_exceed_legacy_caps()
         reaches none
         requires idx <= dst.length
         requires dst.length <= 12u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {
@@ -542,8 +529,7 @@ public machine test_entry_roots_and_product_roster_into_exceed_legacy_caps()
         requires idx <= dst.length
         requires dst.length <= 12u64
         requires base_arena <= 2000u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {

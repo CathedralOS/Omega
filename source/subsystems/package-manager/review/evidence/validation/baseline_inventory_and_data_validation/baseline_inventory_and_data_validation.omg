@@ -42,8 +42,7 @@ machine cmp_name_bytes_loop(
     idx: u64
 ) -> i8
     requires a_off <= pool.length && a_len <= pool.length - a_off && b_off <= pool.length && b_len <= pool.length - b_off && idx <= a_len && idx <= b_len
-    terminates by a_len - idx
-{
+    terminates by a_len - idx {
     transition (idx < a_len && idx < b_len) {
         false ->
             match a_len < b_len {
@@ -74,8 +73,7 @@ machine cmp_name_span(
     a: NameSpan,
     b: NameSpan
 ) -> i8
-    requires a.offset <= pool.length && a.length <= pool.length - a.offset && b.offset <= pool.length && b.length <= pool.length - b.offset
-{
+    requires a.offset <= pool.length && a.length <= pool.length - a.offset && b.offset <= pool.length && b.length <= pool.length - b.offset {
     cmp_name_bytes_loop(pool, a.offset, a.length, b.offset, b.length, 0u64)
 }
 
@@ -86,8 +84,7 @@ machine check_names_nonempty_and_ascending(
     ascending: bool
 ) -> u8
     requires idx <= spans.length
-    terminates by spans.length - idx
-{
+    terminates by spans.length - idx {
     transition (idx < spans.length) {
         false ->
             match ascending {
@@ -124,8 +121,7 @@ machine has_dup_name_inner(
     idx: u64
 ) -> bool
     requires target.offset <= pool.length && target.length <= pool.length - target.offset && idx <= spans.length
-    terminates by spans.length - idx
-{
+    terminates by spans.length - idx {
     transition (idx < spans.length) {
         false -> false,
         true -> {
@@ -148,8 +144,7 @@ machine has_dup_name_outer(
     idx: u64
 ) -> bool
     requires idx <= spans.length
-    terminates by spans.length - idx
-{
+    terminates by spans.length - idx {
     transition (idx < spans.length) {
         false -> false,
         true -> {
@@ -180,8 +175,7 @@ machine init_order_indices_loop(
     idx: u64
 )
     requires count <= order.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> {},
         true -> {
@@ -225,8 +219,7 @@ machine sift_down_name_order(
     root: u64
 )
     requires end <= order.length && root < end
-    terminates by end - root
-{
+    terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -264,8 +257,7 @@ machine build_name_heap_loop(
     next_root: u64
 )
     requires count <= order.length && next_root <= count
-    terminates by next_root
-{
+    terminates by next_root {
     transition (next_root == 0u64) {
         true -> {},
         false -> {
@@ -283,8 +275,7 @@ machine extract_name_heap_loop(
     end: u64
 )
     requires end <= order.length
-    terminates by end
-{
+    terminates by end {
     transition (end <= 1u64) {
         true -> {},
         false -> {
@@ -306,8 +297,7 @@ machine sorted_name_order_has_dup_loop(
     idx: u64
 ) -> bool
     requires count <= order.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> false,
         true -> {
@@ -409,8 +399,7 @@ machine copy_ordinals_slice_loop(
     out: @mutable [u64]
 )
     requires binders.length <= out.length && idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     transition (idx < binders.length) {
         false -> {},
         true -> {
@@ -451,8 +440,7 @@ machine coords_strictly_ascending_loop(
     prev_id: u64
 ) -> bool
     requires idx <= coords.length
-    terminates by coords.length - idx
-{
+    terminates by coords.length - idx {
     transition (idx < coords.length) {
         false -> true,
         true -> {
@@ -481,8 +469,7 @@ machine matches_prior_coord(
     limit: u64
 ) -> bool
     requires limit <= coords.length && prior_idx <= limit
-    terminates by limit - prior_idx
-{
+    terminates by limit - prior_idx {
     transition (prior_idx < limit) {
         false -> false,
         true -> {
@@ -502,8 +489,7 @@ machine find_earliest_dup_coord_loop(
     idx: u64
 ) -> u64
     requires idx <= coords.length
-    terminates by coords.length - idx
-{
+    terminates by coords.length - idx {
     transition (idx < coords.length) {
         false -> NO_DUP_INDEX,
         true ->
@@ -544,8 +530,7 @@ machine sift_down_coord_order(
     root: u64
 )
     requires end <= order.length && root < end
-    terminates by end - root
-{
+    terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -583,8 +568,7 @@ machine build_coord_heap_loop(
     next_root: u64
 )
     requires count <= order.length && next_root <= count
-    terminates by next_root
-{
+    terminates by next_root {
     transition (next_root == 0u64) {
         true -> {},
         false -> {
@@ -602,8 +586,7 @@ machine extract_coord_heap_loop(
     end: u64
 )
     requires end <= order.length
-    terminates by end
-{
+    terminates by end {
     transition (end <= 1u64) {
         true -> {},
         false -> {
@@ -627,8 +610,7 @@ machine collect_identity_indices_loop(
     requires idx <= coords.length
     requires out_len <= idx
     ensures result <= coords.length
-    terminates by coords.length - idx
-{
+    terminates by coords.length - idx {
     transition (idx < coords.length) {
         false -> out_len,
         true ->
@@ -651,8 +633,7 @@ machine min_dup_in_sorted_coord_order_loop(
     best_dup: u64
 ) -> u64
     requires count <= order.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> best_dup,
         true -> {
@@ -776,8 +757,7 @@ machine plan_keys_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= keys.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> true,
         true ->
@@ -798,8 +778,7 @@ public machine plan_keys_are_sorted(
     keys: @[ProviderPlanKey],
     count: u64
 ) -> bool
-    requires count <= keys.length
-{
+    requires count <= keys.length {
     match count <= 1u64 {
         true -> true,
         false -> plan_keys_sorted_loop(keys, count, 1u64)
@@ -814,8 +793,7 @@ machine bsearch_plan_key_loop(
     span: u64
 ) -> bool
     requires lo <= keys.length && span <= keys.length - lo
-    terminates by span
-{
+    terminates by span {
     transition (span > 0u64) {
         false -> false,
         true -> {
@@ -850,8 +828,7 @@ public machine has_provider_plan_sorted(
     schema_id: u64,
     provider_id: u64
 ) -> bool
-    requires count <= keys.length
-{
+    requires count <= keys.length {
     match plan_keys_are_sorted(keys, count) {
         false -> false,
         true -> bsearch_plan_key_loop(keys, schema_id, provider_id, 0u64, count)

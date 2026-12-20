@@ -90,7 +90,6 @@ public machine write_boundary_operator_identity(
     return_span: |po|::TextSpan,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |po|::write_boundary_operator_identity(pool, path_spans, param_spans, has_return, return_span, out)
 }

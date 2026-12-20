@@ -58,8 +58,7 @@ machine lower_bound_provider_step(
     provider: u32,
     owner: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -97,8 +96,7 @@ machine upper_bound_provider_step(
     provider: u32,
     owner: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -142,8 +140,7 @@ machine rows_sorted_by_provider_owner(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true -> {
@@ -185,8 +182,7 @@ machine lower_bound_req_step(
     span: u64,
     requirement: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -222,8 +218,7 @@ machine upper_bound_req_step(
     span: u64,
     requirement: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -259,8 +254,7 @@ machine rows_sorted_by_requirement(
     end: u64
 ) -> bool
     requires begin <= end
-    requires end <= rows.length
-{
+    requires end <= rows.length {
     transition end - begin <= 1u64 {
         true -> true,
         false -> scan(rows, begin + 1u64, end)
@@ -272,8 +266,7 @@ machine rows_sorted_by_requirement(
         limit: u64
     ) -> bool
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> true,
             true -> {
@@ -322,8 +315,7 @@ machine slice_contains_u32_step(
     target: u32
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition idx == items.length {
         true -> false,
         false -> {
@@ -344,8 +336,7 @@ machine chosen_demands_boundary_step(
 ) -> bool
     requires idx <= end
     requires end <= rows.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> false,
         false -> {
@@ -373,8 +364,7 @@ machine schema_demanded_step(
     requires chosen.begin <= chosen.end
     requires chosen.end <= rows.length
     requires idx <= reached.length
-    terminates by reached.length - idx
-{
+    terminates by reached.length - idx {
     transition idx == reached.length {
         true -> false,
         false -> {
@@ -424,8 +414,7 @@ machine has_sealed_external_step(
     provider_package: u32
 ) -> bool
     requires idx <= supplies.length
-    terminates by supplies.length - idx
-{
+    terminates by supplies.length - idx {
     transition idx == supplies.length {
         true -> false,
         false -> {
@@ -457,8 +446,7 @@ machine find_first_matching_candidate_step(
     requires idx <= end
     requires end <= rows.length
     ensures result <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> end,
         false -> {
@@ -479,8 +467,7 @@ machine has_competing_candidate_step(
 ) -> bool
     requires idx <= end
     requires end <= rows.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> false,
         false -> {
@@ -508,8 +495,7 @@ public machine select_method_realization(
     in_lifetime_families: bool
 ) -> MethodSelectionResult
     requires selected.begin <= selected.end
-    requires selected.end <= rows.length
-{
+    requires selected.end <= rows.length {
     transition has_external {
         true -> {
             transition selected.begin != selected.end {

@@ -104,8 +104,7 @@ machine update_permissions(
     bits: u8,
     enable: bool
 ) -> bool
-    requires bits <= ALIAS_BOTH_BITS
-{
+    requires bits <= ALIAS_BOTH_BITS {
     transition value_id > 0u64 {
         false -> false,
         true -> {
@@ -180,8 +179,7 @@ public machine analyze_conversion_alias_plan(
         slot_index: u64
     )
         requires slot_index <= states.length
-        terminates by states.length - slot_index
-    {
+        terminates by states.length - slot_index {
         transition (slot_index < states.length) {
             false -> {},
             true -> {
@@ -198,8 +196,7 @@ public machine analyze_conversion_alias_plan(
         limit: u64
     ) -> u64
         requires count <= limit
-        ensures result <= limit
-    {
+        ensures result <= limit {
         let added: bool = update_permissions(states, value_id, ALIAS_BOTH_BITS, true);
         transition added && count < limit {
             true -> count + 1u64,
@@ -216,8 +213,7 @@ public machine analyze_conversion_alias_plan(
         requires row_index <= rows.length
         requires count <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition (row_index < rows.length) {
             false -> count,
             true -> {
@@ -238,8 +234,7 @@ public machine analyze_conversion_alias_plan(
         remaining: u64
     ) -> u64
         requires value_index <= values.length
-        terminates by values.length - value_index
-    {
+        terminates by values.length - value_index {
         transition (value_index < values.length && remaining > 0u64) {
             false -> remaining,
             true -> {
@@ -259,8 +254,7 @@ public machine analyze_conversion_alias_plan(
         requires start <= pool.length
         requires count <= pool.length - start
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition (offset < count) {
             false -> {},
             true -> {
@@ -281,8 +275,7 @@ public machine analyze_conversion_alias_plan(
         requires start <= pool.length
         requires count <= pool.length - start
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition (offset < count && remaining > 0u64) {
             false -> remaining,
             true -> {
@@ -300,8 +293,7 @@ public machine analyze_conversion_alias_plan(
         remaining: u64
     ) -> u64
         requires consumer_index <= rows.length
-        terminates by rows.length - consumer_index
-    {
+        terminates by rows.length - consumer_index {
         transition (consumer_index < rows.length && remaining > 0u64) {
             false -> remaining,
             true -> {

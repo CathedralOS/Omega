@@ -94,8 +94,7 @@ machine contains_u64_loop(
 ) -> bool
     requires len <= arr.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -116,8 +115,7 @@ machine retain_entries_loop(
     requires idx <= decls.length
     requires out_len <= out_symbols.length
     ensures result.added_count <= out_symbols.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> RetainOutcome { error: INIT_OK, added_count: out_len },
         true -> {
@@ -159,8 +157,7 @@ public machine plan_retained_evaluation_entries(
     existing_machines: @[u64],
     out_symbols: @mutable [u64]
 ) -> RetainOutcome
-    ensures result.added_count <= out_symbols.length
-{
+    ensures result.added_count <= out_symbols.length {
     retain_entries_loop(decls, existing_machines, 0u64, out_symbols, 0u64)
 }
 
@@ -183,8 +180,7 @@ machine collect_nonempty_scopes_loop(
     requires idx <= scopes.length
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by scopes.length - idx
-{
+    terminates by scopes.length - idx {
     match idx < scopes.length {
         false -> ScopeCollectResult { count: out_len, already_sorted: already_sorted },
         true -> {
@@ -211,8 +207,7 @@ machine sift_down_scope(
     root_index: u64
 )
     requires heap_size <= scopes.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -248,8 +243,7 @@ machine build_scope_heap(
     remaining_roots: u64
 )
     requires scope_count <= scopes.length && remaining_roots <= scope_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         false -> {},
         true -> {
@@ -265,8 +259,7 @@ machine extract_scope_heap(
     heap_size: u64
 )
     requires heap_size <= scopes.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -284,8 +277,7 @@ machine sort_scopes_by_target_heapsort(
     arr: @mutable [LayoutScopeRow],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -312,8 +304,7 @@ machine apply_scope_to_constants_loop(
     requires last_facts.length == 64u64
     requires out_len <= out.length
     ensures result.assignment_count <= out.length
-    terminates by const_count - cidx
-{
+    terminates by const_count - cidx {
     match cidx < const_count {
         false -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: out_len },
         true -> {
@@ -370,8 +361,7 @@ machine apply_ordered_scopes_loop(
     requires last_facts.length == 64u64
     requires out_len <= out.length
     ensures result.assignment_count <= out.length
-    terminates by ordered_len - sidx
-{
+    terminates by ordered_len - sidx {
     match sidx < ordered_len {
         false -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: out_len },
         true -> {
@@ -401,8 +391,7 @@ public machine plan_deployment_targets(
     const_count: u64,
     out: @mutable [ConstantTargetAssignment]
 ) -> DeploymentTargetsOutcome
-    ensures result.assignment_count <= out.length
-{
+    ensures result.assignment_count <= out.length {
     match const_count == 0u64 || scopes.length == 0u64 {
         true -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: 0u64 },
         false ->
@@ -458,8 +447,7 @@ machine collect_nonempty_csr_scopes_loop(
 ) -> CsrScopeCollectResult
     requires idx <= scopes.length && out_len <= out.length
     ensures result.count <= out.length
-    terminates by scopes.length - idx
-{
+    terminates by scopes.length - idx {
     transition idx < scopes.length {
         false -> CsrScopeCollectResult { ok: true, count: out_len, already_sorted: already_sorted },
         true -> {
@@ -486,8 +474,7 @@ machine sift_down_csr_scope(
     root_index: u64
 )
     requires heap_size <= scopes.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -523,8 +510,7 @@ machine build_csr_scope_heap(
     remaining_roots: u64
 )
     requires scope_count <= scopes.length && remaining_roots <= scope_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         false -> {},
         true -> {
@@ -540,8 +526,7 @@ machine extract_csr_scope_heap(
     heap_size: u64
 )
     requires heap_size <= scopes.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -559,8 +544,7 @@ machine sort_csr_scopes_heapsort(
     arr: @mutable [LayoutScopeCsrRow],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -576,8 +560,7 @@ machine clear_last_has_loop(
     count: u64
 )
     requires count <= last_has.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -603,8 +586,7 @@ machine apply_csr_scope_loop(
     requires const_count <= last_has.length && const_count <= last_target.length && const_count <= last_facts.length
     requires out_len <= out.length
     ensures result.assignment_count <= out.length
-    terminates by end_idx - pos
-{
+    terminates by end_idx - pos {
     transition pos < end_idx {
         false -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: out_len },
         true -> {
@@ -681,8 +663,7 @@ machine apply_ordered_csr_scopes_loop(
     requires const_count <= last_has.length && const_count <= last_target.length && const_count <= last_facts.length
     requires out_len <= out.length
     ensures result.assignment_count <= out.length
-    terminates by ordered_len - sidx
-{
+    terminates by ordered_len - sidx {
     transition sidx < ordered_len {
         false -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: out_len },
         true -> {
@@ -737,8 +718,7 @@ public machine plan_deployment_targets_csr(
     last_facts: @mutable [u64],
     out: @mutable [ConstantTargetAssignment]
 ) -> DeploymentTargetsOutcome
-    ensures result.assignment_count <= out.length
-{
+    ensures result.assignment_count <= out.length {
     match const_count == 0u64 || scopes.length == 0u64 {
         true -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: 0u64 },
         false ->
@@ -799,8 +779,7 @@ machine collect_selected_decls_loop(
     requires idx <= decls.length
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> SelectedDeclsResult {
                 error: INIT_OK,
@@ -835,8 +814,7 @@ machine sift_down_decl(
     root_index: u64
 )
     requires heap_size <= declarations.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -872,8 +850,7 @@ machine build_decl_heap(
     remaining_roots: u64
 )
     requires declaration_count <= declarations.length && remaining_roots <= declaration_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         false -> {},
         true -> {
@@ -889,8 +866,7 @@ machine extract_decl_heap(
     heap_size: u64
 )
     requires heap_size <= declarations.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -908,8 +884,7 @@ machine sort_decls_by_symbol_heapsort(
     arr: @mutable [ConstDeclRow],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -933,8 +908,7 @@ machine emit_demanded_values_and_jobs_loop(
     requires job_count <= out_jobs.length
     ensures result.value_count <= out_values.length
     ensures result.job_count <= out_jobs.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> DemandedInitOutcome { error: INIT_OK, value_count: len, job_count: job_count },
         true -> {
@@ -977,8 +951,7 @@ public machine plan_demanded_initializers_with_scratch(
     out_jobs: @mutable [InitJobRow]
 ) -> DemandedInitOutcome
     ensures result.value_count <= out_values.length
-    ensures result.job_count <= out_jobs.length
-{
+    ensures result.job_count <= out_jobs.length {
     let sel: SelectedDeclsResult = collect_selected_decls_loop(decls, 0u64, selected_scratch, 0u64, true, false, 0u64);
     match sel.error != INIT_OK {
         true -> DemandedInitOutcome { error: sel.error, value_count: 0u64, job_count: 0u64 },
@@ -1009,8 +982,7 @@ public machine plan_demanded_initializers(
     out_jobs: @mutable [InitJobRow]
 ) -> DemandedInitOutcome
     ensures result.value_count <= out_values.length
-    ensures result.job_count <= out_jobs.length
-{
+    ensures result.job_count <= out_jobs.length {
     match decls.length <= 64u64 {
         false -> DemandedInitOutcome { error: INIT_ERR_CAPACITY, value_count: 0u64, job_count: 0u64 },
         true -> {
@@ -1041,8 +1013,7 @@ machine fold_outcomes_loop(
     requires idx <=
     outcomes.length
     terminates by
-    outcomes.length - idx
-{
+    outcomes.length - idx {
     match idx < outcomes.length {
         false ->
             match has_first {

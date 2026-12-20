@@ -58,8 +58,7 @@ machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -88,8 +87,7 @@ machine bytes_cmp(
         i: u64
     ) -> i8
         requires n <= a.length && n <= b.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match a[i] < b[i] {
@@ -258,8 +256,7 @@ public machine render_ungranted_restricted_build_request(
         i: u64
     ) -> u8
         requires i <= sub.length
-        terminates by sub.length - i
-    {
+        terminates by sub.length - i {
         transition i < sub.length {
             true -> {
                 let arrow: [u8; 4] = " -> ";
@@ -312,8 +309,7 @@ public machine match_unique_source_origin(
         found_idx: u64
     ) -> OriginMatchResult
         requires i <= candidates.length
-        terminates by candidates.length - i
-    {
+        terminates by candidates.length - i {
         transition i < candidates.length {
             true -> {
                 let c: DeploymentOriginCandidate = candidates[i];
@@ -442,8 +438,7 @@ machine sorted_rows_contains(
         span: u64
     ) -> bool
         requires lo <= rows.length && span <= rows.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -502,8 +497,7 @@ public machine admits_across_deployments(
         i: u64
     ) -> bool
         requires i <= deployments.length
-        terminates by deployments.length - i
-    {
+        terminates by deployments.length - i {
         transition i < deployments.length {
             true -> {
                 let d: DeploymentGrantSlice = deployments[i];

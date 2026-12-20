@@ -22,8 +22,7 @@ machine lower_bound_place(
     place: u64
 ) -> u64
     requires start <= end && end <= rows.length
-    terminates by end - start
-{
+    terminates by end - start {
     match start == end {
         true -> start,
         false -> {
@@ -58,8 +57,7 @@ public machine destination_frontier_is_vacant_slice(
     len: u64,
     place_id: u64
 ) -> bool
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     let start: u64 = first_candidate(rows[..len], place_id);
     start >= len || rows[start].place_id != place_id
 }
@@ -83,8 +81,7 @@ public machine frontier_matches_expected_for_place_slices(
     expected_len: u64
 ) -> FrontierMatchResult
     requires live_len <= live.length
-    requires expected_len <= expected.length
-{
+    requires expected_len <= expected.length {
     let start: u64 = first_candidate(live[..live_len], source_place);
     match start >= live_len {
         true -> FrontierMatchResult { matches: expected_len == 0u64, rows_inspected: 0u64 },
@@ -112,8 +109,7 @@ machine compare_place_slice(
     index: u64
 ) -> FrontierMatchResult
     requires index <= live.length
-    terminates by live.length - index
-{
+    terminates by live.length - index {
     transition {
         index == live.length -> FrontierMatchResult { matches: index == expected.length, rows_inspected: index },
         live[index].place_id != source_place -> FrontierMatchResult {
@@ -131,8 +127,7 @@ public machine cleanup_touches_source_slice(
     action_count: u64,
     source_place: u64
 ) -> bool
-    requires action_count <= action_places.length
-{
+    requires action_count <= action_places.length {
     cleanup_scan(action_places[..action_count], 0u64, source_place)
 }
 
@@ -153,8 +148,7 @@ machine cleanup_scan(
     source_place: u64
 ) -> bool
     requires index <= action_places.length
-    terminates by action_places.length - index
-{
+    terminates by action_places.length - index {
     transition {
         index == action_places.length -> false,
         action_places[index] == source_place -> true,

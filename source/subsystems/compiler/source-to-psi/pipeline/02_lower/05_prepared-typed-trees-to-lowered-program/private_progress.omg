@@ -11,8 +11,7 @@ public machine needed(
     progress: @[|ir|::MachineProgress],
     n: u64
 ) -> bool
-    terminates by n
-{
+    terminates by n {
     transition {
         n == 0 || n > progress.length -> false,
         progress[n - 1].derive_termination -> true,
@@ -71,8 +70,7 @@ machine prepare(
     n: u64
 ) -> bool
     requires n <= LIMIT && n <= progress.length && n <= machines.length
-    terminates by n
-{
+    terminates by n {
     transition n == 0 {
         true -> true,
         false -> {
@@ -109,8 +107,7 @@ machine self_call(
     first: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 || first >= targets.length -> false,
         targets[first] == slot -> true,
@@ -124,8 +121,7 @@ machine publish(
     n: u64
 )
     requires n <= LIMIT && n <= progress.length
-    terminates by n
-{
+    terminates by n {
     match n != 0 {
         true -> {
             match progress[n - 1].derive_termination {

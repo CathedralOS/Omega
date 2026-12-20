@@ -49,8 +49,7 @@ public data ConsecutiveTuplesSummary [copy] {
 machine bit_for_view(
     view_index: u64
 ) -> u64
-    requires view_index < 64u64
-{
+    requires view_index < 64u64 {
     1u64 << view_index
 }
 
@@ -60,8 +59,7 @@ machine zero_offsets_loop(
     idx: u64
 )
     requires count <= offsets.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             offsets[idx] = 0u32;
@@ -103,8 +101,7 @@ machine count_tuple_slots_loop(
         && slot_count <= 4u64
         && max_entries <= 4294967295u64
         && slot <= slot_count
-    terminates by slot_count - slot
-{
+    terminates by slot_count - slot {
     transition slot < slot_count {
         true -> {
             let d: u32 = domains[slot];
@@ -149,8 +146,7 @@ machine collect_tuples_loop(
         && tuple_count <= tuples_out.length
         && raw_index <= raw_tuples.length
     ensures result.count <= tuples_out.length
-    terminates by raw_tuples.length - raw_index
-{
+    terminates by raw_tuples.length - raw_index {
     transition raw_index < raw_tuples.length {
         true -> {
             let raw: RawConsecutiveTuple = raw_tuples[raw_index];
@@ -220,8 +216,7 @@ machine prefix_sum_offsets_loop(
         && domain_count <= cursors.length
         && max_entries <= 4294967295u64
         && idx <= domain_count
-    terminates by domain_count - idx
-{
+    terminates by domain_count - idx {
     transition idx < domain_count {
         true -> {
             let prev: u32 = offsets[idx];
@@ -250,8 +245,7 @@ machine scatter_tuple_slots_loop(
     slot: u64
 )
     requires domain_count <= cursors.length && slot_count <= 4u64 && slot <= slot_count
-    terminates by slot_count - slot
-{
+    terminates by slot_count - slot {
     transition slot < slot_count {
         true -> {
             let d: u32 = tuple_rec.domains[slot];
@@ -284,8 +278,7 @@ machine scatter_all_tuples_loop(
     tuple_index: u64
 )
     requires domain_count <= cursors.length && tuple_count <= tuples.length && tuple_count <= 4294967295u64 && tuple_index <= tuple_count
-    terminates by tuple_count - tuple_index
-{
+    terminates by tuple_count - tuple_index {
     transition tuple_index < tuple_count {
         true -> {
             let rec: ConsecutiveTupleDomains = tuples[tuple_index];
@@ -433,8 +426,7 @@ machine eval_single_tuple_slots_loop(
     acc: SingleTupleEval
 ) -> SingleTupleEval
     requires slot_count <= 4u64 && my_slot < 4u64 && other_slot <= slot_count
-    terminates by slot_count - other_slot
-{
+    terminates by slot_count - other_slot {
     transition other_slot < slot_count {
         true -> {
             let next_acc: SingleTupleEval = match other_slot == my_slot {
@@ -507,8 +499,7 @@ machine score_refs_loop(
     acc: TupleScore
 ) -> TupleScore
     requires tuple_count <= tuples.length && end_pos <= entries.length && ref_pos <= end_pos
-    terminates by end_pos - ref_pos
-{
+    terminates by end_pos - ref_pos {
     transition ref_pos < end_pos {
         true -> {
             let entry: DomainConsecutiveRef = entries[ref_pos];
@@ -646,8 +637,7 @@ machine pick_best_consecutive_loop(
     best_score: TupleScore
 ) -> u16
     requires pos <= class_views.length
-    terminates by class_views.length - pos
-{
+    terminates by class_views.length - pos {
     transition pos < class_views.length {
         true -> {
             let view: u16 = class_views[pos];

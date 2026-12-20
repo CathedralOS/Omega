@@ -50,8 +50,7 @@ machine emit_nodes(
 ) -> u32
     requires width > 0 && width <= 64
     requires nodes.length <= 16 && index <= nodes.length
-    terminates by nodes.length - index
-{
+    terminates by nodes.length - index {
     let slot: u64 = index + 2;
     let result: u64 = plan.result_slot as u64;
     transition {

@@ -10,8 +10,7 @@ public trait PsiSemanticsReferenceViewsTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine expect(
 
 public machine byte_view_reborrows_respect_all_ceilings()
     satisfies PsiSemanticsReferenceViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owned: u8 = |rv|::RV_ACCESS_OWNED;
     let shared: u8 = |rv|::RV_ACCESS_SHARED;
     let writable: u8 = |rv|::RV_ACCESS_MUTABLE;
@@ -47,8 +45,7 @@ public machine byte_view_reborrows_respect_all_ceilings()
 
 public machine reference_view_reborrow_and_mutability_upgrade_test()
     satisfies PsiSemanticsReferenceViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let view_mut: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
         kind: |rv|::RV_SHAPE_ELEMENT_VIEW,
         payload_type_id: 7u32,
@@ -93,8 +90,7 @@ public machine reference_view_reborrow_and_mutability_upgrade_test()
 
 public machine entry_values_selection_qualifications_and_accessor_boundary_test()
     satisfies PsiSemanticsReferenceViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable contracts: [u32; 2];
     contracts[0u64] = 5u32;
     contracts[1u64] = 6u32;
@@ -126,8 +122,7 @@ public machine entry_values_selection_qualifications_and_accessor_boundary_test(
 
 public machine test_wired_all_reference_views_entrypoints()
     satisfies PsiSemanticsReferenceViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect(|entrypoints|::reference_views_validate_accessor_structural_read(|ev|::ACC_OP_READ, false) == |ev|::ACC_ERR_NON_COPYABLE_READ);
     expect(|entrypoints|::reference_views_validate_accessor_structural_read(|ev|::ACC_OP_WRITE, false) == |ev|::ACC_OK);
 

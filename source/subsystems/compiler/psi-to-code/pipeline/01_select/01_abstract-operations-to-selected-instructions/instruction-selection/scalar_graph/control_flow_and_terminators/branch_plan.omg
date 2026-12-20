@@ -236,8 +236,7 @@ machine edge_blocks_condition_fusion(
         binding_index: u64
     ) -> bool
         requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index
-    {
+        terminates by bindings.length - binding_index {
         transition (binding_index < bindings.length) {
             false -> false,
             true -> {
@@ -258,8 +257,7 @@ machine operation_in_absorbed_prefix(
     absorbed_count: u64,
     operation_id: u64
 ) -> bool
-    requires absorbed_count <= absorbed_constants.length
-{
+    requires absorbed_count <= absorbed_constants.length {
     scan_absorbed(absorbed_constants, absorbed_count, operation_id, 0u64)
 
     machine scan_absorbed(
@@ -269,8 +267,7 @@ machine operation_in_absorbed_prefix(
         absorbed_index: u64
     ) -> bool
         requires count <= constants.length && absorbed_index <= count
-        terminates by count - absorbed_index
-    {
+        terminates by count - absorbed_index {
         transition (absorbed_index < count) {
             false -> false,
             true -> {
@@ -296,8 +293,7 @@ public machine materialized_branch_compare_index(
     absorbed_count: u64
 ) -> MaterializedCompareMatch
     requires suffix_start <= instructions.length
-    requires absorbed_count <= absorbed_constants.length
-{
+    requires absorbed_count <= absorbed_constants.length {
     scan_backward(instructions, suffix_start, base_value_id, absorbed_constants, absorbed_count)
 
     machine scan_backward(
@@ -309,8 +305,7 @@ public machine materialized_branch_compare_index(
     ) -> MaterializedCompareMatch
         requires remaining <= rows.length
         requires count <= constants.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining == 0u64) {
             true -> MaterializedCompareMatch { found: false, instruction_index: 0u64 },
             false -> {
@@ -428,8 +423,7 @@ machine maybe_push_absorbed_constant(
 ) -> u64
     requires max_absorbed_count == absorbed_constants_out.length
     requires absorbed_count <= max_absorbed_count
-    ensures result <= max_absorbed_count
-{
+    ensures result <= max_absorbed_count {
     transition (should_push && absorbed_count < max_absorbed_count) {
         true -> {
             absorbed_constants_out[absorbed_count] = operation_id;
@@ -460,8 +454,7 @@ machine walk_branch_suffix(
     requires absorbed_count <= max_absorbed_count
     ensures result.suffix_start <= instructions.length
     ensures result.absorbed_constant_count <= max_absorbed_count
-    terminates by remaining
-{
+    terminates by remaining {
     let instruction_count: u64 = instructions.length;
     transition (remaining == 0u64) {
         true ->
@@ -629,8 +622,7 @@ public machine plan_branch_with_uses(
     absorbed_constants_out: @mutable [u64],
     max_absorbed_count: u64
 ) -> BranchPlanResult
-    requires max_absorbed_count == absorbed_constants_out.length
-{
+    requires max_absorbed_count == absorbed_constants_out.length {
     let instruction_count: u64 = instructions.length;
     transition (!is_conditional) {
         true ->

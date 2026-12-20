@@ -16,25 +16,24 @@ public trait NativeBindingsTests {
 public data NativeBindingsTestFn = machine() crashes? Trap;
 
 public machine run_native_bindings_test<const Test: NativeBindingsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -90,8 +89,7 @@ machine digests_eq(
         i: u64
     ) -> bool
         requires i <= 32
-        terminates by 32 - i
-    {
+        terminates by 32 - i {
         transition i < 32 {
             true ->
                 match x[i] == y[i] {
@@ -105,8 +103,7 @@ machine digests_eq(
 
 public machine test_bindings_digest_and_admission()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|bd|::RetainedBindingDigestRow; 1] = [|bd|::RetainedBindingDigestRow { boundary_id: 7, receipt_digest: d32(1u8), schema_digest: d32(2u8) }];
     let sup_a: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11, boundary_id: 7 }];
     let sup_b: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_FOREIGN_EXPORT, machine_id: 11, boundary_id: 0 }];
@@ -180,8 +177,7 @@ public machine test_bindings_digest_and_admission()
 
 public machine test_function_field_resolution()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fields: [|ff|::FunctionFieldCandidate; 3] = [
         |ff|::FunctionFieldCandidate {
             member_hash: 100,
@@ -232,8 +228,7 @@ public machine test_function_field_resolution()
 
 public machine test_native_calling_realization_and_opaque_roster()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Calling application gates: dispatch_only_formal requires function_field binding;
     // retained calling apps must match commitment and promise; callback binders must be closed.
     let retained_apps: [|bd|::RetainedCallingAppEntry; 1] = [|bd|::RetainedCallingAppEntry { requirement_hash: 77u64, abi_hash: 10u64, report_fingerprint: 20u64, commitment_hash: 30u64, promise_hash: 40u64 }];
@@ -324,8 +319,7 @@ public machine test_native_calling_realization_and_opaque_roster()
 
 public machine test_function_field_dispatch_and_issuer_provenance()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Interleaved scalar/structural parameter_order -> structural lane selection.
     let order: [u8; 4] = [
         |ff|::PARAM_KIND_SCALAR,
@@ -387,8 +381,7 @@ public machine test_function_field_dispatch_and_issuer_provenance()
 
 public machine test_provenance_graphs_and_supplier_canonicalization()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. EntryTableSupplier canonical sort + dedup and result geometry dispatch.
     mutable suppliers: [|bd|::EntryTableSupplier; 4] = [
         |bd|::EntryTableSupplier {
@@ -681,8 +674,7 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
 
 public machine test_access_view_field_dense_set_and_domain_supply()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. resolve_access_view_function_field: descriptor offset, fallback region offset, error cases.
     let view_fields: [|ffp|::AccessViewFieldRow; 5] = [
         |ffp|::AccessViewFieldRow {
@@ -896,8 +888,7 @@ public machine test_access_view_field_dense_set_and_domain_supply()
 
 public machine test_access_view_table_and_cycle_guarded_domain_graph()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. admits_access_view_table & admits_handoff_entry_route.
     let good_plans: [|ffp|::LifecycleCarrierPlan; 2] = [
         |ffp|::LifecycleCarrierPlan {
@@ -1054,8 +1045,7 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
 
 public machine test_wired_all_native_bindings_entrypoints()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. bindings.omg (positive unique vs fail-closed duplicate boundary)
     let unique_ids: [u64; 2] = [10u64, 20u64];
     let dup_ids: [u64; 2] = [10u64, 10u64];
@@ -1087,8 +1077,7 @@ machine nb_init_80_call_chain_step(
     edges: @mutable [|prov|::MachineCallEdge]
 )
     requires 79u64 <= edges.length && idx <= 79u64
-    terminates by 79u64 - idx
-{
+    terminates by 79u64 - idx {
     transition idx == 79u64 {
         true -> {},
         false -> {
@@ -1107,8 +1096,7 @@ machine nb_init_80_type_chain_step(
     edges: @mutable [|prov|::StructuralTypeEdge]
 )
     requires 78u64 <= edges.length && idx <= 78u64
-    terminates by 78u64 - idx
-{
+    terminates by 78u64 - idx {
     transition idx == 78u64 {
         true -> {},
         false -> {
@@ -1124,8 +1112,7 @@ machine nb_init_80_type_chain_step(
 
 public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 machines (0..79) and 80 structural types (0..79), both exceeding MAX_GRAPH_NODES=64:
     // - Call chain 0 -> 1 -> ... -> 79 with back-edge 79 -> 0 (cycle).
     // - Type chain 0 -> 1 -> ... -> 78 (carrier = 78); type 79 = extent_carrier (unreachable from 0).
@@ -1360,8 +1347,7 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
 
 public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. check_unique_boundaries_into: 48 ascending (0 scratch), 48 reversed (48 vs 47 scratch), dup.
     mutable asc_ids: [u64; 48];
     mutable rev_ids: [u64; 48];
@@ -1428,8 +1414,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
         i: u64
     )
         requires out.length >= 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             true -> {
                 out[i] = match reversed {
@@ -1447,8 +1432,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
         i: u64
     )
         requires out.length >= 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             true -> {
                 let k: u64 = 24u64 - (i / 2u64);
@@ -1475,8 +1459,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
         i: u64
     ) -> bool
         requires arr.length >= 24u64 && i <= 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             true -> {
                 let k: u64 = i + 1u64;
@@ -1499,8 +1482,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
         i: u64
     )
         requires out.length >= 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             true -> {
                 let v: u64 = match reversed {

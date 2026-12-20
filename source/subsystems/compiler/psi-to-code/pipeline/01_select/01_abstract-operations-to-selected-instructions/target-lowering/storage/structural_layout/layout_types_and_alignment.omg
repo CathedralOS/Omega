@@ -537,8 +537,7 @@ machine fragments_envelope_loop(
 ) -> ByteEnvelopeResult
     requires fragment_start <= fragments.length && fragment_count <= fragments.length - fragment_start
     requires cursor_index <= fragment_count
-    terminates by fragment_count - cursor_index
-{
+    terminates by fragment_count - cursor_index {
     match cursor_index == fragment_count {
         true ->
             match current_end >= current_start {
@@ -753,8 +752,7 @@ machine find_type_row_loop(
     cursor_index: u64
 ) -> TypeRowLookupResult
     requires cursor_index <= type_count && type_count <= type_rows.length
-    terminates by type_count - cursor_index
-{
+    terminates by type_count - cursor_index {
     match cursor_index == type_count {
         true -> TypeRowLookupResult { found: false, row_index: type_count, row: empty_type_row() },
         false -> {

@@ -141,8 +141,7 @@ machine collect_public_parameters(
     requires source_index <= is_some_type.length
     requires public_count <= source_index
     ensures result <= is_some_type.length
-    terminates by is_some_type.length - source_index
-{
+    terminates by is_some_type.length - source_index {
     transition source_index < is_some_type.length {
         true ->
             match is_some_type[source_index] {
@@ -165,8 +164,7 @@ machine collect_package_parameters(
     requires remaining <= package_start
     requires package_start <= is_some_type.length
     requires is_some_type.length <= source_indices.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> {},
         is_some_type[remaining - 1] -> {
@@ -184,8 +182,7 @@ public machine partition_data_type_parameters(
     source_indices: @mutable [u64],
     has_generic_instance: bool
 ) -> DataParameterPartition
-    requires is_some_type.length <= source_indices.length
-{
+    requires is_some_type.length <= source_indices.length {
     let public_count: u64 = collect_public_parameters(is_some_type, source_indices, 0, 0);
     match public_count < is_some_type.length {
         true -> {

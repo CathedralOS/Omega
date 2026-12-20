@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -113,8 +112,7 @@ machine settle_round_items(
     len: u64
 ) -> bool
     requires idx <= len && len <= items.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> true,
         false ->
@@ -135,8 +133,7 @@ machine settle_round_items(
 
 public machine test_value_evaluated_after_every_value_it_reads()
     satisfies CompileTimeDemandOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `a_value_is_evaluated_after_every_value_it_reads`:
     // 0 reads 1, 1 reads 2, 2 & 3 free -> rounds: [2, 3], [1], [0], Finished.
     let holder_syms: [|dord|::SymbolKey; 4] = [
@@ -186,8 +183,7 @@ public machine test_value_evaluated_after_every_value_it_reads()
 
 public machine test_shared_holder_generation_and_every_value_once()
     satisfies CompileTimeDemandOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `a_shared_holder_waits_for_each_value_of_its_generation_once`
     let holder_syms: [|dord|::SymbolKey; 3] = [sym(3u32, 1u32), sym(3u32, 2u32), sym(3u32, 1u32)];
     let holder_spans: [|dord|::SliceSpan; 4] = [
@@ -261,8 +257,7 @@ public machine test_shared_holder_generation_and_every_value_once()
 
 public machine test_circles_and_self_wait_flags()
     satisfies CompileTimeDemandOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `values_that_wait_on_each_other_have_no_first_step`:
     // 0 -> 1, 1 <-> 2, 3 free => [3], then NoFirstStep([1, 2]).
     let h_syms: [|dord|::SymbolKey; 4] = [
@@ -438,8 +433,7 @@ machine init_chain_48_loop(
         && read_syms.length == 47u64
         && read_spans.length == 48u64
         && waits.length == 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition (idx >= 48u64) {
         true -> {},
         false -> {
@@ -475,8 +469,7 @@ machine drain_chain_48_loop(
     round_idx: u64
 ) -> bool
     requires round_idx <= 48u64 && out_items.length >= 48u64
-    terminates by 48u64 - round_idx
-{
+    terminates by 48u64 - round_idx {
     transition (round_idx >= 48u64) {
         true -> {
             let done: |dord|::Round = |dord|::demand_order_next_round(header, need_starts, needs, @settled[..], ready, step_scratch, walk_scratch, out_items);
@@ -525,8 +518,7 @@ machine init_cycle_40_loop(
         && read_syms.length == 40u64
         && read_spans.length == 40u64
         && waits.length == 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition (idx >= 40u64) {
         true -> {},
         false -> {
@@ -547,8 +539,7 @@ machine init_cycle_40_loop(
 
 public machine test_demand_order_with_scratch_exceeds_32_values_and_128_edges()
     satisfies CompileTimeDemandOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 48-value dependency chain: 0 -> 1 -> ... -> 47.
     mutable h48_syms: [|dord|::SymbolKey; 48];
     mutable h48_spans: [|dord|::SliceSpan; 48];

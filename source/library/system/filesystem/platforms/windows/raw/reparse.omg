@@ -20,18 +20,17 @@ machine windows_open_reparse(
     path: @[u16; 32768] in |win_io|::WindowsNativePath
 ) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     let handle: i64 = blocks? windows_open_reparse_handle(path);
     handle as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
+
 machine windows_open_reparse_handle(
     path: @[u16; 32768] in |win_io|::WindowsNativePath
 ) -> i64
     ensures result != -1
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     let handle: i64 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::open_attributes(path, 128, 7, 0, 3, 36700160, 0);
     transition handle != 0 && handle != -1 {
         true -> (handle),
@@ -45,19 +44,18 @@ machine windows_filesystem_native_read_link(
     count: u64
 ) -> i64
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     transition count > 0 && count <= output.length {
         true -> blocks? convert_path(path, output, count),
         false -> (-87)
     }
+
     machine convert_path(
         path: @[u8] in |paths|::Path,
         output: @mutable [u8],
         count: u64
     ) -> i64
-        blocks?
-    {
+        blocks? {
         mutable wide: [u16; 32768];
         let units: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
         wide[32767] = 0;
@@ -66,27 +64,27 @@ machine windows_filesystem_native_read_link(
             false -> (-87)
         }
     }
+
     machine open(
         path: [u16; 32768] in |win_io|::WindowsNativePath,
         output: @mutable [u8],
         count: u64
     ) -> i64
-        blocks?
-    {
+        blocks? {
         let handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = blocks? windows_open_reparse(@path);
         transition (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
             true -> blocks? query(handle, output, count),
             false -> (|control|::windows_filesystem_native_failure_i64())
         }
     }
+
     machine query(
         handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         output: @mutable [u8],
         count: u64
     ) -> i64
         requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
-        blocks?
-    {
+        blocks? {
         let result: i64 = blocks? windows_reparse_query(handle, output, count);
         let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
         transition result < 0 {
@@ -94,6 +92,7 @@ machine windows_filesystem_native_read_link(
             false -> complete(result, released)
         }
     }
+
     machine complete(
         result: i64,
         released: i32
@@ -112,8 +111,7 @@ machine windows_reparse_query(
 ) -> i64
     requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     mutable data: |reparse_io|::WindowsNativeReparseData;
     mutable returned: u32 = 0;
     let succeeded: i32 = blocks? |reparse_io|::WindowsFilesystemReparseIo::query(handle, 589992, 0, 0, @mutable data, 16384, @mutable returned, 0);
@@ -121,6 +119,7 @@ machine windows_reparse_query(
         true -> decode(data, returned, output, count),
         false -> (|control|::windows_filesystem_native_failure_i64())
     }
+
     machine decode(
         data: |reparse_io|::WindowsNativeReparseData,
         returned: u32,
@@ -134,6 +133,7 @@ machine windows_reparse_query(
             false -> failed_decode(units)
         }
     }
+
     machine failed_decode(
         units: i64
     ) -> i64 {
@@ -142,14 +142,14 @@ machine windows_reparse_query(
             false -> (-31)
         }
     }
+
     machine encode(
         target: [u16; 8192],
         units: i64,
         output: @mutable [u8],
         count: u64
     ) -> i64
-        requires units > 0 && units < 8192
-    {
+        requires units > 0 && units < 8192 {
         let native_units: i32 = |numeric|::narrow_i64_to_i32_exact(units);
         mutable encoded: [u8; 24576];
         let written: i32 = |path_io|::WindowsFilesystemUtf8Io::utf8::<8192, 24576>(65001, 128, @target, native_units, @mutable encoded, 24576, 0, 0);
@@ -158,14 +158,14 @@ machine windows_reparse_query(
             false -> (|control|::windows_filesystem_native_failure_i64())
         }
     }
+
     machine extent(
         encoded: @[u8; 24576],
         written: i32,
         output: @mutable [u8],
         count: u64
     ) -> i64
-        requires written > 0
-    {
+        requires written > 0 {
         transition written <= 24576 {
             true -> (windows_reparse_copy_bytes(encoded, written, output, count)),
             false -> (-31)
@@ -179,26 +179,26 @@ machine windows_reparse_copy_bytes(
     output: @mutable [u8],
     count: u64
 ) -> i64
-    requires written > 0 && written <= 24576
-{
+    requires written > 0 && written <= 24576 {
     let length: u64 = |numeric|::narrow_i32_to_u64_exact(written);
     transition count <= output.length {
         true -> limit(source, length, output, count),
         false -> (-87)
     }
+
     machine limit(
         source: @[u8; 24576],
         length: u64,
         output: @mutable [u8],
         count: u64
     ) -> i64
-        requires length <= 24576 && count <= output.length
-    {
+        requires length <= 24576 && count <= output.length {
         transition length < count {
             true -> copy(source, output, length, 0, length),
             false -> copy(source, output, count, 0, count)
         }
     }
+
     machine copy(
         source: @[u8; 24576],
         output: @mutable [u8],
@@ -207,13 +207,13 @@ machine windows_reparse_copy_bytes(
         rem: u64
     ) -> i64
         requires count <= 24576 && count <= output.length && position <= count && rem == count - position
-        terminates by rem
-    {
+        terminates by rem {
         transition position < count && rem > 0 {
             true -> store(source, output, count, position, rem),
             false -> (|numeric|::narrow_u64_to_i64_exact(count))
         }
     }
+
     machine store(
         source: @[u8; 24576],
         output: @mutable [u8],
@@ -222,8 +222,7 @@ machine windows_reparse_copy_bytes(
         rem: u64
     ) -> i64
         requires count <= 24576 && count <= output.length && position < count && rem > 0 && rem == count - position
-        terminates by rem
-    {
+        terminates by rem {
         output[position] = source[position];
         transition {
             _ -> copy(source, output, count, position + 1, rem - 1)

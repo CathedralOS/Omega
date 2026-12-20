@@ -70,8 +70,7 @@ public machine digest_equal(
         idx: u64
     ) -> bool
         requires idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         match idx == 32u64 {
             true -> true,
             false ->
@@ -141,8 +140,7 @@ public machine popcount_u64(
     ) -> u64
         requires acc <= 64u64
         requires bits_left <= 64u64
-        terminates by bits_left
-    {
+        terminates by bits_left {
         match bits_left == 0u64 {
             true -> acc,
             false -> {
@@ -200,8 +198,7 @@ public machine frontier_winner(
         requires items.length > 0u64
         requires idx <= items.length
         requires best_idx < items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         match idx == items.length {
             true ->
                 match has_best {
@@ -255,8 +252,7 @@ public machine frontier_occupied_winner(
         requires selected_idx < items.length
         requires idx <= items.length
         requires best_idx < items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         match idx == items.length {
             true -> MeasurementPick {
                     status: FRONTIER_OK,
@@ -316,8 +312,7 @@ public machine frontier_tied_image(
     ) -> MeasurementPick
         requires items.length > 0u64
         requires idx <= items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         match idx == items.length {
             true -> MeasurementPick {
                     status: FRONTIER_ERR_TIE_NO_ALTERNATIVE,
@@ -373,8 +368,7 @@ public machine probe_masks(
         limit: u64
     )
         requires mask <= limit && limit <= 8u64
-        terminates by limit - mask
-    {
+        terminates by limit - mask {
         transition mask == limit {
             true -> {},
             false -> {
@@ -446,8 +440,7 @@ public machine chain_winner(
     ) -> MeasurementPick
         requires idx <= items.length
         requires !has_win || win_idx < items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         match idx == items.length {
             true ->
                 match has_win {
@@ -490,8 +483,7 @@ public machine is_nondominated(
     ) -> bool
         requires target < items.length
         requires idx <= items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         match idx == items.length {
             true -> true,
             false ->

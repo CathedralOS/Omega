@@ -160,8 +160,7 @@ public machine resolve_diagnostic_locations(
         diagnostic_index: u64
     )
         requires diagnostic_index <= diagnostics.length
-        terminates by diagnostics.length - diagnostic_index
-    {
+        terminates by diagnostics.length - diagnostic_index {
         transition diagnostic_index < diagnostics.length {
             true -> {
                 let diagnostic: |diag|::Diagnostic = diagnostics[diagnostic_index];

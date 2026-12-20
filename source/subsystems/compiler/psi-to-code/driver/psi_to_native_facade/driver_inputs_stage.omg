@@ -56,8 +56,7 @@ machine failed_inputs_result(
     status: u64,
     detail_code: u64
 ) -> DriverInputsStageResult
-    reaches none
-{
+    reaches none {
     DriverInputsStageResult {
         ok: false,
         status: status,
@@ -81,8 +80,7 @@ machine project_u32_to_u64(
     requires source_items.length <= destination.length
     requires item_index <= source_items.length
     reaches none
-    terminates by source_items.length - item_index
-{
+    terminates by source_items.length - item_index {
     transition item_index < source_items.length {
         true -> {
             destination[item_index] = source_items[item_index] as u64;
@@ -100,8 +98,7 @@ machine project_assumptions(
     requires source_rows.length <= destination.length
     requires row_index <= source_rows.length
     reaches none
-    terminates by source_rows.length - row_index
-{
+    terminates by source_rows.length - row_index {
     transition row_index < source_rows.length {
         true -> {
             let source_row: |installation_inputs|::InstallationAssumptionRow = source_rows[row_index];
@@ -139,8 +136,7 @@ public machine prepare_driver_inputs_stage_with_scratch(
     env_delivery_keys: @mutable [|installation_inputs|::KeyPair],
     matched_view_ids: @mutable [u32]
 ) -> DriverInputsStageResult
-    reaches none
-{
+    reaches none {
     match callback_entries.length > callback_ids_wide.length || interrupt_operations.length > interrupt_ops_wide.length || assumptions.length > projected_assumptions.length
             || private_entry_ram_initializers.length > matched_view_ids.length {
         true -> failed_inputs_result(INPUTS_STAGE_ERR_CAPACITY, 1u64),
@@ -295,8 +291,7 @@ public machine prepare_driver_inputs_stage(
     private_entry_ram_initializers: @[|installation_inputs|::PrivateEntryRamInitRow],
     anchor_candidates: @[|inputs_and_suppliers|::AnchorMachineCandidate]
 ) -> DriverInputsStageResult
-    reaches none
-{
+    reaches none {
     mutable callback_ids_wide: [u64; 16];
     mutable interrupt_ops_wide: [u64; 16];
     mutable projected_assumptions: [|inputs_and_suppliers|::InstallationAssumptionRow; 16];

@@ -48,8 +48,7 @@ machine read_u32_le(
     off: u64
 ) -> u32
     requires bytes.length >= 4u64 && off <= bytes.length - 4u64
-    reaches none
-{
+    reaches none {
     let b0: u32 = bytes[off] as u32;
     let b1: u32 = bytes[off + 1u64] as u32;
     let b2: u32 = bytes[off + 2u64] as u32;
@@ -62,8 +61,7 @@ machine read_u64_le(
     off: u64
 ) -> u64
     requires bytes.length >= 8u64 && off <= bytes.length - 8u64
-    reaches none
-{
+    reaches none {
     let lo: u64 = read_u32_le(bytes, off) as u64;
     let hi: u64 = read_u32_le(bytes, off + 4u64) as u64;
     lo | (hi << 32u64)
@@ -74,8 +72,7 @@ machine read_u64_le(
 public machine read_pe32_plus_image_base(
     bytes: @[u8]
 ) -> PeImageBaseResult
-    reaches none
-{
+    reaches none {
     match bytes.length >= 64u64 {
         false -> PeImageBaseResult { status: UW_ERR_TRUNCATED, image_base: 0u64 },
         true -> {
@@ -95,8 +92,7 @@ public machine compute_pe_text_rva(
     text_address: u64,
     image_base: u64
 ) -> PeTextRvaResult
-    reaches none
-{
+    reaches none {
     match text_address >= image_base {
         false -> PeTextRvaResult { status: UW_ERR_TEXT_BELOW_BASE, text_rva: 0u32 },
         true -> {
@@ -117,8 +113,7 @@ public machine compute_pe_frame_span(
     function_text_offset: u64,
     byte_count: u64
 ) -> PeFrameSpanResult
-    reaches none
-{
+    reaches none {
     match body_offset <= 18446744073709551615u64 - function_text_offset {
         false -> PeFrameSpanResult { status: UW_ERR_OVERFLOW, begin_rva: 0u32, end_rva: 0u32 },
         true -> {
@@ -148,8 +143,7 @@ public machine compute_pe_frame_span(
 public machine parse_unwind_register(
     name: @[u8]
 ) -> UnwindRegResult
-    reaches none
-{
+    reaches none {
     match name.length {
         2u64 -> parse_len2(name),
         3u64 -> parse_len3(name),
@@ -161,8 +155,7 @@ public machine parse_unwind_register(
     machine digit(
         b: u8
     ) -> u8
-        reaches none
-    {
+        reaches none {
         match b >= 48u8 && b <= 57u8 {
             true -> b - 48u8,
             false -> 255u8
@@ -173,8 +166,7 @@ public machine parse_unwind_register(
         hi: u8,
         lo: u8
     ) -> u8
-        reaches none
-    {
+        reaches none {
         let d0: u8 = digit(hi);
         let d1: u8 = digit(lo);
         match d0 <= 9u8 && d1 <= 9u8 && d0 > 0u8 {
@@ -187,8 +179,7 @@ public machine parse_unwind_register(
         s: @[u8]
     ) -> UnwindRegResult
         requires s.length == 2u64
-        reaches none
-    {
+        reaches none {
         let c0: u8 = s[0u64];
         let d: u8 = digit(s[1u64]);
         match d > 9u8 {
@@ -211,8 +202,7 @@ public machine parse_unwind_register(
         s: @[u8]
     ) -> UnwindRegResult
         requires s.length == 3u64
-        reaches none
-    {
+        reaches none {
         let c0: u8 = s[0u64];
         let c1: u8 = s[1u64];
         let c2: u8 = s[2u64];
@@ -251,8 +241,7 @@ public machine parse_unwind_register(
         c1: u8,
         c2: u8
     ) -> UnwindRegResult
-        reaches none
-    {
+        reaches none {
         let n: u8 = parse_u8_2(c1, c2);
         match c0 {
             114u8 ->
@@ -278,8 +267,7 @@ public machine parse_unwind_register(
         s: @[u8]
     ) -> UnwindRegResult
         requires s.length == 4u64
-        reaches none
-    {
+        reaches none {
         let d: u8 = digit(s[3u64]);
         match s[0u64] == 120u8 && s[1u64] == 109u8 && s[2u64] == 109u8 && d <= 9u8 {
             true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_XMM, reg_index: d },
@@ -291,8 +279,7 @@ public machine parse_unwind_register(
         s: @[u8]
     ) -> UnwindRegResult
         requires s.length == 5u64
-        reaches none
-    {
+        reaches none {
         let n: u8 = parse_u8_2(s[3u64], s[4u64]);
         match s[0u64] == 120u8 && s[1u64] == 109u8 && s[2u64] == 109u8 && n >= 10u8 && n < 16u8 {
             true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_XMM, reg_index: n },
@@ -307,8 +294,7 @@ public machine validate_unwind_frames_match(
     expected: @[PeUnwindFrameSummary],
     found: @[PeUnwindFrameSummary]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match expected.length != found.length {
         true -> UW_ERR_FRAME_MISMATCH,
         false -> cmp(expected, found, 0u64)
@@ -321,8 +307,7 @@ public machine validate_unwind_frames_match(
     ) -> u8
         requires exp.length == got.length && idx <= exp.length
         reaches none
-        terminates by exp.length - idx
-    {
+        terminates by exp.length - idx {
         transition idx < exp.length {
             false -> UW_OK,
             true -> {

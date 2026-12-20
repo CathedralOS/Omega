@@ -33,8 +33,7 @@ public trait BundledBuildStoreTests {
 public data TestFn = machine(bufs: @mutable StoreTestBufs) crashes? Trap;
 
 public machine with_store_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: StoreTestBufs;
     Test(@mutable bufs);
 }
@@ -42,8 +41,7 @@ public machine with_store_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -57,8 +55,7 @@ public machine test_eligibility_targets_and_filename(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_backing: |bs|::BackingSummary = |bs|::BackingSummary {
         has_frozen: false,
         programs_empty: true,
@@ -117,8 +114,7 @@ public machine test_domain_sha256_envelope_and_retention(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |bs|::domain_sha256_init(@mutable bufs.hasher, "omega-bundled-build-store-v1");
     |bs|::domain_sha256_update_bytes(@mutable bufs.hasher, "allocation");
     |bs|::domain_sha256_update_u64(@mutable bufs.hasher, 1u64);
@@ -223,8 +219,7 @@ public machine test_prepare_project_policy(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.lock_targets[0] = 1u32;
     bufs.lock_compilers[0] = 555u64;
     bufs.lock_targets[1] = 2u32;
@@ -301,8 +296,7 @@ public machine test_bundled_catalog_row_validation(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ascending_rows: [|bs|::BundledCatalogRow; 3] = [
         |bs|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 300u64 },
         |bs|::BundledCatalogRow { name_identifier: 20u64, directory_identifier: 100u64 },
@@ -343,8 +337,7 @@ public machine catalog_preserves_directory_spans(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|catalog|::Entry; 4];
     let bytes: @[u8] = "zebra\tpackages/z.1\r\nalpha\tphys-a";
     let count: u64 = |catalog|::index_catalog(bytes, @mutable entries[..]);
@@ -372,8 +365,7 @@ public machine test_bundled_catalogue_isolation_and_command_capture(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_backing: |bs|::BackingSummary = |bs|::BackingSummary {
         has_frozen: false,
         programs_empty: true,
@@ -430,8 +422,7 @@ public machine test_bundled_frozen_member(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "liblib.extraZlib/buildlib/build.omgABClib/build/xXlib/sublib/sub/aDEpackages.tsvsystem\tlib\n";
     mutable rows: [|member|::Entry; 8];
     rows[0] = row(0, 3, 3);
@@ -645,8 +636,7 @@ public machine test_captured_entry_prefers_the_root_build_file(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let both: |member|::EntryPath = captured_entry(bufs, false, false);
     match both {
         |member|::EntryPath::Build { file } -> {
@@ -674,8 +664,7 @@ machine captured_entry(
     build_dir: bool,
     main_dir: bool
 ) -> |member|::EntryPath
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "appapp/build.omgapp/main.omgapp/subapp/sub/build.omgpackages.tsvtool\tapp\n";
     mutable rows: [|member|::Entry; 6];
     rows[0] = |member|::Entry { start: 0, end: 3, directory: true, .. };
@@ -753,8 +742,7 @@ public machine test_unified_bundled_build_store_entrypoints(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // bundled_store_and_prep: eligible bundled child isolation positive + fail-closed non-empty backing.
     let empty_backing: |bs|::BackingSummary = |bs|::BackingSummary {
         has_frozen: false,
@@ -810,8 +798,7 @@ machine fill_rev_targets(
     idx: u64
 )
     requires dst.length == 20u64 && idx <= 20u64
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     transition idx < 20u64 {
         true -> {
             // Descending with duplicates: 100 + (idx % 12) reversed.
@@ -827,8 +814,7 @@ machine fill_payload300(
     idx: u64
 )
     requires dst.length == 300u64 && idx <= 300u64
-    terminates by 300u64 - idx
-{
+    terminates by 300u64 - idx {
     transition idx < 300u64 {
         true -> {
             dst[idx] = ((idx * 7u64 + 3u64) & 255u64) as u8;
@@ -845,8 +831,7 @@ machine insert_retained32(
 ) -> |bs|::StoreCountResult
     requires entries.length == 32u64 && cur_len <= 32u64 && idx <= 32u64
     ensures result.len <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx < 32u64 {
         true -> {
             // Insert descending keys (1000 - idx * 10) to exercise front shifts across > MAX_RETAINED (16).
@@ -867,8 +852,7 @@ machine fill_prep_targets16(
     idx: u64
 )
     requires req.length == 16u64 && lock_t.length == 16u64 && lock_c.length == 16u64 && idx <= 16u64
-    terminates by 16u64 - idx
-{
+    terminates by 16u64 - idx {
     transition idx < 16u64 {
         true -> {
             req[idx] = (10u64 + idx) as u32;
@@ -887,8 +871,7 @@ public machine test_unbounded_bundled_store_and_prep_slices(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Target canonicalization past MAX_STORE_TARGETS = 8: 20 inputs with 12 unique values.
     mutable raw20: [u32; 20];
     fill_rev_targets(@mutable raw20[..], 0u64);
@@ -955,8 +938,7 @@ machine digests_equal_32(
     idx: u64
 ) -> bool
     requires idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx < 32u64 {
         false -> true,
         true ->
@@ -971,8 +953,7 @@ public machine test_omgbund4_blake3_capture_and_verified_envelope(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Captured source tree commitment (`hash_capture_v4`):
     //    pool = "src" (0..3) | "src/a.omg" (3..12) | "hello" (12..17) | "src/empty" (17..26) | "src/link" (26..34) | "a.omg" (34..39)
     let pool: [u8; 39] = "srcsrc/a.omghellosrc/emptysrc/linka.omg";

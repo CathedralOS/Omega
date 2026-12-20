@@ -46,8 +46,7 @@ public machine sort_proposal_authority_permissions(
     rows: @mutable [|prop|::AuthorityPermissionRow],
     len: u64
 )
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |prop_entry|::prop_sort_authority_permissions(rows, len);
 }
 
@@ -57,8 +56,7 @@ public machine tbp_validate_comparison_scope(
     scope_machines: @[u64],
     scope_len: u64
 ) -> bool
-    requires mod_len <= module_machines.length && scope_len <= scope_machines.length
-{
+    requires mod_len <= module_machines.length && scope_len <= scope_machines.length {
     |prop_entry|::prop_validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
 }
 
@@ -96,8 +94,7 @@ public machine tbp_compute_owner_homes(
     initial_homes_len: u64,
     out_step_boundaries: @mutable [u32]
 ) -> |ep|::OwnerHomesOutcome
-    requires initial_homes_len <= out_homes.length
-{
+    requires initial_homes_len <= out_homes.length {
     |ep|::compute_owner_homes(workers, boundaries, has_parent, out_homes, initial_homes_len, out_step_boundaries)
 }
 

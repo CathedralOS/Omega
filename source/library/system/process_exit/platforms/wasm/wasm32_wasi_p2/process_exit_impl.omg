@@ -16,8 +16,7 @@ public Wasm32WasiP2ProcessExit satisfies |process_exit|::ProcessExit {
     machine exit_process(
         return_code: i32
     ) -> |never|::Never
-        reaches |process_exit|::ProcessExit
-    {
+        reaches |process_exit|::ProcessExit {
         let status: i32 = match return_code == 0i32 {
             true -> 0i32,
             false -> 1i32

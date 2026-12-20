@@ -74,8 +74,7 @@ machine bit_get(
     mask: u64,
     slot: u64
 ) -> bool
-    requires slot < 32u64
-{
+    requires slot < 32u64 {
     ((mask >> slot) & 1u64) != 0u64
 }
 
@@ -83,8 +82,7 @@ machine bit_set(
     mask: u64,
     slot: u64
 ) -> u64
-    requires slot < 32u64
-{
+    requires slot < 32u64 {
     mask | (1u64 << slot)
 }
 
@@ -136,8 +134,7 @@ machine propagate_block_loop(
     shared_mask: u64
 ) -> u64
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition (idx < ops.length) {
         false -> shared_mask,
         true -> {
@@ -179,8 +176,7 @@ machine unset_bits_32_loop(
     requires bit <= 32u64
     requires acc <= bit
     ensures result <= 32u64
-    terminates by 32u64 - bit
-{
+    terminates by 32u64 - bit {
     transition (bit < 32u64) {
         false -> acc,
         true -> {
@@ -196,8 +192,7 @@ machine unset_bits_32_loop(
 machine unset_bits_32(
     mask: u64
 ) -> u64
-    ensures result <= 32u64
-{
+    ensures result <= 32u64 {
     unset_bits_32_loop(mask, 0u64, 0u64)
 }
 
@@ -207,8 +202,7 @@ machine parent_closure_step(
     mask: u64
 ) -> u64
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition (idx < edges.length) {
         false -> mask,
         true -> {
@@ -234,8 +228,7 @@ machine parent_closure_fixpoint(
     rem_unset: u64
 ) -> u64
     requires rem_unset <= 32u64
-    terminates by rem_unset
-{
+    terminates by rem_unset {
     transition (rem_unset == 0u64) {
         true -> mask,
         false -> {

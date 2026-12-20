@@ -196,8 +196,7 @@ machine find_const_by_symbol_loop(
     idx: u64
 ) -> u64
     requires idx <= consts.length
-    terminates by consts.length - idx
-{
+    terminates by consts.length - idx {
     match idx < consts.length {
         false -> consts.length,
         true ->
@@ -213,8 +212,7 @@ machine scan_matching_format_loop(
     idx: u64
 ) -> FormatResolveResult
     requires idx <= consts.length
-    terminates by consts.length - idx
-{
+    terminates by consts.length - idx {
     match idx < consts.length {
         false -> FormatResolveResult { status: FM_ERR_REJECT, format: FORMAT_NONE },
         true -> {
@@ -290,8 +288,7 @@ machine find_value_loop(
 ) -> u64
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true ->
@@ -307,8 +304,7 @@ public machine intern_meaning_value(
     count: u64,
     value: FloatMeaningValue
 ) -> InternResult
-    requires count <= values.length
-{
+    requires count <= values.length {
     let pos: u64 = find_value_loop(values, count, value, 0u64);
     match pos < count {
         true -> InternResult { status: FM_OK, slot: pos, count: count },
@@ -329,8 +325,7 @@ public machine canonicalize_meaning_identity(
     left_val: FloatMeaningValue,
     right_val: FloatMeaningValue
 ) -> MeaningIdentityResult
-    requires count <= values.length
-{
+    requires count <= values.length {
     let l: InternResult = intern_meaning_value(values, count, left_val);
     match l.status != FM_OK {
         true -> MeaningIdentityResult {
@@ -385,8 +380,7 @@ machine any_needs_formation_loop(
 ) -> bool
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true ->
@@ -402,8 +396,7 @@ public machine check_formed_wrapper_term(
     count: u64,
     root: u64
 ) -> u64
-    requires count <= values.length
-{
+    requires count <= values.length {
     match root < count {
         false -> FM_ERR_FOREIGN,
         true ->
@@ -419,8 +412,7 @@ public machine verify_wrapper_guarantee(
     count: u64,
     guarantee: WrapperGuaranteeInput
 ) -> u64
-    requires count <= values.length
-{
+    requires count <= values.length {
     match !guarantee.is_call_expr || !guarantee.is_fixed_identity || !guarantee.subject_is_float_meaning {
         true -> FM_ERR_REJECT,
         false ->

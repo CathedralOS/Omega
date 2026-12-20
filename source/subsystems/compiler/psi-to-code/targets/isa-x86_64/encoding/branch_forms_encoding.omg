@@ -66,8 +66,7 @@ machine encode_spec_branch(
     width_mode: u8,
     displacement: i64
 ) -> BranchFormResult
-    requires spec.condition_code < 16u8
-{
+    requires spec.condition_code < 16u8 {
     transition {
         !canonical_model -> branch_error(BRANCH_ERR_NON_CANONICAL_MODEL),
         alternative.family != spec.family || alternative.variant >= spec.variant_count -> branch_error(BRANCH_ERR_ALTERNATIVE_MISMATCH),
@@ -114,8 +113,7 @@ machine validate_spec_branch(
     displacement: i64,
     candidate_bytes: @[u8]
 ) -> BranchFormResult
-    requires spec.condition_code < 16u8
-{
+    requires spec.condition_code < 16u8 {
     let expected: BranchFormResult = encode_spec_branch(canonical_model, alternative, spec, width_mode, displacement);
     transition !expected.ok {
         true -> expected,
@@ -133,8 +131,7 @@ machine validate_spec_branch(
 
 machine spec_nonzero(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8
-{
+    ensures result.condition_code < 16u8 {
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_NONZERO,
         condition_code: |selected_form|::CC_NONZERO,
@@ -144,8 +141,7 @@ machine spec_nonzero(
 
 machine spec_zero(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8
-{
+    ensures result.condition_code < 16u8 {
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_ZERO,
         condition_code: |selected_form|::CC_ZERO,
@@ -155,8 +151,7 @@ machine spec_zero(
 
 machine spec_u64_lt(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8
-{
+    ensures result.condition_code < 16u8 {
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_U64_LESS_THAN,
         condition_code: |selected_form|::CC_U64_LT,
@@ -166,8 +161,7 @@ machine spec_u64_lt(
 
 machine spec_i64_lt(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8
-{
+    ensures result.condition_code < 16u8 {
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_I64_LESS_THAN,
         condition_code: |selected_form|::CC_I64_LT,
@@ -177,8 +171,7 @@ machine spec_i64_lt(
 
 machine spec_u64_ge(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8
-{
+    ensures result.condition_code < 16u8 {
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_U64_GREATER_OR_EQUAL,
         condition_code: |selected_form|::CC_U64_GE,
@@ -188,8 +181,7 @@ machine spec_u64_ge(
 
 machine spec_i64_ge(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8
-{
+    ensures result.condition_code < 16u8 {
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_I64_GREATER_OR_EQUAL,
         condition_code: |selected_form|::CC_I64_GE,
@@ -199,8 +191,7 @@ machine spec_i64_ge(
 
 machine spec_u64_le(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8
-{
+    ensures result.condition_code < 16u8 {
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_U64_LESS_OR_EQUAL,
         condition_code: |selected_form|::CC_U64_LE,
@@ -210,8 +201,7 @@ machine spec_u64_le(
 
 machine spec_u64_gt(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8
-{
+    ensures result.condition_code < 16u8 {
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_U64_GREATER_THAN,
         condition_code: |selected_form|::CC_U64_GT,

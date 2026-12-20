@@ -164,16 +164,14 @@ public data PropositionBinderArgumentDescriptor [copy] {
 public machine primitive_is_integer(
     primitive_type: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     primitive_type >= PRIMITIVE_U8 && primitive_type <= PRIMITIVE_WIDE_INT
 }
 
 public machine primitive_is_float(
     primitive_type: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     primitive_type == PRIMITIVE_F32 || primitive_type == PRIMITIVE_F64
 }
 
@@ -181,8 +179,7 @@ machine carrier_matches(
     actual: u8,
     expected: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     actual == PRIMITIVE_NONE || actual == expected
 }
 
@@ -192,16 +189,14 @@ machine binary_pair_matches(
     left_expected: u8,
     right_expected: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     carrier_matches(left_actual, left_expected) && carrier_matches(right_actual, right_expected)
 }
 
 public machine is_shift_binary_kind(
     binary_kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     binary_kind >= INT_BIN_WRAPPING_SHIFT_LEFT && binary_kind <= INT_BIN_EXACT_SHIFT_RIGHT
 }
 
@@ -211,8 +206,7 @@ public machine validate_integer_binary_types(
     left_type: u8,
     right_type: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     match result_type == PRIMITIVE_ADDR {
         true ->
             match binary_kind {
@@ -251,8 +245,7 @@ public machine validate_integer_binary_types(
 public machine scalar_node_carrier(
     node: StructuralScalarNode
 ) -> u8
-    reaches none
-{
+    reaches none {
     match node.node_kind {
         3u8 -> PRIMITIVE_U64,
         4u8 -> node.primitive_type,
@@ -269,8 +262,7 @@ public machine validate_structural_path_segments(
     parameter_count: u64,
     depth: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match depth < MAX_STRUCTURAL_NESTING {
         false -> STRUCT_ERR_NESTING_LIMIT,
         true ->
@@ -293,8 +285,7 @@ public machine validate_structural_path_segments(
             && segment_count <= inner_segments.length - start_offset
             && step_index <= segment_count
         terminates by segment_count - step_index
-        reaches none
-    {
+        reaches none {
         match step_index == segment_count {
             true -> STRUCT_VALID_OK,
             false -> {
@@ -352,8 +343,7 @@ public machine validate_structural_scalar_with_scratch(
     step_budget: u64
 ) -> u8
     requires initial_depth <= MAX_STRUCTURAL_NESTING
-    reaches none
-{
+    reaches none {
     match work_nodes.length == 0u64 || work_depths.length == 0u64 {
         true -> STRUCT_ERR_NESTING_LIMIT,
         false -> {
@@ -374,8 +364,7 @@ public machine validate_structural_scalar_with_scratch(
     ) -> u8
         requires stack_len <= stack_nodes.length && stack_len <= stack_depths.length
         terminates by budget
-        reaches none
-    {
+        reaches none {
         match stack_len == 0u64 {
             true -> STRUCT_VALID_OK,
             false ->
@@ -515,8 +504,7 @@ public machine validate_structural_scalar(
     initial_depth: u64
 ) -> u8
     requires initial_depth <= MAX_STRUCTURAL_NESTING
-    reaches none
-{
+    reaches none {
     mutable work_node: [u64; 128];
     mutable work_depth: [u64; 128];
     validate_structural_scalar_with_scratch(
@@ -546,8 +534,7 @@ public machine validate_structural_boolean_with_scratch(
     scalar_step_budget: u64
 ) -> u8
     requires initial_depth <= MAX_STRUCTURAL_NESTING
-    reaches none
-{
+    reaches none {
     match bool_work_nodes.length == 0u64 || bool_work_depths.length == 0u64 {
         true -> STRUCT_ERR_NESTING_LIMIT,
         false -> {
@@ -584,8 +571,7 @@ public machine validate_structural_boolean_with_scratch(
     ) -> u8
         requires stack_len <= stack_nodes.length && stack_len <= stack_depths.length
         terminates by budget
-        reaches none
-    {
+        reaches none {
         match stack_len == 0u64 {
             true -> STRUCT_VALID_OK,
             false ->
@@ -905,8 +891,7 @@ public machine validate_structural_boolean(
     initial_depth: u64
 ) -> u8
     requires initial_depth <= MAX_STRUCTURAL_NESTING
-    reaches none
-{
+    reaches none {
     mutable bool_work_node: [u64; 128];
     mutable bool_work_depth: [u64; 128];
     mutable scalar_work_node: [u64; 128];
@@ -933,8 +918,7 @@ machine digest_equals(
     left: [u8; 32],
     right: [u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     compare_loop(left, right, 0u64)
 
     machine compare_loop(
@@ -944,8 +928,7 @@ machine digest_equals(
     ) -> bool
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index
-        reaches none
-    {
+        reaches none {
         match byte_index == 32u64 {
             true -> true,
             false ->
@@ -961,8 +944,7 @@ public machine validate_owned_nominal_pair(
     parent_identity: |enc|::NominalIdentityRecord,
     member_identity: |enc|::NominalIdentityRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     let parent_resolved: bool = parent_identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || parent_identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE;
     let member_resolved: bool = member_identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || member_identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE;
     match parent_resolved && member_resolved && parent_identity.path_length > 0u64 && member_identity.path_length > 0u64 {
@@ -979,8 +961,7 @@ public machine validate_callable_contract_header(
     contract: |epv|::CallableContractHeader,
     scope_has_result: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match contract.contract_kind == |epv|::CONTRACT_KIND_REQUIRES && contract.has_binding {
         true -> CONTRACT_ERR_RETIRED_REQUIRES_BINDING,
         false ->
@@ -1004,8 +985,7 @@ public machine validate_proposition_parameter_application(
     binder_ordinal: u32,
     supplied_argument_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let ordinal_index: u64 = binder_ordinal as u64;
     match ordinal_index >= scope_binders.length {
         true -> CONTRACT_ERR_NOT_PROPOSITION_BINDER,
@@ -1030,8 +1010,7 @@ public machine validate_proposition_application_binders(
     parameter_type_count: u64,
     value_argument_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match declaration_binders.length != supplied_binder_arguments.length || parameter_type_count != value_argument_count {
         true -> CONTRACT_ERR_TELESCOPE_MISMATCH,
         false -> check_binders_loop(scope_binders, declaration_binders, supplied_binder_arguments, 0u64)
@@ -1045,8 +1024,7 @@ public machine validate_proposition_application_binders(
     ) -> u8
         requires inner_decl.length == inner_args.length && binder_index <= inner_decl.length
         terminates by inner_decl.length - binder_index
-        reaches none
-    {
+        reaches none {
         match binder_index == inner_decl.length {
             true -> CONTRACT_VALID_OK,
             false -> {

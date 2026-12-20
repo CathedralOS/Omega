@@ -92,8 +92,7 @@ machine probe(
     pos: u64,
     left: u64
 ) -> u64
-    terminates by left
-{
+    terminates by left {
     transition {
         pos >= INDEX_SIZE -> INDEX_SIZE,
         _ -> {
@@ -119,8 +118,7 @@ machine index_blocks(
     limit: u64
 ) -> bool
     requires cursor <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor < limit {
         false -> true,
         true -> {
@@ -156,8 +154,7 @@ machine find_input_entry_function(
     function_limit: u64
 ) -> bool
     requires function_index <= function_limit && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-    terminates by function_limit - function_index
-{
+    terminates by function_limit - function_index {
     transition function_index < function_limit {
         true ->
             match input.functions[function_index].machine_id == target_machine_id {
@@ -220,8 +217,7 @@ machine lower_operation_entry(
     operation_index: u64,
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32
-    requires operation_index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-{
+    requires operation_index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     let source_op: |abstract_ir|::AdmittedOpInput = input.operations[operation_index];
     let op_kind: u8 = source_op.operation_kind;
     transition op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
@@ -483,8 +479,7 @@ machine retain_operation_fact(
     index: u64,
     facts: @mutable |abstract_ir|::OperationFacts
 ) -> bool
-    requires index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-{
+    requires index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     let obligation: u64 = input.operations[index].obligation;
     let dest: u64 = facts.count;
     transition {
@@ -523,8 +518,7 @@ machine lower_block_operations_loop(
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32
     requires operation_cursor <= operation_end && operation_end <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    terminates by operation_end - operation_cursor
-{
+    terminates by operation_end - operation_cursor {
     transition operation_cursor < operation_end {
         true -> {
             let status: u32 = lower_operation_entry(input, operation_cursor, out_program);
@@ -543,8 +537,7 @@ machine has_duplicate_machine_id(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_limit: u64
 ) -> bool
-    requires function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-{
+    requires function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
     outer_loop(input, 0u64, function_limit)
 
     machine inner_loop(
@@ -554,8 +547,7 @@ machine has_duplicate_machine_id(
         limit: u64
     ) -> bool
         requires scan_index <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        terminates by limit - scan_index
-    {
+        terminates by limit - scan_index {
         transition scan_index < limit {
             false -> false,
             true ->
@@ -572,8 +564,7 @@ machine has_duplicate_machine_id(
         limit: u64
     ) -> bool
         requires cursor <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        terminates by limit - cursor
-    {
+        terminates by limit - cursor {
         transition cursor < limit {
             false -> false,
             true ->
@@ -613,8 +604,7 @@ machine admit_edge(
         i: u64
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> true,
             true -> {
@@ -647,8 +637,7 @@ machine validate_and_lower_terminator(
     fn_blocks_end: u64,
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32
-    requires fn_blocks_start <= block_index && block_index < fn_blocks_end && fn_blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-{
+    requires fn_blocks_start <= block_index && block_index < fn_blocks_end && fn_blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
     let block_input: |abstract_ir|::AdmittedBlockInput = input.blocks[block_index];
     let kind: u8 = block_input.terminator_kind;
     let taken: u64 = match kind == |abstract_ir|::ADMIT_TERM_JUMP || kind == |abstract_ir|::ADMIT_TERM_BRANCH {
@@ -724,8 +713,7 @@ machine lower_function_blocks_loop(
         && block_end <= total_block_count
         && total_block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && total_op_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    terminates by block_end - block_cursor
-{
+    terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         true -> {
             let block_input: |abstract_ir|::AdmittedBlockInput = input.blocks[block_cursor];
@@ -792,8 +780,7 @@ machine valid_parameters(
     index: u64
 ) -> bool
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> true,
         index >= parameters.length -> false,
@@ -820,8 +807,7 @@ machine lower_functions_loop(
         && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    terminates by function_limit - function_cursor
-{
+    terminates by function_limit - function_cursor {
     transition function_cursor < function_limit {
         true -> {
             let function_input: |abstract_ir|::AdmittedFunctionInput = input.functions[function_cursor];

@@ -11,8 +11,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_boundary_completion_and_calling_vocab()
     satisfies BoundaryAndNumericDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exit_ok: |bnd|::ProcessExitCandidate = |bnd|::ProcessExitCandidate {
         is_boundary: true,
         is_public: true,
@@ -117,8 +115,7 @@ public machine test_boundary_completion_and_calling_vocab()
 
 public machine test_numeric_conversions_policies_and_owner_walk()
     satisfies BoundaryAndNumericDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let conv_i32_f64: bool = |bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
     let conv_f32_f32: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_F32, 32u16, |bnd|::PRIM_F32, 32u16);
     let conv_i32_i64: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_INT_SIGNED, 64u16);

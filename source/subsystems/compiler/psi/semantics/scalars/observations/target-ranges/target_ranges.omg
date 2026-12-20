@@ -16,8 +16,7 @@ public machine target_ranges_has_duplicate_obligation(
     ids: @[u64],
     count: u64
 ) -> bool
-    requires count <= ids.length
-{
+    requires count <= ids.length {
     |tr_calls|::has_duplicate_obligation_id(ids, count)
 }
 
@@ -25,8 +24,7 @@ public machine target_ranges_canonicalize_captures(
     rows: @mutable [|tr_fc|::FlatCaptureRow],
     len: u64
 ) -> |tr_fc|::CanonicalCaptureResult
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |tr_fc|::canonicalize_capture_table(rows, len)
 }
 
@@ -67,8 +65,7 @@ public machine target_ranges_boundary_subst_finalize_slices(
     entries: @mutable [|tr_ft|::PlaceSubstEntry],
     len: u64
 ) -> u64
-    ensures result <= len
-{
+    ensures result <= len {
     |tr_ft|::boundary_subst_finalize_slices(entries, len)
 }
 
@@ -134,8 +131,7 @@ public machine target_ranges_trace_storage_sources(
     out_terms: @mutable [u64]
 ) -> |tr_storage|::StorageTraceResult
     requires write_count <= writes.length && pending.length > 0u64
-    ensures result.count <= out_terms.length
-{
+    ensures result.count <= out_terms.length {
     |tr_storage|::trace_storage_sources(writes, write_count, root_location, pending, visited, out_terms)
 }
 

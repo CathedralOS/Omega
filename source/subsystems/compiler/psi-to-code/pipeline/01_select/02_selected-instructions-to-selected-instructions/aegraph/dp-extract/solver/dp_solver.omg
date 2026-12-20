@@ -458,8 +458,7 @@ machine solve_class_nodes(
     requires n_idx <= n_end
     requires n_end <= nodes.length
     requires n_end <= 4294967295u64
-    terminates by n_end - n_idx
-{
+    terminates by n_end - n_idx {
     transition n_idx >= n_end {
         true -> best,
         _ ->
@@ -520,8 +519,7 @@ machine clear_class_costs_loop(
     idx: u64
 )
     requires idx <= costs.length
-    terminates by costs.length - idx
-{
+    terminates by costs.length - idx {
     transition idx < costs.length {
         true -> {
             costs[idx] = empty_class_cost();
@@ -547,8 +545,7 @@ machine solve_topo_loop_priced(
     costs: @mutable [ClassCost]
 ) -> bool
     requires t_idx <= topo_order.length
-    terminates by topo_order.length - t_idx
-{
+    terminates by topo_order.length - t_idx {
     transition t_idx >= topo_order.length {
         true -> true,
         _ -> {
@@ -757,8 +754,7 @@ machine push_frame(
     overflow: @mutable bool
 ) -> u64
     requires sp <= stack.length
-    ensures result <= stack.length
-{
+    ensures result <= stack.length {
     transition $overflow || sp >= stack.length {
         true -> {
             $overflow = true;
@@ -781,8 +777,7 @@ machine push_two_ordered(
     overflow: @mutable bool
 ) -> u64
     requires sp <= stack.length
-    ensures result <= stack.length
-{
+    ensures result <= stack.length {
     transition c0 == c1 {
         true -> push_frame(stack, sp, c0, false, overflow),
         _ -> {
@@ -812,8 +807,7 @@ machine push_ordered_children(
     overflow: @mutable bool
 ) -> u64
     requires sp <= stack.length
-    ensures result <= stack.length
-{
+    ensures result <= stack.length {
     let prc: u8 = |cm|::node_reg_class(node.op_tag);
     transition node.arity == 0u8 {
         true -> sp,
@@ -922,8 +916,7 @@ machine schedule_dfs_loop(
     overflow: @mutable bool
 ) -> ScheduleResult
     requires sp <= stack.length && step <= max_steps
-    terminates by max_steps - step
-{
+    terminates by max_steps - step {
     let fail: ScheduleResult = ScheduleResult { ok: false, len: 0u64 };
     transition sp == 0u64 {
         true -> ScheduleResult { ok: true, len: out_len },
@@ -1082,8 +1075,7 @@ machine mark_edges(
     edge: u8
 ) -> bool
     terminates by (3u8 - edge)
-    requires edge <= 3u8
-{
+    requires edge <= 3u8 {
     transition {
         edge >= node.arity -> true,
         edge >= 3u8 -> false,
@@ -1125,8 +1117,7 @@ machine mark_alternatives(
     shared: @mutable [u64]
 ) -> bool
     requires at <= end
-    terminates by end - at
-{
+    terminates by end - at {
     transition {
         at >= end -> true,
         at >= nodes.length -> false,
@@ -1147,8 +1138,7 @@ machine init_forest(
     i: u64
 ) -> bool
     requires i <= marks.length
-    terminates by marks.length - i
-{
+    terminates by marks.length - i {
     transition {
         i < marks.length && i < shared.length -> {
             marks[i] = ForestClass { reachable: false, last_parent: 18446744073709551615u64 };
@@ -1166,8 +1156,7 @@ machine mark_roots(
     i: u64
 ) -> bool
     requires i <= roots.length
-    terminates by roots.length - i
-{
+    terminates by roots.length - i {
     transition {
         i >= roots.length -> true,
         _ -> {
@@ -1196,8 +1185,7 @@ machine visit_forest(
     alternatives: bool,
     score: ForestScore
 ) -> ForestScore
-    terminates by remaining
-{
+    terminates by remaining {
     let invalid: ForestScore = ForestScore {
         ok: false,
         bytes: 0u64,

@@ -83,8 +83,7 @@ public machine matches_normalized_lifetime_partition(
     ) -> bool
         requires arguments.length == partition.length
         requires idx <= arguments.length
-        terminates by arguments.length - idx
-    {
+        terminates by arguments.length - idx {
         transition idx < arguments.length {
             false -> true,
             true -> {
@@ -140,8 +139,7 @@ public machine matches_normalized_lifetime_partition(
         len: u64
     ) -> bool
         requires len <= 32u64
-        terminates by len
-    {
+        terminates by len {
         transition len > 0u64 {
             false -> false,
             true -> {
@@ -160,8 +158,7 @@ public machine matches_normalized_lifetime_partition(
         len: u64
     ) -> bool
         requires len <= slice.length
-        terminates by len
-    {
+        terminates by len {
         transition len > 0u64 {
             false -> false,
             true -> {
@@ -182,8 +179,7 @@ public machine matches_normalized_lifetime_partition(
         prefix_len: u64
     ) -> bool
         requires arguments.length == partition.length
-        requires prefix_len <= arguments.length
-    {
+        requires prefix_len <= arguments.length {
         scan(arguments, partition, class, arg, prefix_len, 0u64)
 
         machine scan(
@@ -197,8 +193,7 @@ public machine matches_normalized_lifetime_partition(
             requires arguments.length == partition.length
             requires prefix_len <= arguments.length
             requires pos <= prefix_len
-            terminates by prefix_len - pos
-        {
+            terminates by prefix_len - pos {
             transition pos < prefix_len {
                 false -> false,
                 true ->
@@ -231,8 +226,7 @@ public machine lookup_static_kind(
         ordinal: u64
     ) -> u8
         requires cur_idx < scopes.length
-        terminates by cur_idx
-    {
+        terminates by cur_idx {
         let sc: ScopeFrame = scopes[cur_idx];
         match ordinal < sc.static_offset {
             true -> {
@@ -285,8 +279,7 @@ public machine validate_lifetimes(
         pos: u64
     ) -> bool
         requires pos <= ordinals.length
-        terminates by ordinals.length - pos
-    {
+        terminates by ordinals.length - pos {
         transition pos < ordinals.length {
             false -> true,
             true ->
@@ -328,8 +321,7 @@ public machine validate_native_callback_parameters(
         idx: u64
     ) -> u8
         requires idx <= callbacks.length
-        terminates by callbacks.length - idx
-    {
+        terminates by callbacks.length - idx {
         transition idx < callbacks.length {
             false -> 0u8,
             true -> {
@@ -361,8 +353,7 @@ public machine validate_native_callback_parameters(
         len: u64
     ) -> bool
         requires len <= names.length
-        terminates by len
-    {
+        terminates by len {
         transition len > 0u64 {
             false -> false,
             true -> {
@@ -382,8 +373,7 @@ public machine validate_native_callback_parameters(
         len: u64
     ) -> bool
         requires len <= callbacks.length
-        terminates by len
-    {
+        terminates by len {
         transition len > 0u64 {
             false -> false,
             true -> {
@@ -418,8 +408,7 @@ public machine validate_evidence_parameters(
         pos: u64
     ) -> u64
         requires pos <= binder_kinds.length
-        terminates by binder_kinds.length - pos
-    {
+        terminates by binder_kinds.length - pos {
         transition pos < binder_kinds.length {
             false -> acc,
             true -> {
@@ -439,8 +428,7 @@ public machine validate_evidence_parameters(
         idx: u64
     ) -> u8
         requires idx <= bounds.length
-        terminates by bounds.length - idx
-    {
+        terminates by bounds.length - idx {
         transition idx < bounds.length {
             false -> 0u8,
             true -> {
@@ -480,8 +468,7 @@ public machine validate_evidence_parameters(
         ) -> bool
             requires cur <= end
             requires end <= pool.length
-            terminates by end - cur
-        {
+            terminates by end - cur {
             transition cur < end {
                 false -> true,
                 true ->

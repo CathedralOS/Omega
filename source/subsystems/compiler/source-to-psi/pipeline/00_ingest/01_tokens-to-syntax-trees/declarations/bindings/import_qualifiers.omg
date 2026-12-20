@@ -73,8 +73,7 @@ public machine close_declaration(
         index: u64
     ) -> bool
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index == rows.length {
             true -> true,
             false -> {
@@ -94,8 +93,7 @@ public machine close_declaration(
         index: u64
     ) -> bool
         requires index <= nodes.length
-        terminates by nodes.length - index
-    {
+        terminates by nodes.length - index {
         transition index == nodes.length {
             true -> true,
             false -> {
@@ -127,8 +125,7 @@ public machine close_declaration(
         index: u64
     ) -> bool
         requires index <= domains.length
-        terminates by domains.length - index
-    {
+        terminates by domains.length - index {
         transition index == domains.length {
             true -> true,
             false -> {
@@ -187,8 +184,7 @@ machine group(
     index: u64
 ) -> bool
     requires index <= items.length
-    terminates by items.length - index
-{
+    terminates by items.length - index {
     transition index == items.length {
         true -> true,
         false -> {
@@ -225,8 +221,7 @@ machine append_matches(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index == rows.length {
         true -> true,
         false -> {
@@ -263,8 +258,7 @@ machine reflect_import(
     index: u64
 ) -> bool
     requires index <= items.length
-    terminates by items.length - index
-{
+    terminates by items.length - index {
     transition index < items.length {
         false -> false,
         true -> {

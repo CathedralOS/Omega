@@ -110,8 +110,7 @@ machine find_obs_type_step(
     type_id: u32
 ) -> u64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx == types.length {
         true -> types.length,
         false -> {
@@ -148,8 +147,7 @@ machine read_endpoint_step(
 ) -> EndpointResult
     requires pos <= len
     requires len <= steps.length
-    terminates by len - pos
-{
+    terminates by len - pos {
     transition pos == len {
         true -> {
             transition is_scalar_target {
@@ -394,7 +392,6 @@ public machine scalar_read_endpoint(
     steps: @[ReadProjStep],
     len: u64
 ) -> EndpointResult
-    requires len <= steps.length
-{
+    requires len <= steps.length {
     read_endpoint_step(types, false, OBS_SCALAR_NONE, root, steps, 0u64, len, 0u64)
 }

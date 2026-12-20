@@ -9,8 +9,7 @@ machine assert_eq_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         _ -> {
@@ -37,8 +35,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         _ -> {
@@ -50,8 +47,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -62,8 +58,7 @@ machine assert_true(
 
 public machine test_admission_gates_and_target_validation()
     satisfies CompileTimeCallsExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_inputs: [|exec|::InputLayoutValue; 0] = [];
     let empty_ops: [|exec|::OperationSummary; 0] = [];
     let ok_req: |exec|::ExecutionRequirements = |exec|::ExecutionRequirements {
@@ -173,8 +168,7 @@ public machine test_admission_gates_and_target_validation()
 
 public machine test_target_dispatch()
     satisfies CompileTimeCallsExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_target: |exec|::InvocationTarget = |exec|::InvocationTarget {
         has_name: false,
         name_id: 0u32,
@@ -235,8 +229,7 @@ public machine test_target_dispatch()
 
 public machine test_scalar_requests_merge_in_id_order_across_overlapping_inputs()
     satisfies CompileTimeCallsExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let applications: [u64; 4] = [1, 5, 4294967297, 18446744073709551615u64];
     let conditions: [u64; 4] = [3, 5, 4294967295, 18446744073709551615u64];
     mutable output: [u64; 9];
@@ -267,8 +260,7 @@ public machine test_scalar_requests_merge_in_id_order_across_overlapping_inputs(
 
 public machine test_scalar_requests_normalize_unordered_inputs_and_reject_invalid_handles()
     satisfies CompileTimeCallsExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let applications: [u64; 3] = [9, 3, 9];
     let conditions: [u64; 3] = [5, 3, 1];
     mutable output: [u64; 8];

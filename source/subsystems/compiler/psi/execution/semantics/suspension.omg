@@ -96,8 +96,7 @@ machine collect_path_value_ids_step(
     requires segment_index <= span_end
     requires span_end <= segments.length
     requires out_count <= out.length
-    terminates by span_end - segment_index
-{
+    terminates by span_end - segment_index {
     transition segment_index == span_end {
         true -> out_count,
         false -> {
@@ -125,8 +124,7 @@ machine collect_path_span(
     out: @mutable [u64],
     out_len: u64
 ) -> u64
-    requires out_len <= out.length
-{
+    requires out_len <= out.length {
     transition start <= segments.length {
         false -> out_len,
         true -> {
@@ -149,8 +147,7 @@ machine collect_live_value_ids_step(
     requires live_index <= span_end
     requires span_end <= lives.length
     requires out_count <= out.length
-    terminates by span_end - live_index
-{
+    terminates by span_end - live_index {
     transition live_index == span_end {
         true -> out_count,
         false -> {
@@ -185,8 +182,7 @@ machine collect_optional_path_span(
     out: @mutable [u64],
     out_len: u64
 ) -> u64
-    requires out_len <= out.length
-{
+    requires out_len <= out.length {
     transition enabled {
         false -> out_len,
         true -> collect_path_span(segments, start, len, out, out_len)
@@ -204,8 +200,7 @@ machine collect_loan_occurrence_ids_step(
     requires loan_index <= span_end
     requires span_end <= loans.length
     requires out_count <= out.length
-    terminates by span_end - loan_index
-{
+    terminates by span_end - loan_index {
     transition loan_index == span_end {
         true -> out_count,
         false -> {
@@ -244,8 +239,7 @@ public machine collect_plan_value_ids(
     requires plan.live_start <= lives.length
     requires plan.live_len <= lives.length - plan.live_start
     requires plan.loans_start <= loans.length
-    requires plan.loans_len <= loans.length - plan.loans_start
-{
+    requires plan.loans_len <= loans.length - plan.loans_start {
     let after_lives_count: u64 = collect_live_value_ids_step(lives, plan.live_start, plan.live_start + plan.live_len, segments, out, 0u64);
     transition after_lives_count <= out.length {
         false -> after_lives_count,
@@ -275,8 +269,7 @@ machine hash_path_step(
 ) -> u64
     requires segment_index <= span_end
     requires span_end <= segments.length
-    terminates by span_end - segment_index
-{
+    terminates by span_end - segment_index {
     transition segment_index == span_end {
         true -> hash_state,
         false -> {
@@ -324,8 +317,7 @@ machine hash_lives_step(
 ) -> u64
     requires live_index <= span_end
     requires span_end <= lives.length
-    terminates by span_end - live_index
-{
+    terminates by span_end - live_index {
     transition live_index == span_end {
         true -> hash_state,
         false -> {
@@ -347,8 +339,7 @@ public machine suspension_frontier_fingerprint(
     segments: @[SuspensionPathSegment]
 ) -> u64
     requires plan.live_start <= lives.length
-    requires plan.live_len <= lives.length - plan.live_start
-{
+    requires plan.live_len <= lives.length - plan.live_start {
     let hash_after_operation: u64 = mix_u64(FNV1A_OFFSET_BASIS, plan.operation);
     let hash_after_crossing: u64 = mix_u64(hash_after_operation, plan.crossing);
     let hash_after_target: u64 = mix_u64(mix_u64(mix_u64(hash_after_crossing, plan.target_kind as u64), plan.target_a), plan.target_b);

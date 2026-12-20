@@ -8,8 +8,7 @@ public trait PackageSubjectsAndOwnedTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -43,8 +42,7 @@ machine empty_link(
 
 public machine test_same_storage_and_ancestry_relation()
     satisfies PackageSubjectsAndOwnedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Direct same place + same path succeeds even without history
     assert_true(|pso|::same_storage_at(5u64, true, false, 5u64, false, false, 0u64, false, 1u64));
     // Different places with same resolved static home succeed; runtime index fails
@@ -122,8 +120,7 @@ public machine test_same_storage_and_ancestry_relation()
 
 public machine test_owned_write_classification()
     satisfies PackageSubjectsAndOwnedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Owner opening producer wins immediately
     let w_open: |pso|::WriteSource = |pso|::classify_owned_write(|pso|::OwnedWriteSpec {
         op_kind: |pso|::OP_OTHER,
@@ -206,8 +203,7 @@ public machine test_owned_write_classification()
 
 public machine test_owned_origin_chain_and_cycle_rejection()
     satisfies PackageSubjectsAndOwnedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let l0: |pso|::ReachLink = empty_link();
     // Slot = place * 4 + cut:
     // (place=2, cut=3) [slot 11] -> Move(place=1, cut=2) [slot 6] -> Move(place=0, cut=1) [slot 1] -> Opening(index=5, producer=90)
@@ -278,8 +274,7 @@ public machine test_owned_origin_chain_and_cycle_rejection()
 
 public machine test_unbounded_ancestry_and_owned_origin_past_legacy_caps()
     satisfies PackageSubjectsAndOwnedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Copy-ancestry chain of length 20 (past legacy [u64; 8] cap).
     // obs[0]: root home 100 at site 1 (Parameter, unchanged_from_origin).
     // obs[1..19]: distinct homes 101..119 each copied from idx - 1.
@@ -353,8 +348,7 @@ public machine test_unbounded_ancestry_and_owned_origin_past_legacy_caps()
         limit: u64
     )
         requires limit <= obs.length && limit <= 1000u64 && idx >= 1u64 && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -379,8 +373,7 @@ public machine test_unbounded_ancestry_and_owned_origin_past_legacy_caps()
         cut_count: u64
     )
         requires cut_count > 0u64 && limit <= links.length && slot >= 1u64 && slot <= limit
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {

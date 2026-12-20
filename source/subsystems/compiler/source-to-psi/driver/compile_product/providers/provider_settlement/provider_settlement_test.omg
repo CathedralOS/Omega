@@ -9,8 +9,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -60,8 +59,7 @@ machine family(
 
 public machine test_outranked_contested_and_transitive_default_prediction()
     satisfies CompilerDriverProviderSettlementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let build: [|settlement|::ProviderSelectionDescriptor; 1] = [selection(1, 7, 10, 0, 0)];
     let native: [|settlement|::NativeSupplySlot; 1] = [|settlement|::NativeSupplySlot { target_id: 7, subject_slot_id: 20 }];
     // Build and native own 10 and 20. Two defaults compete for 50. The
@@ -107,8 +105,7 @@ public machine test_outranked_contested_and_transitive_default_prediction()
 
 public machine test_only_applicable_build_bodies_reach_additional_defaults()
     satisfies CompilerDriverProviderSettlementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let build: [|settlement|::ProviderSelectionDescriptor; 2] = [selection(1, 0, 10, 0, 1), selection(2, 2, 30, 1, 2)];
     let defaults: [|settlement|::ProviderSelectionDescriptor; 3] = [
         selection(3, 0, 10, 0, 0),
@@ -148,8 +145,7 @@ public machine test_only_applicable_build_bodies_reach_additional_defaults()
 
 public machine test_later_trait_member_reaches_each_body_requirement()
     satisfies CompilerDriverProviderSettlementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The second Service member reaches Spare, Host and Spare again.
     // The adjacent 99 must neither demand Service nor reach another provider.
     let requirements: [u64; 7] = [99, 11, 12, 30, 20, 30, 99];
@@ -226,8 +222,7 @@ public machine test_later_trait_member_reaches_each_body_requirement()
 
 public machine test_late_operator_slot_can_be_reached_contested_or_overridden()
     satisfies CompilerDriverProviderSettlementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let coordinates: [u64; 7] = [99, 10, 20, 30, 40, 50, 60];
     let defaults: [|settlement|::ProviderSelectionDescriptor; 2] = [family(11, 1, 6), selection(12, 2, 50, 0, 0)];
     let native: [|settlement|::NativeSupplySlot; 0] = [];
@@ -298,8 +293,7 @@ public machine test_late_operator_slot_can_be_reached_contested_or_overridden()
 
 public machine test_prediction_follows_all_requirements_and_defaults()
     satisfies CompilerDriverProviderSettlementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable reached: [u64; 33];
     reached[32] = 17;
     mutable defaults: [|settlement|::ProviderSelectionDescriptor; 17];
@@ -328,8 +322,7 @@ public machine test_prediction_follows_all_requirements_and_defaults()
         index: u64
     )
         requires index <= defaults.length, defaults.length == 17, requirements.length == 17
-        terminates by defaults.length - index
-    {
+        terminates by defaults.length - index {
         transition index < defaults.length {
             false -> {},
             true -> {
@@ -347,8 +340,7 @@ public machine test_prediction_follows_all_requirements_and_defaults()
 
 public machine test_layout_ordering_and_lowered_prediction_confirmation()
     satisfies CompilerDriverProviderSettlementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|settlement|::ChosenDefaultLayoutRow; 3];
     rows[0u64] = |settlement|::ChosenDefaultLayoutRow {
         target_id: 2u64,

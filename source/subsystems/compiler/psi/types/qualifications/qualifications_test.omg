@@ -11,8 +11,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -50,8 +49,7 @@ machine base_domain(
 // Mirrors `mod.rs::explicit_empty_issuance_is_not_an_unrestricted_predicate` + path selection checks.
 public machine issuer_choice_and_path_selection_test()
     satisfies PsiTypesQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable routes: [|q|::StructuralEstablishmentRoute; 2];
     routes[0u64] = |q|::StructuralEstablishmentRoute {
         kind: |q|::ROUTE_BOUNDARY_REQUIREMENT,
@@ -110,8 +108,7 @@ public machine issuer_choice_and_path_selection_test()
 
 public machine requirement_closure_and_content_independence_test()
     satisfies PsiTypesQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a 4-domain graph on carrier 1:
     // D1 (sem 10): requires [] (truth, content-independent)
     // D2 (sem 20): requires [10] (truth, content-independent)
@@ -173,8 +170,7 @@ public machine requirement_closure_and_content_independence_test()
 
 public machine scalar_ranges_test()
     satisfies PsiTypesQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // IEEE-754 binary32 bits: -1.0 = 0xBF800000 (3212836864), -0.0 = 0x80000000 (2147483648),
     // +0.0 = 0, +1.0 = 0x3F800000 (1065353216), NaN = 0x7FC00000 (2143289344).
     let f_neg1: |sc|::IeeeFloatVal = |sc|::IeeeFloatVal { format: |sc|::FLOAT_FMT_BINARY32, bits: 3212836864u64 };
@@ -276,8 +272,7 @@ public machine scalar_ranges_test()
 
 public machine test_wired_qualifications_entrypoints()
     satisfies PsiTypesQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r_z: |q|::StructuralEstablishmentRoute = zero_value::<|q|::StructuralEstablishmentRoute>();
     require_true(|q|::route_identity(r_z) == 0u32);
     let asc: [u64; 2] = [1u64, 2u64];
@@ -297,8 +292,7 @@ machine init_chain_domains(
     idx: u64
 )
     requires idx <= 64u64 && rows.length >= 64u64 && req_pool.length >= 64u64 && local_ok.length >= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition idx < 64u64 {
         false -> {},
         true -> {
@@ -324,8 +318,7 @@ machine verify_all_true(
     limit: u64
 ) -> bool
     requires idx <= limit && limit <= ans.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> true,
         true ->
@@ -338,8 +331,7 @@ machine verify_all_true(
 
 public machine test_requirements_satisfy_u32_chain_poison_cycle_and_fail_closed()
     satisfies PsiTypesQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 domains: 64-node chain (exceeds legacy 32-node closure cap) + poison pair + 2-node cycle + dup pair + dependent + unsorted.
     mutable rows: [|q|::StructuralDomainDecl; 72];
     mutable req_pool: [u64; 80];
@@ -447,8 +439,7 @@ public machine test_requirements_satisfy_u32_chain_poison_cycle_and_fail_closed(
 
 public machine test_domain_closure_and_content_independent_unbounded_slices()
     satisfies PsiTypesQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 64-node chain on carrier 1 + 2 non-content-independent tail nodes + 2-node cycle on carrier 2 = 68 domains (> legacy 32-node cap).
     mutable rows: [|q|::StructuralDomainDecl; 68];
     mutable req_pool: [u64; 80];
@@ -623,8 +614,7 @@ machine reverse_rows_loop(
     requires count <= dst.length
     requires idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -641,8 +631,7 @@ machine verify_ascending_1_to_64(
     requires 64u64 <= items.length
     requires idx <= 64u64
     reaches none
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition idx == 64u64 {
         true -> true,
         false ->
@@ -655,8 +644,7 @@ machine verify_ascending_1_to_64(
 
 public machine unsorted_content_independent_onlogn_and_entrypoints_test()
     satisfies PsiTypesQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build the 68-row graph and reverse its row order so IDs are descending (unsorted).
     mutable asc_rows: [|q|::StructuralDomainDecl; 68];
     mutable req_pool: [u64; 80];

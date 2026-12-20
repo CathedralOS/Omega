@@ -133,8 +133,7 @@ public machine format_alpha_tape_identity_hex(
     )
         requires idx <= 32u64
         requires dst.length >= 64u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             true -> {
                 let b: u8 = id[idx];

@@ -16,8 +16,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -41,8 +39,7 @@ machine assert_true(
 
 public machine test_namespace_bindings_and_generation_checks()
     satisfies CallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable envelopes: [|ns|::EnvelopeSlot; 4] = [
         |ns|::empty_envelope_slot(),
         |ns|::empty_envelope_slot(),
@@ -109,8 +106,7 @@ public machine test_namespace_bindings_and_generation_checks()
 
 public machine test_callable_catalog_publication()
     satisfies CallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable envelopes: [|ns|::EnvelopeSlot; 4] = [
         |ns|::empty_envelope_slot(),
         |ns|::empty_envelope_slot(),
@@ -231,8 +227,7 @@ public machine test_callable_catalog_publication()
 
 public machine test_bound_callable_shape_formations()
     satisfies CallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let required_params: [|fs|::SignatureParameterSpec; 3] = [
         |fs|::SignatureParameterSpec {
             symbol: |fs|::SymbolKey { arena_index: 10u64, generation: 1u64 },
@@ -410,8 +405,7 @@ public machine test_bound_callable_shape_formations()
 
 public machine test_static_contracts_index_and_invocations()
     satisfies CallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formed: [|fs|::FormedConformanceRow; 3] = [
         |fs|::FormedConformanceRow {
             declaration: |fs|::SymbolKey { arena_index: 2u64, generation: 1u64 },
@@ -707,8 +701,7 @@ machine insert_reverse_record_bindings_step(
     requires remaining <= 40u64
     requires schema_count <= schemas.length
     requires slots.length > 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> 0u64,
         false -> {
@@ -721,8 +714,7 @@ machine insert_reverse_record_bindings_step(
 
 public machine test_wired_callables_child_subpackages()
     satisfies CallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. stage05_callables_and_abis
     assert_eq_u64(|cep|::callables_require_closed_callable(true, true, |cabi|::CRASH_AXIS_NONE, false), |cabi|::CB_OK);
     assert_eq_u64(|cep|::callables_require_closed_callable(false, true, |cabi|::CRASH_AXIS_NONE, false), |cabi|::CB_REJECT);
@@ -829,8 +821,7 @@ public machine test_wired_callables_child_subpackages()
 
 public machine test_wired_callables_sibling_modules()
     satisfies CallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // callable_namespace.omg
     let ok_sum: |ns|::CheckedSum = |cep|::callables_checked_add_u64(10u64, 32u64);
     assert_true(ok_sum.ok && ok_sum.value == 42u64);

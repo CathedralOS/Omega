@@ -32,8 +32,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -46,8 +45,7 @@ public machine test_selected_providers_survive_canonical_publication(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |fixture|::unit_program(bufs);
     |program|::add_schema(@mutable bufs.input);
     let linux: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "linux_x86_64");
@@ -98,8 +96,7 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |fixture|::unit_program(bufs);
     let owner: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(17));
     let text: @[u8] = "Entry::zuluEntry::alphau8bool";
@@ -184,8 +181,7 @@ machine verify(
     artifact: @[u8],
     fused: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
@@ -251,8 +247,7 @@ machine checked_selection(
     bytes: @[u8],
     tables: @mutable |catalog|::ModuleCatalogTables
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let choice: |selected|::ProviderSelectionRow = tables.provider_selections[0];
     let surface: |selected|::ServiceSchemaRow = tables.service_schemas[0];
     mutable ids: [|prefix|::IdentitySlot; 4];

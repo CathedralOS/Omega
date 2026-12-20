@@ -70,8 +70,7 @@ machine choose_supply_scan_loop(
     requires supply_index <= supply_count
     requires best_index < supply_count
     requires best_count <= supply_index
-    terminates by supply_count - supply_index
-{
+    terminates by supply_count - supply_index {
     match supply_index < supply_count {
         false ->
             match best_count == 1u64 {
@@ -107,8 +106,7 @@ public machine choose_supply(
     supplies: @[ProviderSupplyEntry],
     supply_count: u64
 ) -> SupplyChoiceOutcome
-    requires supply_count <= supplies.length
-{
+    requires supply_count <= supplies.length {
     match supply_count == 0u64 {
         true -> SupplyChoiceOutcome {
                 kind: CHOICE_UNSUPPLIED,
@@ -141,8 +139,7 @@ machine collect_competing_loop(
     requires supply_index <= supply_count
     requires counts.written_count <= out_indices.length
     ensures result.written_count <= out_indices.length
-    terminates by supply_count - supply_index
-{
+    terminates by supply_count - supply_index {
     match supply_index < supply_count {
         false -> counts,
         true ->
@@ -169,8 +166,7 @@ public machine collect_competing_supplies(
     out_indices: @mutable [u64]
 ) -> |output|::OutputCounts
     requires supply_count <= supplies.length
-    ensures result.written_count <= out_indices.length
-{
+    ensures result.written_count <= out_indices.length {
     collect_competing_loop(supplies, supply_count, 0u64, winning_authority, out_indices, |output|::OutputCounts { .. })
 }
 
@@ -195,8 +191,7 @@ machine native_binding_partition_point_loop(
 ) -> u64
     requires low_index <= sorted_natives.length
     requires remaining_span <= sorted_natives.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -232,8 +227,7 @@ machine judged_partition_point_loop(
 ) -> u64
     requires low_index <= sorted_judged.length
     requires remaining_span <= sorted_judged.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -273,8 +267,7 @@ machine scan_judged_bucket_loop(
     requires judged_count <= sorted_judged.length
     requires judged_index <= judged_count
     ensures result <= judged_count
-    terminates by judged_count - judged_index
-{
+    terminates by judged_count - judged_index {
     match judged_index < judged_count {
         false -> judged_count,
         true -> {
@@ -314,8 +307,7 @@ public machine find_judged_realization(
     provider_application_hash: u64
 ) -> u64
     requires judged_count <= sorted_judged.length
-    ensures result <= judged_count
-{
+    ensures result <= judged_count {
     let start_index: u64 = judged_partition_point_loop(sorted_judged, 0u64, judged_count, provider_symbol, requirement_symbol);
     match start_index <= judged_count {
         false -> judged_count,
@@ -348,8 +340,7 @@ machine collect_checked_supplies_loop(
     requires selection_index <= selection_count
     requires counts.written_count <= supply_scratch.length
     ensures result.written_count <= supply_scratch.length
-    terminates by selection_count - selection_index
-{
+    terminates by selection_count - selection_index {
     match selection_index < selection_count {
         false -> counts,
         true -> {
@@ -416,8 +407,7 @@ machine collect_native_supplies_loop(
     requires native_index <= native_count
     requires counts.written_count <= supply_scratch.length
     ensures result.written_count <= supply_scratch.length
-    terminates by native_count - native_index
-{
+    terminates by native_count - native_index {
     match native_index < native_count {
         false -> counts,
         true -> {
@@ -477,8 +467,7 @@ public machine resolve_requirement_supplies(
     requires selection_count <= checked_selections.length
     requires selection_count <= checked_authorities.length
     requires native_count <= sorted_natives.length
-    requires judged_count <= sorted_judged.length
-{
+    requires judged_count <= sorted_judged.length {
     match has_target {
         false -> RESOLVE_ERR_MISSING_TARGET,
         true ->
@@ -572,8 +561,7 @@ machine sift_down_demanded(
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -614,8 +602,7 @@ machine build_demanded_heap(
 )
     requires heap_length <= rows.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -631,8 +618,7 @@ machine extract_demanded_heap(
     heap_length: u64
 )
     requires heap_length <= rows.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -650,8 +636,7 @@ machine sort_demanded_heapsort(
     rows: @mutable [DemandedRequirementRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -669,8 +654,7 @@ machine is_sorted_demanded_loop(
     requires row_count <= rows.length
     requires current_index > 0u64
     requires current_index <= row_count
-    terminates by row_count - current_index
-{
+    terminates by row_count - current_index {
     match current_index < row_count {
         false -> true,
         true ->
@@ -685,8 +669,7 @@ public machine sort_demanded_requirements(
     rows: @mutable [DemandedRequirementRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false ->

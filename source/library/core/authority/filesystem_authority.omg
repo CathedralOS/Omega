@@ -1,8 +1,8 @@
 // Filesystem capability traits, kept separate from OS-specific interfaces.
 // Declaring a reach names the effect without granting access on its own.
-public boundary trait FilesystemContentRead { }
-public boundary trait FilesystemContentWrite { }
-public boundary trait FilesystemMetadataQuery { }
-public boundary trait FilesystemMetadataMutation { }
-public boundary trait DirectoryEnumeration { }
-public boundary trait FilesystemNamespaceMutation { }
+public boundary trait FilesystemContentRead {}
+public boundary trait FilesystemContentWrite {}
+public boundary trait FilesystemMetadataQuery {}
+public boundary trait FilesystemMetadataMutation {}
+public boundary trait DirectoryEnumeration {}
+public boundary trait FilesystemNamespaceMutation {}

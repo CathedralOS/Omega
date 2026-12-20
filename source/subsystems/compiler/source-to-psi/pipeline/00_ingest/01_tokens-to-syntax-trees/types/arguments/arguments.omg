@@ -44,8 +44,7 @@ public machine span(
     count: u64,
     generation: u32
 ) -> |spans|::PageHandleSpan
-    requires start < 4294967295u64, count <= 4294967295u64
-{
+    requires start < 4294967295u64, count <= 4294967295u64 {
     transition count == 0 {
         true -> |spans|::PageHandleSpan { .. },
         false -> |spans|::PageHandleSpan {
@@ -123,8 +122,7 @@ machine append_arguments(
     index: u64
 )
     requires index <= items.length, first <= table.arguments.length, items.length <= table.arguments.length - first
-    terminates by items.length - index
-{
+    terminates by items.length - index {
     transition index == items.length {
         true -> {},
         false -> {
@@ -189,8 +187,7 @@ machine publish_constraints(
     remaining: u64
 )
     requires source_end <= table.constraints.length, remaining <= source_end
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && destination < source_end {
         false -> {},
         true -> {

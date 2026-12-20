@@ -81,8 +81,7 @@ machine is_strictly_sorted_symbols_loop(
     last_index: u64
 ) -> bool
     requires check_index <= last_index, last_index < symbols.length
-    terminates by last_index - check_index
-{
+    terminates by last_index - check_index {
     transition check_index < last_index {
         false -> true,
         true ->
@@ -99,8 +98,7 @@ machine sift_down_symbols(
     root_index: u64
 )
     requires heap_len <= symbols.length, root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -136,8 +134,7 @@ machine build_symbols_heap(
     remaining: u64
 )
     requires symbol_count <= symbols.length, remaining <= symbol_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -153,8 +150,7 @@ machine extract_symbols_heap(
     heap_len: u64
 )
     requires heap_len <= symbols.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -172,8 +168,7 @@ machine sort_symbols_heapsort(
     symbols: @mutable [SymbolKey],
     symbol_count: u64
 )
-    requires symbol_count <= symbols.length
-{
+    requires symbol_count <= symbols.length {
     match symbol_count <= 1u64 {
         true -> {},
         false -> {
@@ -189,8 +184,7 @@ machine has_duplicate_adjacent_symbols_loop(
     last_index: u64
 ) -> bool
     requires check_index <= last_index, last_index < symbols.length
-    terminates by last_index - check_index
-{
+    terminates by last_index - check_index {
     transition check_index < last_index {
         false -> false,
         true ->
@@ -207,8 +201,7 @@ public machine normalize_and_validate_unique_binders(
     binders: @mutable [SymbolKey],
     binder_count: u64
 ) -> bool
-    requires binder_count <= binders.length
-{
+    requires binder_count <= binders.length {
     match binder_count <= 1u64 {
         true -> true,
         false -> {
@@ -231,8 +224,7 @@ machine contains_symbol_binary_search_loop(
     target_symbol: SymbolKey
 ) -> bool
     requires low_index <= sorted_symbols.length, remaining_span <= sorted_symbols.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> false,
         true -> {
@@ -262,8 +254,7 @@ machine child_binders_allowed_loop(
     child_index: u64
 ) -> bool
     requires enclosing_count <= enclosing_binders.length, child_index <= child_binders.length
-    terminates by child_binders.length - child_index
-{
+    terminates by child_binders.length - child_index {
     transition child_index < child_binders.length {
         false -> true,
         true -> {
@@ -287,8 +278,7 @@ public machine nested_child_binders_allowed(
     enclosing_count: u64,
     child_binders: @[BinderEntry]
 ) -> bool
-    requires enclosing_count <= enclosing_binders.length
-{
+    requires enclosing_count <= enclosing_binders.length {
     child_binders_allowed_loop(enclosing_binders, enclosing_count, child_binders, 0u64)
 }
 
@@ -328,8 +318,7 @@ machine lookup_copied_symbol_loop(
     original_symbol: SymbolKey
 ) -> SymbolLookupResult
     requires low_index <= table.length, remaining_span <= table.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> SymbolLookupResult {
                 found: false,
@@ -372,8 +361,7 @@ public machine is_symbol_in_bound_operands(
     bound_count: u64,
     candidate_symbol: SymbolKey
 ) -> bool
-    requires bound_count <= sorted_bound_parameters.length
-{
+    requires bound_count <= sorted_bound_parameters.length {
     match {
         candidate_symbol.arena_index == 0 || bound_count == 0 -> false,
         bound_count == 1u64 -> symbol_equal(sorted_bound_parameters[0u64], candidate_symbol),

@@ -51,8 +51,7 @@ public trait PackageManagerDriverTests {
 machine require_condition(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -73,8 +72,7 @@ machine valid_two_target_lock_text(
 
 public machine test_valid_lockfile_v4_and_report()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |pm_driver|::LockfileLimits = |pm_driver|::default_lockfile_limits();
     let single: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(valid_single_target_lock_text(), limits);
     require_condition(|pm_driver|::is_lockfile_valid(single.status));
@@ -112,8 +110,7 @@ public machine test_valid_lockfile_v4_and_report()
 
 public machine test_source_closure_target_framing()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |pm_driver|::LockfileLimits = |pm_driver|::default_lockfile_limits();
     // Produced by packages update --offline --target linux_x86_64.
     // The recorded local paths are opaque lock data. Inspection reads no files.
@@ -148,8 +145,7 @@ public machine test_source_closure_target_framing()
 
 public machine test_lockfile_negative_twins()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |pm_driver|::LockfileLimits = |pm_driver|::default_lockfile_limits();
 
     // Negative twin 1: CRLF rejected.
@@ -207,8 +203,7 @@ public machine test_lockfile_negative_twins()
 
 public machine test_graph_reconciliation_positive_and_negative_twins()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |graph_reconcile|::ClosureLimits = |graph_reconcile|::ClosureLimits {
         max_packages: 16u64,
         max_dependency_requests: 32u64,
@@ -375,8 +370,7 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
 
 public machine test_source_audit_and_review_decisions()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Source audit request validation positive + negative twins.
     let ok_local: |source_inspect|::ParsedSourceRequest = |pm_driver|::validate_source_audit_request("local", "samples/hello", false);
     require_condition(ok_local.status == |source_inspect|::REQ_OK);
@@ -511,8 +505,7 @@ public machine test_source_audit_and_review_decisions()
 
 public machine test_staged_entry_retains_the_invocation_parent()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check("build.omg", false, 0, 0, 9);
     check("./build.omg", false, 0, 2, 11);
     check("a//b/./build.omg/.", false, 4, 7, 16);
@@ -532,8 +525,7 @@ public machine test_staged_entry_retains_the_invocation_parent()
         start: u64,
         end: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let row: |staged|::StagedEntry = |staged|::staged_entry(path, windows);
         require_condition(row.parent_end == parent && row.name_start == start && row.name_end == end);
     }
@@ -611,8 +603,7 @@ machine sample_checked_context(
 
 public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lock_limits: |pm_driver|::LockfileLimits = |pm_driver|::default_lockfile_limits();
 
     // 1. Lockfile v4 comparison positive & negative twins.
@@ -1052,8 +1043,7 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
 
 public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Cache custody, ACL, storage base & LRU eviction positive + negative twins.
     let valid_identity: |cache_locks|::FileIdentity = |cache_locks|::FileIdentity { volume: 7u64, inode: 42u64, valid: true };
     let mismatched_identity: |cache_locks|::FileIdentity = |cache_locks|::FileIdentity { volume: 7u64, inode: 99u64, valid: true };
@@ -1477,8 +1467,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
 
 public machine test_pathless_check_keeps_the_nearest_entry_and_stops_at_the_volume()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_condition(|staged|::check_root_length("/project/leaf") == 1);
     require_condition(|staged|::check_root_length("C:\\project") == 3);
     require_condition(|staged|::check_root_length("\\\\?\\C:\\project") == 7);
@@ -1501,8 +1490,7 @@ public trait PublicationRecoveryTests {
 
 public machine test_install_plans_preserve_alias_and_normalize_local_file_urls()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable positions: [|views|::FieldSpan; 2];
     mutable bytes: [u8; 96];
     mutable selected: |command|::Selection = |command|::Selection { offline: true, .. };
@@ -1530,8 +1518,7 @@ machine accepted_graph_lock_text(
 
 public machine test_update_plan_requires_an_accepted_graph_for_explicit_selections()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lock: @[u8] = accepted_graph_lock_text();
     mutable positions: [|views|::FieldSpan; 2];
     mutable bytes: [u8; 16];
@@ -1552,8 +1539,7 @@ public machine test_update_plan_requires_an_accepted_graph_for_explicit_selectio
 
 public machine test_install_selection_separates_network_and_local_paths()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable positions: [|views|::FieldSpan; 1];
     mutable bytes: [u8; 32];
     mutable selected: |command|::Selection = |command|::Selection { .. };
@@ -1574,8 +1560,7 @@ public machine test_install_selection_separates_network_and_local_paths()
 
 public machine test_git_install_plan_validates_package_locator_and_revision()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable positions: [|views|::FieldSpan; 1];
     mutable bytes: [u8; 256];
 
@@ -1663,8 +1648,7 @@ public machine test_git_install_plan_validates_package_locator_and_revision()
 machine hex_nibble_byte(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8
-{
+    requires nibble < 16u8 {
     match nibble < 10u8 {
         true -> 48u8 + nibble,
         false -> 87u8 + nibble
@@ -1677,8 +1661,7 @@ machine format_digest_hex_loop(
     byte_index: u64
 )
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         false -> {},
         true -> {
@@ -1696,8 +1679,7 @@ machine build_selected_resume_proposal(
     buffer: @mutable [u8; 1024]
 ) -> u64
     ensures result <= 1024u64
-    crashes? Trap
-{
+    crashes? Trap {
     let step1: |wire|::WriteResult = |wire|::write_bytes(
         @mutable buffer[..],
         0u64,
@@ -1738,8 +1720,7 @@ machine plan_single_update(
     name: @[u8],
     revision: @[u8]
 ) -> |command|::Plan
-    crashes? Trap
-{
+    crashes? Trap {
     mutable positions: [|views|::FieldSpan; 2];
     mutable bytes: [u8; 64];
     mutable selected: |command|::Selection = |command|::Selection { update: true, .. };
@@ -1758,8 +1739,7 @@ machine plan_two_updates(
     first_name: @[u8],
     second_name: @[u8]
 ) -> |command|::Plan
-    crashes? Trap
-{
+    crashes? Trap {
     mutable positions: [|views|::FieldSpan; 2];
     mutable bytes: [u8; 64];
     mutable selected: |command|::Selection = |command|::Selection { update: true, .. };
@@ -1770,8 +1750,7 @@ machine plan_two_updates(
 
 public machine test_accepted_graph_update_selection_and_resume_keys()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact Rust BLAKE3 PackageKey::identity() test vectors from declarations/identity.rs.
     mutable digest: [u8; 32];
     mutable hex_buf: [u8; 64];
@@ -1833,8 +1812,7 @@ public machine test_accepted_graph_update_selection_and_resume_keys()
 
 public machine test_review_state_distinguishes_new_and_pending_commands()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lock: @[u8] = valid_single_target_lock_text();
     require_condition(|admission|::inspect(false, false, true, "build", false, "", false, "") in |admission|::ReviewState::NeedsPlanning);
     require_condition(|admission|::inspect(false, false, true, "build", true, lock, true, "") in |admission|::ReviewState::PendingReview);
@@ -1849,8 +1827,7 @@ public machine test_review_state_distinguishes_new_and_pending_commands()
 
 public machine test_review_state_checks_pair_before_selection()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let invalid: [u8; 1] = [255u8];
     require_condition(|admission|::inspect(false, false, false, "", false, "", false, "") in |admission|::ReviewState::MissingBuild);
     require_condition(|admission|::inspect(true, true, false, "", true, "lock", false, "") in |admission|::ReviewState::MissingBuildForLock);
@@ -1862,8 +1839,7 @@ public machine test_review_state_checks_pair_before_selection()
 
 public machine test_proposal_recovery_matches_rust_canonical_format_and_refusals()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let canonical_update: @[u8] = "omega-package-proposal 3\nkind update\nbefore-build 6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:cross_platform_cli\nrefresh selected\nrefresh-count 0\nbuild-inputs present\nbuild-input-count 2\nbuild-input required\nbuild-input-path 8\nassets/a\nbuild-input optional\nbuild-input-path 9\nbuild.omg\nproposed-build 41\nmachine build(builder: @mutable Build) {}\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 27\none restricted Build action\nsource 0\n\nend\n";
     let recovered: |proposal_codec|::RecoveredProposal = |proposal_codec|::recover(canonical_update);
     require_condition(recovered.ok);
@@ -1922,8 +1898,7 @@ machine recovery_journal(
     buffer: @mutable [u8]
 ) -> u64
     ensures result <= buffer.length
-    crashes? Trap
-{
+    crashes? Trap {
     let encoded: |pub_journal|::JournalEncodeResult = |pm_driver|::encode_publication_commit_journal(
         command,
         "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85",
@@ -1946,8 +1921,7 @@ machine recovery_journal(
 
 public machine test_recovery_restarts_after_each_publication_step()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable journal: [u8; 512];
     let length: u64 = recovery_journal(|pub_journal|::COMMAND_UPDATE, true, "oldbuild", @mutable journal[..]);
     let intent: @[u8] = @journal[..length];
@@ -1960,8 +1934,7 @@ public machine test_recovery_restarts_after_each_publication_step()
 
 public machine test_discard_recovers_only_the_committed_pair()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable install: [u8; 512];
     mutable update: [u8; 512];
     let first: u64 = recovery_journal(|pub_journal|::COMMAND_INSTALL, true, "oldbuild", @mutable install[..]);
@@ -1980,8 +1953,7 @@ public machine test_discard_recovers_only_the_committed_pair()
 
 public machine test_recovery_rejects_unrelated_edits_before_either_write()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable journal: [u8; 512];
     let length: u64 = recovery_journal(|pub_journal|::COMMAND_UPDATE, true, "oldbuild", @mutable journal[..]);
     let intent: @[u8] = @journal[..length];
@@ -1997,8 +1969,7 @@ public machine test_recovery_rejects_unrelated_edits_before_either_write()
 
 public machine test_recovery_distinguishes_absent_lock_and_noop_build()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable journal: [u8; 512];
     let length: u64 = recovery_journal(|pub_journal|::COMMAND_UPDATE, false, "new\nbuild", @mutable journal[..]);
     let intent: @[u8] = @journal[..length];
@@ -2028,8 +1999,7 @@ machine require_prefix_bytes_eq(
     length: u64,
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition length <= buffer.length {
         true -> require_condition(|review_render|::bytes_eq(@buffer[..length], expected)),
         false -> {
@@ -2039,8 +2009,7 @@ machine require_prefix_bytes_eq(
 }
 
 machine verify_build_edit_addition_cases()
-    crashes? Trap
-{
+    crashes? Trap {
     let base_source: @[u8] = "machine build(plan: @mutable BuildPlan) {\n    plan.product = BuildProduct::Package { name: \"app\" };\n}\n";
     let body_open_end: u64 = 41u64;
     let body_close_start: u64 = 100u64;
@@ -2254,8 +2223,7 @@ machine verify_build_edit_addition_cases()
 }
 
 machine verify_build_edit_git_revision_cases()
-    crashes? Trap
-{
+    crashes? Trap {
     let git_source: @[u8] = "machine build(b: @mutable BuildPlan) {\n    _ = Build::dependency(b, Source::Git { repository: \"https://github.com/acme/kit.git\", revision: \"v1\", selection: PackageSelection::Root });\n}\n";
     // Span of `"v1"` inside git_source: starts at byte 139, length 4.
     let rev_span: |views|::FieldSpan = |views|::FieldSpan { offset: 139u64, length: 4u64 };
@@ -2471,8 +2439,7 @@ machine verify_build_edit_git_revision_cases()
 }
 
 machine verify_extract_root_git_edges_cases()
-    crashes? Trap
-{
+    crashes? Trap {
     let lock_text: @[u8] = accepted_graph_lock_text();
     mutable decoded_pool: [u8; 512];
     mutable edges_out: [|accepted_graph|::RootGitEdge; 4];
@@ -2547,8 +2514,7 @@ machine verify_extract_root_git_edges_cases()
 
 public machine test_build_edit_planning_and_root_git_edges()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     verify_build_edit_addition_cases();
     verify_build_edit_git_revision_cases();
     verify_extract_root_git_edges_cases();
@@ -2556,8 +2522,7 @@ public machine test_build_edit_planning_and_root_git_edges()
 
 public machine test_transaction_driver_end_to_end_and_refusals()
     satisfies PublicationRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Command admission: fresh install admitted; --resume with explicit targets rejected.
     let admit_fresh: u8 = |tx_driver|::admit_command(|tx_driver|::CMD_INSTALL, false, 1u64, false, 0u8, false, 0u8, false, false, false);
     require_condition(admit_fresh == |tx_driver|::ADMIT_REVIEW);
@@ -2729,8 +2694,7 @@ machine fill_12_lru_entries(
     entry_count: u64
 )
     requires entry_count == 12u64 && entries.length >= 12u64 && entry_cursor <= entry_count
-    terminates by entry_count - entry_cursor
-{
+    terminates by entry_count - entry_cursor {
     transition (entry_cursor < entry_count) {
         false -> {},
         true -> {
@@ -2754,8 +2718,7 @@ machine fill_20_product_occurrences(
     occ_count: u64
 )
     requires occ_count == 20u64 && occurrences.length >= 20u64 && occ_cursor <= occ_count
-    terminates by occ_count - occ_cursor
-{
+    terminates by occ_count - occ_cursor {
     transition (occ_cursor < occ_count) {
         false -> {},
         true -> {
@@ -2783,8 +2746,7 @@ machine fill_10_build_sections(
     sec_count: u64
 )
     requires sec_count == 10u64 && sections.length >= 10u64 && sec_cursor <= sec_count
-    terminates by sec_count - sec_cursor
-{
+    terminates by sec_count - sec_cursor {
     transition (sec_cursor < sec_count) {
         false -> {},
         true -> {
@@ -2805,8 +2767,7 @@ machine fill_20_resume_keys(
     key_count: u64
 )
     requires key_count == 20u64 && keys.length >= 20u64 && key_cursor <= key_count
-    terminates by key_count - key_cursor
-{
+    terminates by key_count - key_cursor {
     transition (key_cursor < key_count) {
         false -> {},
         true -> {
@@ -2822,8 +2783,7 @@ machine fill_12_review_rows(
     row_count: u64
 )
     requires row_count == 12u64 && rows.length >= 12u64 && row_cursor <= row_count
-    terminates by row_count - row_cursor
-{
+    terminates by row_count - row_cursor {
     transition (row_cursor < row_count) {
         false -> {},
         true -> {
@@ -2840,8 +2800,7 @@ machine fill_12_review_rows(
 
 public machine test_driver_policy_and_publication_unbounded_with_scratch()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. evaluate_cache_custody_policy_with_scratch handles 12 LRU entries (past legacy 8-entry cap).
     let valid_identity: |cache_locks|::FileIdentity = |cache_locks|::FileIdentity { volume: 7u64, inode: 42u64, valid: true };
     mutable clean_acl: [u64; 8];
@@ -3043,8 +3002,7 @@ machine fill_sorted_digests(
     digest_count: u64
 )
     requires digest_count <= digests.length && digest_cursor <= digest_count && base_byte <= 128u64 && digest_count <= 64u64
-    terminates by digest_count - digest_cursor
-{
+    terminates by digest_count - digest_cursor {
     transition digest_cursor < digest_count {
         false -> {},
         true -> {
@@ -3062,8 +3020,7 @@ machine fill_20_dep_replacements(
     dep_count: u64
 )
     requires dep_count == 20u64 && old_deps.length >= 20u64 && new_deps.length >= 20u64 && dep_cursor <= dep_count
-    terminates by dep_count - dep_cursor
-{
+    terminates by dep_count - dep_cursor {
     transition dep_cursor < dep_count {
         false -> {},
         true -> {
@@ -3095,8 +3052,7 @@ machine fill_40_acceptance_rows(
     row_count: u64
 )
     requires row_count == 40u64 && rows.length >= 40u64 && row_cursor <= row_count && content_offset <= 128u64
-    terminates by row_count - row_cursor
-{
+    terminates by row_count - row_cursor {
     transition row_cursor < row_count {
         false -> {},
         true -> {
@@ -3108,8 +3064,7 @@ machine fill_40_acceptance_rows(
 
 public machine test_upgrade_review_diff_unbounded_with_scratch()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 package union (20 shared + 20 added > legacy 32), 20 replacements (> legacy 16), 40 changed rows (> legacy 32).
     let root_digest: [u8; 32] = filled_digest32(1u8);
     mutable baseline_digests: [[u8; 32]; 20];
@@ -3196,8 +3151,7 @@ machine fill_12_review_outcomes(
     requires
     outcomes.length == 12u64
     requires row_cursor <= 12u64
-    terminates by 12u64 - row_cursor
-{
+    terminates by 12u64 - row_cursor {
     transition row_cursor < 12u64 {
         false -> {},
         true -> {
@@ -3211,8 +3165,7 @@ machine fill_12_review_outcomes(
 
 public machine test_transaction_driver_unbounded_with_slices()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. resolve_transaction_targets_with_scratch merges requested + accepted lock targets via caller-owned scratch.
     let linux_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:linux_x86_64");
     let windows_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:windows_x86_64");
@@ -3432,8 +3385,7 @@ machine fill_24_pin_and_locked_tables_loop(
 )
     requires accepted_pkgs.length == 24u64 && git_entries.length == 24u64 && pkg_entries.length == 24u64
     requires locked_pkgs.length == 24u64 && locked_edges.length == 48u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx >= 24u64 {
         true -> {},
         false -> {
@@ -3485,8 +3437,7 @@ machine fill_24_capture_paths_loop(
     idx: u64
 )
     requires pool.length >= 120u64 && spans.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx >= 24u64 {
         true -> {},
         false -> {
@@ -3504,8 +3455,7 @@ machine fill_24_capture_paths_loop(
 
 public machine test_unbounded_slice_source_policy_24()
     satisfies PackageManagerDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. >64-byte GitHub/GitLab locators normalized end-to-end via zero-copy slice parser (positive + negative twins).
     let long_gh: @[u8] = "https://github.com/cathedral-operating-system-org/omega-compiler-monorepo-package.git";
     let gh_sum: |source_policy|::GitLocatorPolicySummary = |pm_driver|::validate_git_source_locator(long_gh);

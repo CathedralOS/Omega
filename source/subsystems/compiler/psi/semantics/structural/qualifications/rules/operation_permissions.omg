@@ -111,8 +111,7 @@ machine answer_bsearch(
     hi: u64
 ) -> SearchResult
     requires lo <= hi && hi <= entries.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> SearchResult { found: false, index: lo },
         false -> {
@@ -147,8 +146,7 @@ machine answer_shift_right(
     cur: u64
 )
     requires insert_at <= cur && cur < entries.length
-    terminates by cur - insert_at
-{
+    terminates by cur - insert_at {
     match cur == insert_at {
         true -> {},
         false -> {
@@ -165,8 +163,7 @@ machine answer_table_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= entries.length && idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false ->
@@ -181,8 +178,7 @@ machine answer_table_strictly_sorted(
     entries: @[AnswerEntry],
     count: u64
 ) -> bool
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     match count <= 1u64 {
         true -> true,
         false -> answer_table_strictly_sorted_loop(entries, count, 1u64)
@@ -401,8 +397,7 @@ machine pos_bsearch(
     hi: u64
 ) -> SearchResult
     requires lo <= hi && hi <= positions.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> SearchResult { found: false, index: lo },
         false -> {
@@ -437,8 +432,7 @@ machine pos_shift_right(
     cur: u64
 )
     requires insert_at <= cur && cur < positions.length
-    terminates by cur - insert_at
-{
+    terminates by cur - insert_at {
     match cur == insert_at {
         true -> {},
         false -> {
@@ -455,8 +449,7 @@ machine position_set_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= positions.length && idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false ->
@@ -471,8 +464,7 @@ machine position_set_strictly_sorted(
     positions: @[FlowPosition],
     count: u64
 ) -> bool
-    requires count <= positions.length
-{
+    requires count <= positions.length {
     match count <= 1u64 {
         true -> true,
         false -> position_set_strictly_sorted_loop(positions, count, 1u64)
@@ -650,8 +642,7 @@ machine push_successors_loop(
     work_len: @mutable u64
 ) -> bool
     requires edge_idx <= edges.length
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     match edge_idx >= edges.length {
         true -> true,
         false -> {
@@ -679,8 +670,7 @@ machine edges_sorted_by_from_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx == edges.length {
         true -> true,
         false ->
@@ -708,8 +698,7 @@ machine edge_lower_bound(
 ) -> u64
     requires lo <= hi && hi <= edges.length
     ensures result <= edges.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo >= hi {
         true -> lo,
         false -> {
@@ -734,8 +723,7 @@ machine push_sorted_successors_run(
     work_len: @mutable u64
 ) -> bool
     requires edge_idx <= edges.length
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     transition edge_idx == edges.length {
         true -> true,
         false -> {
@@ -765,8 +753,7 @@ machine seed_worklist_loop(
     work_len: @mutable u64
 ) -> bool
     requires idx <= seeds.length
-    terminates by seeds.length - idx
-{
+    terminates by seeds.length - idx {
     match idx >= seeds.length {
         true -> true,
         false -> {
@@ -794,8 +781,7 @@ machine collect_exposed_loop(
     rem_slots: u64
 ) -> bool
     requires worklist.length < OP_PERM_TRAVERSAL_STRIDE && wl <= worklist.length && rem_slots < OP_PERM_TRAVERSAL_STRIDE
-    terminates by OP_PERM_TRAVERSAL_STRIDE * rem_slots + wl
-{
+    terminates by OP_PERM_TRAVERSAL_STRIDE * rem_slots + wl {
     match wl == 0u64 {
         true -> true,
         false -> {
@@ -907,8 +893,7 @@ machine retain_unexposed_loop(
     written: u64
 ) -> RetainUnexposedResult
     requires idx <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     match idx >= candidates.length {
         true -> RetainUnexposedResult { ok: true, count: written },
         false -> {

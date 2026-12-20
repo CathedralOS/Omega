@@ -16,16 +16,14 @@ public trait WasmEnvelopeTests {
 public data WasmEnvelopeTestFn = machine() crashes? Trap;
 
 public machine run_wasm_envelope_test<const Test: WasmEnvelopeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -36,8 +34,7 @@ machine require_ok(
 
 public machine test_validate_wasm_envelope()
     satisfies WasmEnvelopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok: |env|::WasmEnvelopeResult = |env|::validate_wasm_envelope(true);
     require_ok(ok.status == |env|::WASM_SUB_ENVELOPE_OK);
     require_ok(ok.checked_subpackages == 4u64);
@@ -94,8 +91,7 @@ public machine test_validate_wasm_envelope()
 
 public machine test_wired_all_wasm_direct_modules()
     satisfies WasmEnvelopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|env|::verify_wasm_direct_modules_readiness(128u32, 20u64, 1u8));
     // Negative twin: invalid section id (99) fails closed.
     require_ok(!|env|::verify_wasm_direct_modules_readiness(128u32, 20u64, 99u8));
@@ -121,8 +117,7 @@ machine fill_large_loop_cfg(
     count: u64
 )
     requires i <= count && count <= terms.length && count >= 4u64
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         true -> {
@@ -169,8 +164,7 @@ machine fill_large_loop_cfg(
 
 public machine test_wasm_cfg_slices_beyond_legacy_cap_and_reuse()
     satisfies WasmEnvelopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 2060 blocks (> MAX_CFG_BLOCKS = 2048): block 0 branches to loop header 1 or exit 2059,
     // blocks 1..2058 form a 2058-block natural loop with backedge 2058 -> 1 and exit 2058 -> 2059.
     mutable terms: [|ir|::AbstractTerminatorEntry; 2060];

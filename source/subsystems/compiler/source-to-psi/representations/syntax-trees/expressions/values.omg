@@ -466,8 +466,7 @@ public machine appended_span(
     generation: u32,
     count: u64
 ) -> |rel|::PageHandleSpan
-    requires count <= 4294967295u64 - (used as u64)
-{
+    requires count <= 4294967295u64 - (used as u64) {
     match used < 4294967295u32 && count > 0u64 {
         false -> |rel|::PageHandleSpan { .. },
         true -> |rel|::PageHandleSpan {
@@ -486,8 +485,7 @@ public machine insert_expression_handles(
     expressions: @[|rel|::PageHandle]
 ) -> |rel|::PageHandleSpan
     requires (used as u64) <= page.length, expressions.length <= page.length - (used as u64)
-    requires expressions.length <= 4294967295u64 - (used as u64)
-{
+    requires expressions.length <= 4294967295u64 - (used as u64) {
     append(@mutable page[(used as u64)..], expressions, 0u64);
     appended_span(used, generation, expressions.length)
 
@@ -497,8 +495,7 @@ public machine insert_expression_handles(
         index: u64
     )
         requires index <= expressions.length, expressions.length <= output.length
-        terminates by expressions.length - index
-    {
+        terminates by expressions.length - index {
         transition index < expressions.length {
             true -> {
                 output[index] = expressions[index];
@@ -517,8 +514,7 @@ public machine insert_transition_subjects(
     subjects: @[|rel|::PageHandle]
 ) -> |rel|::PageHandleSpan
     requires (used as u64) <= captures.length, subjects.length <= captures.length - (used as u64)
-    requires subjects.length <= 4294967295u64 - (used as u64)
-{
+    requires subjects.length <= 4294967295u64 - (used as u64) {
     insert_subjects(captures, used, generation, subjects, SubjectCapturePurpose::Transition)
 }
 
@@ -530,8 +526,7 @@ public machine insert_subjects(
     purpose: SubjectCapturePurpose
 ) -> |rel|::PageHandleSpan
     requires (used as u64) <= captures.length, subjects.length <= captures.length - (used as u64)
-    requires subjects.length <= 4294967295u64 - (used as u64)
-{
+    requires subjects.length <= 4294967295u64 - (used as u64) {
     append(@mutable captures[(used as u64)..], subjects, purpose, 0u64);
     appended_span(used, generation, subjects.length)
 
@@ -542,8 +537,7 @@ public machine insert_subjects(
         index: u64
     )
         requires index <= subjects.length, subjects.length <= output.length
-        terminates by subjects.length - index
-    {
+        terminates by subjects.length - index {
         transition index < subjects.length {
             true -> {
                 output[index] = MatchSubjectCapture { purpose: purpose, subject: subjects[index] };
@@ -615,8 +609,7 @@ public machine selected_name(
         location: |rel|::SyntaxSourceSpan,
         remaining: u64
     ) -> |identifiers|::Identifier
-        terminates by remaining
-    {
+        terminates by remaining {
         transition selection {
             StaticMachineArgument::Name { path, application } -> {
                 let first: u64 = path.start.arena_index as u64;
@@ -683,8 +676,7 @@ public machine insert_selected_members(
         cursor: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         let slot: u64 = current.arena_index as u64;
         transition remaining > 0 && slot > 0 && slot <= (table.static_count as u64) && slot <= table.static_arguments.length && current.generation == generation {
             false -> 0,
@@ -716,8 +708,7 @@ public machine insert_selected_members(
         cursor: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> cursor,
             first >= paths.length || cursor >= paths.length -> 0,

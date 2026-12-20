@@ -12,8 +12,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_import_call_path_and_native_borrow_classification()
     satisfies InterpreterExecutionCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Call chain: entry machine 10 -> machine 20 -> machine 30 -> import boundary 7.
     let machines: [|cap|::ImportPathMachineNode; 3] = [
         |cap|::ImportPathMachineNode { machine_id: 10u64, has_parent: false, parent_ordinal: 0u64 },
@@ -59,8 +57,7 @@ public machine test_import_call_path_and_native_borrow_classification()
 
 public machine test_recipes_assembly_return_capabilities_and_boundary_routing()
     satisfies InterpreterExecutionCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Private entry RAM recipes: layout mismatch precedes malformed identity/entry error.
     let valid_recipes: [|cap|::PrivateEntryRamRecipeCheck; 1] = [|cap|::PrivateEntryRamRecipeCheck { installation_layouts_match: true, program_layouts_match: true, terminal_identity_matches: true, entry_machine_matches: true, in_access_view_inputs: true }];
     require_true(|cap|::validate_private_entry_ram_recipes(@valid_recipes[..], 1u64) == |cap|::CAP_OK);
@@ -131,8 +128,7 @@ public machine test_recipes_assembly_return_capabilities_and_boundary_routing()
 
 public machine test_startup_native_layout_and_content_transformations()
     satisfies InterpreterExecutionCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Inline empty host value validation.
     let valid_inline: |sat|::InlineEmptyHostValueCheck = |sat|::InlineEmptyHostValueCheck {
         require_field_only_path: true,
@@ -248,8 +244,7 @@ public machine test_startup_native_layout_and_content_transformations()
 
 public machine test_execution_state_qualifications_and_step_loop()
     satisfies InterpreterExecutionCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. LiveClaim path multiplicity.
     require_true(|esl|::live_claim_path_multiplicity(0u64, |esl|::CLAIM_MULTIPLICITY_AFFINE) == |esl|::CLAIM_MULTIPLICITY_AFFINE);
     require_true(|esl|::live_claim_path_multiplicity(2u64, |esl|::CLAIM_MULTIPLICITY_UNRESTRICTED) == |esl|::CLAIM_MULTIPLICITY_LINEAR);
@@ -386,8 +381,7 @@ public machine test_execution_state_qualifications_and_step_loop()
 
 public machine test_machine_reachability_tracks_catalog_slots_across_sparse_word_boundaries()
     satisfies InterpreterExecutionCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable catalog: [u64; 66] = zero_value::<[u64; 66]>();
     catalog[0] = 1;
     fill_sparse_ids(@mutable catalog[..], 1);
@@ -411,8 +405,7 @@ public machine test_machine_reachability_tracks_catalog_slots_across_sparse_word
         slot: u64
     )
         requires slot <= 65, catalog.length == 66
-        terminates by 65 - slot
-    {
+        terminates by 65 - slot {
         transition slot < 65 {
             false -> {},
             true -> {
@@ -429,8 +422,7 @@ public machine test_machine_reachability_tracks_catalog_slots_across_sparse_word
     )
         crashes? Trap
         requires remaining <= catalog.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             false -> {},
             true -> {
@@ -449,8 +441,7 @@ public machine test_machine_reachability_tracks_catalog_slots_across_sparse_word
 
 public machine test_reachable_scalar_entry_conditions_keep_declaration_order()
     satisfies InterpreterExecutionCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let catalog: [u64; 4] = [10u64, 99u64, 200u64, 512u64];
     mutable visited: [u64; 1] = [0u64];
     require_true(|cap|::visit_machine(@catalog[..], @mutable visited[..], 512).inserted);
@@ -499,8 +490,7 @@ public machine test_reachable_scalar_entry_conditions_keep_declaration_order()
 
 public machine test_mixed_host_atom_aliases_and_unknown_claim_origins_are_rejected()
     satisfies InterpreterExecutionCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unrestricted + Affine/Linear pair sharing the same opaque_identity must refuse aliasing.
     let mixed_atoms: [|sat|::SortedProjectedHostAtom; 2] = [
         |sat|::SortedProjectedHostAtom {
@@ -524,8 +514,7 @@ public machine test_mixed_host_atom_aliases_and_unknown_claim_origins_are_reject
 
 public machine test_unified_execution_capabilities_entrypoints()
     satisfies InterpreterExecutionCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // execution_capabilities: native address borrow classification positive + fail-closed non-reference.
     let mut_cls: |cap|::NativeAddressBorrowClassification = |entry|::classify_native_address_borrow(true, true, true, |cap|::ACCESS_MUTABLE_BORROW);
     let bad_cls: |cap|::NativeAddressBorrowClassification = |entry|::classify_native_address_borrow(true, true, false, |cap|::ACCESS_MUTABLE_BORROW);

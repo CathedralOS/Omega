@@ -117,8 +117,7 @@ public machine parse_machine_clauses(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     mutable item: |syntax|::Machine = declaration;
     item.terminates_guarantee = true;
     item.declares_no_crash_route = true;
@@ -186,8 +185,7 @@ machine scan(
     pending: @mutable |services|::Pending
 ) -> Result
     terminates by 4294967295u32 - index
-    crashes? Trap
-{
+    crashes? Trap {
     let first: u32 = context.first;
     let code: u8 = |input|::cursor_code(stream, cursor);
     let refinement: bool = context.owner in Owner::Refinement;
@@ -345,8 +343,7 @@ machine has_selector(
     end: u64,
     name: |tokens|::TokenSpan
 ) -> bool
-    terminates by 18446744073709551615u64 - index
-{
+    terminates by 18446744073709551615u64 - index {
     transition index < end && index < clauses.length {
         false -> false,
         true -> {
@@ -380,8 +377,7 @@ machine take_clause(
     first: bool,
     context: ClauseContext
 ) -> Step
-    crashes? Trap
-{
+    crashes? Trap {
     let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     let signature: bool = context.owner in Owner::Signature;
     let refinement: bool = context.owner in Owner::Refinement;

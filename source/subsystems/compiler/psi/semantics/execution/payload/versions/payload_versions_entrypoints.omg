@@ -18,8 +18,7 @@ public machine payload_versions_bind_direct_scalar_arrivals(
     actuals: @[u64],
     out: @mutable [|scalar_captures|::CapturedOperandRow]
 ) -> |scalar_captures|::CaptureBuildResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     |scalar_captures|::bind_direct_scalar_arrivals(types, formals, actuals, out)
 }
 

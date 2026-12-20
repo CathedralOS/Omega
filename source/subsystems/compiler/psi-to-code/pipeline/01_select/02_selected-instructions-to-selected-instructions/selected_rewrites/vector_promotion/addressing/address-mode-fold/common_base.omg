@@ -135,8 +135,7 @@ machine clear_block_scratch(
     pos: u64
 )
     requires pos <= rows.length
-    terminates by rows.length - pos
-{
+    terminates by rows.length - pos {
     transition pos < rows.length {
         true -> {
             let reg: u64 = rows[pos].index as u64;
@@ -163,8 +162,7 @@ machine collect(
     len: u64
 ) -> u64
     requires pos <= rows.length
-    terminates by rows.length - pos
-{
+    terminates by rows.length - pos {
     transition pos < rows.length && pos < candidates.length && len < order.length {
         true -> {
             let inst: Instruction = rows[pos];
@@ -224,8 +222,7 @@ machine sift_down(
 )
     requires root <= end
     requires end <= order.length
-    terminates by end - root
-{
+    terminates by end - root {
     transition root < end {
         false -> {},
         true -> {
@@ -265,8 +262,7 @@ machine heapify(
     order: @mutable [u64],
     parents: u64
 )
-    terminates by parents
-{
+    terminates by parents {
     transition parents > 0u64 && parents <= order.length {
         true -> {
             let root: u64 = parents - 1u64;
@@ -283,8 +279,7 @@ machine sort_order(
     order: @mutable [u64],
     end: u64
 )
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 && end <= order.length {
         true -> {
             let last: u64 = end - 1u64;
@@ -307,8 +302,7 @@ machine count_group(
     pos: u64
 ) -> u64
     requires pos <= order.length
-    terminates by order.length - pos
-{
+    terminates by order.length - pos {
     transition pos < order.length {
         true -> {
             let at: u64 = order[pos];
@@ -341,8 +335,7 @@ machine pays_for_add(
     end: u64
 ) -> bool
     requires pos <= order.length
-    terminates by order.length - pos
-{
+    terminates by order.length - pos {
     transition pos < end && pos < order.length {
         true -> {
             let at: u64 = order[pos];
@@ -372,8 +365,7 @@ machine finish_group(
     end: u64
 )
     requires pos <= order.length
-    terminates by order.length - pos
-{
+    terminates by order.length - pos {
     transition pos < end && pos < order.length {
         true -> {
             let at: u64 = order[pos];
@@ -430,8 +422,7 @@ machine group_accesses(
     groups: u64
 ) -> u64
     requires pos <= order.length
-    terminates by order.length - pos
-{
+    terminates by order.length - pos {
     transition pos < order.length {
         true -> {
             let at: u64 = order[pos];
@@ -490,8 +481,7 @@ machine emit_rows(
     out: u64
 ) -> u64
     requires pos <= rows.length
-    terminates by rows.length - pos
-{
+    terminates by rows.length - pos {
     transition pos < rows.length {
         false -> out,
         true -> {

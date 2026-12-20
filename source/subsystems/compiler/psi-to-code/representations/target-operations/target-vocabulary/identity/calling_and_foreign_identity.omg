@@ -393,8 +393,7 @@ machine encode_locations_range(
 )
     requires idx <= end
     requires end <= locs.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> {},
         _ -> {
@@ -431,8 +430,7 @@ machine encode_u64_range(
 )
     requires idx <= end
     requires end <= items.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> {},
         _ -> {
@@ -481,8 +479,7 @@ machine encode_bindings_range(
 ) -> bool
     requires idx <= end
     requires end <= bindings.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -503,8 +500,7 @@ machine encode_callbacks_range(
 ) -> bool
     requires idx <= end
     requires end <= callbacks.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -527,8 +523,7 @@ machine encode_clobbers_range(
     requires idx <= end
     requires end <=
     clobbers.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> {},
         _ -> {
@@ -1145,8 +1140,7 @@ public machine encode_callback_context_rosters(
         idx: u64
     )
         requires idx <= binders.length
-        terminates by binders.length - idx
-    {
+        terminates by binders.length - idx {
         transition idx >= binders.length {
             true -> {},
             _ -> {
@@ -1165,8 +1159,7 @@ public machine encode_callback_context_rosters(
         idx: u64
     ) -> bool
         requires idx <= demands.length
-        terminates by demands.length - idx
-    {
+        terminates by demands.length - idx {
         transition idx >= demands.length {
             true -> true,
             _ -> {

@@ -30,8 +30,7 @@ machine push_string_entry(
     slice: |model|::TextSlice
 ) -> CollectTablesOutcome
     requires string_count <= strings.length
-    ensures result.string_count <= strings.length
-{
+    ensures result.string_count <= strings.length {
     let text_len: u64 = slice.length as u64;
     transition text_len > remaining_text {
         true ->
@@ -72,8 +71,7 @@ machine push_identity_entry(
     name_slice: |model|::TextSlice
 ) -> CollectTablesOutcome
     requires identity_count <= identities.length
-    ensures result.identity_count <= identities.length
-{
+    ensures result.identity_count <= identities.length {
     transition identity_count >= identities.length {
         true -> CollectTablesOutcome {
                 status: |wire|::WIRE_ERR_CAPACITY,
@@ -110,8 +108,7 @@ machine collect_padding_field_strings(
     requires cursor <= end_index
     requires string_count <= strings.length
     ensures result.string_count <= strings.length
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> CollectTablesOutcome {
                 status: |wire|::WIRE_OK,
@@ -141,8 +138,7 @@ machine collect_sparse_field_strings(
     requires cursor <= end_index
     requires string_count <= strings.length
     ensures result.string_count <= strings.length
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> CollectTablesOutcome {
                 status: |wire|::WIRE_OK,
@@ -178,8 +174,7 @@ machine collect_finding_tables_step(
     requires cursor <= finding_count
     requires string_count <= strings.length
     requires identity_count <= identities.length
-    terminates by finding_count - cursor
-{
+    terminates by finding_count - cursor {
     transition cursor == finding_count {
         true -> CollectTablesOutcome {
                 status: |wire|::WIRE_OK,
@@ -375,8 +370,7 @@ machine strings_non_decreasing_loop(
 ) -> bool
     requires count <= strings.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true -> {
@@ -396,8 +390,7 @@ machine sift_down_strings_loop(
 )
     requires heap_size <= strings.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -440,8 +433,7 @@ machine build_strings_heap_loop(
 )
     requires count <= strings.length
     requires next_start <= count
-    terminates by next_start
-{
+    terminates by next_start {
     transition next_start == 0u64 {
         true -> {},
         false -> {
@@ -458,8 +450,7 @@ machine drain_strings_heap_loop(
     heap_size: u64
 )
     requires heap_size <= strings.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -480,8 +471,7 @@ machine sort_strings(
     count: u64
 )
     requires count <= strings.length
-    requires cursor <= count
-{
+    requires cursor <= count {
     let _unused_cursor: u64 = cursor;
     transition count > 1u64 && !strings_non_decreasing_loop(text_pool, @strings[..], count, 1u64) {
         true -> {
@@ -503,8 +493,7 @@ machine dedup_strings_step(
     requires read_cursor <= total_count
     requires write_count <= read_cursor
     ensures result <= total_count
-    terminates by total_count - read_cursor
-{
+    terminates by total_count - read_cursor {
     transition read_cursor == total_count {
         true -> write_count,
         false -> {
@@ -547,8 +536,7 @@ machine identities_non_decreasing_loop(
 ) -> bool
     requires count <= identities.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true -> {
@@ -568,8 +556,7 @@ machine sift_down_identities_loop(
 )
     requires heap_size <= identities.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -607,8 +594,7 @@ machine build_identities_heap_loop(
 )
     requires count <= identities.length
     requires next_start <= count
-    terminates by next_start
-{
+    terminates by next_start {
     transition next_start == 0u64 {
         true -> {},
         false -> {
@@ -625,8 +611,7 @@ machine drain_identities_heap_loop(
     heap_size: u64
 )
     requires heap_size <= identities.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -647,8 +632,7 @@ machine sort_identities(
     count: u64
 )
     requires count <= identities.length
-    requires cursor <= count
-{
+    requires cursor <= count {
     let _unused_cursor: u64 = cursor;
     transition count > 1u64 && !identities_non_decreasing_loop(text_pool, @identities[..], count, 1u64) {
         true -> {
@@ -670,8 +654,7 @@ machine dedup_identities_step(
     requires read_cursor <= total_count
     requires write_count <= read_cursor
     ensures result <= total_count
-    terminates by total_count - read_cursor
-{
+    terminates by total_count - read_cursor {
     transition read_cursor == total_count {
         true -> write_count,
         false -> {
@@ -697,8 +680,7 @@ machine find_string_ref(
 ) -> IndexLookup
     requires low <= high
     requires high <= strings.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> IndexLookup { found: false, index: 0u32 },
         false -> {
@@ -742,8 +724,7 @@ machine find_identity_ref(
 ) -> IndexLookup
     requires low <= high
     requires high <= identities.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> IndexLookup { found: false, index: 0u32 },
         false -> {
@@ -791,8 +772,7 @@ machine write_string_bytes_step(
     requires src_start <= text_pool.length
     requires length <= text_pool.length - src_start
     requires cursor <= length
-    terminates by length - cursor
-{
+    terminates by length - cursor {
     transition cursor == length {
         true -> {},
         false -> {
@@ -812,8 +792,7 @@ machine write_string_table_entries(
 ) -> EncodeOutcome
     requires string_count <= strings.length
     requires cursor <= string_count
-    terminates by string_count - cursor
-{
+    terminates by string_count - cursor {
     transition cursor == string_count {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
@@ -863,8 +842,7 @@ machine write_identity_table_entries(
     requires string_count <= strings.length
     requires identity_count <= identities.length
     requires cursor <= identity_count
-    terminates by identity_count - cursor
-{
+    terminates by identity_count - cursor {
     transition cursor == identity_count {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
@@ -920,8 +898,7 @@ machine write_padding_fields_wire(
     requires string_count <= strings.length
     requires end_index <= fields.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
@@ -965,8 +942,7 @@ machine write_u32_list_wire(
 ) -> EncodeOutcome
     requires end_index <= values.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
@@ -992,8 +968,7 @@ machine write_sparse_fields_wire(
     requires string_count <= strings.length
     requires end_index <= sparse_fields.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
@@ -1029,8 +1004,7 @@ machine encode_single_finding_body(
     sparse_fields: @[|model|::TextSlice]
 ) -> EncodeOutcome
     requires string_count <= strings.length
-    requires identity_count <= identities.length
-{
+    requires identity_count <= identities.length {
     let rtag: |wire|::TagDecodeOutcome = |wire|::rule_to_tag(finding.rule);
     let otag: |wire|::TagDecodeOutcome = |wire|::confidence_to_tag(finding.observation);
     let atag: |wire|::TagDecodeOutcome = |wire|::confidence_to_tag(finding.advice);
@@ -1391,8 +1365,7 @@ machine encode_findings_loop(
     requires identity_count <= identities.length
     requires finding_count <= findings.length
     requires cursor <= finding_count
-    terminates by finding_count - cursor
-{
+    terminates by finding_count - cursor {
     transition cursor == finding_count {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {

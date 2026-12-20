@@ -115,8 +115,7 @@ public machine cmp_u32(
     a: u32,
     b: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     match a < b {
         true -> ORD_LESS,
         false ->
@@ -131,8 +130,7 @@ public machine cmp_u64(
     a: u64,
     b: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match a < b {
         true -> ORD_LESS,
         false ->
@@ -147,8 +145,7 @@ public machine cmp_symbol_key(
     a: SymbolKey,
     b: SymbolKey
 ) -> u8
-    reaches none
-{
+    reaches none {
     let c0: u8 = cmp_u32(a.arena_index, b.arena_index);
     match c0 == ORD_EQUAL {
         true -> cmp_u32(a.generation, b.generation),
@@ -162,8 +159,7 @@ public machine identity_cmp(
     right: IdentityKey,
     trait_args: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match left.kind != right.kind {
         true ->
             match left.kind < right.kind {
@@ -218,8 +214,7 @@ public machine identity_cmp(
     ) -> u8
         requires idx <= limit
         reaches none
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx < limit {
             false -> cmp_u64(l_len, r_len),
             true -> {
@@ -245,8 +240,7 @@ public machine find_operand_parameter(
     hint_index: u64,
     parameter: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     match hint_index < parameters.length {
         true -> {
             match parameters[hint_index].symbol == parameter {
@@ -264,8 +258,7 @@ public machine find_operand_parameter(
     ) -> u64
         requires idx <= params.length
         reaches none
-        terminates by params.length - idx
-    {
+        terminates by params.length - idx {
         match idx < params.length {
             false -> params.length,
             true ->
@@ -285,8 +278,7 @@ public machine plan_operand_post_checks(
     parameters: @[TypeParamSummary],
     operands: @[OperandSummary]
 ) -> BindingPassPlan
-    reaches none
-{
+    reaches none {
     match operands.length == 0u64 {
         true -> BindingPassPlan {
                 status: BIND_OK,
@@ -307,8 +299,7 @@ public machine plan_operand_post_checks(
     ) -> BindingPassPlan
         requires idx <= ops.length, nom_count <= idx, rec_count <= idx
         reaches none
-        terminates by ops.length - idx
-    {
+        terminates by ops.length - idx {
         match idx < ops.length {
             false -> BindingPassPlan {
                     status: BIND_OK,
@@ -361,8 +352,7 @@ public machine type_argument_meets_bounds(
     required_multiplicity: u8,
     actual_multiplicity: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match required_multiplicity == MULT_AFFINE || actual_multiplicity == required_multiplicity {
         true -> BIND_OK,
         false -> BIND_REJECTED_MULTIPLICITY
@@ -375,8 +365,7 @@ public machine judge_nominal_candidates(
     required_trait: u32,
     candidates: @[NominalCandidate]
 ) -> u8
-    reaches none
-{
+    reaches none {
     scan(required_requirement, required_trait, candidates, 0u64, 0u64)
 
     machine scan(
@@ -388,8 +377,7 @@ public machine judge_nominal_candidates(
     ) -> u8
         requires idx <= cands.length, exact_matches <= idx
         reaches none
-        terminates by cands.length - idx
-    {
+        terminates by cands.length - idx {
         match idx < cands.length {
             false ->
                 match exact_matches == 1u64 {
@@ -423,8 +411,7 @@ public machine unify_inferred_lifetimes(
     out_act_decls: @mutable [u32],
     out_act_slots: @mutable [u32]
 ) -> LifetimeInferResult
-    reaches none
-{
+    reaches none {
     step(owner_declaration, pairs, out_req_slots, out_act_decls, out_act_slots, 0u64, 0u64)
 
     machine find_recorded(
@@ -435,8 +422,7 @@ public machine unify_inferred_lifetimes(
     ) -> u64
         requires idx <= len, len <= req_slots.length
         reaches none
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx < len {
             false -> len,
             true ->
@@ -458,8 +444,7 @@ public machine unify_inferred_lifetimes(
     ) -> LifetimeInferResult
         requires idx <= src.length, count <= req_slots.length, count <= act_decls.length, count <= act_slots.length
         reaches none
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         match idx < src.length {
             false -> LifetimeInferResult { status: BIND_OK, count: count },
             true -> {
@@ -503,8 +488,7 @@ public machine unify_inferred_lifetimes(
 public machine gate_requirement_preparation(
     input: RequirementPrepInput
 ) -> u8
-    reaches none
-{
+    reaches none {
     match input.param_count == 0u64 && input.keeps_declared_signatures {
         true -> BIND_SKIPPED_OPEN_OR_UNCHANGED,
         false ->
@@ -542,8 +526,7 @@ machine find_req_region_step(
     requires req_regions.length <= 1000000u64
     requires index <= count
     ensures result <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index == count {
         true -> count,
         false ->
@@ -569,8 +552,7 @@ public machine record_inferred_owner_lifetime_match(
 ) -> OwnerLifetimeRecordResult
     requires bound_req.length <= 1000000u64
     requires bound_act.length == bound_req.length
-    requires count <= bound_req.length
-{
+    requires count <= bound_req.length {
     match req_decl != owner_declaration {
         true -> OwnerLifetimeRecordResult { status: BIND_OK, count: count },
         false ->
@@ -603,8 +585,7 @@ public machine needs_applied_schema_instantiation(
     earlier_binding_count: u64,
     lifetime_binding_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     earlier_binding_count > 0u64 || lifetime_binding_count > 0u64
 }
 
@@ -613,7 +594,6 @@ public machine bound_argument_needs_substitution(
     bound_ref: u64,
     written_ref: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     substitution_count > 0u64 || bound_ref != written_ref
 }

@@ -48,8 +48,7 @@ machine text_range_valid(
     range: |pr|::TextRange,
     pool_len: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     range.start <= MAX_POOL_LEN && range.len <= MAX_POOL_LEN && range.start <= pool_len && range.len <= pool_len - range.start
 }
 
@@ -57,8 +56,7 @@ machine digest_cmp(
     a: [u8; 32],
     b: [u8; 32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     cmp(a, b, 0u64)
 
     machine cmp(
@@ -68,8 +66,7 @@ machine digest_cmp(
     ) -> u8
         requires i <= 32u64
         reaches none
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition {
             i >= 32u64 -> 0u8,
             a[i] < b[i] -> 1u8,
@@ -83,8 +80,7 @@ machine bytes_cmp(
     a: @[u8],
     b: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     cmp(a, b, 0u64)
 
     machine cmp(
@@ -94,8 +90,7 @@ machine bytes_cmp(
     ) -> u8
         requires i <= a.length && i <= b.length
         reaches none
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition {
             i >= a.length ->
                 match a.length < b.length {
@@ -116,8 +111,7 @@ machine text_cmp(
     pool_b: @[u8],
     b: |pr|::TextRange
 ) -> u8
-    reaches none
-{
+    reaches none {
     match a.start <= MAX_POOL_LEN && a.len <= MAX_POOL_LEN && a.start + a.len <= pool_a.length && b.start <= MAX_POOL_LEN && b.len <= MAX_POOL_LEN
             && b.start + b.len <= pool_b.length {
         true -> {
@@ -135,8 +129,7 @@ machine row_cmp(
     b: AcceptedPermissionRow,
     pool_b: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let dk: u8 = digest_cmp(a.key_digest, b.key_digest);
     match dk != 0u8 {
         true -> dk,
@@ -151,8 +144,7 @@ public machine check_acceptance_subject(
     package: |sp|::PackageKeyIdentity,
     target: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match header.schema_version != |pr|::PACKAGE_POLICY_ROW_VERSION {
         true -> ACCEPT_ERR_OBSOLETE_SCHEMA,
         false ->
@@ -167,8 +159,7 @@ public machine policy_row_accepted_entry(
     row: |pr|::PackagePolicyRow,
     key_pool: @[u8]
 ) -> AcceptedEntryResult
-    reaches none
-{
+    reaches none {
     mutable zero_key: [u8; 32];
     match row.key_bytes.start <= MAX_POOL_LEN && row.key_bytes.len <= MAX_POOL_LEN && row.key_bytes.start + row.key_bytes.len <= key_pool.length {
         true -> {
@@ -203,8 +194,7 @@ public machine compare_permission_rows(
     scratch_cand: @mutable [AcceptedPermissionRow],
     scratch_acc: @mutable [AcceptedPermissionRow]
 ) -> CompareRowsResult
-    reaches none
-{
+    reaches none {
     match !accepted_rows_valid(accepted_rows, accepted_text_pool.length, 0u64) || !candidate_rows_valid(
             candidate_rows,
             candidate_key_pool.length,
@@ -379,8 +369,7 @@ public machine compare_permission_rows(
     ) -> bool
         requires i <= rows.length
         reaches none
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match text_range_valid(rows[i].canonical_text, pool_len) {
@@ -399,8 +388,7 @@ public machine compare_permission_rows(
     ) -> bool
         requires i <= cands.length
         reaches none
-        terminates by cands.length - i
-    {
+        terminates by cands.length - i {
         transition i < cands.length {
             true -> {
                 let row: |pr|::PackagePolicyRow = cands[i];
@@ -425,8 +413,7 @@ public machine compare_permission_rows(
     ) -> bool
         requires i >= 1u64 && i <= rows.length
         reaches none
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match row_cmp(rows[i - 1u64], pool, rows[i], pool) >= 2u8 {
@@ -446,8 +433,7 @@ public machine compare_permission_rows(
         span: u64
     ) -> bool
         reaches none
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> false,
             true -> {
@@ -494,8 +480,7 @@ public machine compare_permission_rows(
     ) -> bool
         requires pos <= accepted.length
         reaches none
-        terminates by accepted.length - pos
-    {
+        terminates by accepted.length - pos {
         transition pos < accepted.length {
             true ->
                 match row_cmp(accepted[pos], acc_pool, cand, cand_pool) == 0u8 {
@@ -522,8 +507,7 @@ public machine compare_permission_rows(
         requires idx <= cands.length && written <= out.length && unacc_count <= idx
         ensures result.written <= out.length
         reaches none
-        terminates by cands.length - idx
-    {
+        terminates by cands.length - idx {
         transition idx < cands.length {
             true -> {
                 let row: |pr|::PackagePolicyRow = cands[idx];
@@ -620,8 +604,7 @@ public machine compare_permission_rows(
     )
         requires src.length <= dst.length && i <= src.length
         reaches none
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[i];
@@ -639,8 +622,7 @@ public machine compare_permission_rows(
     )
         requires slot_index < rows.length
         reaches none
-        terminates by slot_index
-    {
+        terminates by slot_index {
         transition slot_index > 0u64 {
             true -> {
                 let prev_index: u64 = slot_index - 1u64;
@@ -668,8 +650,7 @@ public machine compare_permission_rows(
     )
         requires row_index <= rows.length
         reaches none
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 transition row_index > 0u64 {
@@ -702,8 +683,7 @@ public machine compare_permission_rows(
     ) -> bool
         requires a.length == b.length && i <= a.length
         reaches none
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match row_cmp(a[i], pool_a, b[i], pool_b) == 0u8 {

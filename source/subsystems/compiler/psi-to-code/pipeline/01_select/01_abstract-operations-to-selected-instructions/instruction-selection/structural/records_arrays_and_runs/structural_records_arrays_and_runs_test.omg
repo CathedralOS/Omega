@@ -10,16 +10,14 @@ public trait StructuralRecordsArraysAndRunsTests {
 public data StructuralRecordsArraysAndRunsTestFn = machine() crashes? Trap;
 
 public machine run_structural_records_arrays_and_runs_test<const Test: StructuralRecordsArraysAndRunsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -30,8 +28,7 @@ machine assert_true(
 
 public machine test_record_covered_ranges_and_fragments()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw: [|rr|::ByteRange; 4] = [
         |rr|::ByteRange { start: 0u64, end: 8u64 },
         |rr|::ByteRange { start: 8u64, end: 12u64 },
@@ -72,8 +69,7 @@ public machine test_record_covered_ranges_and_fragments()
 
 public machine test_byte_slice_aliases_and_run_partitions()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|rr|::can_pool_byte_literal(true, 16u64, 16u64, 8u64, 4u64));
     assert_true(!|rr|::can_pool_byte_literal(true, 16u64, 16u64, 2u64, 4u64));
 
@@ -117,8 +113,7 @@ public machine test_byte_slice_aliases_and_run_partitions()
 
 public machine test_wrapper_forwarding_and_outgoing_stack_span()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|rr|::can_forward_wrapper_record_fragments(true, false, true, false));
     assert_true(!|rr|::can_forward_wrapper_record_fragments(false, false, true, false));
     assert_true(!|rr|::can_forward_wrapper_record_fragments(true, true, true, false));
@@ -184,8 +179,7 @@ public machine test_wrapper_forwarding_and_outgoing_stack_span()
 
 public machine test_structural_runs_fail_closed_soundness()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unsorted or inverted ranges fail closed in merge_sorted_covered_ranges without mutating out.
     let sentinel: |rr|::ByteRange = |rr|::ByteRange { start: 77u64, end: 88u64 };
     mutable out: [|rr|::ByteRange; 2] = [sentinel, sentinel];
@@ -286,8 +280,7 @@ machine scalar_field(
 
 public machine test_record_establish_all_five_paths()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 20u32);
     mutable insts: [|ral|::RaInst; 64];
     mutable footprints: [|ral|::RaFootprint; 32];
@@ -512,8 +505,7 @@ public machine test_record_establish_all_five_paths()
 
 public machine test_structural_array_establish_and_whole_shape_check()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 30u32);
     mutable insts: [|ral|::RaInst; 32];
     mutable footprints: [|ral|::RaFootprint; 32];
@@ -656,8 +648,7 @@ public machine test_structural_array_establish_and_whole_shape_check()
 
 public machine test_wired_records_arrays_and_runs_entrypoints()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::records_arrays_natural_chunk_width(16u64, 0u64) == 8u64);
     assert_true(|ep|::records_arrays_natural_chunk_width(3u64, 1u64) == 1u64);
     assert_true(|ep|::records_arrays_status_is_ok(|ral|::RaStatus::Ok));
@@ -669,8 +660,7 @@ machine init_20_reversed_fragments(
     idx: u64
 )
     requires frags.length == 20u64 && idx <= 20u64
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     transition idx < 20u64 {
         false -> {},
         true -> {
@@ -692,8 +682,7 @@ machine init_40_scalar_record_fields(
     idx: u64
 )
     requires fields.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         false -> {},
         true -> {
@@ -708,8 +697,7 @@ machine init_40_array_elements(
     idx: u64
 )
     requires elems.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         false -> {},
         true -> {
@@ -738,8 +726,7 @@ machine has_zero_bytes_inst(
     idx: u64
 ) -> bool
     requires len <= insts.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false ->
@@ -752,8 +739,7 @@ machine has_zero_bytes_inst(
 
 public machine test_unbounded_records_arrays_and_zeroing_into()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. >16 transport fragments covering [0..80) out of order.
     let empty_ptrs: [|ral|::RaPlacePointer; 0] = [];
     mutable frags20: [|ral|::RaTransportFragment; 20];

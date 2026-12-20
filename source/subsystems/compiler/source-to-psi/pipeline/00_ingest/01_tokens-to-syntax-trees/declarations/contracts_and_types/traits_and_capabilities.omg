@@ -60,8 +60,7 @@ public machine parse_trait(
     pending: @mutable |qualifiers|::Pending,
     signatures: @mutable |declarations|::MachinePage
 ) -> TraitResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> TraitResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -160,8 +159,7 @@ machine trait_header(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> TraitHeader
-    crashes? Trap
-{
+    crashes? Trap {
     transition |generics|::parse_generic_parameters_with_stack(source, stream, cursor, generation, |generics|::Syntax::TraitRequirements, tables, stack) {
         |generics|::Result::Incomplete -> TraitHeader::Incomplete,
         |generics|::Result::Refused { error, site } -> TraitHeader::Refused { error: |expected|::generic_error(stream, site, error) },
@@ -199,8 +197,7 @@ machine parse_trait_parents(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> TraitHeader
-    terminates by remaining
-{
+    terminates by remaining {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
     transition |refs|::parse_type_list_item(source, stream, start, generation, tables, stack) {
         |refs|::TypeResult::Incomplete -> TraitHeader::Incomplete,
@@ -255,8 +252,7 @@ machine trait_body(
     index: u32
 ) -> TraitResult
     terminates by 4294967295u32 - index
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let word: @[u8] = match cursor.pos < cursor.end {
@@ -378,8 +374,7 @@ public machine parse_capability(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> CapabilityResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> CapabilityResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -425,8 +420,7 @@ machine capability_body(
 ) -> CapabilityResult
     requires slot <= tables.capability_members.length
     terminates by tables.capability_members.length - slot
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         first > slot -> CapabilityResult::Incomplete,
@@ -483,8 +477,7 @@ machine parse_capability_member(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> MemberResult
-    crashes? Trap
-{
+    crashes? Trap {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     let word: @[u8] = |text|::spelling(source, span);
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -550,8 +543,7 @@ machine parse_capability_state(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> MemberResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -605,8 +597,7 @@ machine state_contracts(
     stack: @mutable |refs|::Stack
 ) -> MemberResult
     terminates by 4294967295u32 - index
-    crashes? Trap
-{
+    crashes? Trap {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     let word: @[u8] = |text|::spelling(source, span);
     let head: |rules|::CapabilityContractHead = |rules|::classify_capability_contract(|input|::cursor_code(stream, cursor), word);

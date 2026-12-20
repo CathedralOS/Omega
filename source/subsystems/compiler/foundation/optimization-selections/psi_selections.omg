@@ -65,8 +65,7 @@ public machine psi_opt_valid(
 public machine psi_opt_bit(
     tag: u8
 ) -> u16
-    requires tag >= 1u8 && tag <= 9u8
-{
+    requires tag >= 1u8 && tag <= 9u8 {
     1u16 << (tag as u16)
 }
 
@@ -103,8 +102,7 @@ const VALID_PSI_OPT_MASK: u16 = 1022u16;
 public machine psi_selections_count(
     sel: PsiOptimizationSelections
 ) -> u64
-    ensures result <= 9u64
-{
+    ensures result <= 9u64 {
     count_loop(sel.mask & VALID_PSI_OPT_MASK, 0u64, 0u64)
 
     machine count_loop(
@@ -114,8 +112,7 @@ public machine psi_selections_count(
     ) -> u64
         requires step_index <= 9u64 && acc <= step_index
         ensures result <= 9u64
-        terminates by 9u64 - step_index
-    {
+        terminates by 9u64 - step_index {
         transition mask != 0u16 && step_index < 9u64 {
             true -> count_loop(mask & (mask - 1u16), step_index + 1u64, acc + 1u64),
             _ -> acc
@@ -135,8 +132,7 @@ public machine psi_selections_from_tags(
         dups: u16
     ) -> PsiSelectionsBuildResult
         requires tag_index <= tags.length
-        terminates by tags.length - tag_index
-    {
+        terminates by tags.length - tag_index {
         transition tag_index < tags.length {
             true -> {
                 let tag: u8 = tags[tag_index];
@@ -178,8 +174,7 @@ public machine psi_selections_from_tags(
         tag: u8
     ) -> u8
         requires tag >= 1u8 && tag <= 10u8
-        terminates by 10u8 - tag
-    {
+        terminates by 10u8 - tag {
         transition tag <= 9u8 && (mask >>(tag as u16)) != 0u16 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
@@ -196,8 +191,7 @@ public machine psi_selections_to_tags(
     out: @mutable [u8]
 ) -> u64
     requires out.length >= 9u64
-    ensures result <= 9u64
-{
+    ensures result <= 9u64 {
     emit(sel.mask & VALID_PSI_OPT_MASK, 1u8, out, 0u64)
 
     machine emit(
@@ -210,8 +204,7 @@ public machine psi_selections_to_tags(
         requires pos <= (tag - 1u8) as u64
         requires out.length >= 9u64
         ensures result <= 9u64
-        terminates by 10u8 - tag
-    {
+        terminates by 10u8 - tag {
         transition tag <= 9u8 && (mask >>(tag as u16)) != 0u16 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
@@ -256,8 +249,7 @@ public machine psi_selections_encode(
         byte_index: u64
     )
         requires byte_index <= 8u64 && out.length >= 16u64
-        terminates by 8u64 - byte_index
-    {
+        terminates by 8u64 - byte_index {
         transition byte_index < 8u64 {
             true -> {
                 out[byte_index] = PSI_ENCODING_MAGIC[byte_index];
@@ -276,8 +268,7 @@ public machine psi_selections_encode(
     ) -> u64
         requires tag >= 1u8 && tag <= 10u8
         requires pos <= limit && limit <= out.length
-        terminates by 10u8 - tag
-    {
+        terminates by 10u8 - tag {
         transition tag <= 9u8 && (mask >>(tag as u16)) != 0u16 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
@@ -323,8 +314,7 @@ public machine psi_selections_decode(
         byte_index: u64
     ) -> bool
         requires encoded.length >= 16u64 && byte_index <= 8u64
-        terminates by 8u64 - byte_index
-    {
+        terminates by 8u64 - byte_index {
         transition byte_index < 8u64 {
             true ->
                 match encoded[byte_index] == PSI_ENCODING_MAGIC[byte_index] {
@@ -338,8 +328,7 @@ public machine psi_selections_decode(
     machine decode_header(
         encoded: @[u8]
     ) -> PsiDecodeResult
-        requires encoded.length >= 16u64
-    {
+        requires encoded.length >= 16u64 {
         let version: u32 = |cb|::u32_from_le_bytes(encoded[8u64], encoded[9u64], encoded[10u64], encoded[11u64]);
         match version != PSI_ENCODING_VERSION {
             true -> PsiDecodeResult {
@@ -380,8 +369,7 @@ public machine psi_selections_decode(
         mask: u16
     ) -> PsiDecodeResult
         requires byte_index <= encoded.length
-        terminates by encoded.length - byte_index
-    {
+        terminates by encoded.length - byte_index {
         transition byte_index < encoded.length {
             true -> {
                 let tag: u8 = encoded[byte_index];

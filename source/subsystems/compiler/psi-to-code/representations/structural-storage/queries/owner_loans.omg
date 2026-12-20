@@ -72,8 +72,7 @@ machine zero_visit_state_prefix(
     decl_index: u64
 )
     requires count <= visit_state.length && decl_index <= count
-    terminates by count - decl_index
-{
+    terminates by count - decl_index {
     transition decl_index < count {
         false -> {},
         true -> {
@@ -148,8 +147,7 @@ machine dfs_view_carrier(
     remaining_steps: u64
 ) -> bool
     requires depth <= stack.length && decls.length <= visit_state.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match depth == 0u64 {
         true -> true,
         _ ->

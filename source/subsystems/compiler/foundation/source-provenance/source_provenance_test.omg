@@ -18,8 +18,7 @@ public trait SourceProvenanceTests {
 public data ProvTestFn = machine(bufs: @mutable ProvTestBufs) crashes? Trap;
 
 public machine with_prov_bufs<const Test: ProvTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ProvTestBufs;
     Test(@mutable bufs);
 }
@@ -27,17 +26,17 @@ public machine with_prov_bufs<const Test: ProvTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -54,8 +53,7 @@ machine digest_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -71,8 +69,7 @@ public machine test_streaming_toolchain_owned_identity_matches_materialized(
     bufs: @mutable ProvTestBufs
 )
     satisfies SourceProvenanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: [u8; 18] = "machine main() {}\n";
     let ns: [u8; 5] = "omega";
     let path_pool: [u8; 12] = "coremath.omg";
@@ -125,8 +122,7 @@ public machine test_rejects_invalid_coordinates_and_paths(
     bufs: @mutable ProvTestBufs
 )
     satisfies SourceProvenanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(!|prov|::package_key_is_valid(|prov|::package_key_zero()));
     mutable pk_bytes: [u8; 32];
     pk_bytes[0u64] = 7u8;
@@ -191,8 +187,7 @@ machine verify_streaming_case(
     content_digest: [u8; 32]
 )
     requires comp_starts.length == comp_lens.length
-    crashes? Trap
-{
+    crashes? Trap {
     let domain: [u8; 12] = "test-domain\0";
     let expected_len: u64 = |prov|::canonical_consumed_unit_len(has_package, has_namespace, namespace.length, comp_lens);
     let enc: |prov|::ConsumedUnitEncodeResult = |prov|::append_canonical_consumed_unit(
@@ -252,8 +247,7 @@ public machine test_streaming_hash_canonical_consumed_unit_matches_materialized_
     bufs: @mutable ProvTestBufs
 )
     satisfies SourceProvenanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pkg: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_digest(9u8) };
     let zero_pkg: |prov|::PackageKeyIdentity = |prov|::package_key_zero();
     let empty_ns: [u8; 0] = [];

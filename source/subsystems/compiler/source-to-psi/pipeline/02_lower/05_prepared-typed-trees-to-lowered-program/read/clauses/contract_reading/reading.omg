@@ -107,8 +107,7 @@ machine is_clause_predicate_loop(
     steps_left: u64
 ) -> PredicateScanResult
     requires sp <= stack.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match sp == 0u64 {
         true -> PredicateScanResult { ok: true, matched: false },
         false ->
@@ -196,8 +195,7 @@ machine has_guarded_false_loop(
     steps_left: u64
 ) -> PredicateScanResult
     requires sp <= stack.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match sp == 0u64 {
         true -> PredicateScanResult { ok: true, matched: false },
         false ->
@@ -265,8 +263,7 @@ machine connective_parts_loop(
     requires sp <= stack.length
     requires out_len <= out.length
     ensures result.out_len <= out.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match sp == 0u64 {
         true -> FlattenResult { ok: true, out_len: out_len },
         false ->
@@ -320,8 +317,7 @@ public machine connective_parts(
     stack: @mutable [u64],
     out: @mutable [u64]
 ) -> FlattenResult
-    ensures result.out_len <= out.length
-{
+    ensures result.out_len <= out.length {
     match stack.length > 0u64 {
         false -> FlattenResult { ok: false, out_len: 0u64 },
         true -> {
@@ -409,8 +405,7 @@ machine lookup_arg_loop(
     idx: u64
 ) -> ArgLookupResult
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx < bindings.length {
         false -> ArgLookupResult { found: false, frame: 0u64, arg_expr: 0u64 },
         true -> {

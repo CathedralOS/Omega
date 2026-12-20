@@ -70,8 +70,7 @@ public machine classify_host_address_argument(
     value_is_host_provenance: bool,
     raw_address: u64
 ) -> HostAddressCheck
-    reaches none
-{
+    reaches none {
     match carrier_is_host_address {
         false -> HostAddressCheck { status: HOST_ADDRESS_INVALID_CARRIER, address: 0u64 },
         true ->
@@ -99,8 +98,7 @@ machine checked_multiply_u64_loop(
     accumulator: u64
 ) -> CheckedProduct
     reaches none
-    terminates by factor_right
-{
+    terminates by factor_right {
     match factor_right == 0u64 {
         true -> CheckedProduct { overflowed: false, value: accumulator },
         false -> {
@@ -132,8 +130,7 @@ machine checked_multiply_u64(
     factor_left: u64,
     factor_right: u64
 ) -> CheckedProduct
-    reaches none
-{
+    reaches none {
     checked_multiply_u64_loop(factor_left, factor_right, 0u64)
 }
 
@@ -146,8 +143,7 @@ machine has_duplicate_position_before(
     requires limit_index <= dimensions.length
     requires scan_index <= limit_index
     reaches none
-    terminates by limit_index - scan_index
-{
+    terminates by limit_index - scan_index {
     match scan_index == limit_index {
         true -> false,
         false ->
@@ -177,8 +173,7 @@ machine validate_repetition_dimensions(
     requires dimension_count <= dimensions.length
     requires dimension_index <= dimension_count
     reaches none
-    terminates by dimension_count - dimension_index
-{
+    terminates by dimension_count - dimension_index {
     match dimension_index == dimension_count {
         true -> VALIDATE_DIMS_ACTIVE,
         false -> {
@@ -226,8 +221,7 @@ machine find_repetition_for_position(
     requires dimension_count <= dimensions.length
     requires dimension_index <= dimension_count
     reaches none
-    terminates by dimension_count - dimension_index
-{
+    terminates by dimension_count - dimension_index {
     match dimension_index == dimension_count {
         true -> INDEX_ABSENT,
         false ->
@@ -254,8 +248,7 @@ machine match_reference_segments(
     requires segment_index <= segment_count
     requires dimension_count <= dimensions.length
     reaches none
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     match segment_index == segment_count {
         true -> {
             let valid_pointer_slot: bool = (region_byte_size == 8u64) && ((current_offset % 8u64) == 0u64) && (current_offset <= allocation_byte_size)
@@ -329,8 +322,7 @@ public machine resolve_reference_slot_offset(
     dimensions: @[PointerRepetitionDimension],
     dimension_count: u64
 ) -> ReferenceSlotOffsetResult
-    reaches none
-{
+    reaches none {
     match template_count > template_segments.length || actual_count > actual_segments.length || dimension_count > dimensions.length {
         true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_INVALID_RECIPE, byte_offset: 0u64 },
         false -> {
@@ -367,8 +359,7 @@ machine verify_contiguous_bytes_loop(
     requires byte_count <= byte_offsets.length
     requires byte_index <= byte_count
     reaches none
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     match byte_index == byte_count {
         true -> BYTE_LOAN_OK,
         false -> {
@@ -393,8 +384,7 @@ public machine verify_byte_loan_window(
     is_typed_root: bool,
     home_extent: u64
 ) -> ByteLoanWindowResult
-    reaches none
-{
+    reaches none {
     match byte_count > byte_offsets.length {
         true -> ByteLoanWindowResult { status: BYTE_LOAN_OUT_OF_BOUNDS, base_offset: 0u64 },
         false ->
@@ -436,8 +426,7 @@ machine clear_u64_table(
     requires entry_count <= table.length
     requires entry_index <= entry_count
     reaches none
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count {
         true -> ORDINALS_OK,
         false -> {
@@ -459,8 +448,7 @@ machine compute_kind_indices_loop(
     requires parameter_count <= kind_index_by_formal.length
     requires formal_index <= parameter_count
     reaches none
-    terminates by parameter_count - formal_index
-{
+    terminates by parameter_count - formal_index {
     match formal_index == parameter_count {
         true -> ORDINALS_OK,
         false ->
@@ -513,8 +501,7 @@ machine scatter_ordinals_loop(
     requires parameter_count <= seen_formal.length
     requires row_index <= parameter_count
     reaches none
-    terminates by parameter_count - row_index
-{
+    terminates by parameter_count - row_index {
     match row_index == parameter_count {
         true -> ORDINALS_OK,
         false -> {
@@ -552,8 +539,7 @@ machine resolve_kind_indices_for_native_loop(
     requires parameter_count <= kind_index_by_native_out.length
     requires native_ordinal <= parameter_count
     reaches none
-    terminates by parameter_count - native_ordinal
-{
+    terminates by parameter_count - native_ordinal {
     match native_ordinal == parameter_count {
         true -> ORDINALS_OK,
         false -> {
@@ -587,8 +573,7 @@ public machine validate_native_parameter_ordinals(
     scratch_seen_formal: @mutable [u64],
     scratch_kind_by_formal: @mutable [u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let lengths_ok: bool = (parameter_count <= native_ordinals.length) && (parameter_count <= formal_ordinals.length) && (parameter_count <= parameter_kinds.length)
         && (parameter_count <= formal_by_native_out.length) && (parameter_count <= kind_index_by_native_out.length) && (parameter_count <= scratch_seen_formal.length)
         && (parameter_count <= scratch_kind_by_formal.length);
@@ -634,8 +619,7 @@ public machine validate_native_parameter_transport(
     expected_byte_size: u64,
     expected_alignment: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match parameter_kind == PARAMETER_KIND_SCALAR {
         true ->
             (!physical_is_borrowed_class) && (shape_byte_size == expected_byte_size) && (physical_byte_size == expected_byte_size) && ((shape_class == SHAPE_CLASS_INTEGER)
@@ -684,8 +668,7 @@ public data OriginalHomeTable [copy] {
 
 public machine original_home_table_empty(
 ) -> OriginalHomeTable
-    reaches none
-{
+    reaches none {
     zero_value::<OriginalHomeTable>()
 }
 
@@ -693,8 +676,7 @@ machine original_home_hash(
     namespace_id: u64,
     allocation_id: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let ns_low: u64 = namespace_id & 4294967295u64;
     let ns_high: u64 = (namespace_id >> 32u64) & 4294967295u64;
     let alloc_low: u64 = allocation_id & 4294967295u64;
@@ -713,8 +695,7 @@ machine original_home_linear_find(
     requires limit <= ORIGINAL_HOME_MAX_ENTRIES
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index == limit {
         true -> INDEX_ABSENT,
         false -> {
@@ -736,8 +717,7 @@ machine original_home_probe_find(
 ) -> u64
     requires slot_position < ORIGINAL_HOME_SLOT_COUNT
     reaches none
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 {
         true -> INDEX_ABSENT,
         false -> {
@@ -774,8 +754,7 @@ machine original_home_find_entry(
     namespace_id: u64,
     allocation_id: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match table.entry_count > ORIGINAL_HOME_MAX_ENTRIES {
         true -> INDEX_ABSENT,
         false ->
@@ -794,8 +773,7 @@ public machine original_home_table_get(
     namespace_id: u64,
     allocation_id: u64
 ) -> OriginalHomeLookup
-    reaches none
-{
+    reaches none {
     let entry_index: u64 = original_home_find_entry(table, namespace_id, allocation_id);
     match entry_index == INDEX_ABSENT || entry_index >= ORIGINAL_HOME_MAX_ENTRIES {
         true -> OriginalHomeLookup { found: false, home_index: 0u64 },
@@ -815,8 +793,7 @@ machine original_home_place_slot(
     requires entry_index < ORIGINAL_HOME_MAX_ENTRIES
     requires slot_position < ORIGINAL_HOME_SLOT_COUNT
     reaches none
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 {
         true -> {},
         false ->
@@ -837,8 +814,7 @@ machine original_home_rehash_loop(
     requires limit <= ORIGINAL_HOME_MAX_ENTRIES
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index == limit {
         true -> {},
         false -> {
@@ -856,8 +832,7 @@ public machine original_home_table_insert(
     allocation_id: u64,
     home_index: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let existing_index: u64 = original_home_find_entry(table, namespace_id, allocation_id);
     match existing_index != INDEX_ABSENT && existing_index < ORIGINAL_HOME_MAX_ENTRIES {
         true -> {
@@ -903,8 +878,7 @@ public data OriginalHomeTableHeader [copy] {
 
 public machine original_home_table_header_empty(
 ) -> OriginalHomeTableHeader
-    reaches none
-{
+    reaches none {
     OriginalHomeTableHeader { entry_count: 0u64, use_slots: false }
 }
 
@@ -914,8 +888,7 @@ machine clear_u32_slots_loop(
 )
     requires index <= slots.length
     reaches none
-    terminates by slots.length - index
-{
+    terminates by slots.length - index {
     transition index == slots.length {
         true -> {},
         false -> {
@@ -936,8 +909,7 @@ machine original_home_linear_find_slice(
     requires entry_index <= limit
     ensures result == INDEX_ABSENT || result < limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index == limit {
         true -> INDEX_ABSENT,
         false -> {
@@ -963,8 +935,7 @@ machine original_home_probe_find_slice(
     requires slot_position < slots.length
     ensures result == INDEX_ABSENT || result < limit
     reaches none
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 {
         true -> INDEX_ABSENT,
         false -> {
@@ -1005,8 +976,7 @@ machine original_home_find_entry_slice(
 ) -> u64
     requires entry_count <= entries.length
     ensures result == INDEX_ABSENT || result < entry_count
-    reaches none
-{
+    reaches none {
     match use_slots && slots.length > 0u64 {
         false -> original_home_linear_find_slice(entries, namespace_id, allocation_id, 0u64, entry_count),
         true -> {
@@ -1025,8 +995,7 @@ machine original_home_place_slot_slice(
     requires entry_index < 4294967295u64
     requires slot_position < slots.length
     reaches none
-    terminates by probes_left
-{
+    terminates by probes_left {
     transition probes_left == 0u64 {
         true -> {},
         false -> {
@@ -1057,8 +1026,7 @@ machine original_home_rehash_slice_loop(
     requires slots.length > 0u64
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     transition entry_index == limit {
         true -> {},
         false -> {
@@ -1079,8 +1047,7 @@ public machine original_home_table_get_slice(
     namespace_id: u64,
     allocation_id: u64
 ) -> OriginalHomeLookup
-    reaches none
-{
+    reaches none {
     match hdr.entry_count <= entries.length {
         false -> OriginalHomeLookup { found: false, home_index: 0u64 },
         true -> {
@@ -1102,8 +1069,7 @@ public machine original_home_table_insert_slice(
     allocation_id: u64,
     home_index: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match hdr.entry_count <= entries.length {
         false -> false,
         true -> {

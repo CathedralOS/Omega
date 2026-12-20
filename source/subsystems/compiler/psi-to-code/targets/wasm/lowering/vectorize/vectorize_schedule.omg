@@ -372,8 +372,7 @@ machine empty_demand(
 
 machine invalid_schedule(
 ) -> VectorScheduleResult
-    ensures !result.valid && result.step_count == 0u64 && result.broadcast_count == 0u64
-{
+    ensures !result.valid && result.step_count == 0u64 && result.broadcast_count == 0u64 {
     VectorScheduleResult {
         valid: false,
         step_count: 0u64,
@@ -498,8 +497,7 @@ machine find_broadcast_loop(
 ) -> u64
     requires count <= out_broadcasts.length && cursor <= count
     ensures result <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor < count {
         false -> count,
         true -> {
@@ -517,8 +515,7 @@ machine find_or_insert_broadcast(
     source: @VectorUniform
 ) -> BroadcastInsertResult
     requires count <= out_broadcasts.length
-    ensures result.next_count <= out_broadcasts.length
-{
+    ensures result.next_count <= out_broadcasts.length {
     let found: u64 = find_broadcast_loop(@out_broadcasts[..], count, source, 0u64);
     transition found < count {
         true -> BroadcastInsertResult { ok: true, slot: found, next_count: count, added: false },
@@ -545,8 +542,7 @@ machine clear_reused_loop(
     cursor: u64
 )
     requires count <= out_reused.length && cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor < count {
         false -> {},
         true -> {
@@ -559,8 +555,7 @@ machine clear_reused_loop(
 machine lanes_for_bytes(
     lane_bytes: u64
 ) -> u32
-    ensures result == 0u32 || result == 4u32 || result == 8u32 || result == 16u32
-{
+    ensures result == 0u32 || result == 4u32 || result == 8u32 || result == 16u32 {
     transition lane_bytes == 1u64 {
         true -> 16u32,
         false -> {
@@ -590,8 +585,7 @@ machine finish_schedule(
     demand_in: |sc|::WasmSimd128,
     flags: ScheduleFlags
 ) -> VectorScheduleResult
-    ensures result.step_count <= step_count && result.broadcast_count <= broadcast_count
-{
+    ensures result.step_count <= step_count && result.broadcast_count <= broadcast_count {
     transition scheduled_count == node_count && demand_in.loads > 0u16 {
         false -> invalid_schedule(),
         true -> {
@@ -703,8 +697,7 @@ machine schedule_dfs_step(
     requires pending_len <= pending.length && pending.length == MAX_DFS_STACK
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
-    terminates by rem_steps
-{
+    terminates by rem_steps {
     transition pending_len == 0u64 {
         true -> finish_schedule(target, bound, lane_bytes, node_count, scheduled_count, step_count, broadcast_count, reused_count, capacity, demand, flags),
         false -> {
@@ -803,8 +796,7 @@ machine schedule_visit_unready(
     requires base_len < pending.length && pending.length == MAX_DFS_STACK
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
-    terminates by rem_steps
-{
+    terminates by rem_steps {
     transition rem_steps == 0u64 {
         true -> invalid_schedule(),
         false -> {
@@ -1049,8 +1041,7 @@ machine schedule_visit_ready(
     requires base_len < pending.length && pending.length == MAX_DFS_STACK
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
-    terminates by rem_steps
-{
+    terminates by rem_steps {
     transition rem_steps == 0u64 || step_count >= out_steps.length {
         true -> invalid_schedule(),
         false -> {
@@ -1223,8 +1214,7 @@ public machine schedule_counted_loop(
     out_broadcasts: @mutable [VectorUniform]
 ) -> VectorScheduleResult
     requires node_count <= nodes.length && node_count <= out_reused.length
-    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
-{
+    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length {
     let lanes: u32 = lanes_for_bytes(lane_bytes);
     transition lanes == 0u32 || node_count == 0u64 || node_count > MAX_VECTOR_NODES || root >= node_count {
         true -> invalid_schedule(),

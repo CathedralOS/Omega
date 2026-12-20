@@ -172,8 +172,7 @@ machine clear_u8_loop(
     pos: u64
 ) -> u64
     requires pos <= buf.length
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition pos >= buf.length {
         true -> 0u64,
         false -> {
@@ -230,8 +229,7 @@ machine record_inst_uses_loop(
     inst_index: u64
 ) -> u64
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= inst_count || inst_index >= insts.length {
         true -> 0u64,
         false -> {
@@ -250,8 +248,7 @@ machine mark_nonlocal_loop(
     edge_index: u64
 ) -> u64
     requires edge_index <= edge_args.length
-    terminates by edge_args.length - edge_index
-{
+    terminates by edge_args.length - edge_index {
     transition edge_index >= count || edge_index >= edge_args.length {
         true -> 0u64,
         false -> {
@@ -372,8 +369,7 @@ machine lower_bound_seen(
     ) -> u64
         requires low_index <= rows.length && span_length <= rows.length - low_index
         ensures result <= rows.length
-        terminates by span_length
-    {
+        terminates by span_length {
         transition span_length > 0u64 {
             false -> low_index,
             true -> {
@@ -405,8 +401,7 @@ machine shift_seen_right(
     cursor_index: u64
 )
     requires insert_pos <= cursor_index && cursor_index < seen.length
-    terminates by cursor_index - insert_pos
-{
+    terminates by cursor_index - insert_pos {
     transition cursor_index > insert_pos {
         true -> {
             seen[cursor_index] = seen[cursor_index - 1u64];
@@ -439,8 +434,7 @@ machine clear_repl_map_loop(
     pos: u64
 ) -> u64
     requires pos <= buf.length
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition pos >= buf.length {
         true -> 0u64,
         false -> {
@@ -456,8 +450,7 @@ machine clear_bool_loop(
     limit: u64
 ) -> u64
     requires pos <= buf.length
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition pos >= limit || pos >= buf.length {
         true -> 0u64,
         false -> {
@@ -489,8 +482,7 @@ machine cse_scan_block_loop(
     st: ScanBlockState
 ) -> ScanBlockState
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= inst_count || inst_index >= insts.length || inst_index >= delete_flags.length {
         true -> st,
         false -> {
@@ -666,8 +658,7 @@ machine rewrite_and_compact_loop(
     write_pos: u64
 ) -> u64
     requires read_pos <= insts.length
-    terminates by insts.length - read_pos
-{
+    terminates by insts.length - read_pos {
     transition read_pos >= inst_count || read_pos >= insts.length || read_pos >= delete_flags.length {
         true -> write_pos,
         false -> {

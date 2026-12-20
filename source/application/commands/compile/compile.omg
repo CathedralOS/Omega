@@ -39,8 +39,7 @@ public machine list_profiles(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let end: u64 = match |argv|::ProcessArgumentReader::read_argument(root_arg_index, argument) {
         |argv|::ArgumentRead::Ok { length } -> blocks? |profiles|::select_file(argument, length),
         _ -> 0
@@ -57,8 +56,7 @@ public machine list_profiles(
 machine write_u64_stderr(
     value: u64
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable buf: [u8; 24];
     let len: u64 = format_u64_digits(value, @mutable buf[..]);
     match len > 0 && len <= buf.length {
@@ -71,8 +69,7 @@ machine format_u64_digits(
     value: u64,
     out_buf: @mutable [u8]
 ) -> u64
-    ensures result <= out_buf.length
-{
+    ensures result <= out_buf.length {
     transition value == 0u64 {
         true ->
             match out_buf.length > 0u64 {
@@ -96,8 +93,7 @@ machine format_u64_digits(
     ) -> u64
         requires written <= rev.length
         ensures result <= rev.length
-        terminates by rev.length - written
-    {
+        terminates by rev.length - written {
         transition rem == 0u64 || written >= rev.length {
             true -> written,
             false -> {
@@ -116,8 +112,7 @@ machine format_u64_digits(
         requires count <= rev.length
         requires idx <= count
         ensures result <= dst.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count || idx >= dst.length {
             true ->
                 match idx <= dst.length {
@@ -140,8 +135,7 @@ machine check_assumption_file(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition arg_index == 0u64 {
         true -> true,
         false -> {
@@ -189,8 +183,7 @@ machine emit_compile_observations(
     ok: bool,
     start_ticks: u64
 )
-    reaches |process|::StandardError + |time_host|::TimeHost
-{
+    reaches |process|::StandardError + |time_host|::TimeHost {
     match ok && (request.dump_psi || request.dump_checked || request.dump_psi_opt || request.dump_published) {
         true -> {
             match request.dump_psi {
@@ -279,8 +272,7 @@ public machine run_build(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let start_ticks: u64 = match request.timings || request.timings_tsv || request.stats {
         true -> |time_host|::TimeHost::monotonic_ticks(),
         false -> 0u64
@@ -350,8 +342,7 @@ machine count_wildcards(
     found: u64
 ) -> u64
     requires index <= names.ranges.length
-    terminates by names.ranges.length - index
-{
+    terminates by names.ranges.length - index {
     transition {
         names.count < 2 || index >= names.count || index >= names.ranges.length -> found,
         _ -> {
@@ -375,8 +366,7 @@ machine report_group(
 )
     reaches |process|::StandardError
     requires index <= names.ranges.length
-    terminates by names.ranges.length - index
-{
+    terminates by names.ranges.length - index {
     transition {
         count == 0 || index >= names.count || index >= names.ranges.length -> {},
         _ -> {
@@ -410,8 +400,7 @@ machine report_group(
 machine write_count(
     count: u64
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     // At most 63 additional names fit in TargetNames.
     let digits: @[u8] = "0123456789";
     let tens: u64 = count / 10;
@@ -427,8 +416,7 @@ machine report_name(
     wild: bool,
     verbose: bool
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     // Escaping expands each input byte to at most four output bytes.
     mutable output: [u8; 18432];
     let written: u64 = |compile|::render_target_refusal(name, wild, verbose, @mutable output[..]);
@@ -439,8 +427,7 @@ machine report_name(
 }
 
 machine unavailable()
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write_line("omega: command is not yet available in the hosted compiler");
 }
 
@@ -456,8 +443,7 @@ machine open_project(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let root: |argv|::ArgumentRead = match {
         request.root_arg_index != 0 -> |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, argument),
         request.mode in |compile|::ProjectBuildModeKind::Check && request.discovered_length > 0 ->
@@ -528,8 +514,7 @@ machine execute_targets(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let size: u64 = size_of::<BatchWorkspace>();
     let rounded: u64 = |vm|::page_round_up_4k(size);
     transition rounded >= size && rounded > 0 {
@@ -574,8 +559,7 @@ machine prepare_targets(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition slots.length > 0 {
         false -> {
             unavailable();
@@ -611,8 +595,7 @@ machine prepare_batch_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
     let built: bool = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable slabs);
     |page_slabs|::release_project(move slabs);
@@ -632,8 +615,7 @@ machine prepare_batch(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition {
         !request.input.saved -> {
             mutable none: [|prefix|::IdentitySlot; 1];
@@ -690,8 +672,7 @@ machine prepare_indexed(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
     let accepted: bool = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, batch, slabs);
@@ -714,8 +695,7 @@ machine prepare_snapshot(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let host_id: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
     let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
@@ -802,8 +782,7 @@ machine compile_batch(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition rows.length <= 15 {
         false -> {
             unavailable();
@@ -860,8 +839,7 @@ machine report_names(
     reaches |process|::StandardError
     requires index <= rows.length
     requires rows.length <= failed.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index < rows.length {
         false -> {},
         true -> {
@@ -922,8 +900,7 @@ machine plan_targets(
     requires rows.length <= failed.length
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition index < rows.length {
         false -> failures,
         true -> {
@@ -1006,8 +983,7 @@ machine report_preparation(
     path: @[u8],
     verbose: bool
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match row.destination {
         |output|::Destination::Refused { length } -> {
             match length > 0 && length <= row.storage.length {

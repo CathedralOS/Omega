@@ -139,8 +139,7 @@ machine peer_length_bound(
         remaining: u64
     ) -> bool
         requires remaining <= program.comparisons.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> false,
             false -> {
@@ -249,8 +248,7 @@ machine parameter_order(
         remaining: u64
     ) -> |bounds|::Order
         requires remaining <= program.comparisons.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |bounds|::Order { less: true, equal: true, greater: true },
             false -> {
@@ -292,8 +290,7 @@ machine difference_bound_upper_local(
         remaining: u64
     ) -> u32
         requires remaining <= program.guards.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> 0u32,
             false -> {

@@ -20,8 +20,7 @@ public trait Stage02AssemblyTests {
 public data Stage02AssemblyTestFn = machine(bufs: @mutable Stage02AssemblyBufs) crashes? Trap;
 
 public machine with_stage02_assembly_bufs<const Test: Stage02AssemblyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Stage02AssemblyBufs;
     Test(@mutable bufs);
 }
@@ -29,17 +28,17 @@ public machine with_stage02_assembly_bufs<const Test: Stage02AssemblyTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }
@@ -48,8 +47,7 @@ public machine test_assembly_clobber_set_union(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "eax" (0..3), "ecx" (3..6), "edx" (6..9), "flags" (9..14), "ebx" (14..17)
     let pool: [u8; 17] = "eaxecxedxflagsebx";
     let r_eax: |cs|::RegSlice = |cs|::RegSlice { start: 0u32, len: 3u32 };
@@ -81,8 +79,7 @@ public machine test_assembly_register_move_control_routing(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cs|::clobber_reset(@mutable bufs.block_a);
     let write_cr3: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_CR3, |ic|::MOV_REG_ORDINARY);
     let read_cr2: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_ORDINARY, |ic|::MOV_REG_CR2);
@@ -101,8 +98,7 @@ public machine test_assembly_targets_and_arithmetic_immediates(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cs|::clobber_reset(@mutable bufs.block_a);
     let t_any_x86: u8 = |ic|::intersect_asm_target(|ic|::TARGET_ANY, |ic|::TARGET_X86_64);
     let t_x86_arm: u8 = |ic|::intersect_asm_target(|ic|::TARGET_X86_64, |ic|::TARGET_AARCH64);
@@ -127,8 +123,7 @@ public machine test_assembly_privilege_flags_and_packed_contracts(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cs|::clobber_reset(@mutable bufs.block_a);
     let iret_5: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_INTERRUPT_RETURN, 5u32);
     let iret_3: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_INTERRUPT_RETURN, 3u32);
@@ -156,8 +151,7 @@ public machine test_assembly_adjacent_and_machine_exit_validation(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cs|::clobber_reset(@mutable bufs.block_a);
 
     // Adjacent transition from fallthrough into visible next block succeeds.
@@ -209,8 +203,7 @@ public machine test_assembly_label_uniqueness_and_jump_targets(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cs|::clobber_reset(@mutable bufs.block_a);
     mutable blocks: [|cf|::AsmBlockSummary; 2];
     blocks[0u64] = |cf|::AsmBlockSummary {
@@ -283,8 +276,7 @@ public machine test_assembly_flags_policy_and_body_ensures(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cs|::clobber_reset(@mutable bufs.block_a);
     let p_ok: u8 = |cf|::validate_asm_flags_and_scratch_policy(false, true, true, false);
     let p_arm: u8 = |cf|::validate_asm_flags_and_scratch_policy(true, true, false, false);
@@ -302,8 +294,7 @@ public machine test_assembly_scratch_typing_and_flag_materialization_gate(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cs|::clobber_reset(@mutable bufs.block_a);
     let wide_15: u8 = |fs|::classify_scratch_slot_type(15u32, 14u32);
     let wide_20: u8 = |fs|::classify_scratch_slot_type(20u32, 14u32);
@@ -324,8 +315,7 @@ public machine test_assembly_arithmetic_flag_synthesis_and_snapshot_masking(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cs|::clobber_reset(@mutable bufs.block_a);
     // Subtract 5 - 5 = 0: ZF=1 (64), PF=1 (4), CF=0, AF=0, SF=0, OF=0 -> 68.
     let sub_zero: u64 = |fs|::synthesize_arithmetic_flags(|fs|::FLAG_PRODUCER_SUBTRACT, 5u32, 5u32, 0u32);
@@ -347,8 +337,7 @@ public machine test_wired_all_assembly_entrypoints(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. clobbers.omg
     |ae|::asm_clobber_reset(@mutable bufs.block_a);
     require_true(bufs.block_a.len == 0u64);
@@ -376,8 +365,7 @@ machine fill_reg_pool_loop(
     count: u64
 )
     requires pool.length == 320u64 && count <= 80u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let base: u64 = idx * 4u64;
@@ -401,8 +389,7 @@ machine insert_reverse_regs_loop(
 ) -> u64
     requires len <= regs.length && remaining <= 80u64
     ensures result <= regs.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let reg_idx: u64 = remaining - 1u64;
@@ -426,8 +413,7 @@ machine insert_ascending_regs_loop(
 ) -> u64
     requires len <= regs.length && reg_idx <= end_idx && end_idx <= 80u64
     ensures result <= regs.length
-    terminates by end_idx - reg_idx
-{
+    terminates by end_idx - reg_idx {
     transition reg_idx < end_idx {
         true -> {
             let reg: |cs|::RegSlice = |cs|::RegSlice { start: (reg_idx * 4u64) as u32, len: 4u32 };
@@ -447,8 +433,7 @@ machine verify_merged_regs_loop(
     count: u64
 ) -> bool
     requires count <= merged.length && count <= 80u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let expected_start: u32 = (idx * 4u64) as u32;
@@ -466,8 +451,7 @@ machine fill_dirty_u64_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         true -> {
             slots[idx] = 7777u64 + ((idx % 17u64) * 13u64);
@@ -483,8 +467,7 @@ machine build_cfg_blocks_loop(
 )
     requires
     blocks.length == 120u64 && idx <= 120u64
-    terminates by 120u64 - idx
-{
+    terminates by 120u64 - idx {
     transition idx < 120u64 {
         true -> {
             let local_id: u32 = (100u64 + (idx % 60u64)) as u32;
@@ -515,8 +498,7 @@ public machine test_unbounded_clobber_slices_and_indexed_block_validation(
     bufs: @mutable Stage02AssemblyBufs
 )
     satisfies Stage02AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cs|::clobber_reset(@mutable bufs.block_a);
 
     // 1. Unbounded clobber slices: 80 distinct registers (> ASM_MAX_CLOBBERS = 64).

@@ -8,8 +8,7 @@ public trait DescriptorFlowEdgeTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_step_replace_inputs_and_transport_plan()
     satisfies DescriptorFlowEdgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable inputs: [|dfe|::FlowInputRow; 4] = [
         |dfe|::FlowInputRow {
             has_observed: true,
@@ -91,8 +89,7 @@ public machine test_step_replace_inputs_and_transport_plan()
 
 public machine test_borrowed_authority_and_edge_forwarding()
     satisfies DescriptorFlowEdgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: |dfe|::LocKey = |dfe|::LocKey { root: 10u64, path_len: 0u64, prefix_hash: 0u64 };
     let param_loc: |dfe|::LocKey = |dfe|::LocKey { root: 99u64, path_len: 0u64, prefix_hash: 0u64 };
     let ref_child: |dfe|::LocKey = |dfe|::LocKey { root: 10u64, path_len: 1u64, prefix_hash: 5u64 };

@@ -36,8 +36,7 @@ public machine merge_sorted_unique_u64(
     requires lhs_len <= lhs.length
     requires rhs_len <= rhs.length
     requires lhs_len <= out.length
-    requires rhs_len <= out.length - lhs_len
-{
+    requires rhs_len <= out.length - lhs_len {
     merge_step(lhs, lhs_len, rhs, rhs_len, out, 0u64, 0u64, 0u64, lhs_len + rhs_len)
 
     machine copy_tail(
@@ -50,8 +49,7 @@ public machine merge_sorted_unique_u64(
         requires src_len <= src.length
         requires idx <= src_len
         requires out_len <= out.length
-        terminates by src_len - idx
-    {
+        terminates by src_len - idx {
         match idx < src_len && out_len < out.length {
             false -> out_len,
             true -> {
@@ -77,8 +75,7 @@ public machine merge_sorted_unique_u64(
         requires li <= lhs_len
         requires ri <= rhs_len
         requires oi <= out.length
-        terminates by rem
-    {
+        terminates by rem {
         match rem == 0u64 || oi >= out.length {
             true -> oi,
             false ->
@@ -148,8 +145,7 @@ public machine build_incoming_csr_with_scratch(
         ei: u64
     ) -> bool
         requires node_count <= counts.length && ei <= edges.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei >= edges.length {
             true -> true,
             false -> {
@@ -180,8 +176,7 @@ public machine build_incoming_csr_with_scratch(
         max_edges: u64
     ) -> u64
         requires node_count < offsets.length && node_count <= counts_and_cursors.length && idx <= node_count && running <= max_edges
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx >= node_count {
             true -> {
                 offsets[idx] = running;
@@ -208,8 +203,7 @@ public machine build_incoming_csr_with_scratch(
         ei: u64
     )
         requires node_count <= cursors.length && edges.length <= incoming_edges.length && ei <= edges.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             true -> {
                 let e: |pr|::FlowEdgeDesc = edges[ei];
@@ -245,8 +239,7 @@ public machine build_incoming_csr(
     requires node_count <= CSR_MAX_NODES
     requires edges.length <= CSR_MAX_EDGES
     requires offsets.length == CSR_MAX_OFFSETS
-    requires incoming_edges.length == CSR_MAX_EDGES
-{
+    requires incoming_edges.length == CSR_MAX_EDGES {
     mutable cursors: [u64; 16];
     build_incoming_csr_with_scratch(node_count, edges, offsets, incoming_edges, @mutable cursors[..])
 }
@@ -258,8 +251,7 @@ public machine incoming_csr_range_slice(
     dst_idx: u64
 ) -> IncomingRange
     requires node_count < offsets.length
-    requires dst_idx < node_count
-{
+    requires dst_idx < node_count {
     IncomingRange { start: offsets[dst_idx], end: offsets[dst_idx + 1u64] }
 }
 
@@ -270,8 +262,7 @@ public machine incoming_csr_range(
 ) -> IncomingRange
     requires node_count <= CSR_MAX_NODES
     requires offsets.length == CSR_MAX_OFFSETS
-    requires dst_idx < node_count
-{
+    requires dst_idx < node_count {
     incoming_csr_range_slice(offsets, node_count, dst_idx)
 }
 
@@ -321,8 +312,7 @@ machine zero_u64_slice(
     end: u64
 )
     requires pos <= end && end <= buf.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         true -> {
             buf[pos] = 0u64;
@@ -366,8 +356,7 @@ public machine build_forward_csr(
         ei: u64
     ) -> bool
         requires node_count <= counts.length && ei <= edges.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei >= edges.length {
             true -> true,
             false -> {
@@ -398,8 +387,7 @@ public machine build_forward_csr(
         max_edges: u64
     ) -> u64
         requires node_count < offsets.length && node_count <= counts_and_cursors.length && idx <= node_count && running <= max_edges
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx >= node_count {
             true -> {
                 offsets[idx] = running;
@@ -427,8 +415,7 @@ public machine build_forward_csr(
         ei: u64
     )
         requires node_count <= cursors.length && edges.length <= targets.length && edges.length <= edge_ids.length && ei <= edges.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             true -> {
                 let e: |pr|::FlowEdgeDesc = edges[ei];
@@ -489,8 +476,7 @@ public machine compute_entry_reachable_bits(
     ) -> u64
         requires pos <= end && end <= forward_targets.length && tail <= queue.length
         ensures result <= queue.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos >= end {
             true -> tail,
             false -> {
@@ -516,8 +502,7 @@ public machine compute_entry_reachable_bits(
         tail: u64
     ) -> bool
         requires node_count < forward_offsets.length && head <= tail && tail <= queue.length
-        terminates by queue.length - head
-    {
+        terminates by queue.length - head {
         transition head >= tail {
             true -> true,
             false -> {
@@ -589,8 +574,7 @@ public machine predecessor_edge_mask_from_incoming(
     ) -> u64
         requires pos <= end && end <= incoming_edges.length && tail <= queue.length
         ensures result <= queue.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos >= end {
             true -> tail,
             false -> {
@@ -618,8 +602,7 @@ public machine predecessor_edge_mask_from_incoming(
         tail: u64
     ) -> bool
         requires node_count < incoming_offsets.length && head <= tail && tail <= queue.length
-        terminates by queue.length - head
-    {
+        terminates by queue.length - head {
         transition head >= tail {
             true -> true,
             false -> {
@@ -663,8 +646,7 @@ public machine root_in_sorted_summary(
         idx: u64
     ) -> bool
         requires idx <= roots.length
-        terminates by roots.length - idx
-    {
+        terminates by roots.length - idx {
         transition idx >= roots.length {
             true -> false,
             false ->
@@ -682,8 +664,7 @@ public machine root_in_sorted_summary(
         span: u64
     ) -> bool
         requires lo <= roots.length && span <= roots.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> false,
             false -> {

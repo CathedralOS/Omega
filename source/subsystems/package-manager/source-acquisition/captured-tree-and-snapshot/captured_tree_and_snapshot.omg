@@ -86,8 +86,7 @@ public machine captured_tree_find_slice_trusted(
     len: u64,
     path: @[u8]
 ) -> u64
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     |ct|::tree_find_slice_trusted(path_pool, entries, len, path)
 }
 

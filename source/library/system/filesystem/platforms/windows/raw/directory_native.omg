@@ -61,6 +61,7 @@ boundary trait WindowsFilesystemDirectoryIo {
             && restart <= 1
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
         blocks?;
+
     machine next_name(
         handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         event: u64,

@@ -24,8 +24,7 @@ machine read_u32_le(
     off: u64
 ) -> u32
     requires bytes.length >= 4u64 && off <= bytes.length - 4u64
-    reaches none
-{
+    reaches none {
     let b0: u32 = bytes[off] as u32;
     let b1: u32 = bytes[off + 1u64] as u32;
     let b2: u32 = bytes[off + 2u64] as u32;
@@ -38,8 +37,7 @@ machine read_u64_le(
     off: u64
 ) -> u64
     requires bytes.length >= 8u64 && off <= bytes.length - 8u64
-    reaches none
-{
+    reaches none {
     let lo: u64 = read_u32_le(bytes, off) as u64;
     let hi: u64 = read_u32_le(bytes, off + 4u64) as u64;
     lo | (hi << 32u64)
@@ -52,8 +50,7 @@ public machine decode_x86_relative_target(
     final_text: @[u8],
     relocation_offset: u64
 ) -> TargetAddrResult
-    reaches none
-{
+    reaches none {
     match final_text.length >= 4u64 && relocation_offset <= final_text.length - 4u64 {
         false -> TargetAddrResult { status: FIV_ERR_TRUNCATED, address: 0u64 },
         true ->
@@ -96,8 +93,7 @@ public machine decode_aarch64_page_target(
     page_relocation_offset: u64,
     page_offset_relocation_offset: u64
 ) -> TargetAddrResult
-    reaches none
-{
+    reaches none {
     match final_text.length >= 4u64 && page_relocation_offset <= final_text.length - 4u64 && page_offset_relocation_offset <= final_text.length - 4u64 {
         false -> TargetAddrResult { status: FIV_ERR_TRUNCATED, address: 0u64 },
         true ->
@@ -139,8 +135,7 @@ public machine decode_aarch64_page_target(
         a: u64,
         b: u64
     ) -> TargetAddrResult
-        reaches none
-    {
+        reaches none {
         match a <= 18446744073709551615u64 - b {
             true -> TargetAddrResult { status: FIV_OK, address: a + b },
             false -> TargetAddrResult { status: FIV_ERR_OVERFLOW, address: 0u64 }
@@ -166,8 +161,7 @@ public machine validate_layout_and_counts(
     exec_gap_count: u64,
     data_gap_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match final_imports != expected_imports {
         true -> FIV_ERR_IMPORT_COUNT,
         false ->
@@ -206,8 +200,7 @@ public machine macho_import_padded_data_len(
     base_data_len: u64,
     referenced_import_count: u64
 ) -> TargetAddrResult
-    reaches none
-{
+    reaches none {
     match referenced_import_count == 0u64 {
         true -> TargetAddrResult { status: FIV_OK, address: base_data_len },
         false ->
@@ -237,8 +230,7 @@ public machine validate_native_code_layout_words(
     region_offsets: @[u64],
     region_lengths: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match region_offsets.length != region_lengths.length {
         true -> FIV_ERR_REGION_COUNT,
         false ->
@@ -269,8 +261,7 @@ public machine validate_native_code_layout_words(
     ) -> u8
         requires offs.length == lens.length && idx <= offs.length
         reaches none
-        terminates by offs.length - idx
-    {
+        terminates by offs.length - idx {
         transition idx < offs.length {
             false -> FIV_OK,
             true -> {
@@ -304,8 +295,7 @@ public machine validate_byte_literal_pool_bytes(
     pool_len: u64,
     ns_text_offset: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match pool_len <= orig_text.length && pool_offset <= orig_text.length - pool_len && ns_text_offset <= 18446744073709551615u64 - pool_offset {
         false -> false,
         true -> {
@@ -327,8 +317,7 @@ public machine validate_byte_literal_pool_bytes(
     ) -> bool
         requires i <= len && sa <= a.length && sb <= b.length
         reaches none
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len && sa < a.length && sb < b.length {
             false -> (i >= len),
             true ->
@@ -350,8 +339,7 @@ public machine validate_compiler_region_bijection(
     reg_sizes: @[u64],
     reg_sym_ids: @[u32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match exp_offsets.length != exp_sizes.length || exp_offsets.length != exp_sym_ids.length || reg_offsets.length != reg_sizes.length || reg_offsets.length != reg_sym_ids.length
             || exp_offsets.length != reg_offsets.length {
         true -> FIV_ERR_REGION_COUNT,
@@ -370,8 +358,7 @@ public machine validate_compiler_region_bijection(
         b_sz: u64,
         b_sym: u32
     ) -> bool
-        reaches none
-    {
+        reaches none {
         a_off < b_off || (a_off == b_off && (a_sz < b_sz || (a_sz == b_sz && a_sym < b_sym)))
     }
 
@@ -391,8 +378,7 @@ public machine validate_compiler_region_bijection(
             && e_offs.length == r_offs.length
             && idx <= e_offs.length
         reaches none
-        terminates by e_offs.length - idx
-    {
+        terminates by e_offs.length - idx {
         transition idx < e_offs.length {
             false -> true,
             true -> {
@@ -421,8 +407,7 @@ public machine validate_compiler_region_bijection(
     ) -> u64
         requires r_offs.length == r_szs.length && r_offs.length == r_syms.length && idx <= r_offs.length && acc <= idx
         reaches none
-        terminates by r_offs.length - idx
-    {
+        terminates by r_offs.length - idx {
         transition idx < r_offs.length && acc < 2u64 {
             false -> acc,
             true -> {
@@ -450,8 +435,7 @@ public machine validate_compiler_region_bijection(
             && r_offs.length == r_syms.length
             && idx <= e_offs.length
         reaches none
-        terminates by e_offs.length - idx
-    {
+        terminates by e_offs.length - idx {
         transition idx < e_offs.length {
             false -> FIV_OK,
             true ->

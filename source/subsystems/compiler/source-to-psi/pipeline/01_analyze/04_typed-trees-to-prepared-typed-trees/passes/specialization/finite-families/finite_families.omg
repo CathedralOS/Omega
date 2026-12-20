@@ -128,8 +128,7 @@ public machine contract_table_insert(
     entry: ContractEntry
 ) -> ContractInsertResult
     requires count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     let slot: u64 = contract_slot(entry.contract, slots.length);
     transition slot < slots.length {
         false -> ContractInsertResult { count: count, ok: false },
@@ -160,8 +159,7 @@ machine peel_callable_loop(
     depth: u64
 ) -> RuntimeCallableContractHandle
     requires depth <= nodes.length
-    terminates by nodes.length - depth
-{
+    terminates by nodes.length - depth {
     let handle: u64 = carrier as u64;
     transition depth < nodes.length && handle > 0u64 && handle <= nodes.length {
         false -> RuntimeCallableContractHandle { .. },
@@ -200,8 +198,7 @@ machine is_enclosing_static_parameter(
     position: u64
 ) -> bool
     requires position <= parameters.length
-    terminates by parameters.length - position
-{
+    terminates by parameters.length - position {
     transition symbol != 0u32 && position < parameters.length {
         false -> false,
         true ->
@@ -251,8 +248,7 @@ machine classify_arguments_loop(
     has_runtime_argument: bool
 ) -> u8
     requires position <= arguments.length, arguments.length == parameters.length
-    terminates by arguments.length - position
-{
+    terminates by arguments.length - position {
     transition position < arguments.length {
         false ->
             match has_runtime_argument {
@@ -278,8 +274,7 @@ machine row_matches_arguments(
     position: u64
 ) -> bool
     requires arguments.length == row.length, position <= arguments.length
-    terminates by arguments.length - position
-{
+    terminates by arguments.length - position {
     transition position < arguments.length {
         false -> true,
         true ->
@@ -299,8 +294,7 @@ machine find_roster_row(
 ) -> u64
     requires row_index <= row_count, row_offset <= roster_values.length
     ensures result <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count && arguments.length <= roster_values.length - row_offset {
         false -> row_count,
         true -> {
@@ -320,8 +314,7 @@ machine write_runtime_plans(
     position: u64
 )
     requires position <= arguments.length, arguments.length <= plans.length
-    terminates by arguments.length - position
-{
+    terminates by arguments.length - position {
     transition position < arguments.length {
         false -> {},
         true -> {
@@ -340,8 +333,7 @@ public machine classify_call_arguments(
     enclosing_parameters: @[EnclosingParameter],
     plans: @mutable [RuntimeArgPlan]
 ) -> DispatchClassification
-    ensures result.runtime_arg_count <= plans.length
-{
+    ensures result.runtime_arg_count <= plans.length {
     match arguments.length != parameters.length {
         true -> DispatchClassification { kind: DISPATCH_ERR_ARITY, .. },
         false -> {
@@ -378,8 +370,7 @@ machine hash_identity_bytes(
     hash: u64
 ) -> u64
     requires position <= bytes.length
-    terminates by bytes.length - position
-{
+    terminates by bytes.length - position {
     transition position < bytes.length {
         false -> hash ^ (hash >> 33u64) ^ (hash >> 16u64),
         true -> {
@@ -402,8 +393,7 @@ machine equal_identity_bytes(
     position: u64
 ) -> bool
     requires first.length == second.length, position <= first.length
-    terminates by first.length - position
-{
+    terminates by first.length - position {
     transition position < first.length {
         false -> true,
         true ->

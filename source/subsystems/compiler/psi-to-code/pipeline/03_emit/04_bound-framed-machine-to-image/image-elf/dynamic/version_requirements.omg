@@ -59,8 +59,7 @@ public machine valid_name(
         index: u64
     ) -> bool
         requires index <= bytes.length
-        terminates by bytes.length - index
-    {
+        terminates by bytes.length - index {
         transition index < bytes.length {
             true ->
                 match bytes[index] == 0 {
@@ -92,8 +91,7 @@ machine sift_down_pairs(
     heap_len: u64
 )
     requires heap_len <= pairs.length && heap_len <= MAX_PAIRS && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -129,8 +127,7 @@ machine build_heap_pairs(
     heap_len: u64
 )
     requires heap_len <= pairs.length && heap_len <= MAX_PAIRS && next_root_plus_one <= heap_len
-    terminates by next_root_plus_one
-{
+    terminates by next_root_plus_one {
     transition next_root_plus_one == 0u64 {
         true -> {},
         false -> {
@@ -146,8 +143,7 @@ machine extract_heap_pairs(
     end_index: u64
 )
     requires end_index <= pairs.length && end_index <= MAX_PAIRS
-    terminates by end_index
-{
+    terminates by end_index {
     transition end_index <= 1u64 {
         true -> {},
         false -> {
@@ -169,8 +165,7 @@ machine dedup_sorted_pairs(
 ) -> u64
     requires count <= pairs.length && count <= MAX_PAIRS && read_idx <= count && write_idx <= read_idx
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -191,8 +186,7 @@ machine sort_and_dedup_pairs(
     count: u64
 ) -> u64
     requires count <= pairs.length && count <= MAX_PAIRS
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -214,8 +208,7 @@ machine lower_bound(
     remaining_span: u64
 ) -> u64
     requires low_index <= upper_bound && upper_bound <= pairs.length && remaining_span <= upper_bound - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0 {
         true -> low_index,
         false -> {
@@ -255,8 +248,7 @@ machine collect(
     strictly_sorted: bool
 ) -> u64
     requires index <= requests.length && count <= pairs.length && count <= MAX_PAIRS
-    terminates by requests.length - index
-{
+    terminates by requests.length - index {
     transition index < requests.length {
         false ->
             match strictly_sorted {
@@ -315,14 +307,14 @@ machine collect(
             }
         }
     }
+
     machine shift_right(
         pairs: @mutable [VersionPair],
         slot: u64,
         position: u64
     )
         requires slot <= position && position < pairs.length
-        terminates by position - slot
-    {
+        terminates by position - slot {
         transition position > slot {
             true -> {
                 pairs[position] = pairs[position - 1];
@@ -340,8 +332,7 @@ machine assign(
     index: u64
 ) -> bool
     requires index <= requests.length && requests.length < versions.length && pairs.length <= MAX_PAIRS
-    terminates by requests.length - index
-{
+    terminates by requests.length - index {
     transition index < requests.length {
         false -> true,
         true -> {
@@ -372,8 +363,7 @@ machine group(
 ) -> VersionPlan
     requires first <= pairs.length && pairs.length <= MAX_PAIRS && pairs.length <= auxiliaries.length
     requires need_count <= needs.length
-    terminates by needs.length - need_count
-{
+    terminates by needs.length - need_count {
     transition {
         first == pairs.length -> VersionPlan { ok: true, need_count: need_count, auxiliary_count: first },
         need_count >= needs.length -> VersionPlan { ok: false, .. },
@@ -410,8 +400,7 @@ machine group(
         index: u64
     ) -> u64
         requires index <= pairs.length && pairs.length <= MAX_PAIRS && pairs.length <= auxiliaries.length
-        terminates by pairs.length - index
-    {
+        terminates by pairs.length - index {
         transition index < pairs.length {
             false -> index,
             true -> {

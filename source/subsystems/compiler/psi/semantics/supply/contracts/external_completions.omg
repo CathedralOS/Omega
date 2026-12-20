@@ -70,8 +70,7 @@ machine formal_contains_step(
 ) -> bool
     requires idx <= len
     requires len <= formals.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> false,
         false -> {
@@ -93,8 +92,7 @@ machine find_in_slice_step(
     requires start <= idx
     requires idx <= end
     requires end <= arr.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> end,
         false -> {
@@ -116,8 +114,7 @@ machine find_block_param_step(
     requires idx <= blocks_len
     requires blocks_len <=
     blocks.length
-    terminates by blocks_len - idx
-{
+    terminates by blocks_len - idx {
     transition idx == blocks_len {
         true -> ParamLocation { found: false, block_id: 0u32, position: 0u64 },
         false -> {
@@ -178,8 +175,7 @@ machine find_trace_done_step(
     val_id: u32
 ) -> u64
     requires idx <= len && len <= done.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> len,
         false -> {
@@ -198,8 +194,7 @@ machine trace_stack_contains_step(
     val_id: u32
 ) -> bool
     requires idx <= sp && sp <= frames.length
-    terminates by sp - idx
-{
+    terminates by sp - idx {
     transition idx == sp {
         true -> false,
         false -> {
@@ -232,8 +227,7 @@ machine trace_received_dfs(
     blocks.length
     requires sp <= frames.length
     requires done_len <= done.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition sp == 0u64 {
         true -> ReceivedResult { found: child_found, value_id: child_val },
         false -> {
@@ -775,8 +769,7 @@ public machine received_value_with_scratch(
 ) -> ReceivedResult
     requires formals_len <= formals.length
     requires blocks_len <=
-    blocks.length
-{
+    blocks.length {
     transition formal_contains_step(formals, 0u64, formals_len, value_id) {
         true -> ReceivedResult { found: true, value_id: value_id },
         false -> {
@@ -838,8 +831,7 @@ public machine received_value(
 ) -> ReceivedResult
     requires formals_len <= formals.length
     requires blocks_len <=
-    blocks.length
-{
+    blocks.length {
     mutable frames: [TraceFrame; 32];
     mutable done: [TraceDoneEntry; 64];
     received_value_with_scratch(formals, formals_len, blocks, blocks_len, block_params, edge_args, value_id, @mutable frames[..], @mutable done[..])
@@ -863,8 +855,7 @@ machine args_match_formals_step_with_scratch(
     blocks.length
     requires args_start <= edge_args.length
     requires formals_len <= edge_args.length - args_start
-    terminates by formals_len - idx
-{
+    terminates by formals_len - idx {
     transition idx == formals_len {
         true -> true,
         false -> {
@@ -915,8 +906,7 @@ machine validate_blocks_step_with_scratch(
     requires idx <= blocks_len
     requires blocks_len <=
     blocks.length
-    terminates by blocks_len - idx
-{
+    terminates by blocks_len - idx {
     transition idx == blocks_len {
         true -> EXT_OK,
         false -> {
@@ -1016,8 +1006,7 @@ public machine validate_external_completion_machine_with_scratch(
 ) -> u8
     requires formals_len <= formals.length
     requires blocks_len <=
-    blocks.length
-{
+    blocks.length {
     transition !has_ext_requirement {
         true -> EXT_OK,
         false -> {
@@ -1043,8 +1032,7 @@ public machine validate_external_completion_machine(
 ) -> u8
     requires formals_len <= formals.length
     requires blocks_len <=
-    blocks.length
-{
+    blocks.length {
     mutable frames: [TraceFrame; 32];
     mutable done: [TraceDoneEntry; 64];
     validate_external_completion_machine_with_scratch(

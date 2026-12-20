@@ -11,8 +11,7 @@ public trait Stage04AppliedImplementationArgsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_collect_applied_implementation_targets_filters_cheap_cases_first()
     satisfies Stage04AppliedImplementationArgsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parameters: [|impl_args|::ParameterSlot; 5] = [
         |impl_args|::ParameterSlot {
             kind: |impl_args|::PARAMETER_KIND_TYPE,
@@ -180,8 +178,7 @@ public machine test_collect_applied_implementation_targets_filters_cheap_cases_f
 
 public machine test_capture_matching_and_missing_owned_row_dedup()
     satisfies Stage04AppliedImplementationArgsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let captures: [|impl_args|::CaptureSummary; 3] = [
         |impl_args|::CaptureSummary {
             declaration_symbol: 10u64,
@@ -272,8 +269,7 @@ public machine test_capture_matching_and_missing_owned_row_dedup()
 
 public machine test_generic_conformance_gate_and_header_row_skip()
     satisfies Stage04AppliedImplementationArgsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let non_generic_or_lifetime: [|impl_args|::ConformanceAritySummary; 2] = [
         |impl_args|::ConformanceAritySummary { type_parameter_count: 0u64, lifetime_parameter_count: 0u64 },
         |impl_args|::ConformanceAritySummary { type_parameter_count: 1u64, lifetime_parameter_count: 1u64 }

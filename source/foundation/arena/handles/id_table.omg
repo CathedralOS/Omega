@@ -125,8 +125,7 @@ public machine id_table_validate_dense(
         entry_index: u64
     ) -> IdTableCheckResult
         requires entry_index <= ids.length
-        terminates by ids.length - entry_index
-    {
+        terminates by ids.length - entry_index {
         transition entry_index < ids.length {
             true ->
                 match entry_index <= 18446744073709551615u64 - first {
@@ -193,8 +192,7 @@ public machine id_table_validate_with_gaps(
         max_span: u64
     ) -> IdTableCheckResult
         requires entry_index <= ids.length && previous_id >= first
-        terminates by ids.length - entry_index
-    {
+        terminates by ids.length - entry_index {
         transition entry_index < ids.length {
             true -> {
                 let raw: u64 = ids[entry_index];
@@ -271,8 +269,7 @@ machine overflow_find(
     target: u64
 ) -> OverflowSearch
     requires len <= IDSET_OVERFLOW_CAP
-    ensures result.index <= len
-{
+    ensures result.index <= len {
     bsearch(overflow, len, 0u64, len, target)
 
     machine bsearch(
@@ -284,8 +281,7 @@ machine overflow_find(
     ) -> OverflowSearch
         requires limit <= IDSET_OVERFLOW_CAP && lo <= limit && span <= limit - lo
         ensures result.index <= limit
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -317,8 +313,7 @@ machine overflow_shift_right(
     idx: u64
 )
     requires pos <= idx && idx < IDSET_OVERFLOW_CAP
-    terminates by idx - pos
-{
+    terminates by idx - pos {
     transition idx > pos {
         true -> {
             overflow[idx] = overflow[idx - 1u64];
@@ -334,8 +329,7 @@ machine overflow_shift_left(
     len: u64
 )
     requires idx < len && len <= IDSET_OVERFLOW_CAP
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx + 1u64 < len {
         true -> {
             overflow[idx] = overflow[idx + 1u64];
@@ -358,8 +352,7 @@ machine overflow_merge(
 ) -> OverflowMergeResult
     requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
     ensures result.len <= IDSET_OVERFLOW_CAP
-    terminates by steps
-{
+    terminates by steps {
     transition steps > 0u64 {
         true -> {
             transition li < left_len && ri < right_len {
@@ -430,8 +423,7 @@ public machine idset_clear(
         word_index: u64
     )
         requires word_index <= IDSET_WORDS
-        terminates by IDSET_WORDS - word_index
-    {
+        terminates by IDSET_WORDS - word_index {
         transition word_index < IDSET_WORDS {
             true -> {
                 set.words[word_index] = 0u64;
@@ -580,8 +572,7 @@ public machine idset_union_with(
         word_index: u64
     )
         requires word_index <= IDSET_WORDS
-        terminates by IDSET_WORDS - word_index
-    {
+        terminates by IDSET_WORDS - word_index {
         transition word_index < IDSET_WORDS {
             true -> {
                 dst.words[word_index] = dst.words[word_index] | other.words[word_index];
@@ -598,8 +589,7 @@ public machine idset_union_with(
         len: u64
     )
         requires idx <= len && len <= IDSET_OVERFLOW_CAP
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true -> {
                 dst.overflow[idx] = src[idx];
@@ -623,8 +613,7 @@ public machine idset_is_empty(
         word_index: u64
     ) -> bool
         requires word_index <= IDSET_WORDS
-        terminates by IDSET_WORDS - word_index
-    {
+        terminates by IDSET_WORDS - word_index {
         transition word_index < IDSET_WORDS {
             true ->
                 match set.words[word_index] == 0u64 {
@@ -664,8 +653,7 @@ public machine idset_len(
     ) -> u64
         requires word_index <= IDSET_WORDS && total <= word_index * 64u64
         ensures result <= IDSET_DENSE_BIT_LIMIT
-        terminates by IDSET_WORDS - word_index
-    {
+        terminates by IDSET_WORDS - word_index {
         transition word_index < IDSET_WORDS {
             true -> {
                 let word: u64 = set.words[word_index];
@@ -701,8 +689,7 @@ public machine idset_eq(
         word_index: u64
     ) -> bool
         requires word_index <= IDSET_WORDS
-        terminates by IDSET_WORDS - word_index
-    {
+        terminates by IDSET_WORDS - word_index {
         transition word_index < IDSET_WORDS {
             true ->
                 match left.words[word_index] == right.words[word_index] {
@@ -720,8 +707,7 @@ public machine idset_eq(
         len: u64
     ) -> bool
         requires idx <= len && len <= IDSET_OVERFLOW_CAP
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true ->
                 match left.overflow[idx] == right.overflow[idx] {
@@ -737,8 +723,7 @@ machine ctz_nonzero_u64(
     word: u64
 ) -> u64
     requires word != 0u64
-    ensures result < 64u64
-{
+    ensures result < 64u64 {
     let c32: u64 = match (word & 0xFFFF_FFFFu64) == 0u64 {
         true -> 32u64,
         _ -> 0u64
@@ -823,8 +808,7 @@ public machine idset_next_from(
         word_index: u64
     ) -> OptU64
         requires word_index <= IDSET_WORDS
-        terminates by IDSET_WORDS - word_index
-    {
+        terminates by IDSET_WORDS - word_index {
         transition word_index < IDSET_WORDS {
             true -> {
                 let word: u64 = set.words[word_index];
@@ -859,8 +843,7 @@ public machine idset_view_init(
         word_index: u64
     )
         requires word_index <= words.length
-        terminates by words.length - word_index
-    {
+        terminates by words.length - word_index {
         transition word_index < words.length {
             true -> {
                 words[word_index] = 0u64;
@@ -888,8 +871,7 @@ public machine idset_view_clear(
         limit: u64
     )
         requires word_index <= limit && limit <= words.length
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 words[word_index] = 0u64;
@@ -995,8 +977,7 @@ public machine idset_view_grow(
         word_count: u64
     )
         requires word_index <= word_count && word_count <= src.length && word_count <= dst.length
-        terminates by word_count - word_index
-    {
+        terminates by word_count - word_index {
         transition word_index < word_count {
             true -> {
                 dst[word_index] = src[word_index];
@@ -1011,8 +992,7 @@ public machine idset_view_grow(
         word_index: u64
     )
         requires word_index <= dst.length
-        terminates by dst.length - word_index
-    {
+        terminates by dst.length - word_index {
         transition word_index < dst.length {
             true -> {
                 dst[word_index] = 0u64;
@@ -1063,8 +1043,7 @@ public machine idset_view_next_from(
         limit: u64
     ) -> OptU64
         requires word_index <= limit && limit <= words.length
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 let word_value: u64 = words[word_index];

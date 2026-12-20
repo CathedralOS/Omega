@@ -21,8 +21,7 @@ machine append_vex_sequence(
     requires spec_index <= spec_count
     requires spec_count <= specs.length
     ensures result.next_len <= output.length
-    terminates by spec_count - spec_index
-{
+    terminates by spec_count - spec_index {
     transition spec_index < spec_count {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
@@ -56,8 +55,7 @@ public machine encode_avx2_load_store_256(
     displacement: i32,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition base_gpr < 16u8 && vector_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -77,8 +75,7 @@ public machine encode_avx2_zero_or_copy_256(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition source_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
@@ -110,8 +107,7 @@ public machine encode_avx2_broadcast_gpr_256(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let valid_lane: bool = lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || lane_bytes == 8u8;
     transition source_gpr < 16u8 && destination_ymm < 16u8 && valid_lane {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
@@ -139,8 +135,7 @@ public machine encode_avx2_broadcast_load_256(
     displacement: i32,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition base_gpr < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -171,8 +166,7 @@ public machine encode_avx2_lane_transform(
     destination_register: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_register < 16u8 && right_register < 16u8 && destination_register < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
@@ -281,8 +275,7 @@ public machine encode_avx2_binary_reg(
     immediate: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
@@ -399,8 +392,7 @@ public machine encode_avx2_abs_diff_i16x16(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -422,8 +414,7 @@ public machine encode_avx2_mul_high_round_scale_i16x16(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -448,8 +439,7 @@ public machine encode_avx2_pack_or_narrow_linear(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -487,8 +477,7 @@ public machine encode_avx2_unary_shift_widen_or_convert(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition source_register < 16u8 && destination_register < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -531,8 +520,7 @@ public machine encode_avx2_byte_dot_software(
     second_scratch_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let registers_valid: bool = left_ymm < 16u8 && right_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && first_scratch_ymm < 16u8
         && second_scratch_ymm < 16u8;
     transition registers_valid {
@@ -571,8 +559,7 @@ public machine encode_avx_vnni_signed_byte_dot_vex(
     negative_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let registers_valid: bool = left_ymm < 16u8 && right_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && magnitude_ymm < 16u8
         && negative_ymm < 16u8;
     transition registers_valid {
@@ -599,8 +586,7 @@ public machine encode_avx2_saturating_f32x8_to_i32x8(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition source_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -632,8 +618,7 @@ machine append_minmax_f32x8_prefix(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires left_ymm < 16u8 && right_ymm < 16u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition {
         left_ymm == 1u8 && right_ymm == 0u8 -> {
             let swap_specs: [|ps|::VexSpec; 3] = [
@@ -685,8 +670,7 @@ public machine encode_avx2_minmax_f32x8(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {

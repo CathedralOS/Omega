@@ -13,8 +13,7 @@ public machine origins_and_returns_find_protocol_by_machine(
     count: u64,
     machine_id: u64
 ) -> u64
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     |assembly_returns|::find_protocol_by_machine(rows, count, machine_id)
 }
 
@@ -23,8 +22,7 @@ public machine origins_and_returns_find_layout_by_machine(
     count: u64,
     machine_id: u64
 ) -> u64
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     |assembly_returns|::find_layout_by_machine(rows, count, machine_id)
 }
 

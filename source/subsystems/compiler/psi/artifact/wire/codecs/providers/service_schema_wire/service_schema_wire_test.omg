@@ -15,8 +15,7 @@ public trait ServiceSchemaWireTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_true(
 
 public machine test_carry_policy_and_sealed_intrinsics()
     satisfies ServiceSchemaWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 32];
 
     let strict: |ssw|::CarryPolicy = |ssw|::strict_carry_policy();
@@ -91,8 +89,7 @@ public machine test_carry_policy_and_sealed_intrinsics()
 
 public machine test_identity_table_stream_and_contract_headers()
     satisfies ServiceSchemaWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 96];
     mutable seen: [|ssw|::ByteSpan; 8];
 
@@ -156,8 +153,7 @@ public machine test_identity_table_stream_and_contract_headers()
 
 public machine program_entry_contract()
     satisfies ServiceSchemaWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // One row including the list count, captured from Rust --emit-psi for
     // Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start).
     let fixture: [u8; 68] = "\x01\0\0\0\x0C\0\0\0linux_x86_64\x01\0\0\0\0\0\0\0\x1F\x02\0\0\x8A\x01\0\0\x43\x06\x3F\x34\xCE\x8C\x87\xCA\x08\x6A\x4F\xE9\xE8\x2E\x3B\xE3\x2E\x99\x06\xF8\xC0\x22\xA7\xC4\x75\xCA\x7F\x54\x8E\xCB\xD6\xAD";
@@ -187,8 +183,7 @@ machine same_bytes(
     i: u64
 ) -> bool
     requires i <= a.length
-    terminates by a.length - i
-{
+    terminates by a.length - i {
     transition {
         i == a.length -> (i == b.length),
         i < a.length && i < b.length && a[i] == b[i] -> same_bytes(a, b, i + 1),
@@ -198,8 +193,7 @@ machine same_bytes(
 
 public machine receiver_applications()
     satisfies ServiceSchemaWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Receiver rows captured from Rust --emit-psi for floor and codegen_heavy.
     let toolchain: [u8; 29] = "\x06\0\0\0\x07\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x04\0\0\0\x01\0\0\0";
     let packaged: [u8; 73] = "\x0D\0\0\0\x0E\0\0\0\x01\xB2\x1E\x75\x13\x50\xBC\x3C\x3B\x0A\xB0\xF1\x4E\xB1\x51\x7C\x33\xDF\x60\xEE\x7B\xE0\x44\x3A\x7E\x88\x62\x4E\x9A\x8A\x3C\x28\x7E\0\0\0\0\0\0\0\0\x05\0\0\0\x05\0\0\0\x01\0\0\0\x04\0\0\0\x07\0\0\0\x0B\0\0\0";
@@ -253,8 +247,7 @@ public machine receiver_applications()
 
 public machine service_surface_header()
     satisfies ServiceSchemaWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Complete StandardInput schema captured from Rust --emit-psi for
     // codegen_heavy. This surface has one receiver and no methods.
     let fixture: [u8; 172] = "\xB7\x02\0\0\xB6\x02\0\0\x02\0\0\0\x02\0\0\0i\0\0\0trait-application(declaration(nominal\x5C(toolchain-owner\x5C,path\x5C(StandardInput\x5C)\x5C)),arguments(),lifetimes())\x0D\0\0\0StandardInput\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
@@ -298,8 +291,7 @@ public machine service_surface_header()
 
 public machine service_method_signature()
     satisfies ServiceSchemaWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // ProgramStorageEntry::enter from Rust codegen_heavy --emit-psi.
     let fixture: [u8; 86] = "\0\x05\0\0\0enter\x13\0\0\0ProgramStorageEntry\0\x01\0\0\0\x02\0\0\0\x02\0\0\0\x02\0\0\0\x02\0\0\0\xF7\xAE\x18_\xEA\xA5\xD3\xB1\xB8\x99\xEAx\x1D\x85\x8B\xF8\x8F\x19\xED\x81\xB1\xDB\xCB5\xA6[\xE6]\xBFJ\x1F/";
     let read: |method|::DecodedHeader = |method|::decode_header(@fixture[..], 0);
@@ -328,8 +320,7 @@ public machine service_method_signature()
 
 public machine service_method_body()
     satisfies ServiceSchemaWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Complete Console::write_line from Rust --emit-psi for codegen_heavy.
     let fixture: [u8; 165] = "\0\x0A\0\0\0write_line\x07\0\0\0Console\x01\xB2\x1Eu\x13P\xBC<;\x0A\xB0\xF1N\xB1Q|3\xDF`\xEE{\xE0D:~\x88bN\x9A\x8A<(~\x01\0\0\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\xCA\xD5f\xFAR\x90%\xAFF\xE9\x82R5\xA7\x8E\xA7\xFC\x12\x16\x92E\x81\x1205\xE6\x8F\xB7a\x993\xD3\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x0E\0\0\0StandardOutput\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0";
     let read: |body|::Decoded = |body|::decode(@fixture[..], 0);
@@ -359,8 +350,7 @@ public machine service_method_body()
 
 public machine complete_service_schema()
     satisfies ServiceSchemaWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // ProcessExit with one receiver and one method, captured from
     // codegen_heavy with Rust --emit-psi.
     let fixture: [u8; 565] = "\x16\x02\0\0\xAD\x02\0\0\x05\0\0\0\x05\0\0\0\xAF\0\0\0named-callable(path(nominal\x5C(toolchain-owner\x5C,path\x5C(ProcessExit::exit_process\x5C)\x5C)),parameters(parameter\x5C(mutable\x5C(no\x5C)\x5C,const\x5C(no\x5C)\x5C,named\x5C(name\x5C(i32\x5C)\x5C)\x5C)),result-dispatch())\x10\0\0\0named(name(i32))6\0\0\0named(name(nominal\x5C(toolchain-owner\x5C,path\x5C(Never\x5C)\x5C)))g\0\0\0trait-application(declaration(nominal\x5C(toolchain-owner\x5C,path\x5C(ProcessExit\x5C)\x5C)),arguments(),lifetimes())\x0B\0\0\0ProcessExit\0\x01\0\0\0\x04\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\x01\x0C\0\0\0exit_process\x0B\0\0\0ProcessExit\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\x02\0\0\0]so\xA3P)\xC3E\xC8\xE5-\xB6\xF7U\x09;\xA7\x0C\xC8\xA7\xEE%\x07\x17\xD7\xDF\xC7\xB4\xC21\xE2\x0D\0\0\0\0\x01\x03\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x0B\0\0\0ProcessExit\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0";
@@ -421,8 +411,7 @@ public machine complete_service_schema()
 
 public machine test_wired_all_service_schema_wire_entrypoints()
     satisfies ServiceSchemaWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // service_schema_wire.omg through facade
     let strict: |ssw|::CarryPolicy = |ssw|::strict_carry_policy();
     assert_true(|ssw|::carry_policy_tags_valid(strict));

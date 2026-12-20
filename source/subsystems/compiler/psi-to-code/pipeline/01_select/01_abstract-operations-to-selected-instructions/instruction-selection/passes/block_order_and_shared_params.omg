@@ -87,8 +87,7 @@ machine eval_slot_edges(
     acc: RootLattice
 ) -> RootLattice
     requires edge_kind.length == edge_val.length && j <= end && end <= edge_kind.length
-    terminates by end - j
-{
+    terminates by end - j {
     transition j < end {
         false -> acc,
         _ -> {
@@ -122,8 +121,7 @@ machine relax_roots_once(
     requires slot_count <= is_anchor.length && slot_count <= roots.length
     requires edge_kind.length == edge_val.length
     requires slot_cursor <= slot_count
-    terminates by slot_count - slot_cursor
-{
+    terminates by slot_count - slot_cursor {
     transition slot_cursor < slot_count {
         false -> any_changed,
         _ -> {
@@ -165,8 +163,7 @@ machine relax_roots_passes(
     requires slot_count <= edge_start.length && slot_count <= edge_count.length
     requires slot_count <= is_anchor.length && slot_count <= roots.length
     requires edge_kind.length == edge_val.length
-    terminates by remaining_passes
-{
+    terminates by remaining_passes {
     transition remaining_passes > 0u64 {
         false -> {},
         _ -> {
@@ -185,8 +182,7 @@ machine init_roots(
     i: u64
 )
     requires count <= roots.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         _ -> {
@@ -207,8 +203,7 @@ public machine solve_slot_roots(
 )
     requires slot_count <= edge_start.length && slot_count <= edge_count.length
     requires slot_count <= is_anchor.length && slot_count <= roots.length
-    requires edge_kind.length == edge_val.length
-{
+    requires edge_kind.length == edge_val.length {
     init_roots(roots, slot_count, 0u64);
     match slot_count == 0u64 {
         true -> {},
@@ -228,8 +223,7 @@ machine clear_u64(
     i: u64
 )
     requires count <= buf.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         _ -> {
@@ -245,8 +239,7 @@ machine clear_u8(
     i: u64
 )
     requires count <= buf.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         _ -> {
@@ -263,8 +256,7 @@ machine count_in_degrees(
     i: u64
 ) -> bool
     requires block_count <= in_deg.length && i <= edge_targets.length
-    terminates by edge_targets.length - i
-{
+    terminates by edge_targets.length - i {
     transition i < edge_targets.length {
         false -> true,
         _ -> {
@@ -295,8 +287,7 @@ machine ready_heap_sift_up(
     node_index: u64
 )
     requires node_index < ready_heap.length
-    terminates by node_index
-{
+    terminates by node_index {
     transition node_index > 0u64 {
         false -> {},
         _ -> {
@@ -320,8 +311,7 @@ machine ready_heap_push(
     block_index: u64
 ) -> u64
     requires heap_count <= ready_heap.length
-    ensures result <= ready_heap.length
-{
+    ensures result <= ready_heap.length {
     match heap_count < ready_heap.length {
         false -> heap_count,
         true -> {
@@ -338,8 +328,7 @@ machine ready_heap_sift_down(
     root_index: u64
 )
     requires heap_size <= ready_heap.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -378,8 +367,7 @@ machine ready_heap_pop_unselected(
     requires heap_count <= ready_heap.length
     requires block_count <= selected.length
     ensures result.block_index <= block_count && result.heap_count <= heap_count
-    terminates by heap_count
-{
+    terminates by heap_count {
     transition heap_count > 0u64 {
         false -> PopReadyResult { block_index: block_count, heap_count: 0u64 },
         _ -> {
@@ -412,8 +400,7 @@ machine seed_initial_ready_heap(
     requires heap_count <= ready_heap.length
     requires block_cursor <= block_count
     ensures result <= ready_heap.length
-    terminates by block_count - block_cursor
-{
+    terminates by block_count - block_cursor {
     transition block_cursor < block_count {
         false -> heap_count,
         _ -> {
@@ -440,8 +427,7 @@ machine retire_outgoing_edges(
     requires block_count <= in_deg.length && block_count <= selected.length
     requires heap_count <= ready_heap.length
     ensures result <= ready_heap.length
-    terminates by edge_end - edge_cursor
-{
+    terminates by edge_end - edge_cursor {
     transition edge_cursor < edge_end {
         false -> heap_count,
         _ -> {
@@ -470,8 +456,7 @@ machine find_fallback_from(
 ) -> FallbackPick
     requires block_count <= selected.length && fallback_cursor <= postorder.length
     ensures result.block_index <= block_count && result.next_cursor <= postorder.length
-    terminates by postorder.length - fallback_cursor
-{
+    terminates by postorder.length - fallback_cursor {
     transition fallback_cursor < postorder.length {
         false -> FallbackPick { block_index: block_count, next_cursor: fallback_cursor },
         _ -> {
@@ -507,8 +492,7 @@ machine order_blocks_loop(
     requires heap_count <= ready_heap.length
     requires fallback_cursor <= postorder.length
     requires placed <= block_count
-    terminates by block_count - placed
-{
+    terminates by block_count - placed {
     transition placed < block_count {
         false -> BlockOrderResult { ok: true, count: placed },
         _ ->
@@ -603,8 +587,7 @@ public machine derive_block_order_with_scratch(
 ) -> BlockOrderResult
     requires block_count <= edge_start.length && block_count <= edge_count.length
     requires block_count <= in_deg.length && block_count <= selected.length
-    requires block_count <= ready_heap.length && block_count <= out_order.length
-{
+    requires block_count <= ready_heap.length && block_count <= out_order.length {
     match block_count == 0u64 {
         true -> BlockOrderResult { ok: true, count: 0u64 },
         _ ->
@@ -652,8 +635,7 @@ public machine derive_block_order(
 ) -> BlockOrderResult
     requires block_count <= 64u64
     requires block_count <= edge_start.length && block_count <= edge_count.length
-    requires block_count <= in_deg.length && block_count <= selected.length && block_count <= out_order.length
-{
+    requires block_count <= in_deg.length && block_count <= selected.length && block_count <= out_order.length {
     mutable ready_heap: [u64; 64];
     derive_block_order_with_scratch(block_count, entry, edge_start, edge_count, edge_targets, postorder, in_deg, selected, @mutable ready_heap[..], out_order)
 }

@@ -10,8 +10,7 @@ public trait GitTreeObjectsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -82,8 +81,7 @@ machine empty_row(
 
 public machine test_portable_git_path_and_symlink_containment()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid path "src/a.om" (depth 1)
     let ok_p: |gp|::GitPath32 = gpath(115u8, 114u8, 99u8, 47u8, 97u8, 46u8, 111u8, 109u8, 8u64);
     assert_true(|gp|::validate_git_path(ok_p, 4u64) == |gp|::GIT_OK);
@@ -111,8 +109,7 @@ public machine test_portable_git_path_and_symlink_containment()
 
 public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r0: |gp|::GitEntryRow = |gp|::GitEntryRow {
         path: gpath(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64),
         kind: |gp|::KIND_TREE,
@@ -157,8 +154,7 @@ public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
 
 public machine test_member_projection_uses_partition_point_and_prefix_break()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted repository graph with 6 entries across 3 subtrees: a/*, m/*, z/*
     let e0: |gp|::GitEntryRow = |gp|::GitEntryRow {
         path: gpath(97u8, 47u8, 49u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
@@ -260,8 +256,7 @@ machine fill_unique_paths_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -283,8 +278,7 @@ machine verify_unique_paths_dup_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -300,8 +294,7 @@ machine verify_unique_paths_dup_loop(
 
 public machine test_unique_path_set_rehash_and_duplicate_rejection()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable seen: |gp|::UniquePathSet = |gp|::unique_path_set_empty();
     fill_unique_paths_loop(@mutable seen, 0u64, 30u64);
     assert_true(seen.use_slots && seen.entry_count == 30u64);
@@ -313,8 +306,7 @@ public machine test_unique_path_set_rehash_and_duplicate_rejection()
 
 public machine test_wired_tree_objects_entrypoints()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_path: |gp|::GitPath32 = gpath(97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
     let empty_path: |gp|::GitPath32 = |gp|::empty_git_path();
     assert_true(|ep|::tree_objects_validate_git_path(good_path, 8u64) == |gp|::GIT_OK);
@@ -339,8 +331,7 @@ machine fill_long_path_48_loop(
     idx: u64
 )
     requires buf.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition idx >= 48u64 {
         true -> {},
         false -> {
@@ -360,8 +351,7 @@ machine fill_80_span_rows_loop(
     idx: u64
 )
     requires pool.length == 640u64 && rows.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx >= 80u64 {
         true -> {},
         false -> {
@@ -408,8 +398,7 @@ machine insert_80_unique_spans_loop(
 )
     requires rows.length == 80u64 && idx <= 80u64
     crashes? Trap
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx >= 80u64 {
         true -> {},
         false -> {
@@ -431,8 +420,7 @@ machine verify_80_unique_spans_present_loop(
 )
     requires pool.length == 640u64 && rows.length == 80u64 && idx <= 80u64
     crashes? Trap
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx >= 80u64 {
         true -> {},
         false -> {
@@ -445,8 +433,7 @@ machine verify_80_unique_spans_present_loop(
 
 public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48-byte portable path (>32 byte GitPath32 cap): 11 slashes -> depth 11.
     mutable long_path: [u8; 48];
     fill_long_path_48_loop(@mutable long_path[..], 0u64);

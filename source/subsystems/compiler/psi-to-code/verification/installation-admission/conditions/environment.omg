@@ -127,8 +127,7 @@ public machine digest_is_zero(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match digest[i] == 0u8 {
@@ -190,8 +189,7 @@ public machine validate_provenance_slice(
         has_non_ws: bool
     ) -> u8
         requires slice.length <= 4096u64 && pos <= slice.length
-        terminates by slice.length - pos
-    {
+        terminates by slice.length - pos {
         transition pos < slice.length {
             true -> {
                 let res: Utf8Step = step(slice, pos, has_non_ws);
@@ -224,8 +222,7 @@ public machine validate_provenance_slice(
         pos: u64,
         has_non_ws: bool
     ) -> Utf8Step
-        requires slice.length <= 4096u64 && pos < slice.length
-    {
+        requires slice.length <= 4096u64 && pos < slice.length {
         let b0: u8 = slice[pos];
         match b0 < 0x80u8 {
             true ->
@@ -250,8 +247,7 @@ public machine validate_provenance_slice(
         b0: u8,
         has_non_ws: bool
     ) -> Utf8Step
-        requires slice.length <= 4096u64 && pos < slice.length
-    {
+        requires slice.length <= 4096u64 && pos < slice.length {
         match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
             true -> step_utf8_2(slice, pos, b0, has_non_ws),
             _ ->
@@ -276,8 +272,7 @@ public machine validate_provenance_slice(
         b0: u8,
         has_non_ws: bool
     ) -> Utf8Step
-        requires slice.length <= 4096u64 && pos < slice.length
-    {
+        requires slice.length <= 4096u64 && pos < slice.length {
         match pos + 1u64 < slice.length {
             true -> {
                 let b1: u8 = slice[pos + 1u64];
@@ -317,8 +312,7 @@ public machine validate_provenance_slice(
         b0: u8,
         has_non_ws: bool
     ) -> Utf8Step
-        requires slice.length <= 4096u64 && pos < slice.length
-    {
+        requires slice.length <= 4096u64 && pos < slice.length {
         match pos + 2u64 < slice.length {
             true -> {
                 let b1: u8 = slice[pos + 1u64];
@@ -358,8 +352,7 @@ public machine validate_provenance_slice(
         b0: u8,
         has_non_ws: bool
     ) -> Utf8Step
-        requires slice.length <= 4096u64 && pos < slice.length
-    {
+        requires slice.length <= 4096u64 && pos < slice.length {
         match pos + 3u64 < slice.length {
             true -> {
                 let b1: u8 = slice[pos + 1u64];

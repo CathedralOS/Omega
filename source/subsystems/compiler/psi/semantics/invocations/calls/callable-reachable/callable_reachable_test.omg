@@ -8,8 +8,7 @@ public trait CallableReachableTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_direct_dynamic_and_registrar_reachability()
     satisfies CallableReachableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machines:
     //   0: entry root -> calls 1 directly, passing constructed descriptor {2}
     //   1: dispatcher -> calls its formal parameter dynamically
@@ -92,8 +89,7 @@ public machine test_direct_dynamic_and_registrar_reachability()
 
 public machine test_root_formal_and_cyclic_bottom_ceilings()
     satisfies CallableReachableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part A: root machine 0 invokes its own formal parameter -> retains root input -> unresolved ceiling.
     let open_sites: [|cr|::CallSiteDesc; 1] = [|cr|::CallSiteDesc { caller: 0u64, target_kind: |cr|::TARGET_DYNAMIC_FORMAL, direct_callee: 0u64, constructed_mask: 0u64, actual_kind: |cr|::ACTUAL_NONE, actual_mask: 0u64, registrar_roots_mask: 0u64 }];
     mutable open_sel: [u64; 1] = [0u64];
@@ -199,8 +195,7 @@ public machine test_root_formal_and_cyclic_bottom_ceilings()
 
 public machine test_intrusive_incoming_edges_list()
     satisfies CallableReachableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable head: [u32; 3] = [
         |cr|::NO_INCOMING_EDGE,
         |cr|::NO_INCOMING_EDGE,
@@ -249,8 +244,7 @@ public machine test_intrusive_incoming_edges_list()
 
 public machine test_dependency_worklist_selective_wakeup()
     satisfies CallableReachableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable site_head: [u32; 3] = [
         |cr|::NO_INCOMING_EDGE,
         |cr|::NO_INCOMING_EDGE,
@@ -337,8 +331,7 @@ public machine test_dependency_worklist_selective_wakeup()
 
 public machine test_intrusive_dependent_registration_and_machine_inputs()
     satisfies CallableReachableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Deduplicated dependent registration feeding notify_input_dependents_intrusive.
     mutable site_head: [u32; 3] = [
         |cr|::NO_INCOMING_EDGE,
@@ -451,8 +444,7 @@ public machine test_intrusive_dependent_registration_and_machine_inputs()
 
 public machine test_solve_reachable_callables_unbounded_slices()
     satisfies CallableReachableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 machines (> 32 MAX_MACHINES) and 49 call sites (> 32 MAX_SITES):
     // - Site 0: machine 0 directly calls machine 1 passing ACTUAL_CONSTRUCTED(bit 47)
     // - Sites 1..44: machine i directly calls machine i+1 forwarding ACTUAL_FORMAL
@@ -523,8 +515,7 @@ public machine test_solve_reachable_callables_unbounded_slices()
         i: u64
     )
         requires out.length == 49u64 && i <= 49u64
-        terminates by 49u64 - i
-    {
+        terminates by 49u64 - i {
         transition i < 49u64 {
             true -> {
                 match i == 0u64 {

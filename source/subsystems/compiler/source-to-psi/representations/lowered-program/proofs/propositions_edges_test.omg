@@ -21,8 +21,7 @@ public trait PropositionsEdgesTests {
 public data PropEdgeTestFn = machine(bufs: @mutable PropEdgeTestBufs) crashes? Trap;
 
 public machine with_prop_edge_bufs<const Test: PropEdgeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PropEdgeTestBufs;
     Test(@mutable bufs);
 }
@@ -30,17 +29,17 @@ public machine with_prop_edge_bufs<const Test: PropEdgeTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -49,8 +48,7 @@ public machine test_propositions_interning_inputs_and_conjuncts(
     bufs: @mutable PropEdgeTestBufs
 )
     satisfies PropositionsEdgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |pr|::mp_init(@mutable bufs.mp);
     let truth_id: u64 = |pr|::mp_intern_truth(@mutable bufs.mp);
     let eq_12: u64 = |pr|::mp_intern_binary_values(@mutable bufs.mp, |pr|::NODE_EQUAL, 10u64, 20u64);
@@ -122,8 +120,7 @@ public machine test_edge_dispositions_and_invocation_rows(
     bufs: @mutable PropEdgeTestBufs
 )
     satisfies PropositionsEdgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ed|::edge_row_init(@mutable bufs.normal_edge, 1u64, |ed|::Destination { kind: |ed|::DEST_BLOCK, block_id: 2u64 });
     require_true(|ed|::edge_push_disposition(@mutable bufs.normal_edge, 10u64, |ed|::Fate { kind: |ed|::FATE_CONTINUES, home: 3u64 }));
     require_true(|ed|::edge_push_disposition(@mutable bufs.normal_edge, 11u64, |ed|::Fate { kind: |ed|::FATE_CLEANED_UP, home: 0u64 }));
@@ -163,8 +160,7 @@ machine fill_u8_dirty(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx == buf.length {
         true -> {},
         _ -> {
@@ -186,8 +182,7 @@ machine intern_many_binary_props(
     requires count <= parts.length
     requires count <= 1000u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         _ -> {
@@ -209,8 +204,7 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
     bufs: @mutable PropEdgeTestBufs
 )
     satisfies PropositionsEdgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |pr|::mp_init(@mutable bufs.mp);
     mutable header: |pr|::MachinePropositionsHeader = |pr|::mp_header_init();
     mutable nodes: [|pr|::PropNode; 96];
@@ -399,8 +393,7 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     bufs: @mutable PropEdgeTestBufs
 )
     satisfies PropositionsEdgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ed|::edge_row_init(@mutable bufs.normal_edge, 1u64, |ed|::Destination { kind: |ed|::DEST_BLOCK, block_id: 2u64 });
 
     // 61 dispositions (> legacy 16 cap, including obligation 0) checked in O(N) with 61 prime slots at 100% load.
@@ -471,8 +464,7 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         match idx < buf.length {
             false -> {},
             true -> {
@@ -490,8 +482,7 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     ) -> u64
         requires step <= limit && limit <= 61u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < limit {
             false -> cur_len,
             true -> {
@@ -515,8 +506,7 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     ) -> u64
         requires step <= limit && limit <= 40u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < limit {
             false -> cur_len,
             true -> {
@@ -535,8 +525,7 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     ) -> u64
         requires step <= limit && limit <= 40u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < limit {
             false -> cur_len,
             true -> {

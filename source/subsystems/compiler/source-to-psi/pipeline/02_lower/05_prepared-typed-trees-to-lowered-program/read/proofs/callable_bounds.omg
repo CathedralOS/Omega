@@ -138,8 +138,7 @@ public machine bound(
     output: bool,
     width: u64
 ) -> |ir|::CallableBound
-    requires index > 0 && index <= tables.expressions.nodes.length
-{
+    requires index > 0 && index <= tables.expressions.nodes.length {
     let generation: u32 = tables.text.sources[0].generation;
     let slot: u64 = index - 1;
     transition tables.expressions.nodes[slot] {

@@ -202,8 +202,7 @@ machine validate_identity_slots(
     idx: u64
 ) -> bool
     requires idx <= identities.length
-    terminates by identities.length - idx
-{
+    terminates by identities.length - idx {
     transition idx == identities.length {
         true -> true,
         false -> {
@@ -242,8 +241,7 @@ machine copy_bytes(
     requires dst_offset <= dst.length
     requires src.length <= dst.length - dst_offset
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             dst[dst_offset + idx] = src[idx];
@@ -302,8 +300,7 @@ machine write_u64(
     ) -> u64
         requires pos <= digits.length
         ensures result <= pos
-        terminates by pos
-    {
+        terminates by pos {
         transition rem > 0u64 && pos > 0u64 {
             true -> {
                 let p: u64 = pos - 1u64;
@@ -339,8 +336,7 @@ machine write_u128(
     ) -> u64
         requires pos <= digits.length
         ensures result <= pos
-        terminates by pos
-    {
+        terminates by pos {
         transition (hi > 0u64 || lo > 0u64) && pos > 0u64 {
             true -> {
                 let p: u64 = pos - 1u64;
@@ -390,8 +386,7 @@ machine find_structural_type_identity(
 ) -> u64
     requires idx <= types_table.length
     ensures result <= types_table.length
-    terminates by types_table.length - idx
-{
+    terminates by types_table.length - idx {
     transition {
         idx == types_table.length -> types_table.length,
         types_table[idx].header.type_id == target_id -> idx,
@@ -461,8 +456,7 @@ machine write_provider_candidates(
     idx: u64
 )
     requires idx <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     transition idx == candidates.length || !cursor.ok {
         true -> {},
         false -> {
@@ -496,8 +490,7 @@ machine write_structural_types(
     idx: u64
 )
     requires idx <= types_table.length
-    terminates by types_table.length - idx
-{
+    terminates by types_table.length - idx {
     transition idx == types_table.length || !cursor.ok {
         true -> {},
         false -> {
@@ -939,8 +932,7 @@ machine write_rust_debug_string(
         idx: u64
     )
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx == src.length || !c.ok {
             true -> {},
             false -> {
@@ -1047,8 +1039,7 @@ machine write_debug_string_list_at(
         count: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !c.ok {
             true -> {},
             false -> {
@@ -1109,8 +1100,7 @@ machine write_capacity_scalar_expr(
         buf: @[u8],
         rem: u64
     ) -> u8
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1132,8 +1122,7 @@ machine write_capacity_scalar_expr(
         count: u64
     ) -> u8
         requires idx <= count, count <= nodes.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1236,8 +1225,7 @@ machine write_capacity_scalar_expr(
         fuel: u64
     )
         requires node_count <= nodes.length, stack_len <= stack.length, stack.length >= 512u64
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             stack_len == 0u64 || !c.ok -> {},
             fuel == 0u64 -> {
@@ -1398,8 +1386,7 @@ machine write_content_projection_expression(
         count: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !c.ok {
             true -> {},
             false -> {
@@ -1545,8 +1532,7 @@ machine write_structural_domains(
     idx: u64
 )
     requires idx <= domains_table.length
-    terminates by domains_table.length - idx
-{
+    terminates by domains_table.length - idx {
     transition idx == domains_table.length || !cursor.ok {
         true -> {},
         false -> {
@@ -1584,8 +1570,7 @@ machine write_services(
     idx: u64
 )
     requires idx <= services.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     transition idx == services.length || !cursor.ok {
         true -> {},
         false -> {
@@ -1617,8 +1602,7 @@ machine write_services(
         p_idx: u64
     )
         requires start <= parents.length && count <= parents.length - start && p_idx <= count
-        terminates by count - p_idx
-    {
+        terminates by count - p_idx {
         transition p_idx == count || !cursor.ok {
             true -> {},
             false -> {
@@ -1649,8 +1633,7 @@ machine write_boundary_machines(
     idx: u64
 )
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     transition idx == boundaries.length || !cursor.ok {
         true -> {},
         false -> {
@@ -1703,8 +1686,7 @@ machine write_machines(
     idx: u64
 )
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition idx == machines.length || !cursor.ok {
         true -> {},
         false -> {
@@ -1825,8 +1807,7 @@ machine find_service_identity(
 ) -> u64
     requires idx <= services.length
     ensures result <= services.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     transition {
         idx == services.length -> services.length,
         services[idx].service_id == target_id -> idx,
@@ -1915,8 +1896,7 @@ machine write_service_ceiling(
         previous_id: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !cursor.ok {
             true -> {},
             false -> {
@@ -2027,8 +2007,7 @@ machine write_structural_path_debug(
         count: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !cursor.ok {
             true -> {},
             false -> {
@@ -2088,8 +2067,7 @@ machine write_boundary_requirements(
         count: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !cursor.ok {
             true -> {},
             false -> {
@@ -2154,8 +2132,7 @@ machine write_value_declarations_reader(
         count: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !cursor.ok {
             true -> {},
             false -> {
@@ -2237,8 +2214,7 @@ machine write_erased_proof_formals_reader(
         count: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !cursor.ok {
             true -> {},
             false -> {
@@ -2317,8 +2293,7 @@ machine write_structural_parameters(
         previous_id: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !cursor.ok {
             true -> {},
             false -> {
@@ -2350,8 +2325,7 @@ machine write_structural_parameters(
         count: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !cursor.ok {
             true -> {},
             false -> {
@@ -2393,8 +2367,7 @@ machine write_structural_parameters(
         count: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !cursor.ok {
             true -> {},
             false -> {
@@ -2495,8 +2468,7 @@ machine write_entry_claims(
         previous_id: u64
     )
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count || !cursor.ok {
             true -> {},
             false -> {
@@ -2568,8 +2540,7 @@ machine bytes_range_all_zero(
     byte_index: u64
 ) -> bool
     requires start <= bytes.length && byte_count <= bytes.length - start && byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     match byte_index == byte_count {
         true -> true,
         false ->
@@ -2590,8 +2561,7 @@ machine bytes_ranges_equal(
     requires left_start <= bytes.length && byte_count <= bytes.length - left_start
     requires right_start <= bytes.length && byte_count <= bytes.length - right_start
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     match byte_index == byte_count {
         true -> true,
         false ->
@@ -2624,8 +2594,7 @@ machine skip_booleans(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2655,8 +2624,7 @@ machine skip_u32_entries(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2685,8 +2653,7 @@ machine skip_u32_pair_entries(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2704,8 +2671,7 @@ machine skip_text_entries(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2737,8 +2703,7 @@ machine skip_ids_loop(
     has_previous: bool,
     previous_id: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2817,8 +2782,7 @@ machine skip_structural_path_segments(
     remaining: u64,
     path_mode: u8
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2855,8 +2819,7 @@ machine skip_reference_origin_path_segments(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2893,8 +2856,7 @@ machine skip_canonical_structural_segments(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3032,8 +2994,7 @@ machine skip_reach_argument_entries(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3069,8 +3030,7 @@ machine skip_parameter_order_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3100,8 +3060,7 @@ machine skip_scalar_types_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3145,8 +3104,7 @@ machine skip_value_declarations_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3175,8 +3133,7 @@ machine skip_path_qualifications_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3198,8 +3155,7 @@ machine skip_path_qualifications_list(
     bytes: @[u8],
     min_element_bytes: u64
 ) -> u8
-    requires min_element_bytes >= 1u64
-{
+    requires min_element_bytes >= 1u64 {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, min_element_bytes);
     match count.status != |codec|::CODEC_OK {
         true -> count.status,
@@ -3214,8 +3170,7 @@ machine skip_structural_parameters_loop(
     count: u64
 ) -> u8
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3277,8 +3232,7 @@ machine skip_crash_route_guards_loop(
     guard_count: u64
 ) -> u8
     requires guard_idx <= guard_count
-    terminates by guard_count - guard_idx
-{
+    terminates by guard_count - guard_idx {
     match guard_idx == guard_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3310,8 +3264,7 @@ machine skip_crash_route_buckets_loop(
     has_previous: bool,
     previous_cause: u8
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3373,8 +3326,7 @@ machine skip_lifetime_dependencies(
     remaining: u64,
     path_mode: u8
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3409,8 +3361,7 @@ machine skip_structural_path_list(
     remaining: u64,
     path_mode: u8
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3428,8 +3379,7 @@ machine skip_result_lifetimes_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3549,8 +3499,7 @@ machine skip_boundary_callable(
 machine is_valid_numeric_type_bytes(
     type_bytes: @[u8]
 ) -> bool
-    requires type_bytes.length == 10u64
-{
+    requires type_bytes.length == 10u64 {
     let tag: u8 = type_bytes[0u64];
     match {
         tag == 0u8 -> type_bytes[1u64] <= 1u8 && !bytes_range_all_zero(type_bytes, 2u64, 8u64, 0u64),
@@ -3562,8 +3511,7 @@ machine is_valid_numeric_type_bytes(
 machine validate_numeric_intrinsic_bytes(
     intrinsic: @[u8]
 ) -> bool
-    requires intrinsic.length == 24u64
-{
+    requires intrinsic.length == 24u64 {
     let kind: u8 = intrinsic[0u64];
     let first: u8 = intrinsic[1u64];
     let second: u8 = intrinsic[2u64];
@@ -3662,8 +3610,7 @@ machine skip_reference_region_entries(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3704,8 +3651,7 @@ machine skip_domain_requirement_entries(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3743,8 +3689,7 @@ machine skip_wide_integer_words(
     remaining: u64,
     last_word: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true ->
             match last_word == 0u64 {
@@ -3797,8 +3742,7 @@ machine skip_scalar_read_projections(
     remaining: u64,
     dyn_count: u64
 ) -> |wire|::ReadU64Result
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: dyn_count },
         false -> {
@@ -3978,8 +3922,7 @@ machine skip_scalar_term_rows(
     stack: @mutable |term_table|::TermTableStack,
     remaining: u32
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u32 {
         true -> |term_table|::term_table_finish_single_root(stack),
         false -> {
@@ -4021,8 +3964,7 @@ machine skip_runtime_membership_entries(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4076,8 +4018,7 @@ machine skip_scalar_domain_requirement_entries(
     prev_arg: u32,
     prev_dom: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4113,8 +4054,7 @@ machine skip_reference_output_entries(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4171,8 +4111,7 @@ machine skip_capacity_scalar_rows(
     stack: @mutable |term_table|::TermTableStack,
     remaining: u32
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u32 {
         true -> |term_table|::term_table_finish_single_root(stack),
         false -> {
@@ -4218,8 +4157,7 @@ machine skip_content_intervals(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4291,8 +4229,7 @@ machine skip_root_introduction_entries(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4337,8 +4274,7 @@ machine skip_content_place_segments(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4398,8 +4334,7 @@ machine skip_separated_content_projections(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4445,8 +4380,7 @@ machine skip_content_place_declarations(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4502,8 +4436,7 @@ machine skip_retained_borrow_place_segments(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4618,8 +4551,7 @@ machine skip_content_guarantee_entries(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4810,8 +4742,7 @@ machine skip_reference_origin_alternatives(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4852,8 +4783,7 @@ machine skip_reference_result_sources_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4933,8 +4863,7 @@ machine skip_entry_claims_loop(
     has_prev: bool,
     prev_id: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4974,8 +4903,7 @@ machine skip_write_frame_paths_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5064,8 +4992,7 @@ machine skip_write_frame_mappings_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5138,8 +5065,7 @@ machine skip_reach_kinds_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5246,8 +5172,7 @@ machine skip_reach_telescope_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5352,8 +5277,7 @@ machine skip_reach_calls_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5390,8 +5314,7 @@ machine skip_forwarded_calls_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5477,8 +5400,7 @@ machine skip_claim_projections_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5506,8 +5428,7 @@ machine skip_content_entry_claims_loop(
     has_prev: bool,
     prev_id: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5555,8 +5476,7 @@ machine skip_erased_proof_formals_loop(
     bytes: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5792,8 +5712,7 @@ machine sync_has_machine_id(
     idx: u64
 ) -> bool
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition {
         idx == machines.length -> false,
         machines[idx].body.machine_id == target -> true,
@@ -5807,8 +5726,7 @@ machine sync_all_descriptors_local(
     idx: u64
 ) -> bool
     requires idx <= descriptors.length
-    terminates by descriptors.length - idx
-{
+    terminates by descriptors.length - idx {
     transition {
         idx == descriptors.length -> true,
         !sync_has_machine_id(machines, descriptors[idx].machine_id, 0u64) -> false,
@@ -5867,8 +5785,7 @@ machine scan_machines_sync(
     idx: u64
 )
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition idx == machines.length || !state.out_ok {
         true -> {},
         false -> {
@@ -6200,8 +6117,7 @@ machine write_sync_machines(
     idx: u64
 )
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition idx == machines.length || !cursor.ok {
         true -> {},
         false -> {
@@ -6260,8 +6176,7 @@ machine write_sync_offers_loop(
     idx: u64
 )
     requires idx <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     transition idx == candidates.length || !cursor.ok {
         true -> {},
         false -> {
@@ -6285,8 +6200,7 @@ machine write_sync_catalog_loop(
     idx: u64
 )
     requires idx <= descriptors.length
-    terminates by descriptors.length - idx
-{
+    terminates by descriptors.length - idx {
     transition idx == descriptors.length || !cursor.ok {
         true -> {},
         false -> {
@@ -6409,8 +6323,7 @@ machine find_boundary_identity(
 ) -> u64
     requires idx <= boundaries.length
     ensures result <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     transition {
         idx == boundaries.length -> boundaries.length,
         boundaries[idx].boundary_id == target_id -> idx,
@@ -6440,8 +6353,7 @@ machine find_machine_index(
 ) -> u64
     requires idx <= machines.length
     ensures result <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition {
         idx == machines.length -> machines.length,
         machines[idx].body.machine_id == target_id -> idx,
@@ -6523,8 +6435,7 @@ machine skip_rank_tuple_wire(
         b: @[u8],
         remaining: u64
     ) -> u8
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -6548,8 +6459,7 @@ machine skip_remaining_block_ranks_wire(
     remaining: u64,
     expected_width: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -6576,8 +6486,7 @@ machine hash_rank_edges_wire(
     remaining: u64,
     expected_width: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -6721,8 +6630,7 @@ machine write_control_cycles(
         b: @[u8],
         remaining: u64
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || !c.ok {
             true -> {},
             false -> {
@@ -6783,8 +6691,7 @@ machine write_prefixed_id_list_debug(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -6867,8 +6774,7 @@ machine write_path_qualifications_debug(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -6925,8 +6831,7 @@ machine write_qualification_establishments_debug(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -6984,8 +6889,7 @@ machine write_claim_bindings_debug(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -7068,8 +6972,7 @@ machine write_structural_arguments_debug(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -7111,8 +7014,7 @@ machine write_argument_places_bracketed(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -7171,8 +7073,7 @@ machine write_claim_transfers_debug(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -7232,8 +7133,7 @@ machine write_claim_transfers_bracketed(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -7294,8 +7194,7 @@ machine write_cleanup_actions_debug(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -7427,8 +7326,7 @@ machine write_record_fields_debug(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -7528,8 +7426,7 @@ machine write_scalar_case_fields_debug(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -7573,8 +7470,7 @@ machine write_byte_span_decimal_debug(
     start: u64,
     len: u64
 )
-    requires start <= bytes.length && len <= bytes.length - start
-{
+    requires start <= bytes.length && len <= bytes.length - start {
     write_slice(cursor, out, "[");
     write_bytes_loop(cursor, out, bytes, start, len, 0u64);
     write_slice(cursor, out, "]");
@@ -7588,8 +7484,7 @@ machine write_byte_span_decimal_debug(
         idx: u64
     )
         requires base <= b.length && total <= b.length - base && idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -8045,8 +7940,7 @@ machine write_canonical_structural_path_debug(
         index: u64,
         remaining: u64
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || !c.ok {
             true -> {},
             false -> {
@@ -9074,8 +8968,7 @@ machine write_case_successors_debug(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -9190,8 +9083,7 @@ machine write_crash_guards(
     bytes: @[u8],
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && cursor.ok {
         false -> {},
         true -> {
@@ -9485,8 +9377,7 @@ machine write_block_structural_parameters(
         total: u64
     )
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx == total || !c.ok {
             true -> {},
             false -> {
@@ -9558,8 +9449,7 @@ machine write_block_operations(
     bytes: @[u8],
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 || !cursor.ok {
         true -> {},
         false -> {
@@ -9634,8 +9524,7 @@ machine write_machine_blocks(
         remaining: u64,
         previous_block: u64
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || !c.ok {
             true -> {},
             false -> {

@@ -13,8 +13,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 // 1. Direct shifted chain + equality reversal + ordinary_only -> NeedsOffsets fallback.
 public machine test_shifted_chain_and_equality_reversal()
     satisfies OrderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nodes: 0 = Zero, 1 = a, 2 = b, 3 = c (all i64).
     let carriers: [u64; 4] = [
         |po|::CARRIER_NONE,
@@ -193,8 +191,7 @@ public machine test_shifted_chain_and_equality_reversal()
 // 2. Meet-at-zero bidirectional search through constants and integer carrier bounds.
 public machine test_meet_at_zero_and_carriers()
     satisfies OrderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nodes: 0 = Zero, 1 = x (u8: [0, 255]), 2 = y (i8: [-128, 127]), 3 = z (u8).
     let carriers: [u64; 4] = [
         |po|::CARRIER_NONE,
@@ -318,8 +315,7 @@ public machine test_meet_at_zero_and_carriers()
 // 3. Contradiction search: 3-node strict cycle + carrier-bound contradiction.
 public machine test_positive_cycle_contradiction()
     satisfies OrderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let carriers: [u64; 4] = [
         |po|::CARRIER_NONE,
         |po|::CARRIER_U8,
@@ -445,8 +441,7 @@ public machine test_positive_cycle_contradiction()
 // 4. Counterexample Bellman-Ford solver + weighted lower-endpoint projection.
 public machine test_counterexample_and_weighted_projection()
     satisfies OrderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nodes: 0 = Zero, 1 = rest (u16), 2 = count (u16).
     let carriers: [u64; 3] = [|po|::CARRIER_NONE, |po|::CARRIER_U16, |po|::CARRIER_U16];
     mutable edges: [|ce|::DiffEdge; 16];
@@ -556,8 +551,7 @@ public machine test_counterexample_and_weighted_projection()
 // 5. CSR SPFA shortest-path and reverse lower-endpoint solvers match Bellman-Ford on DAGs, chains, and cycles.
 public machine test_csr_spfa_and_reverse_lower_endpoint()
     satisfies OrderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nodes: 0 = Zero, 1 = a (u16), 2 = b (u16), 3 = c (u16).
     // Convergent DAG: 10 <= a, a + 5 <= b, b + 3 <= c, a + 2 <= c, c <= 100.
     // Tests multiple relaxations of `c` without triggering a false negative-cycle detection.
@@ -751,8 +745,7 @@ machine relax_reverse_subjects_loop(
 )
     requires overflow_slots.length > 0u64 && remaining <= 64u64
     crashes? Trap
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -770,8 +763,7 @@ machine relax_reverse_subjects_loop(
 
 public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     satisfies OrderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edge_a: |po|::DirEdge = |po|::DirEdge {
         neighbor: 0u64,
         weight: 1i64,
@@ -938,8 +930,7 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
 
 public machine test_wired_ordering_entrypoints()
     satisfies OrderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_sum: |po|::OptI64 = |ep|::ordering_checked_add_i64(40i64, 2i64);
     assert_true(ok_sum.present && ok_sum.value == 42i64);
     let overflow_sum: |po|::OptI64 = |ep|::ordering_checked_add_i64(9223372036854775807i64, 1i64);
@@ -954,8 +945,7 @@ public machine test_wired_ordering_entrypoints()
 
 public machine test_overflow_dir_edges_csr_with_scratch_stable()
     satisfies OrderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z_edge: |po|::DirEdge = |po|::DirEdge {
         neighbor: 0u64,
         weight: 0i64,

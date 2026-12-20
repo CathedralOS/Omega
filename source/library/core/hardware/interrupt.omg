@@ -1,6 +1,6 @@
 use hardware/assembly.omg;
 use memory/layout.omg;
-use types/reflect.omg as reflect;
+use types/reflect.omg;
 
 // Core interrupt masking and acknowledgement types.
 //
@@ -17,43 +17,48 @@ use types/reflect.omg as reflect;
 // acknowledgements come only from installed `InterruptEntry::enter` handlers;
 // user code cannot forge either from fields.
 
-
 public boundary data InterruptMaskGuard [linear];
 public boundary data InterruptAcknowledgement [linear];
 
-public domain InterruptMaskGuard::Active
-access |layout|::IssuedBy<|reflect|::callable(InterruptMaskControl::save_and_mask)>;
+public domain InterruptMaskGuard::Active access |layout|::IssuedBy<|reflect|::callable(InterruptMaskControl::save_and_mask)>;
 
 // Saves and masks the current activation's interrupts, returning the linear
 // guard needed to restore the prior state.
 public boundary trait InterruptMaskControl {
-    machine save_and_mask() -> InterruptMaskGuard in Active
-    reaches |assembly|::InterruptControl
-    ensures
-        result in InterruptMaskGuard::Active
-    crashes? Trap crashes? Abort;
+    machine save_and_mask(
+    ) -> InterruptMaskGuard in Active
+        reaches |assembly|::InterruptControl
+        ensures result in InterruptMaskGuard::Active
+        crashes? Trap
+        crashes? Abort;
 }
 
 // Marks an inbound `InterruptAcknowledgement` as pending completion.
 // Platform interrupt handlers inherit `InterruptEntry`; installing the
 // handler introduces `Pending` for each interrupt invocation, and completion
 // checks that the acknowledgement belongs to the same active invocation.
-public domain InterruptAcknowledgement::Pending
-access |layout|::IssuedBy<|reflect|::callable(InterruptEntry::enter)>;
+public domain InterruptAcknowledgement::Pending access |layout|::IssuedBy<|reflect|::callable(InterruptEntry::enter)>;
 
 public boundary trait InterruptEntry {
-    machine enter(acknowledgement: InterruptAcknowledgement in Pending)
-    reaches <= |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl
-    crashes? Trap;
+    machine enter(
+        acknowledgement: InterruptAcknowledgement in Pending
+    )
+        reaches <= |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl
+        crashes? Trap;
 }
 
 public boundary trait InterruptMaskRestore {
-    machine restore(guard: InterruptMaskGuard in Active)
-    reaches |assembly|::InterruptControl
-    crashes? Trap crashes? Abort;
+    machine restore(
+        guard: InterruptMaskGuard in Active
+    )
+        reaches |assembly|::InterruptControl
+        crashes? Trap
+        crashes? Abort;
 }
 
 public boundary trait InterruptAcknowledgementCompletion {
-    machine complete(acknowledgement: InterruptAcknowledgement in Pending)
-    reaches <= |assembly|::MachineControl + |assembly|::PortIo;
+    machine complete(
+        acknowledgement: InterruptAcknowledgement in Pending
+    )
+        reaches <= |assembly|::MachineControl + |assembly|::PortIo;
 }

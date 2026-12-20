@@ -72,8 +72,7 @@ public machine mref_count_resident_referents(
     key_count: u64,
     carrier_prefix: |rr|::ReferentKey
 ) -> u64
-    requires key_count <= |rr|::MAX_REFERENTS
-{
+    requires key_count <= |rr|::MAX_REFERENTS {
     |rr|::count_resident_referents(sorted_keys, key_count, carrier_prefix)
 }
 
@@ -185,8 +184,7 @@ public machine mref_contains_sorted_qualification_slice(
     count: u64,
     target: @|cap|::PathQualificationRow
 ) -> bool
-    requires count <= projected.length
-{
+    requires count <= projected.length {
     |cap|::contains_sorted_qualification_slice(projected, count, target)
 }
 
@@ -195,8 +193,7 @@ public machine mref_lookup_structural_domain_slice(
     count: u64,
     domain_identity: u64
 ) -> |cap|::DomainLookupResult
-    requires count <= domains.length
-{
+    requires count <= domains.length {
     |cap|::lookup_structural_domain_slice(domains, count, domain_identity)
 }
 
@@ -219,8 +216,7 @@ public machine mref_validate_captured_reference_contract_slice(
     requires requested_count <= requested_rows.length
     requires required_count <= required_rows.length
     requires observed_count <= observed_rows.length && observed_count <= observed_carrier_matches.length
-    requires domain_count <= domains.length
-{
+    requires domain_count <= domains.length {
     |cap|::validate_captured_reference_contract_slice(
         source_access,
         reference_access,
@@ -247,8 +243,7 @@ public machine mref_observe_private_entry_ram_bytes_into(
     field_count: u64,
     out_buffer: @mutable [u8]
 ) -> |pl|::PrivateEntryObservationSliceResult
-    requires field_count <= fields.length
-{
+    requires field_count <= fields.length {
     |pl|::observe_private_entry_ram_bytes_into(result_is_unit, call_stack_is_empty, contents_byte_length, fields, field_count, out_buffer)
 }
 
@@ -271,8 +266,7 @@ public machine mref_dispatch_access_boundary_slice(
     ram_field_count: u64
 ) -> |pl|::AccessBoundaryDispatchResult
     requires slot_count <= slots.length
-    requires ram_field_count <= ram_fields.length
-{
+    requires ram_field_count <= ram_fields.length {
     |pl|::dispatch_access_boundary_slice(
         slots,
         slot_count,
@@ -304,8 +298,7 @@ public machine mref_captured_byte_owner_binding_at_slice(
     target_segment_2: u64,
     target_segment_3: u64
 ) -> |proj|::ByteOwnerLookupResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |proj|::captured_byte_owner_binding_at_slice(
         rows,
         row_count,
@@ -324,8 +317,7 @@ public machine mref_find_projection_boundary_slice(
     prefix_is_element_view: @[bool],
     path_length: u64
 ) -> |proj|::BoundaryScanResult
-    requires path_length <= path.length && path_length <= prefix_is_element_view.length
-{
+    requires path_length <= path.length && path_length <= prefix_is_element_view.length {
     |proj|::find_projection_boundary_slice(path, prefix_is_element_view, path_length)
 }
 
@@ -349,8 +341,7 @@ public machine mref_plan_placed_scalar_execution_slice(
     incoming_scalar_type: u64,
     incoming_satisfies_field: bool
 ) -> |psc|::PlacedScalarExecutionPlan
-    requires ram_field_count <= ram_fields.length
-{
+    requires ram_field_count <= ram_fields.length {
     |psc|::plan_placed_scalar_execution_slice(
         boundary_preflight_ok,
         declaration_result_is_unit,
@@ -378,8 +369,7 @@ public machine mref_domain_is_observable_for_shared_borrow_slice(
     count: u64,
     domain_identity: u64
 ) -> bool
-    requires count <= domains.length
-{
+    requires count <= domains.length {
     |cap|::domain_is_observable_for_shared_borrow_slice(domains, count, domain_identity)
 }
 
@@ -405,8 +395,7 @@ public machine mref_storage_carrier_access_slice(
 ) -> |cap|::CarrierAccessResult
     requires path_length <= path.length
     requires frontier_count <= frontier.length
-    requires claim_count <= claims.length
-{
+    requires claim_count <= claims.length {
     |cap|::storage_carrier_access_slice(
         place_id,
         structural_type,
@@ -451,8 +440,7 @@ public machine mref_validate_access_backing_slice(
     private_entries: @[|pl|::PrivateEntryRecord],
     private_entry_count: u64
 ) -> u8
-    requires private_entry_count <= private_entries.length
-{
+    requires private_entry_count <= private_entries.length {
     |pl|::validate_access_backing_slice(
         captured,
         provider_descriptor_matches,
@@ -478,8 +466,7 @@ public machine mref_validate_private_entry_ram_recipe_slice(
     existing_entry_count: u64,
     all_fields_scalar_and_unique: bool
 ) -> u8
-    requires existing_entry_count <= existing_entries.length
-{
+    requires existing_entry_count <= existing_entries.length {
     |pl|::validate_private_entry_ram_recipe_slice(
         recipe_terminal_matches,
         recipe_machine_matches,
@@ -507,8 +494,7 @@ public machine mref_project_access_presentation_slice(
     resolved_tip_matches_presentation: bool
 ) -> |pl|::ProjectPresentationResult
     requires slot_count <= slots.length
-    requires prefix_length <= prefix.length
-{
+    requires prefix_length <= prefix.length {
     |pl|::project_access_presentation_slice(
         captured,
         backing_valid,
@@ -528,8 +514,7 @@ public machine mref_find_ram_field_by_slot_slice(
     field_index: u64,
     access_slot: u32
 ) -> u64
-    requires ram_field_count <= ram_fields.length && field_index <= ram_field_count
-{
+    requires ram_field_count <= ram_fields.length && field_index <= ram_field_count {
     |pl|::find_ram_field_by_slot_slice(ram_fields, ram_field_count, field_index, access_slot)
 }
 
@@ -552,8 +537,7 @@ public machine mref_present_structural_argument_slice(
     expected_is_element_view: bool,
     borrowed_referent_matches: bool
 ) -> |proj|::StructuralArgumentPresentation
-    requires path_length <= path.length
-{
+    requires path_length <= path.length {
     |proj|::present_structural_argument_slice(
         path,
         path_length,
@@ -581,8 +565,7 @@ public machine mref_check_storage_projection_authority_slice(
     carrier_authority: u8,
     requested_access: u8
 ) -> u8
-    requires path_length <= path.length
-{
+    requires path_length <= path.length {
     |proj|::check_storage_projection_authority_slice(path, path_length, carrier_authority, requested_access)
 }
 
@@ -591,8 +574,7 @@ public machine mref_activates_representation_aggregate_view_slice(
     path: @[|cap|::PathSegmentEntry],
     prefix_length: u64
 ) -> bool
-    requires prefix_length <= path.length
-{
+    requires prefix_length <= path.length {
     |proj|::activates_representation_aggregate_view_slice(has_existing_aggregate_view, path, prefix_length)
 }
 

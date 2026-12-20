@@ -40,8 +40,7 @@ public machine chain_matches(
     output: @[CopyEdge],
     output_len: u64
 ) -> bool
-    requires input_len <= input.length && output_len <= output.length
-{
+    requires input_len <= input.length && output_len <= output.length {
     match input_len < 2u64 || input_len > 4u64 || input_len != output_len {
         true -> false,
         false -> scan_first(input, input_len, output, output_len, 0u64)
@@ -55,8 +54,7 @@ public machine chain_matches(
         index: u64
     ) -> bool
         requires len <= rows.length && index <= len
-        terminates by len - index
-    {
+        terminates by len - index {
         transition index < len {
             false -> false,
             true -> {
@@ -79,8 +77,7 @@ public machine chain_matches(
         index: u64
     ) -> bool
         requires input_len <= input.length && output_len <= output.length && index <= input_len
-        terminates by input_len - index
-    {
+        terminates by input_len - index {
         transition index < input_len {
             false -> false,
             true -> {
@@ -108,8 +105,7 @@ public machine chain_matches(
         index: u64
     ) -> bool
         requires input_len <= input.length && output_len <= output.length && index <= input_len
-        terminates by input_len - index
-    {
+        terminates by input_len - index {
         transition index < input_len {
             false -> false,
             true -> {
@@ -188,8 +184,7 @@ public machine chains_consider(
             && dst_idx <= src_idx + 1u64
             && (inserted || dst_idx <= src_idx)
         ensures result <= 17u64
-        terminates by count - src_idx
-    {
+        terminates by count - src_idx {
         transition src_idx < count {
             false ->
                 match inserted {
@@ -249,8 +244,7 @@ public machine chains_consider(
             && machines <= src_idx
             && regions <= src_idx
         ensures result <= CHAIN_CAPACITY
-        terminates by merged_len - src_idx
-    {
+        terminates by merged_len - src_idx {
         transition src_idx < merged_len {
             false -> dst_idx,
             true -> {
@@ -282,8 +276,7 @@ public machine chains_primary_keys(
     out_keys: @mutable [|tr|::SiteCoord]
 ) -> u64
     requires out_keys.length >= CHAIN_LIMIT
-    ensures result <= CHAIN_LIMIT
-{
+    ensures result <= CHAIN_LIMIT {
     let count: u64 = match
     state.count <= CHAIN_CAPACITY {
         true -> state.count, false -> CHAIN_CAPACITY
@@ -302,8 +295,7 @@ public machine chains_primary_keys(
     ) -> u64
         requires count <= CHAIN_CAPACITY && entries.length >= CHAIN_CAPACITY && out_keys.length >= CHAIN_LIMIT && src_idx <= count && dst_idx <= CHAIN_LIMIT
         ensures result <= CHAIN_LIMIT
-        terminates by count - src_idx
-    {
+        terminates by count - src_idx {
         transition src_idx < count {
             false -> dst_idx,
             true -> {
@@ -328,8 +320,7 @@ public machine chains_extended_keys(
     out_keys: @mutable [|tr|::SiteCoord]
 ) -> u64
     requires out_keys.length >= CHAIN_LIMIT
-    ensures result <= CHAIN_LIMIT
-{
+    ensures result <= CHAIN_LIMIT {
     let count: u64 = match
     state.count <= CHAIN_CAPACITY {
         true -> state.count, false -> CHAIN_CAPACITY
@@ -358,8 +349,7 @@ public machine chains_extended_keys(
             && dst_idx <= CHAIN_LIMIT
             && machine_seen <= src_idx
         ensures result <= CHAIN_LIMIT
-        terminates by count - src_idx
-    {
+        terminates by count - src_idx {
         transition src_idx < count && dst_idx < CHAIN_LIMIT {
             false -> dst_idx,
             true -> {

@@ -18,7 +18,6 @@
 // The waited word is ordinary caller memory passed by shared borrow. The
 // provider manages only wait and wake operations; callers that modify the word
 // between waits must use atomic operations for ordering and visibility.
-
 // Result of a `WaitWake::wait` call. `Woken` means a wake on the word released
 // the wait. `Mismatched` means the initial read already differed from
 // `expected`, so `wait` returned without waiting (the caller saw a stale value,
@@ -35,20 +34,31 @@ public boundary trait WaitWake {
     // Block until a wake arrives on `word`, or return `Mismatched` immediately
     // if the initial read differs from `expected`. Declares blocking with no
     // upper bound on wait time.
-    machine wait(word: @u64, expected: u64) -> WaitOutcome
-    reaches WaitWake
-    blocks?
-    crashes? Trap crashes? Abort;
+    machine wait(
+        word: @u64,
+        expected: u64
+    ) -> WaitOutcome
+        reaches WaitWake
+        blocks?
+        crashes? Trap
+        crashes? Abort;
 
     // Wake at most one caller waiting on `word`; returns how many waiters were
     // actually woken (0 or 1).
-    machine wake_one(word: @u64) -> u64
-    reaches WaitWake
-    crashes? Trap crashes? Abort;
+    machine wake_one(
+        word: @u64
+    ) -> u64
+        reaches WaitWake
+        crashes? Trap
+        crashes? Abort;
 
     // Wake up to `limit` callers waiting on `word`; returns how many waiters
     // were actually woken. Passing `limit` 0 is valid and wakes no one.
-    machine wake_many(word: @u64, limit: u64) -> u64
-    reaches WaitWake
-    crashes? Trap crashes? Abort;
+    machine wake_many(
+        word: @u64,
+        limit: u64
+    ) -> u64
+        reaches WaitWake
+        crashes? Trap
+        crashes? Abort;
 }

@@ -10,16 +10,14 @@ public trait EdgeTransferConstructionTests {
 public data EdgeTransferConstructionTestFn = machine() crashes? Trap;
 
 public machine run_edge_transfer_construction_test<const Test: EdgeTransferConstructionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -29,16 +27,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_nested_loop_heat_and_branch_inversion()
     satisfies EdgeTransferConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact 5-block nested-loop CFG from `flips_loop_guard_to_fall_through_and_preserves_conditional_backedge`:
     //   0 (entry) -> Jump 1
     //   1 (inner header) -> {2, 3}
@@ -190,8 +186,7 @@ public machine test_nested_loop_heat_and_branch_inversion()
 
 public machine test_fallthrough_bridge_avoidance_and_cycles()
     satisfies EdgeTransferConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable claimed: [bool; 4];
     claimed[3u64] = true;
     mutable ft_next: [u32; 4];
@@ -256,8 +251,7 @@ public machine test_fallthrough_bridge_avoidance_and_cycles()
 
 public machine test_acyclic_cfg_fast_path_and_exit_jump_chains()
     satisfies EdgeTransferConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Acyclic diamond + exit jump chain:
     //   0 (entry) -> {1, 2}
     //   1 (continues) -> Jump 3
@@ -378,8 +372,7 @@ public machine test_acyclic_cfg_fast_path_and_exit_jump_chains()
 
 public machine test_wired_all_edge_transfer_construction_entrypoints()
     satisfies EdgeTransferConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inv: |etc|::ConditionalBranchKind = |entry|::edge_transfer_invert_branch_kind(|etc|::ConditionalBranchKind::NonZero);
     let is_zero: bool = match inv {
         |etc|::ConditionalBranchKind::Zero -> true,
@@ -397,8 +390,7 @@ machine push_edge(
     cursor: u64,
     value: u32
 ) -> u64
-    requires cursor <= pool.length
-{
+    requires cursor <= pool.length {
     transition cursor < pool.length {
         true -> {
             pool[cursor] = value;
@@ -414,8 +406,7 @@ machine push_two_edges(
     first: u32,
     second: u32
 ) -> u64
-    requires cursor <= pool.length
-{
+    requires cursor <= pool.length {
     let after_first: u64 = push_edge(pool, cursor, first);
     transition after_first <= pool.length {
         true -> push_edge(pool, after_first, second),
@@ -438,8 +429,7 @@ machine build_300_block_cfg(
     requires block_index <= 300u64
     requires succ_cursor <= 301u64
     requires pred_cursor <= 301u64
-    terminates by 300u64 - block_index
-{
+    terminates by 300u64 - block_index {
     transition block_index < 300u64 {
         false -> {},
         true -> {
@@ -511,8 +501,7 @@ machine build_300_block_cfg(
 
 public machine test_compute_block_heat_300_blocks_exit_chain_and_nested_loops()
     satisfies EdgeTransferConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 300-block CFG (> legacy 256 cap):
     //   0 -> 1 (entry)
     //   1..=150: outer natural loop (header 1, latch 150 -> {1, 151})
@@ -619,8 +608,7 @@ public machine test_compute_block_heat_300_blocks_exit_chain_and_nested_loops()
         index: u64
     )
         requires index <= arr.length
-        terminates by arr.length - index
-    {
+        terminates by arr.length - index {
         transition index < arr.length {
             false -> {},
             true -> {

@@ -5,22 +5,27 @@ public machine rp_ok(
 ) -> u64 {
     0u64
 }
+
 public machine rp_err_lexical_outside(
 ) -> u64 {
     1u64
 }
+
 public machine rp_err_property_bound(
 ) -> u64 {
     2u64
 }
+
 public machine rp_err_value_field_unserved(
 ) -> u64 {
     3u64
 }
+
 public machine rp_err_competing_requirement(
 ) -> u64 {
     4u64
 }
+
 public machine rp_err_missing_member(
 ) -> u64 {
     5u64
@@ -81,8 +86,7 @@ machine walk_lexical_scope_loop(
     steps: u64
 ) -> u64
     requires steps <= 8u64
-    terminates by 8u64 - steps
-{
+    terminates by 8u64 - steps {
     match cur == known_owner {
         true -> rp_ok(),
         false ->
@@ -108,8 +112,7 @@ machine find_req_member_loop(
     idx: u64
 ) -> u64
     requires idx <= req_syms.length
-    terminates by req_syms.length - idx
-{
+    terminates by req_syms.length - idx {
     match idx < count && idx < req_syms.length {
         true ->
             match req_syms[idx] == target {
@@ -180,8 +183,7 @@ machine merge_trait_reqs_loop(
     idx: u64
 ) -> bool
     requires idx <= incoming.length
-    terminates by incoming.length - idx
-{
+    terminates by incoming.length - idx {
     match idx < count && idx < incoming.length {
         true ->
             match step_merge_trait_req(incoming, idx, req_syms, decl_traits, app_ids, merged_count, status) {
@@ -229,8 +231,7 @@ machine find_scope_instance_loop(
     idx: u64
 ) -> u64
     requires idx <= instances.length
-    terminates by instances.length - idx
-{
+    terminates by instances.length - idx {
     match idx < count && idx < instances.length {
         true -> {
             let row: ReqInstanceRow = instances[idx];
@@ -252,8 +253,7 @@ machine find_header_instance_loop(
     idx: u64
 ) -> u64
     requires idx <= instances.length
-    terminates by instances.length - idx
-{
+    terminates by instances.length - idx {
     match idx < count && idx < instances.length {
         true -> {
             let row: ReqInstanceRow = instances[idx];

@@ -13,8 +13,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_true(
 
 public machine test_layout_plan_and_dense_structural_lookup()
     satisfies Stage05SourceLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plans: [|cor|::LayoutPlanEntry; 3] = [
         |cor|::LayoutPlanEntry { identity: 10u64, plan_index: 2u64 },
         |cor|::LayoutPlanEntry { identity: 30u64, plan_index: 0u64 },
@@ -95,8 +92,7 @@ public machine test_layout_plan_and_dense_structural_lookup()
 
 public machine test_publish_source_declarations_fast_paths_and_refusals()
     satisfies Stage05SourceLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src_recs: [|cor|::SourceRecordSpec; 2] = [
         |cor|::SourceRecordSpec {
             record_id: 1u64,
@@ -168,8 +164,7 @@ public machine test_publish_source_declarations_fast_paths_and_refusals()
 
 public machine test_publish_record_layouts_lazy_schemas_and_monotonic_ids()
     satisfies Stage05SourceLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plans: [|lay|::SortedPlanKey; 1] = [|lay|::SortedPlanKey { identity: 500u64, data_symbol: 10u64, semantic_identity: 700u64 }];
     let schemas: [|lay|::SortedSchemaEntry; 2] = [
         |lay|::SortedSchemaEntry { semantic_identity: 700u64, schema_record_id: 9u64 },
@@ -237,8 +232,7 @@ public machine test_publish_record_layouts_lazy_schemas_and_monotonic_ids()
 
 public machine test_target_geometry_receipts_and_sum_report_skip()
     satisfies Stage05SourceLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inputs: [|lay|::TargetFactsRow; 2] = [
         |lay|::TargetFactsRow {
             target_id: 1u64,
@@ -287,8 +281,7 @@ public machine test_target_geometry_receipts_and_sum_report_skip()
 
 public machine test_source_layouts_entrypoints_wiring()
     satisfies Stage05SourceLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plans: [|cor|::LayoutPlanEntry; 2] = [
         |cor|::LayoutPlanEntry { identity: 10u64, plan_index: 1u64 },
         |cor|::LayoutPlanEntry { identity: 20u64, plan_index: 2u64 }
@@ -303,8 +296,7 @@ public machine test_source_layouts_entrypoints_wiring()
 
 public machine test_target_layout_sort_dedup_and_strict_order()
     satisfies Stage05SourceLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Negative twin: unsorted target profiles must fail closed as MALFORMED.
     let unsorted: [|lay|::TargetFactsRow; 2] = [
         |lay|::TargetFactsRow {
@@ -377,8 +369,7 @@ public machine test_target_layout_sort_dedup_and_strict_order()
 
 public machine test_layout_storage_multiplicity_abi_and_field_remapping()
     satisfies Stage05SourceLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_ref: |lay|::LayoutStorageMultiplicityOutcome = |entry|::layout_storage_multiplicity(2u64, |lay|::VALUE_KIND_REF_SHARED, false, 0u64);
     assert_eq_u64(shared_ref.status, |lay|::LAYOUT_STORAGE_OK);
     assert_eq_u64(shared_ref.multiplicity, |lay|::MULTIPLICITY_UNRESTRICTED);
@@ -428,8 +419,7 @@ public machine test_layout_storage_multiplicity_abi_and_field_remapping()
 
 public machine test_sorted_schema_bsearch_and_stable_target_facts_heapsort()
     satisfies Stage05SourceLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 32 reverse-ordered target facts with 8 duplicate target_ids whose later
     // duplicates carry sentinel pointer_size = 99; stable heapsort must keep first occurrence.
     mutable rows: [|lay|::TargetFactsRow; 32];
@@ -487,8 +477,7 @@ public machine test_sorted_schema_bsearch_and_stable_target_facts_heapsort()
     )
         requires out.length == 32u64
         requires idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         match idx < 32u64 {
             false -> {},
             true -> {

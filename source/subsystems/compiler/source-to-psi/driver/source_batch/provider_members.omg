@@ -61,8 +61,7 @@ machine requirements(
     seen: bool,
     remaining: u32
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u64 = (member as u64) -| 1;
     transition {
         member == 0 ->
@@ -133,8 +132,7 @@ machine implementation(
     found: u32
 ) -> u32
     requires index <= program.machines.length
-    terminates by program.machines.length - index
-{
+    terminates by program.machines.length - index {
     transition {
         index == (program.machine_count as u64) -> found,
         index >= program.machines.length || index >= program.machine_requirement.length -> 0,
@@ -158,8 +156,7 @@ machine selected(
     index: u64
 ) -> u32
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> 0,
         rows[index].requirement_member == member -> rows[index].provider_machine,

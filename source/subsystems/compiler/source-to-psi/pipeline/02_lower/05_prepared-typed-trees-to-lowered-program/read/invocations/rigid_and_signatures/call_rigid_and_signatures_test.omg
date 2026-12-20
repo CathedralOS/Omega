@@ -9,8 +9,7 @@ public trait Stage05CallRigidAndSignaturesTests {
 
 public machine test_rigid_invocation_and_callable_params()
     satisfies Stage05CallRigidAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw: |r|::RawCallSite = |r|::RawCallSite {
         form: |r|::call_form_expression(),
         target_symbol: 10u64,
@@ -171,8 +170,7 @@ public machine test_rigid_invocation_and_callable_params()
 
 public machine test_visibility_rules()
     satisfies Stage05CallRigidAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Public declaration succeeds even without files.
     let v_pub: u64 = |s|::check_visible_declaration(|s|::VisibilityInput {
         is_public: true,
@@ -244,8 +242,7 @@ public machine test_visibility_rules()
 
 public machine test_signature_fast_path_and_lifetime_unification()
     satisfies Stage05CallRigidAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Non-lifetime-generic fast path: zero substitutions and zero unifications.
     mutable formals: [|s|::CallFormal; 8];
     formals[0u64] = |s|::CallFormal {
@@ -408,8 +405,7 @@ public machine test_signature_fast_path_and_lifetime_unification()
 
 public machine test_const_array_extent_agreement()
     satisfies Stage05CallRigidAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable const_formals: [u64; 8];
     const_formals[0u64] = 50u64;
     const_formals[1u64] = 60u64;
@@ -472,8 +468,7 @@ public machine test_const_array_extent_agreement()
 
 public machine test_wired_all_rigid_and_signatures_entrypoints()
     satisfies Stage05CallRigidAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // rigid.omg through facade
     let raw: |r|::RawCallSite = |r|::RawCallSite {
         form: |r|::call_form_expression(),

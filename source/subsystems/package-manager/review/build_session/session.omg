@@ -77,8 +77,7 @@ machine clear_slots(
     i: u64
 )
     requires count <= slots.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             slots[i] = SourceBindingSlot { bound: false, binding_id: 0u64 };

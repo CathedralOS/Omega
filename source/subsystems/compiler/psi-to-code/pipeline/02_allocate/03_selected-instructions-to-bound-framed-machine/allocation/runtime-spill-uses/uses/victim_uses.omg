@@ -180,8 +180,7 @@ machine scan_foreign_calls_for_transport(
     idx: u64
 ) -> bool
     requires idx <= calls.length
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     match idx < calls.length {
         false -> false,
         true -> {
@@ -468,8 +467,7 @@ machine find_last_def_before(
 ) -> u64
     requires upper <= insts.length
     ensures result == 18446744073709551615u64 || result < upper
-    terminates by upper
-{
+    terminates by upper {
     match upper == 0u64 {
         true -> 18446744073709551615u64,
         false -> {
@@ -492,8 +490,7 @@ machine all_preserve_spill_slot(
 ) -> bool
     requires end <= insts.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> true,
         true ->
@@ -518,8 +515,7 @@ machine find_preceding_spill_store(
 ) -> StoreSearchHit
     requires remaining <= insts.length
     ensures !result.found || result.store_pos < remaining
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> StoreSearchHit { found: false, store_pos: 0u64, stored_reg: 0u32 },
         false -> {
@@ -547,8 +543,7 @@ machine unwrap_local_spill_step(
     reg: u32
 ) -> u32
     requires upper <= insts.length
-    terminates by upper
-{
+    terminates by upper {
     let load_pos: u64 = find_last_def_before(insts, upper, reg);
     match load_pos == 18446744073709551615u64 {
         true -> reg,

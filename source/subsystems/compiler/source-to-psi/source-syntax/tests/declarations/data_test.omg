@@ -16,8 +16,7 @@ public trait DataTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine check(
 
 public machine test_alias_qualified_name_and_borrow_order()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data A = @'a mutable [@write |net|::Packet /* gap */ :: Header];";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -89,8 +87,7 @@ public machine test_alias_qualified_name_and_borrow_order()
 
 public machine test_record_and_case_spans_on_reused_input()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "package p; data A { x: () y: [u8]; } public data B { case A; case B } data C = A;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -132,8 +129,7 @@ public machine test_record_and_case_spans_on_reused_input()
 // The default on a definition differs from an omitted assertion on an alias.
 public machine test_properties_and_assertions()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data A {} data B [copy,] { x: A; } data C [linear] = A; data D [] = B;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -172,8 +168,7 @@ public machine test_properties_and_assertions()
 machine definition_multiplicity(
     root: |parser|::Root
 ) -> u8
-    crashes? Trap
-{
+    crashes? Trap {
     transition root {
         |parser|::Root::Data { item } -> {
             transition item {
@@ -192,8 +187,7 @@ machine definition_multiplicity(
 machine alias_assertion(
     root: |parser|::Root
 ) -> |decl|::MultiplicityAssertion
-    crashes? Trap
-{
+    crashes? Trap {
     transition root {
         |parser|::Root::Data { item } -> {
             transition item {
@@ -211,8 +205,7 @@ machine alias_assertion(
 
 public machine test_case_payloads_are_separate_from_outer_members()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Choice<T> { case One(x: T); case Empty(); case Two(x: |lib|::Box<T>, y [erased]: @T,) } data More { case Three(z: u32); } use lib.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -240,8 +233,7 @@ public machine test_case_payloads_are_separate_from_outer_members()
         first: u32,
         count: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match member {
             |decl|::DataMember::Variant { payload,.. } -> {
                 check(payload.count == count && payload.start.arena_index == first);
@@ -256,8 +248,7 @@ public machine test_case_payloads_are_separate_from_outer_members()
 
 public machine test_case_payload_refusals_clear_partial_fields()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data D { case A(x: T; y: U) }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data D { case A(x: T) requires x }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -273,8 +264,7 @@ public machine test_case_payload_refusals_clear_partial_fields()
 
 public machine test_boundary_data_shares_the_generic_header()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public boundary data Ptr<T, const N: u64> [linear]; data Ordinary<T> requires true { value: T; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -323,8 +313,7 @@ public machine test_boundary_data_shares_the_generic_header()
 
 public machine test_retired_contracts_on_declarations()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("boundary data B requires machine F();", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data A<T> requires machine F satisfies X;", @mutable file) in |syntax|::ParseResult::Parse);
@@ -336,8 +325,7 @@ public machine test_retired_contracts_on_declarations()
 
 public machine test_callable_alias_distinguishes_open_and_empty_reach()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Open = machine(x: i32) -> i32; data Empty = machine(x: i32) -> i32 reaches none; data Named = machine() reaches Clock;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -354,8 +342,7 @@ public machine test_callable_alias_distinguishes_open_and_empty_reach()
 
 public machine test_callable_alias_retains_structural_signature()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> bool crashes? Trap; trait Next { machine call(); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -403,8 +390,7 @@ public machine test_callable_alias_retains_structural_signature()
 
 public machine test_data_cleanup_selection_precedes_default_domain()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public data Ticket<X> [linear] dropped by |p|::Pool::release<X, Base + 1> requires self.id > 0 { id: u32; } use p.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -433,8 +419,7 @@ public machine test_data_cleanup_selection_precedes_default_domain()
 
 public machine test_cleanup_cannot_override_an_alias_or_boundary()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("boundary data Ticket dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data Ticket dropped by release = u32;", @mutable file) in |syntax|::ParseResult::Parse);
@@ -448,8 +433,7 @@ public machine test_cleanup_cannot_override_an_alias_or_boundary()
 
 public machine test_schema_numbers_do_not_shift_live_members()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data R { retired #1; #0 retired: T; } data S { #90 case Sample(#1 x: T, retired #2); retired #2; #7 case Empty; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -480,8 +464,7 @@ public machine test_schema_numbers_do_not_shift_live_members()
 
 public machine test_schema_refusals_rewind_both_scopes()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data A { #0 x: T; y: T; }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data A { #1 case A; #0x1 case B; }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -495,8 +478,7 @@ public machine test_schema_refusals_rewind_both_scopes()
 machine quotient_of(
     root: |parser|::Root
 ) -> |decl|::QuotientDefinition
-    crashes? Trap
-{
+    crashes? Trap {
     transition root {
         |parser|::Root::Data { item } -> {
             transition item {
@@ -519,8 +501,7 @@ machine application_arguments(
     page: @|types|::TypeReferenceTable,
     handle: |spans|::PageHandle
 ) -> |spans|::PageHandleSpan
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: u64 = handle.arena_index as u64;
     transition handle.generation == 1 && slot != 0 && slot <= page.nodes.length {
         false -> {
@@ -539,8 +520,7 @@ machine application_arguments(
 
 public machine test_quotient_retains_its_carrier_and_qualified_relation()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Carrier { case Value; } data Quotient = Carrier % Laws::equivalent; data Alias = Carrier;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -559,8 +539,7 @@ public machine test_quotient_retains_its_carrier_and_qualified_relation()
 
 public machine test_quotient_keeps_disjoint_relation_trait_and_map_arguments()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data SequenceLength<T> = Seq<T> % same_length<T> requires same_length<T> satisfies MereEquivalence<Seq<T>, same_length<T>> as SameLength<T>;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -578,8 +557,7 @@ public machine test_quotient_keeps_disjoint_relation_trait_and_map_arguments()
 
 public machine test_quotient_rejects_malformed_equivalence_selections_and_rewinds()
     satisfies DataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data Q = X % R requires R satisfies T<'a, X, R> as Laws;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data Q = X % R<'a>;", @mutable file) in |syntax|::ParseResult::Parse);

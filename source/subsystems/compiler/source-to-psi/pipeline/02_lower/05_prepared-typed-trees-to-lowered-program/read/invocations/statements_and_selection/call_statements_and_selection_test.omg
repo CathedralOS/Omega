@@ -11,8 +11,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -40,8 +39,7 @@ machine default_mode(
 
 public machine test_call_mode_and_statement_routing()
     satisfies Stage05CallStatementsAndSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Runtime call without static dispatch/evidence succeeds; adding target fails.
     mutable rt: |st|::CallModeInput = default_mode();
     rt.has_runtime_call = true;
@@ -113,8 +111,7 @@ public machine test_call_mode_and_statement_routing()
 
 public machine test_call_expression_routing_and_private_layout()
     satisfies Stage05CallStatementsAndSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_expr: |st|::CallExpressionInput = |st|::CallExpressionInput {
         layout_query_kind: |st|::LAYOUT_NONE,
         has_native_code_layout: false,
@@ -195,8 +192,7 @@ public machine test_call_expression_routing_and_private_layout()
 
 public machine test_build_designation_and_requirement_call_selection()
     satisfies Stage05CallStatementsAndSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // ProviderReadiness on toolchain SELECTION_PROTOCOL awaits readiness service.
     let pr_res: |sel|::DesignateResult = |sel|::check_designate(|sel|::DesignateInput {
         request_present: true,
@@ -272,8 +268,7 @@ public machine test_build_designation_and_requirement_call_selection()
 
 public machine test_selected_call_equality_evidence_and_named_call_boundary_guard()
     satisfies Stage05CallStatementsAndSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Equality evidence comparison promotes termination to Promised and crashes to DeclaredNone.
     let eq_res: |sel|::SelectedCallResult = |sel|::validate_selected_call(|sel|::SelectedCallInput {
         is_equality_evidence_comparison: true,
@@ -334,8 +329,7 @@ public machine test_selected_call_equality_evidence_and_named_call_boundary_guar
 
 public machine test_statements_and_selection_entrypoints_wiring()
     satisfies Stage05CallStatementsAndSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let d_in: |sel|::DesignateInput = |sel|::DesignateInput {
         request_present: false,
         request_kind: 0u64,

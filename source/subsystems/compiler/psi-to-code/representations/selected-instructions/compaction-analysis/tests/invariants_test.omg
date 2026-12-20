@@ -19,8 +19,7 @@ public trait InvariantsTests {
 public data InvariantsTestFn = machine(bufs: @mutable InvariantsTestBufs) crashes? Trap;
 
 public machine with_invariants_bufs<const Test: InvariantsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: InvariantsTestBufs;
     |inv|::invariant_scratch_init(@mutable bufs.scratch);
     Test(@mutable bufs);
@@ -29,17 +28,17 @@ public machine with_invariants_bufs<const Test: InvariantsTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -48,7 +47,9 @@ machine seed_minimal_valid_function(
     f: @mutable |inv|::InvariantFunctionSpec
 ) {
     f.
+
     machine = 1u64;
+
     f.ids_are_positions = true;
     f.local_slot_count = 2u64;
     f.local_slots[0u64] = 10u64;
@@ -152,8 +153,7 @@ public machine test_invariants_valid_tombstones_non_contiguous_and_scratch_reuse
     bufs: @mutable InvariantsTestBufs
 )
     satisfies InvariantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_minimal_valid_function(@mutable bufs.func);
     let ok1: |inv|::SelectedInvariantError = |ae|::sic_verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch);
     require_true(ok1.kind == |inv|::INV_OK);
@@ -181,8 +181,7 @@ public machine test_invariants_all_error_classes_and_plan_ranges(
     bufs: @mutable InvariantsTestBufs
 )
     satisfies InvariantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. UnmappedLocalSlot
     seed_minimal_valid_function(@mutable bufs.func);
     bufs.func.insts[0u64].slot_id = 999u64;
@@ -246,8 +245,7 @@ machine fill_u64_stride(
     count: u64
 )
     requires idx <= count && count <= buf.length && count <= 128u64 && base <= 1000000u64 && stride <= 1000u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -267,8 +265,7 @@ machine fill_flat_vregs_and_insts(
 )
     requires idx <= count && count <= 64u64 && count <= vregs.length && count <=
     blocks.length && count <= insts.length && count <= operands.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -308,8 +305,7 @@ machine fill_extra_read_operands(
     count: u64
 )
     requires start <= operands.length && count <= operands.length - start && idx <= count && count <= 32u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -327,8 +323,7 @@ machine fill_edge_tables(
     count: u64
 )
     requires idx <= count && count <= 32u64 && count <= val_bindings.length && count <= struct_bindings.length && count <= case_payloads.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -359,8 +354,7 @@ machine fill_plan_ranges(
     count: u64
 )
     requires idx <= count && count <= entries.length && count <= 64u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -374,8 +368,7 @@ public machine test_unbounded_invariants_flat_slices_past_all_caps(
     bufs: @mutable InvariantsTestBufs
 )
     satisfies InvariantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exceeds all 9 legacy caps: 40 local slots (>16), 20 outgoing slots (>16), 40 blocks (>16),
     // 41 insts (>32), 41 vregs (>32), 12 operands on inst 40 (>8), 6 succs on block 0 (>4),
     // 10 val bindings + 10 struct bindings + 10 case payloads (>8), 24 plan range entries (>16).
@@ -626,8 +619,7 @@ machine seed_10_deferred_vregs(
     idx: u64
 )
     requires vregs.length >= 10u64 && insts.length >= 2u64 && operands.length >= 20u64 && idx <= 10u64
-    terminates by 10u64 - idx
-{
+    terminates by 10u64 - idx {
     transition idx < 10u64 {
         false -> {},
         true -> {
@@ -652,8 +644,7 @@ public machine test_invariants_deferred_reads_and_precedence(
     bufs: @mutable InvariantsTestBufs
 )
     satisfies InvariantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Fixed path: Block 0 reads v0 before Block 1 defines v0 (deferred_reads fast path).
     seed_minimal_valid_function(@mutable bufs.func);
     bufs.func.block_count = 2u64;

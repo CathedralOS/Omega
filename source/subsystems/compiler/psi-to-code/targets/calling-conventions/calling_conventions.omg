@@ -56,8 +56,7 @@ public machine cc_resolve_all_structural_shapes_into(
     out_pf_scratch: @mutable [|agg|::PackedFieldLayout],
     out_cr_scratch: @mutable [|geom|::U64SliceRange]
 )
-    requires decls.length <= out_states.length && decls.length <= out_shapes.length
-{
+    requires decls.length <= out_states.length && decls.length <= out_shapes.length {
     |tl|::resolve_all_structural_shapes_into(
         decls,
         fields,
@@ -109,8 +108,7 @@ public machine cc_collect_borrowed_storage_into(
     out_pf_scratch: @mutable [|agg|::PackedFieldLayout],
     out_cr_scratch: @mutable [|geom|::U64SliceRange]
 ) -> |bs|::BorrowedStorageSummary
-    requires decls.length <= resolved.length && decls.length <= active_scratch.length
-{
+    requires decls.length <= resolved.length && decls.length <= active_scratch.length {
     |bs|::collect_borrowed_storage_into(
         decls,
         resolved,
@@ -156,8 +154,7 @@ public machine cc_collect_borrowed_storage(
     out_paths: @mutable [|bs|::StoragePathSegment],
     out_reps: @mutable [|bs|::StorageRepetition]
 ) -> |bs|::BorrowedStorageSummary
-    requires decls.length <= resolved.length && decls.length <= active_scratch.length
-{
+    requires decls.length <= resolved.length && decls.length <= active_scratch.length {
     |bs|::collect_borrowed_storage(decls, resolved, fields, cases, root_idx, active_scratch, out_fields, out_discs, out_tags, out_opaques, out_paths, out_reps)
 }
 

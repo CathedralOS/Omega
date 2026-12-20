@@ -21,8 +21,7 @@ machine append_stack_access_bytes(
     byte_offset: u32
 ) -> |io|::AppendBytesResult
     requires pos <= out.length && address < 32u8 && (byte_offset % 8u32) == 0u32
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let scaled: u32 = byte_offset / 8u32;
     transition scaled <= 4095u32 {
         true -> {
@@ -47,8 +46,7 @@ public machine encode_save_fpcr_to_sp_displacement(
     byte_offset: u32,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition (byte_offset % 8u32) == 0u32 {
         true -> {
             let r0: |io|::AppendBytesResult = |io|::append_word(out, 0u64, MRS_FPCR_X9);
@@ -65,8 +63,7 @@ public machine encode_restore_fpcr_from_sp_displacement(
     byte_offset: u32,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition (byte_offset % 8u32) == 0u32 {
         true -> {
             let r0: |io|::AppendBytesResult = append_stack_access_bytes(out, 0u64, LDR_X9, SCRATCH_REGISTER, byte_offset);

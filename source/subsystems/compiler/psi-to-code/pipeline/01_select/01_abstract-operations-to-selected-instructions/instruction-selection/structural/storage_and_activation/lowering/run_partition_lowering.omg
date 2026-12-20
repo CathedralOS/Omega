@@ -159,8 +159,7 @@ machine rp_find_ptr_rev(
     place: u64
 ) -> RpPtrLookup
     requires rem <= ptrs.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> RpPtrLookup { found: false, vreg: 0u32 },
         false -> {
@@ -1121,8 +1120,7 @@ machine emit_init_byte_run_align_check(
     elem_align: u32,
     size_ok: u32
 ) -> |als|::VregEmitResult
-    requires elem_align > 1u32
-{
+    requires elem_align > 1u32 {
     let mask_r: |als|::VregEmitResult = rp_const(st, insts, (elem_align - 1u32) as u64);
     transition mask_r.status != |als|::ST_OK {
         true -> mask_r,

@@ -11,8 +11,7 @@ machine check(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     transition condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine check(
 
 public machine test_root_operands_resolve_in_their_own_programs()
     satisfies RootBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     binding("machine f(b: u64) { Build::bind(b, linux_x86_64::ProgramEntry, main); }", |symbols|::CALL_ROOT_PATH, 0);
     binding("machine f(b: u64) { Build :: bind(b, |product|::slot, |app|::main); }", |symbols|::CALL_ROOT_PATH, 0);
     binding("machine f(b: u64, e: u32) { Build::bind(b, Slot, e); }", |symbols|::CALL_ROOT_DESCRIPTION, 0);
@@ -45,8 +43,7 @@ machine binding(
     expected: u8,
     refusal: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable page: |syntax|::ParsedText;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);

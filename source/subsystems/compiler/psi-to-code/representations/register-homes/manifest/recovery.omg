@@ -57,6 +57,7 @@ public data VirtualRegisterHome [copy] {
 
 public data FunctionRegisterHomes [copy] {
     machine: u64;
+
     assignments: |rv|::SliceRange;
 }
 
@@ -113,7 +114,9 @@ public data FixedViewCopyDestination [copy] {
 
 public data FixedViewCopy [copy] {
     function_index: u32;
+
     machine: u64;
+
     source_virtual_register: u32;
     source_value: u64;
     source_definition_site: |prov|::ValueDefinitionSite;
@@ -187,6 +190,7 @@ public data PressureRecoveryClassification [copy] {
 
 public data FunctionRecoveryClassification [copy] {
     machine: u64;
+
     has_classification: bool;
     classification_index: u64;
 }
@@ -216,6 +220,7 @@ public data SpillChoice [copy] {
 
 public data FunctionSpillChoices [copy] {
     machine: u64;
+
     has_choice: bool;
     choice_index: u64;
 }
@@ -232,6 +237,7 @@ public data SpillChoicePlan [copy] {
 
 public data FunctionPressureRematerialization [copy] {
     machine: u64;
+
     has_action: bool;
     action_index: u64;
 }
@@ -258,7 +264,9 @@ public machine lookup_function_homes(
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
             let idx: u64 =
+
             machine -1u64;
+
             match functions[idx].machine == machine {
                 true -> OptIndex { found: true, index: idx },
                 _ -> walk(functions, machine, 0u64)
@@ -273,8 +281,7 @@ public machine lookup_function_homes(
         i: u64
     ) -> OptIndex
         requires i <= functions.length
-        terminates by functions.length - i
-    {
+        terminates by functions.length - i {
         transition i < functions.length {
             true ->
                 match functions[i].machine == machine {
@@ -310,8 +317,7 @@ machine fixed_view_copy_dest_slice_eq(
     ) -> bool
         requires i <= a.length
         requires a.length == b.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match fixed_view_copy_destination_eq(@a[i], @b[i]) {
@@ -360,8 +366,7 @@ machine fixed_view_copy_slice_eq(
     ) -> bool
         requires i <= a.length
         requires a.length == b.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match fixed_view_copy_eq(@a[i], @b[i], dests_a, dests_b) {

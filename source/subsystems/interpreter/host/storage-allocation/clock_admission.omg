@@ -99,8 +99,7 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index
-    {
+        terminates by first_slice.length - byte_index {
         transition byte_index < first_slice.length {
             true ->
                 match first_slice[byte_index] == second_slice[byte_index] {

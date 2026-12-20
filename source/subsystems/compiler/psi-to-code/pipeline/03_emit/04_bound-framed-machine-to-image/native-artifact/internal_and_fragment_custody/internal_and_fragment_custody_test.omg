@@ -8,16 +8,14 @@ public trait InternalAndFragmentCustodyTests {
 public data InternalAndFragmentCustodyTestFn = machine() crashes? Trap;
 
 public machine run_internal_and_fragment_custody_test<const Test: InternalAndFragmentCustodyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_internal_call_rejoin_and_claim_transfers()
     satisfies InternalAndFragmentCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unit_rows: [|ifc|::CallStackOwnerRow; 1] = [|ifc|::CallStackOwnerRow { owner_kind: |ifc|::SITE_OPERATION, owner_id: 10u64 }];
     let scalar_rows: [|ifc|::CallStackOwnerRow; 1] = [|ifc|::CallStackOwnerRow { owner_kind: |ifc|::SITE_EXTERNAL_COMPLETION, owner_id: 20u64 }];
 
@@ -84,8 +81,7 @@ public machine test_internal_call_rejoin_and_claim_transfers()
 
 public machine test_fragment_callbacks_and_import_fields()
     satisfies InternalAndFragmentCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cbs: [|ifc|::CallbackTargetRow; 3] = [
         |ifc|::CallbackTargetRow {
             target_id: 1u64,
@@ -235,8 +231,7 @@ public machine test_fragment_callbacks_and_import_fields()
 
 public machine test_internal_and_fragment_custody_fail_closed()
     satisfies InternalAndFragmentCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown owner_kind (99) is rejected in boundary_internal_call_exists and rejoin_call_custody.
     let bad_site_rows: [|ifc|::CallStackOwnerRow; 1] = [|ifc|::CallStackOwnerRow { owner_kind: 99u64, owner_id: 10u64 }];
     let empty_rows: [|ifc|::CallStackOwnerRow; 0] = [];

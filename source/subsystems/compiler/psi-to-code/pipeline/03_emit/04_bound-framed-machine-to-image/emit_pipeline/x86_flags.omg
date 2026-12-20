@@ -24,8 +24,7 @@ public machine events(
     index: u64
 )
     requires rows.length == out.length && index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index == rows.length {
         true -> {},
         false -> {
@@ -50,8 +49,7 @@ public machine dead_after(
         slot: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || slot >= program.terminators.length -> false,
             _ -> {
@@ -94,8 +92,7 @@ public machine dead_after(
         requires index <=
         blocks.length
         terminates by
-        blocks.length - index
-    {
+        blocks.length - index {
         transition {
             id == 0 || index == blocks.length -> blocks.length,
             id <= blocks.length && blocks[id - 1].block_id == id -> id - 1,
@@ -109,8 +106,7 @@ public machine dead_after(
         index: u64
     ) -> u8
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index == rows.length {
             true -> |flags|::FLAG_EVENT_NONE,
             false -> {
@@ -131,8 +127,7 @@ public machine dead_after_cached(
     slot: u64,
     cache: @mutable [u8]
 ) -> bool
-    requires cache.length == count
-{
+    requires cache.length == count {
     transition first <= program.blocks.length && count <= program.blocks.length - first {
         false -> false,
         true -> {
@@ -156,8 +151,7 @@ public machine dead_after_cached(
     ) -> bool
         requires cache.length ==
         blocks.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || slot < first || slot - first >= blocks.length || slot >= program.terminators.length -> false,
             _ -> {
@@ -213,8 +207,7 @@ public machine dead_after_cached(
     )
         requires cache.length ==
         blocks.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || slot < first || slot - first >= blocks.length || slot >= program.terminators.length -> {},
             _ -> {
@@ -248,8 +241,7 @@ public machine dead_after_cached(
         requires index <=
         blocks.length
         terminates by
-        blocks.length - index
-    {
+        blocks.length - index {
         transition {
             id == 0 || index == blocks.length -> blocks.length,
             id <= blocks.length && blocks[id - 1].block_id == id -> id - 1,
@@ -263,8 +255,7 @@ public machine dead_after_cached(
         index: u64
     ) -> u8
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index == rows.length {
             true -> |flags|::FLAG_EVENT_NONE,
             false -> {

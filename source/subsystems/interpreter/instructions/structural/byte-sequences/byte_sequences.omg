@@ -412,8 +412,7 @@ public machine bs_storage_copy_into(
     dst: @mutable [u8]
 ) -> |st|::StorageCopyResult
     requires src_len <= src.length
-    ensures result.new_len <= dst.length
-{
+    ensures result.new_len <= dst.length {
     |st|::storage_copy_into(ledger, src, src_len, dst)
 }
 
@@ -427,8 +426,7 @@ public machine bs_storage_concat_into(
     dst: @mutable [u8]
 ) -> |st|::StorageCopyResult
     requires left_len <= left.length && right_len <= right.length
-    ensures result.new_len <= dst.length
-{
+    ensures result.new_len <= dst.length {
     |st|::storage_concat_into(ledger, capacity, left, left_len, right, right_len, dst)
 }
 
@@ -440,8 +438,7 @@ public machine bs_storage_replace_into(
     buf: @mutable [u8]
 ) -> |st|::StorageCopyResult
     requires current_len <= buf.length && replacement_len <= replacement.length
-    ensures result.new_len <= buf.length
-{
+    ensures result.new_len <= buf.length {
     |st|::storage_replace_into(ledger, current_len, replacement, replacement_len, buf)
 }
 
@@ -450,8 +447,7 @@ public machine bs_write_width_for_bits(
     is_address: bool,
     bits: u64
 ) -> u64
-    ensures result <= 8u64
-{
+    ensures result <= 8u64 {
     |bs_wr|::write_width_for_bits(is_unsigned, is_address, bits)
 }
 

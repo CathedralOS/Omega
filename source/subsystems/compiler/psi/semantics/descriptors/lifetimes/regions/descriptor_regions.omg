@@ -160,8 +160,7 @@ public machine append_projection(
     prefix_len: u64
 ) -> ProjectionResult
     requires prefix_len <= destination.length
-    ensures result.count <= destination.length
-{
+    ensures result.count <= destination.length {
     let extent: u64 = match exact {
         true -> EXTENT_PROJECTED,
         false -> EXTENT_WITHIN_REGION
@@ -182,8 +181,7 @@ public machine append_projection(
     ) -> ProjectionResult
         requires index <= stripped.length, prefix_len <= destination.length, stripped.length <= destination.length - prefix_len
         ensures result.count <= destination.length
-        terminates by stripped.length - index
-    {
+        terminates by stripped.length - index {
         transition {
             index == stripped.length && has_element -> ProjectionResult {
                     status: ERR_OK,
@@ -217,8 +215,7 @@ public machine append_projection(
     ) -> ProjectionResult
         requires index <= raw.length, count <= destination.length
         ensures result.count <= destination.length
-        terminates by raw.length - index
-    {
+        terminates by raw.length - index {
         transition {
             index == raw.length || raw[index].kind == SEG_FIXED_RANGE -> ProjectionResult { status: ERR_OK, count: count, extent: extent },
             raw[index].kind != SEG_RUNTIME_INDEX && !exact_projection_segment(raw[index]) ->
@@ -261,8 +258,7 @@ machine valid_segments(
     resolved: bool
 ) -> bool
     requires index <= path.length
-    terminates by path.length - index
-{
+    terminates by path.length - index {
     transition {
         index == path.length -> true,
         _ -> {
@@ -327,8 +323,7 @@ machine compare_paths(
         resolved: bool
     ) -> i8
         requires index <= left.length, index <= right.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition {
             index == left.length && index == right.length -> 0i8,
             index == left.length -> -1i8,
@@ -364,8 +359,7 @@ public machine validate_literal_view_contract(
         advertised: bool
     ) -> u64
         requires index <= regions.length
-        terminates by regions.length - index
-    {
+        terminates by regions.length - index {
         transition {
             index == regions.length && advertised -> ERR_OK,
             index == regions.length -> ERR_LITERAL_NOT_ADVERTISED,
@@ -415,8 +409,7 @@ public machine check_unresolved_slots_are_views(
         ordered: bool
     ) -> PathInventory
         requires index <= paths.length
-        terminates by paths.length - index
-    {
+        terminates by paths.length - index {
         transition {
             index == paths.length -> PathInventory { valid: true, ordered: ordered },
             !valid_path(segments, paths[index], true) -> PathInventory { .. },
@@ -434,8 +427,7 @@ public machine check_unresolved_slots_are_views(
     ) -> u64
         requires cursor <= views.length
         ensures result <= views.length
-        terminates by views.length - cursor
-    {
+        terminates by views.length - cursor {
         transition {
             cursor == views.length -> cursor,
             _ -> {
@@ -458,8 +450,7 @@ public machine check_unresolved_slots_are_views(
         count: u64
     ) -> bool
         requires start <= views.length, count <= views.length - start
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> false,
             _ -> {
@@ -491,8 +482,7 @@ public machine check_unresolved_slots_are_views(
         cursor: u64
     ) -> u64
         requires index <= unresolved.length, cursor <= views.length
-        terminates by unresolved.length - index
-    {
+        terminates by unresolved.length - index {
         transition {
             index == unresolved.length -> ERR_OK,
             views_ordered && !queries_ordered -> {
@@ -552,8 +542,7 @@ public machine validate_unknown_packets(
         index: u64
     ) -> bool
         requires index <= packets.length
-        terminates by packets.length - index
-    {
+        terminates by packets.length - index {
         transition {
             index == packets.length -> true,
             packets[index].path_handle != index + 1 -> false,
@@ -566,8 +555,7 @@ public machine validate_unknown_packets(
         index: u64
     )
         requires index <= indices.length
-        terminates by indices.length - index
-    {
+        terminates by indices.length - index {
         transition index < indices.length {
             false -> {},
             true -> {
@@ -583,8 +571,7 @@ public machine validate_unknown_packets(
         index: u64
     ) -> bool
         requires index <= packets.length, packets.length == indices.length
-        terminates by packets.length - index
-    {
+        terminates by packets.length - index {
         transition index < packets.length {
             false -> true,
             true -> {
@@ -610,8 +597,7 @@ public machine validate_unknown_packets(
         index: u64
     ) -> u64
         requires index <= expected_types.length
-        terminates by expected_types.length - index
-    {
+        terminates by expected_types.length - index {
         transition {
             index == expected_types.length -> ERR_OK,
             indices.length != 0 && index >= indices.length -> ERR_UNKNOWN_COUNT_OR_DUP,
@@ -658,8 +644,7 @@ public machine validate_unknown_packet(
         index: u64
     ) -> u64
         requires index <= origins.length
-        terminates by origins.length - index
-    {
+        terminates by origins.length - index {
         transition index < origins.length {
             false -> ERR_OK,
             true -> {
@@ -773,8 +758,7 @@ public machine match_sorted_leaves_to_unique_slots(
         index: u64
     ) -> bool
         requires index <= leaves.length
-        terminates by leaves.length - index
-    {
+        terminates by leaves.length - index {
         transition {
             index == leaves.length -> true,
             index == 0 && !valid_path(segments, leaves[index], false) -> false,
@@ -789,8 +773,7 @@ public machine match_sorted_leaves_to_unique_slots(
         leaf: ResultPath,
         next: u64
     ) -> u64
-        requires next <= slots.length
-    {
+        requires next <= slots.length {
         transition {
             next == slots.length -> ERR_OK,
             _ -> {
@@ -814,8 +797,7 @@ public machine match_sorted_leaves_to_unique_slots(
     ) -> u64
         requires leaves.length <= matched.length
         requires leaf_index <= leaves.length, slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition {
             leaf_index == leaves.length -> ERR_OK,
             slot_index == slots.length -> ERR_LEAF_SLOT_MISSING,

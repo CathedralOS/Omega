@@ -35,8 +35,7 @@ machine scalar_params_match_loop(
     index: u64
 ) -> bool
     requires declared.length == retained.length && index <= declared.length
-    terminates by declared.length - index
-{
+    terminates by declared.length - index {
     match index >= declared.length {
         true -> true,
         false -> {
@@ -56,8 +55,7 @@ machine structural_params_match_loop(
     index: u64
 ) -> bool
     requires declared.length == retained.length && index <= declared.length
-    terminates by declared.length - index
-{
+    terminates by declared.length - index {
     match index >= declared.length {
         true -> true,
         false -> {

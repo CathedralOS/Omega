@@ -147,8 +147,7 @@ machine starts_with_bytes_loop(
 ) -> bool
     requires prefix.length <= haystack.length
     requires byte_index <= prefix.length
-    terminates by prefix.length - byte_index
-{
+    terminates by prefix.length - byte_index {
     transition byte_index < prefix.length {
         false -> true,
         true ->
@@ -174,8 +173,7 @@ machine find_newline_loop(
     byte_index: u64
 ) -> u64
     requires byte_index <= text.length
-    terminates by text.length - byte_index
-{
+    terminates by text.length - byte_index {
     transition byte_index < text.length {
         false -> text.length,
         true ->
@@ -314,8 +312,7 @@ machine decode_quoted_step(
     position: u64,
     end_offset: u64
 ) -> DecodedByteStep
-    requires position < end_offset && end_offset <= bytes.length
-{
+    requires position < end_offset && end_offset <= bytes.length {
     let current_byte: u8 = bytes[position];
     transition end_offset > MAXIMUM_CLOSURE_BYTES {
         true -> DecodedByteStep { ok: false, byte_value: 0u8, next_position: end_offset },
@@ -372,8 +369,7 @@ machine scan_quoted_token_end_loop(
     remaining_steps: u64
 ) -> TextSpan
     requires position <= line.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition position < line.length && remaining_steps > 0u64 {
         false -> empty_text_span(),
         true -> {
@@ -437,8 +433,7 @@ machine quoted_equals_raw_loop(
 ) -> bool
     requires position <= end_offset && end_offset <= section.length
     requires raw_index <= raw_bytes.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition position < end_offset {
         false -> raw_index == raw_bytes.length,
         true -> {
@@ -466,8 +461,7 @@ machine quoted_unescaped_length_loop(
 ) -> UnescapedLengthOutcome
     requires position <= end_offset && end_offset <= bytes.length
     requires accumulated <= MAXIMUM_CLOSURE_BYTES
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition position < end_offset {
         false -> UnescapedLengthOutcome { ok: true, length: accumulated },
         true -> {
@@ -494,8 +488,7 @@ machine hash_quoted_bytes_loop(
     remaining_steps: u64
 ) -> bool
     requires position <= end_offset && end_offset <= bytes.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition position < end_offset {
         false -> true,
         true -> {
@@ -688,8 +681,7 @@ machine copy_digest32_loop(
     byte_index: u64
 )
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         false -> {},
         true -> {
@@ -843,8 +835,7 @@ machine skip_service_lines_loop(
     cursor: @mutable LineCursor,
     remaining_services: u64
 ) -> bool
-    terminates by remaining_services
-{
+    terminates by remaining_services {
     transition remaining_services == 0u64 {
         true -> true,
         false -> {
@@ -867,8 +858,7 @@ machine skip_authored_entries_loop(
     cursor: @mutable LineCursor,
     remaining_authored: u64
 ) -> bool
-    terminates by remaining_authored
-{
+    terminates by remaining_authored {
     transition remaining_authored == 0u64 {
         true -> true,
         false -> {
@@ -940,8 +930,7 @@ machine skip_packages_loop(
     cursor: @mutable LineCursor,
     remaining_packages: u64
 ) -> bool
-    terminates by remaining_packages
-{
+    terminates by remaining_packages {
     transition remaining_packages == 0u64 {
         true -> true,
         false -> {
@@ -1208,8 +1197,7 @@ machine bitsets_overlap_loop(
     word_index: u64
 ) -> bool
     requires word_index <= BITSET_WORDS
-    terminates by BITSET_WORDS - word_index
-{
+    terminates by BITSET_WORDS - word_index {
     transition word_index < BITSET_WORDS {
         false -> false,
         true ->
@@ -1226,8 +1214,7 @@ machine bitset_or_into_loop(
     word_index: u64
 )
     requires word_index <= BITSET_WORDS
-    terminates by BITSET_WORDS - word_index
-{
+    terminates by BITSET_WORDS - word_index {
     transition word_index < BITSET_WORDS {
         false -> {},
         true -> {
@@ -1244,8 +1231,7 @@ machine find_package_index_loop(
     current_index: u64,
     target_key: PackageKeySpan
 ) -> PackageIndexOutcome
-    terminates by remaining_packages
-{
+    terminates by remaining_packages {
     transition remaining_packages == 0u64 {
         true -> PackageIndexOutcome { found: false, index: 0u64 },
         false -> {
@@ -1308,8 +1294,7 @@ machine collect_aliased_root_edges_loop(
     first_key: PackageKeySpan
 ) -> AliasedScanOutcome
     requires aliased_count <= MAXIMUM_PACKAGES
-    terminates by remaining_edges
-{
+    terminates by remaining_edges {
     transition remaining_edges == 0u64 {
         true -> AliasedScanOutcome { valid: true, count: aliased_count, first_key: first_key },
         false -> {
@@ -1405,8 +1390,7 @@ machine find_non_root_packages_by_name_loop(
     first_index: u64,
     first_match: PackageKeySpan
 ) -> NameMatchOutcome
-    terminates by remaining_packages
-{
+    terminates by remaining_packages {
     transition remaining_packages == 0u64 {
         true -> NameMatchOutcome {
                 valid: true,
@@ -1485,8 +1469,7 @@ machine has_root_git_edge_for_lineage_loop(
     target_lineage_length: u64,
     found_git_edge: bool
 ) -> RootGitCheckOutcome
-    terminates by remaining_edges
-{
+    terminates by remaining_edges {
     transition remaining_edges == 0u64 {
         true -> RootGitCheckOutcome { valid: true, found_git_edge: found_git_edge },
         false -> {
@@ -1569,8 +1552,7 @@ machine select_arguments_loop(
 ) -> UpdateSelectionOutcome
     requires argument_count <= positions.length && argument_index <= argument_count
     requires selected_count <= MAXIMUM_PACKAGES
-    terminates by argument_count - argument_index
-{
+    terminates by argument_count - argument_index {
     transition argument_index < argument_count {
         false -> UpdateSelectionOutcome {
                 status: UpdateSelectionStatus::Selected,
@@ -1841,8 +1823,7 @@ public machine select_update_packages(
 machine hex_nibble_char(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8
-{
+    requires nibble < 16u8 {
     match nibble < 10u8 {
         true -> 48u8 + nibble,
         false -> 87u8 + nibble
@@ -1855,8 +1836,7 @@ machine encode_digest_hex_loop(
     byte_index: u64
 )
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         false -> {},
         true -> {
@@ -1876,8 +1856,7 @@ machine compare_hex64_loop(
 ) -> u8
     requires row_hex.length == HEX_DIGEST_BYTES
     requires byte_index <= HEX_DIGEST_BYTES
-    terminates by HEX_DIGEST_BYTES - byte_index
-{
+    terminates by HEX_DIGEST_BYTES - byte_index {
     transition byte_index < HEX_DIGEST_BYTES {
         false -> 0u8,
         true -> {
@@ -1901,8 +1880,7 @@ machine binary_search_refresh_keys_loop(
     target_hex: @[u8; 64]
 ) -> BinarySearchOutcome
     requires low_index <= high_index && high_index <= MAXIMUM_PACKAGES
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         false -> BinarySearchOutcome { found: false, index: 0u64 },
         true -> {
@@ -2003,8 +1981,7 @@ machine verify_resume_packages_loop(
     matched_count: u64
 ) -> bool
     requires refresh_count <= MAXIMUM_PACKAGES
-    terminates by remaining_packages
-{
+    terminates by remaining_packages {
     transition matched_count == refresh_count {
         true -> true,
         false -> {
@@ -2156,8 +2133,7 @@ machine decode_quoted_into_pool_loop(
 ) -> PoolWriteResult
     requires position <= end_offset && end_offset <= section.length
     requires pool_used <= pool.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition position < end_offset {
         false -> PoolWriteResult {
                 ok: true,
@@ -2210,8 +2186,7 @@ machine decode_span_into_pool(
     pool: @mutable [u8],
     pool_used: u64
 ) -> PoolWriteResult
-    requires pool_used <= pool.length
-{
+    requires pool_used <= pool.length {
     let inner_start: u64 = token.start;
     let inner_length: u64 = token.length;
     transition token.valid && inner_start <= section.length && inner_length <= section.length - inner_start && section.length <= MAXIMUM_CLOSURE_BYTES {
@@ -2408,8 +2383,7 @@ machine collect_root_git_edges_loop(
 ) -> RootGitEdgesOutcome
     requires pool_used <= decoded_pool.length
     requires edge_count <= edges_out.length
-    terminates by remaining_edges
-{
+    terminates by remaining_edges {
     transition remaining_edges == 0u64 {
         true ->
             match edge_count == 0u64 {

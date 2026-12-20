@@ -10,8 +10,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine test_retirements_and_canonical_member_ordering()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted retirements sort cleanly; duplicate retirements are rejected.
     let raw_ret: [u64; 3] = [9u64, 2u64, 5u64];
     mutable sorted_ret: [u64; 4];
@@ -77,8 +75,7 @@ public machine test_retirements_and_canonical_member_ordering()
 
 public machine test_integer_field_size_alignment_and_array_stride()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts { pointer_size: 4, pointer_alignment: 4, .. };
     let types: [|rf|::ReflectedTypeRow; 8] = [
         |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 24, .. },
@@ -132,8 +129,7 @@ public machine test_integer_field_size_alignment_and_array_stride()
 
 public machine test_field_geometry_primitives_arrays_and_nested_packing()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts {
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -280,8 +276,7 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
 
 public machine test_rejects_wrapping_nested_spans_and_array_overflow()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts {
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -368,8 +363,7 @@ public machine test_rejects_wrapping_nested_spans_and_array_overflow()
 
 public machine test_unbounded_resolve_field_geometry_slice()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts {
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -556,8 +550,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         end_excl: u64
     )
         requires idx <= end_excl && end_excl <= buf.length
-        terminates by end_excl - idx
-    {
+        terminates by end_excl - idx {
         transition idx < end_excl {
             true -> {
                 buf[idx] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 64u16, .. };
@@ -572,8 +565,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = |rf|::NestedFieldRef { is_erased: false, type_index: idx % 158u64 };
@@ -588,8 +580,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         idx: u64
     )
         requires idx <= buf.length && buf.length <= 1000u64
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = |rf|::NestedCaseRef { fields_start: 40u64 + idx * 10u64, fields_len: 10u64 };
@@ -605,8 +596,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -622,8 +612,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -639,8 +628,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         end_excl: u64
     )
         requires idx >= 1u64 && idx <= end_excl && end_excl <= buf.length
-        terminates by end_excl - idx
-    {
+        terminates by end_excl - idx {
         transition idx < end_excl {
             true -> {
                 buf[idx] = |rf|::ReflectedTypeRow {

@@ -83,8 +83,7 @@ data AllocOne [copy] {
 machine fail_stream(
     s: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    ensures !result.ok && result.count == s.count
-{
+    ensures !result.ok && result.count == s.count {
     |am|::EmitStreamResult { ok: false, count: s.count }
 }
 
@@ -94,8 +93,7 @@ machine push_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition !s.ok {
         true -> s,
         false -> {
@@ -116,8 +114,7 @@ machine alloc_local(
     val_type: u8
 ) -> AllocOne
     requires al.allocated <= out_local_types.length
-    ensures result.alloc.allocated <= out_local_types.length
-{
+    ensures result.alloc.allocated <= out_local_types.length {
     transition !al.ok || al.allocated >= out_local_types.length || al.next_local == 0xFFFFFFFFu32 {
         true -> AllocOne {
                 alloc: LocalAlloc {
@@ -248,8 +245,7 @@ machine sign_extend_subword_atomic(
     is_signed: bool
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition !is_signed {
         true -> s,
         false -> {
@@ -274,8 +270,7 @@ machine adapt_atomic_result_type(
     tmp_i64: u32
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s1: |am|::EmitStreamResult = sign_extend_subword_atomic(out_ops, s, geom.byte_size, geom.is_signed);
     transition !geom.is_64 && target_vt == |am|::VALTYPE_I64 {
         true -> {
@@ -392,8 +387,7 @@ machine emit_scalar_store_by_size(
     offset: u64
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let op_k: u8 = match byte_size == 1u8 {
         true -> |am|::OP_I32_STORE8,
         false ->
@@ -418,8 +412,7 @@ machine emit_cmpxchg_once(
     geom: AtomicScalarGeometry
 ) -> AtomicEmitResult
     requires s0.count <= out_ops.length && al0.allocated <= out_local_types.length
-    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
-{
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length {
     let op_vt: u8 = match geom.is_64 {
         true -> |am|::VALTYPE_I64,
         false -> |am|::VALTYPE_I32
@@ -529,8 +522,7 @@ public machine emit_atomic_event(
     out_local_types: @mutable [u8]
 ) -> AtomicEmitResult
     requires start_op_cursor <= out_ops.length
-    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
-{
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length {
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_op_cursor };
     let al0: LocalAlloc = LocalAlloc { ok: true, next_local: start_local, allocated: 0u64 };
     let fail_res: AtomicEmitResult = AtomicEmitResult {
@@ -757,8 +749,7 @@ public machine emit_bswap32(
     start_cursor: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, tmp_local));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x00FF00FFu32));
@@ -779,8 +770,7 @@ public machine emit_bswap64(
     start_cursor: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, tmp_local));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x00FF00FF00FF00FFu64));

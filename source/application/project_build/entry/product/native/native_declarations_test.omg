@@ -53,8 +53,7 @@ machine verify(
     items: @[|imports|::UseItem],
     members: @[|ids|::Identifier]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable build: |custody|::SourceFile = $original;
     build.source.start = 2;
     build.package_root = |custody|::TextSpan { start: 0, len: 2 };

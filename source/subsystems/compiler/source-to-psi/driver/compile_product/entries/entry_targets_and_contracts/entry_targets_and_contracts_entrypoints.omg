@@ -10,8 +10,7 @@ public machine entry_targets_select_entry_slot(
     selected_profile: |targets|::SourceTargetProfile,
     all_targets: @[|targets|::SourceTargetProfile]
 ) -> |contracts|::EntrySlotSelectionResult
-    reaches none
-{
+    reaches none {
     |contracts|::select_entry_slot(bindings, selected_profile, all_targets)
 }
 
@@ -21,16 +20,14 @@ public machine entry_targets_project_bound_entry_shape(
     requirements: @[|shapes|::ArrivalRequirementDescriptor],
     output: @mutable |shapes|::ProjectedEntryShape
 ) -> u8
-    reaches none
-{
+    reaches none {
     |shapes|::project_bound_entry_shape(binding, all_targets, requirements, output)
 }
 
 public machine entry_targets_schema_uses_target_arrival(
     schema_kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     |targets|::entry_schema_uses_target_arrival(schema_kind)
 }
 
@@ -39,8 +36,7 @@ public machine entry_targets_slot_named_in_slice(
     alternate_slots: @[|targets|::SourceEntrySlotDescriptor],
     slot_name_id: u64
 ) -> |targets|::SlotLookupResult
-    reaches none
-{
+    reaches none {
     |targets|::target_entry_slot_named_in_slice(primary_slot, alternate_slots, slot_name_id)
 }
 
@@ -50,8 +46,7 @@ public machine entry_targets_slot_for_binding_in_slice(
     binding_owner_id: u64,
     binding_slot_name_id: u64
 ) -> |targets|::SlotLookupResult
-    reaches none
-{
+    reaches none {
     |targets|::target_entry_slot_for_binding_in_slice(primary_slot, alternate_slots, binding_owner_id, binding_slot_name_id)
 }
 
@@ -60,8 +55,7 @@ public machine entry_targets_owns_boundary_schema_in_slice(
     alternate_slots: @[|targets|::SourceEntrySlotDescriptor],
     schema_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |targets|::target_owns_boundary_schema_in_slice(primary_slot, alternate_slots, schema_id)
 }
 
@@ -71,8 +65,7 @@ public machine entry_targets_project_visible_parameters_into(
     out_ordinals: @mutable [u64],
     out_symbols: @mutable [u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |shapes|::project_visible_parameters_into(visible_parameter_ordinals, requirement_parameter_symbols, out_ordinals, out_symbols)
 }
 
@@ -86,8 +79,7 @@ public machine entry_targets_project_bound_entry_shape_into(
     out_ordinals: @mutable [u64],
     out_symbols: @mutable [u64]
 ) -> |shapes|::ProjectedEntryShapeHeader
-    reaches none
-{
+    reaches none {
     |shapes|::project_bound_entry_shape_into(
         binding,
         profile,

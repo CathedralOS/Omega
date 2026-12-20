@@ -43,8 +43,7 @@ machine default_for_loop(
     best_val: u64
 ) -> u64
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx < entries.length) {
         false -> best_val,
         true -> {
@@ -75,8 +74,7 @@ machine count_explicit_in_window(
 ) -> u64
     requires idx <= entries.length
     requires acc <= idx
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx < entries.length) {
         false -> acc,
         true -> {
@@ -152,8 +150,7 @@ machine view_lengths_loop(
     hi: u64
 ) -> LengthBounds
     requires idx <= windows.length
-    terminates by windows.length - idx
-{
+    terminates by windows.length - idx {
     transition (idx < windows.length) {
         false -> LengthBounds { min_len: lo, max_len: hi },
         true -> {

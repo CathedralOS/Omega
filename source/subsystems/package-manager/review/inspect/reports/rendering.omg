@@ -82,8 +82,7 @@ public machine bytes_eq(
         i: u64
     ) -> bool
         requires a.length == b.length && i <= a.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match a[i] == b[i] {
@@ -132,8 +131,7 @@ public machine writer_push(
         i: u64
     )
         requires start <= dst.length && src.length <= dst.length - start && i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[start + i] = src[i];
@@ -141,6 +139,7 @@ public machine writer_push(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -167,8 +166,7 @@ public machine writer_push_u64(
     ) -> u64
         requires dst.length == 20u64 && n <= 20u64
         ensures result <= 20u64
-        terminates by 20u64 - n
-    {
+        terminates by 20u64 - n {
         transition v > 0u64 && n < 20u64 {
             true -> {
                 dst[n] = ((v % 10u64) + 48u64) as u8;
@@ -185,8 +183,7 @@ public machine writer_push_u64(
         rem: u64
     ) -> u8
         requires rem <= digits.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let s: u8 = writer_push_byte(w, buf, digits[rem - 1u64]);
@@ -214,8 +211,7 @@ public machine writer_push_hex(
         i: u64
     ) -> u8
         requires i <= bytes.length
-        terminates by bytes.length - i
-    {
+        terminates by bytes.length - i {
         transition i < bytes.length {
             true -> {
                 let b: u8 = bytes[i];
@@ -257,8 +253,7 @@ public machine writer_push_quoted(
         i: u64
     ) -> u8
         requires i <= bytes.length
-        terminates by bytes.length - i
-    {
+        terminates by bytes.length - i {
         transition i < bytes.length {
             true -> {
                 let b: u8 = bytes[i];

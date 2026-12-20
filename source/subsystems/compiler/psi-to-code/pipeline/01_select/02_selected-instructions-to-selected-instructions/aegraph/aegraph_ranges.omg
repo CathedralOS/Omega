@@ -362,8 +362,7 @@ public machine ae_lookup_vr_param(
         n: u64
     ) -> AeRange
         requires idx <= |vr|::VR_MAX_PARAMS, n <= |vr|::VR_MAX_PARAMS
-        terminates by (|vr|::VR_MAX_PARAMS - idx)
-    {
+        terminates by (|vr|::VR_MAX_PARAMS - idx) {
         transition idx < n && idx < |vr|::VR_MAX_PARAMS {
             true -> {
                 let row: |vr|::ParamRangeEntry = ranges.params[idx];

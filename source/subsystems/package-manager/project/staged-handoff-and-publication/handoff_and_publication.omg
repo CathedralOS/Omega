@@ -144,8 +144,7 @@ machine find_settled_source_loop(
     idx: u64
 ) -> u64
     requires len <= settled.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match settled[idx].source_id == source_id {
@@ -163,8 +162,7 @@ public machine remember_settled_slice(
     incoming: SettledSourceEntry
 ) -> RememberSettledResult
     requires len <= settled.length
-    ensures result.new_len <= settled.length
-{
+    ensures result.new_len <= settled.length {
     let found: u64 = find_settled_source_loop(@settled[..], len, incoming.source_id, 0u64);
     transition found < len {
         true -> {
@@ -217,8 +215,7 @@ public machine remember_settled(
     len: u64,
     incoming: SettledSourceEntry
 ) -> RememberSettledResult
-    requires len <= MAX_SETTLED
-{
+    requires len <= MAX_SETTLED {
     remember_settled_slice(@mutable settled[..], len, incoming)
 }
 
@@ -305,8 +302,7 @@ machine find_prepared_loop(
     idx: u64
 ) -> u64
     requires prep_count <= prepared.length, idx <= prep_count
-    terminates by prep_count - idx
-{
+    terminates by prep_count - idx {
     transition idx < prep_count {
         true -> {
             let p: PreparedEntry = prepared[idx];
@@ -325,8 +321,7 @@ machine check_prepared_entries_loop(
     idx: u64
 ) -> u8
     requires prep_count <= prepared.length, idx <= prep_count
-    terminates by prep_count - idx
-{
+    terminates by prep_count - idx {
     transition idx < prep_count {
         false -> STATUS_OK,
         true -> {
@@ -353,8 +348,7 @@ machine check_demanded_sources_loop(
     idx: u64
 ) -> u8
     requires demand_count <= demands.length, prep_count <= prepared.length, idx <= demand_count
-    terminates by demand_count - idx
-{
+    terminates by demand_count - idx {
     transition idx < demand_count {
         false -> STATUS_OK,
         true -> {
@@ -400,8 +394,7 @@ machine alias_seen_loop(
     idx: u64
 ) -> bool
     requires idx <= issued.length, issued.length <= bindings.length
-    terminates by issued.length - idx
-{
+    terminates by issued.length - idx {
     transition idx < issued.length {
         false -> false,
         true -> {
@@ -426,8 +419,7 @@ machine is_demanded_loop(
     idx: u64
 ) -> bool
     requires demand_count <= demands.length, idx <= demand_count
-    terminates by demand_count - idx
-{
+    terminates by demand_count - idx {
     transition idx < demand_count {
         true -> {
             let d: DemandedSource = demands[idx];
@@ -446,8 +438,7 @@ machine count_if(
     next_index: u64
 ) -> u64
     requires count < next_index
-    ensures result <= next_index
-{
+    ensures result <= next_index {
     transition include {
         true -> count + 1,
         false -> count
@@ -471,8 +462,7 @@ machine join_registrations(
 ) -> SuccessorInputsSummary
     requires index <= issued.length && issued.length <= bindings.length
     requires products <= index && libraries <= index && inputs <= index
-    terminates by issued.length - index
-{
+    terminates by issued.length - index {
     transition index == issued.length {
         true -> SuccessorInputsSummary {
                 err: STATUS_OK,
@@ -546,8 +536,7 @@ public machine validate_successor_inputs(
     names: @[u8],
     bindings: @mutable [SuccessorBinding]
 ) -> SuccessorInputsSummary
-    requires demand_count <= demands.length, prep_count <= prepared.length, issued_len <= issued.length
-{
+    requires demand_count <= demands.length, prep_count <= prepared.length, issued_len <= issued.length {
     let perr: u8 = check_prepared_entries_loop(prepared, prep_count, 0);
     transition perr != STATUS_OK {
         true -> SuccessorInputsSummary { err: perr, .. },
@@ -609,8 +598,7 @@ machine target_in_reviews_loop(
     idx: u64
 ) -> bool
     requires review_count <= reviews.length, idx <= review_count
-    terminates by review_count - idx
-{
+    terminates by review_count - idx {
     transition idx < review_count {
         true -> {
             match reviews[idx].target_id == target_id {
@@ -628,8 +616,7 @@ machine reviews_have_duplicate_target_loop(
     idx: u64
 ) -> bool
     requires review_count <= reviews.length, idx <= review_count
-    terminates by review_count - idx
-{
+    terminates by review_count - idx {
     transition idx < review_count {
         false -> false,
         true ->
@@ -648,8 +635,7 @@ machine check_no_dropped_targets_loop(
     idx: u64
 ) -> bool
     requires accepted_count <= accepted_targets.length, review_count <= reviews.length, idx <= accepted_count
-    terminates by accepted_count - idx
-{
+    terminates by accepted_count - idx {
     transition idx < accepted_count {
         false -> true,
         true -> {
@@ -688,8 +674,7 @@ machine verify_reviews_loop(
     idx: u64
 ) -> u8
     requires review_count <= reviews.length, idx <= review_count
-    terminates by review_count - idx
-{
+    terminates by review_count - idx {
     transition idx < review_count {
         false -> STATUS_OK,
         true -> {
@@ -722,8 +707,7 @@ public machine verify_reviewed_package_publication(
     reviews: @[ReviewTargetRecord],
     review_count: u64
 ) -> u8
-    requires accepted_count <= accepted_targets.length, review_count <= reviews.length
-{
+    requires accepted_count <= accepted_targets.length, review_count <= reviews.length {
     let assoc_ok: bool = inp.tx_project_root_id == inp.stage_live_root_id && inp.stage_replacement_is_build_omg && inp.stage_expected_digest == inp.replacement_expected_digest
         && inp.stage_replacement_digest == inp.replacement_actual_digest;
     transition !assoc_ok {
@@ -795,8 +779,7 @@ machine discover_check_root_loop(
     selected_depth: u64
 ) -> DiscoverRootResult
     requires count <= ancestor_entries.length, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {
             match has_selected {
@@ -831,8 +814,7 @@ public machine discover_check_root(
     ancestor_entries: @[u8],
     count: u64
 ) -> DiscoverRootResult
-    requires count <= ancestor_entries.length
-{
+    requires count <= ancestor_entries.length {
     discover_check_root_loop(ancestor_entries, count, 0u64, false, 0u64)
 }
 
@@ -851,8 +833,7 @@ machine lower_bound_u64(
 ) -> u64
     requires len <= buf.length && lo <= len && span <= len - lo
     ensures result <= len
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -878,8 +859,7 @@ machine shift_right_slice_loop(
     cur: u64
 )
     requires pos <= cur, cur < buf.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             buf[cur] = buf[cur - 1u64];
@@ -895,8 +875,7 @@ public machine insert_sorted_unique_id_slice(
     key: u64
 ) -> SortedInsertResult
     requires len <= buf.length
-    ensures result.new_len <= buf.length
-{
+    ensures result.new_len <= buf.length {
     transition len > 0u64 && buf[len - 1u64] < key {
         true -> {
             transition len < buf.length {
@@ -931,7 +910,6 @@ public machine insert_sorted_unique_id(
     len: u64,
     key: u64
 ) -> SortedInsertResult
-    requires len <= MAX_PREPARED
-{
+    requires len <= MAX_PREPARED {
     insert_sorted_unique_id_slice(@mutable buf[..], len, key)
 }

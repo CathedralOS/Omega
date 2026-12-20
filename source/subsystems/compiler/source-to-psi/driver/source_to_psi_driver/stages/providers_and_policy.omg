@@ -114,8 +114,7 @@ machine failure_outcome(
     status: u64,
     detail_code: u64
 ) -> ProviderPolicyOutcome
-    reaches none
-{
+    reaches none {
     ProviderPolicyOutcome { status: status, detail_code: detail_code, .. }
 }
 
@@ -165,8 +164,7 @@ public machine settle_providers_bindings_and_policy(
     left_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow],
     right_usage_advisories: @[|declaration_usage|::UsageAdvisoryRow]
 ) -> ProviderPolicyOutcome
-    reaches none
-{
+    reaches none {
     mutable selected_defaults_scratch: [bool; 16];
     mutable predicted_rows: [|provider_settlement|::ChosenDefaultLayoutRow; 16];
     settle_providers_bindings_and_policy_into(
@@ -270,8 +268,7 @@ public machine settle_providers_bindings_and_policy_into(
     selected_defaults_scratch: @mutable [bool],
     predicted_rows: @mutable [|provider_settlement|::ChosenDefaultLayoutRow]
 ) -> ProviderPolicyOutcome
-    reaches none
-{
+    reaches none {
     mutable harvested_defaults: |authored_defaults|::HarvestedDefaultTable;
     let defaults_status: u8 = |authored_defaults|::harvest_authored_defaults(default_statements, @mutable harvested_defaults);
     match defaults_status != |authored_defaults|::DEFAULT_OK {
@@ -409,8 +406,7 @@ machine settle_provider_choices_and_layouts(
     selected_defaults_scratch: @mutable [bool],
     predicted_rows: @mutable [|provider_settlement|::ChosenDefaultLayoutRow]
 ) -> ProviderPolicyOutcome
-    reaches none
-{
+    reaches none {
     mutable formation_authors: |provider_requests|::FormationAuthorTable;
     let formation_status: u8 = |provider_requests|::resolve_formation_authors(declared_provider_requests, selection_occurrences, @mutable formation_authors);
     let stage_roots_status: u8 = |stage_preparation|::validate_stage_roots(stage_root_source_ids, stage_selected_source_ids, summary.primary_source_id);
@@ -549,8 +545,7 @@ machine admit_native_bindings_exports_and_policy(
     predicted_layout_count: u64,
     settlement_work_action: u8
 ) -> ProviderPolicyOutcome
-    reaches none
-{
+    reaches none {
     mutable admitted_native: |native_binding_decls|::AdmittedNativeBindingSet;
     let native_status: u8 = |native_binding_decls|::admit_native_bindings(
         summary.has_valid_activation,
@@ -664,8 +659,7 @@ machine validate_exports_grants_and_policy_tail(
     resolved_callback_symbol_id: u64,
     needs_data_only_anchor: bool
 ) -> ProviderPolicyOutcome
-    reaches none
-{
+    reaches none {
     let copy_disposition: u8 = |opaque_representations|::copy_disposition_for_opaque(summary.opaque_multiplicity);
     let carrier_status: u8 = |opaque_representations|::validate_inert_carrier(opaque_carrier_nodes, summary.opaque_carrier_root_index, copy_disposition);
     match carrier_status != |opaque_representations|::CARRIER_OK {
@@ -819,8 +813,7 @@ machine validate_exports_grants_and_exclusions(
     product_extra_file_count: u64,
     completion_source_id: u64
 ) -> ProviderPolicyOutcome
-    reaches none
-{
+    reaches none {
     let export_resolution: |native_exports|::NativeExportResolution = |native_exports|::resolve_native_export(
         summary.native_export_query,
         native_export_candidates

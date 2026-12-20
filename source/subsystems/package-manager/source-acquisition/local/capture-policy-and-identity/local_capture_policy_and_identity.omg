@@ -129,8 +129,7 @@ machine name_matches(
     at: u64
 ) -> bool
     requires at <= name.length
-    terminates by name.length - at
-{
+    terminates by name.length - at {
     transition {
         name.length != expected.length -> false,
         at < name.length && at < expected.length -> {
@@ -177,8 +176,7 @@ machine canonical_path_slice_loop(
 ) -> CanonicalPathSliceResult
     requires pos <= src.length
     requires out_pos <= dst.length
-    terminates by src.length - pos
-{
+    terminates by src.length - pos {
     transition (pos >= src.length) {
         true -> CanonicalPathSliceResult { ok: true, len: out_pos, component_heap_allocs: 0u64 },
         false -> {
@@ -257,8 +255,7 @@ machine entries_is_sorted_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx < entries.length) {
         false -> true,
         true -> {
@@ -297,8 +294,7 @@ machine fold_frozen_entries_slice_loop(
 ) -> FrozenPackageSummary
     requires idx <= entries.length
     requires file_count <= idx
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true ->
             FrozenPackageSummary {

@@ -31,8 +31,7 @@ machine address_to_u64(
     value: address
 ) -> u64
     requires address::Bound == 18446744073709551616
-    reaches none
-{
+    reaches none {
     let origin: address = 0;
     value - origin
 }
@@ -52,8 +51,7 @@ public machine validate_uefi_application_grants(
     system_table_size: u64
 ) -> ValidatedUefiApplicationGrants
     requires address::Bound == 18446744073709551616
-    reaches none
-{
+    reaches none {
     transition image_mapping.status == |boot|::EFI_SUCCESS {
         true ->
             check_storage_status(image_mapping, retained_suffix_start, storage_allocation, requested_pages, live_stack, system_table_address, system_table_size),
@@ -69,8 +67,7 @@ public machine validate_uefi_application_grants(
         system_table_address: address,
         system_table_size: u64
     ) -> ValidatedUefiApplicationGrants
-        requires address::Bound == 18446744073709551616
-    {
+        requires address::Bound == 18446744073709551616 {
         transition storage_allocation.status == |boot|::EFI_SUCCESS {
             true ->
                 check_image_bounds(
@@ -264,8 +261,7 @@ machine enter_application(
     reaches |process|::StandardOutput + |firmware|::UefiApplicationEntry
     invokes |firmware|::UefiApplicationEntry
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     |firmware|::UefiApplicationEntry::enter(image, initial_storage, console_output);
 }
 
@@ -280,8 +276,7 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
         invokes |storage|::ExtentRootProvider
         invokes |program_image|::ProgramImage
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let stack_marker: u64 = 0u64;
         let live_stack: address = address_of(@stack_marker);
         let table_address: address = address_of(system_table);
@@ -299,8 +294,7 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
             table_address: address
         ) -> |firmware|::EfiStatus
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let mapping: |firmware|::EfiImageMapping = |firmware|::UefiFirmwareBootstrap::loaded_image(image_handle, system_table);
             let retained_suffix: address = |program_image|::ProgramImage::retained_suffix_start();
             let allocation: |firmware|::EfiStorageAllocation = |firmware|::UefiFirmwareBootstrap::allocate_initial_storage(
@@ -335,8 +329,7 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
             storage_pages: u64
         ) -> |firmware|::EfiStatus
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let image_grant: |storage|::Extent in |storage|::Extent::Granted = |storage|::ExtentRootProvider::grant(|storage|::Extent {
                 base: image_base,
                 length: usable_image_length

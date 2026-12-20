@@ -166,8 +166,7 @@ machine find_operand_view_loop(
     idx: u64
 ) -> u64
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx >= slots.length {
         true -> slots.length,
         false ->
@@ -195,8 +194,7 @@ machine external_operands_match_loop(
     idx: u64
 ) -> bool
     requires idx <= operands.length && operands.length == actual_views.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx >= operands.length {
         true -> true,
         false -> {
@@ -230,8 +228,7 @@ machine views_equal_loop(
     idx: u64
 ) -> bool
     requires idx <= a.length && a.length == b.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     match idx >= a.length {
         true -> true,
         false ->
@@ -310,8 +307,7 @@ machine counts_of_loop(
     acc: RowStateCounts
 ) -> RowStateCounts
     requires idx <= states.length
-    terminates by states.length - idx
-{
+    terminates by states.length - idx {
     match idx >= states.length {
         true -> acc,
         false ->

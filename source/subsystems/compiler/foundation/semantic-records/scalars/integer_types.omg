@@ -97,8 +97,7 @@ machine sign_extend_u64(
     bits: u64,
     width: u64
 ) -> i64
-    requires width >= 1u64 && width <= 64u64
-{
+    requires width >= 1u64 && width <= 64u64 {
     let mask: u64 = |br|::bit_width_mask_u64(width);
     let masked: u64 = bits & mask;
     match width == 64u64 {
@@ -270,8 +269,7 @@ public machine encode_integer_width_identity(
     out: @mutable [u8],
     pos: u64
 ) -> |cb|::WriteResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     match w.is_param {
         false -> |cb|::write_u16(out, pos, w.bits),
         true -> {
@@ -487,8 +485,7 @@ public machine compare_signed_magnitudes(
         remaining: u64
     ) -> u8
         requires remaining <= left.length && remaining <= right.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u64 -> INT_CMP_EQ,
             _ -> {
@@ -537,8 +534,7 @@ public machine add_signed_magnitudes(
         significant: u64
     ) -> MagnitudeResult
         requires position <= first.length && first.length <= destination.length
-        terminates by first.length - position
-    {
+        terminates by first.length - position {
         transition {
             position < first.length -> {
                 let upper: u64 = first[position];
@@ -609,8 +605,7 @@ public machine multiply_signed_magnitudes(
         row: u64
     ) -> MagnitudeResult
         requires row < left.length
-        terminates by left.length - row
-    {
+        terminates by left.length - row {
         transition {
             row > destination.length || right.length > destination.length - row -> unavailable(),
             _ -> {
@@ -644,8 +639,7 @@ public machine multiply_signed_magnitudes(
         carry: u64
     ) -> u64
         requires column <= right.length && right.length <= destination.length
-        terminates by right.length - column
-    {
+        terminates by right.length - column {
         transition {
             column == right.length -> carry,
             _ -> {
@@ -683,8 +677,7 @@ machine trimmed(
     negative: bool
 ) -> MagnitudeResult
     requires count <= words.length
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0u64 -> MagnitudeResult { negative: false, length: 1u64 },
         words[count - 1u64] != 0u64 -> MagnitudeResult { negative: negative, length: count },
@@ -720,8 +713,7 @@ machine decode_word_bits(
     width: u64,
     signed: bool
 ) -> MagnitudeResult
-    requires words.length > 0u64 && width > 0u64
-{
+    requires words.length > 0u64 && width > 0u64 {
     let count: u64 = words.length;
     let top: u64 = words.length - 1u64;
     let sign_bit: u64 = 1u64 << ((width - 1u64) % 64u64);
@@ -740,8 +732,7 @@ machine negate_words(
     carry: bool
 )
     requires position <= words.length
-    terminates by words.length - position
-{
+    terminates by words.length - position {
     match position < words.length {
         true -> {
             let word: u64 = words[position];
@@ -779,8 +770,7 @@ public machine apply_magnitude_policy(
         result: MagnitudeResult,
         policy: u8
     ) -> MagnitudeResult
-        requires words.length > 0u64 && width > 0u64
-    {
+        requires words.length > 0u64 && width > 0u64 {
         match policy == |arithmetic|::ARITH_SATURATING {
             true -> {
                 let count: u64 = words.length;
@@ -824,8 +814,7 @@ public machine apply_magnitude_policy(
         value: u64
     )
         requires position <= words.length
-        terminates by words.length - position
-    {
+        terminates by words.length - position {
         match position < words.length {
             true -> {
                 words[position] = value;
@@ -874,8 +863,7 @@ public machine divide_signed_magnitudes(
         residual: @mutable [u64],
         want_remainder: bool
     ) -> MagnitudeResult
-        requires dividend.length > 0u64 && divisor.length > 0u64
-    {
+        requires dividend.length > 0u64 && divisor.length > 0u64 {
         // The top divisor.length - 1 words already form a prefix smaller
         // than the divisor. Start there instead of shifting through zeros.
         let prefix: u64 = divisor.length - 1u64;
@@ -918,8 +906,7 @@ public machine divide_signed_magnitudes(
         position: u64
     )
         requires start <= dividend.length && position <= residual.length
-        terminates by residual.length - position
-    {
+        terminates by residual.length - position {
         match position < residual.length {
             false -> {},
             true -> {
@@ -940,8 +927,7 @@ public machine divide_signed_magnitudes(
         remaining: u64
     )
         requires remaining <= dividend.length && remaining <= quotient.length && residual.length == divisor.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u64 -> {},
             _ -> {
@@ -960,8 +946,7 @@ public machine divide_signed_magnitudes(
         quotient: u64
     ) -> u64
         requires remaining <= 64u64 && residual.length == divisor.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u64 -> quotient,
             _ -> {
@@ -990,8 +975,7 @@ public machine divide_signed_magnitudes(
         bit: u64
     ) -> bool
         requires position <= words.length
-        terminates by words.length - position
-    {
+        terminates by words.length - position {
         transition {
             position == words.length -> bit != 0u64,
             _ -> {
@@ -1009,8 +993,7 @@ public machine divide_signed_magnitudes(
         borrow: bool
     )
         requires position <= divisor.length && residual.length == divisor.length
-        terminates by divisor.length - position
-    {
+        terminates by divisor.length - position {
         match position < divisor.length {
             false -> {},
             true -> {
@@ -1057,8 +1040,7 @@ machine lower_limbs_zero(
     remaining: u64
 ) -> bool
     requires remaining <= limbs.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0u64 -> true,
         limbs[remaining - 1u64] != 0u64 -> false,
@@ -1383,8 +1365,7 @@ public machine int_type_wrapping_add(
         a: IntegerVal,
         b: IntegerVal
     ) -> OptIntegerVal
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         let mask: u64 = |br|::bit_width_mask_u64(width);
         match sign == |ic|::SIGN_UNSIGNED {
             true -> some_val(int_val_u(wrap_add_u64(a.unsigned_val, b.unsigned_val) & mask)),
@@ -1413,8 +1394,7 @@ public machine int_type_wrapping_sub(
         a: IntegerVal,
         b: IntegerVal
     ) -> OptIntegerVal
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         let mask: u64 = |br|::bit_width_mask_u64(width);
         match sign == |ic|::SIGN_UNSIGNED {
             true -> some_val(int_val_u(wrap_sub_u64(a.unsigned_val, b.unsigned_val) & mask)),
@@ -1441,8 +1421,7 @@ public machine int_type_bitwise_not(
         width: u64,
         v: IntegerVal
     ) -> OptIntegerVal
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         match sign == |ic|::SIGN_UNSIGNED {
             true -> some_val(int_val_u((~v.unsigned_val) & |br|::bit_width_mask_u64(width))),
             false -> some_val(int_val_s(~v.signed_val))
@@ -1471,8 +1450,7 @@ public machine int_type_minimum_value(
         sign: u8,
         width: u64
     ) -> OptIntegerVal
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         match sign == |ic|::SIGN_UNSIGNED {
             true -> some_val(int_val_u(0u64)),
             false ->
@@ -1500,8 +1478,7 @@ public machine int_type_maximum_value(
         sign: u8,
         width: u64
     ) -> OptIntegerVal
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         match sign == |ic|::SIGN_UNSIGNED {
             true -> some_val(int_val_u(|br|::bit_width_mask_u64(width))),
             false ->
@@ -1571,8 +1548,7 @@ public machine bitwise_signed_magnitudes(
         right_carry: bool
     )
         requires position <= words.length
-        terminates by words.length - position
-    {
+        terminates by words.length - position {
         match position < words.length {
             false -> {},
             true -> {
@@ -1615,8 +1591,7 @@ machine bitwise_binary(
         right: IntegerVal,
         operation: u8
     ) -> OptIntegerVal
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         let mask: u64 = |br|::bit_width_mask_u64(width);
         match sign == |ic|::SIGN_UNSIGNED {
             true -> some_val(int_val_u(combine_u64(left.unsigned_val, right.unsigned_val, operation) & mask)),
@@ -1876,8 +1851,7 @@ public machine shift_signed_magnitude(
         remainder: u64
     ) -> u64
         requires width > 0u64 && remaining <= count.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining > 0u64 -> {
                 let word: u64 = count[remaining - 1u64];
@@ -1898,8 +1872,7 @@ public machine shift_signed_magnitude(
         position: u64
     )
         requires bits < 64u64 && position <= words.length
-        terminates by words.length - position
-    {
+        terminates by words.length - position {
         match position < words.length {
             false -> {},
             true -> {
@@ -1926,8 +1899,7 @@ public machine shift_signed_magnitude(
         bits: u64,
         destination: @mutable [u64]
     ) -> MagnitudeResult
-        requires bits < 64u64 && value.length > 0u64 && value.length <= destination.length
-    {
+        requires bits < 64u64 && value.length > 0u64 && value.length <= destination.length {
         let length: u64 = value.length;
         match whole >= length {
             true -> {
@@ -1955,8 +1927,7 @@ public machine shift_signed_magnitude(
         carry: bool
     )
         requires bits < 64u64 && position <= words.length
-        terminates by words.length - position
-    {
+        terminates by words.length - position {
         match position < words.length {
             false -> {},
             true -> {
@@ -1979,8 +1950,7 @@ machine wrapping_shift_amount(
     width: u64,
     count: IntegerVal
 ) -> u64
-    requires width >= 1u64 && width <= 64u64
-{
+    requires width >= 1u64 && width <= 64u64 {
     match count.is_signed {
         false -> count.unsigned_val % width,
         true ->
@@ -1998,8 +1968,7 @@ machine wrapping_shift_amount(
         width: u64,
         rem: u64
     ) -> u64
-        requires rem < width
-    {
+        requires rem < width {
         match rem == 0u64 {
             true -> 0u64,
             false -> width - rem
@@ -2027,8 +1996,7 @@ public machine int_type_wrapping_shift_left(
         value: IntegerVal,
         count: IntegerVal
     ) -> OptIntegerVal
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         let shift: u64 = wrapping_shift_amount(width, count);
         let mask: u64 = |br|::bit_width_mask_u64(width);
         match sign == |ic|::SIGN_UNSIGNED {
@@ -2071,8 +2039,7 @@ public machine int_type_wrapping_shift_right(
         value: IntegerVal,
         count: IntegerVal
     ) -> OptIntegerVal
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         let shift: u64 = wrapping_shift_amount(width, count);
         match sign == |ic|::SIGN_UNSIGNED {
             true ->
@@ -2109,8 +2076,7 @@ public machine int_type_exact_shift_right(
         value: IntegerVal,
         count: IntegerVal
     ) -> OptIntegerVal
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         let valid_count: bool = match count.is_signed {
             false -> count.unsigned_val < width,
             true -> count.signed_val >= 0i64 && (count.signed_val as u64) < width
@@ -2151,8 +2117,7 @@ public machine int_type_exact_shift_left(
         value: IntegerVal,
         count: IntegerVal
     ) -> OptIntegerVal
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         let valid_count: bool = match count.is_signed {
             false -> count.unsigned_val < width,
             true -> count.signed_val >= 0i64 && (count.signed_val as u64) < width

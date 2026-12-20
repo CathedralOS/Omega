@@ -10,8 +10,7 @@ public trait DescriptorDataflowTransferTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -30,8 +29,7 @@ machine check_write(
 ) -> u64
     requires count <= entries.length
     ensures result <= entries.length
-    crashes? Trap
-{
+    crashes? Trap {
     let outcome: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(entries, count, location, strong, parameter);
     assert_true(outcome.status == expected);
     assert_true(
@@ -45,8 +43,7 @@ machine check_write(
 
 public machine test_repeated_weak_alternatives_of_parameter_zero()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|ot|::WriteDestination; 4];
     let accepted: |ot|::InsertStatus = |ot|::InsertStatus::Accepted;
     let conflict: |ot|::InsertStatus = |ot|::InsertStatus::Conflict;
@@ -62,8 +59,7 @@ public machine test_repeated_weak_alternatives_of_parameter_zero()
 
 public machine test_overlap_tracker_conflicts_and_alternatives()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|ot|::WriteDestination; 5];
     let accepted: |ot|::InsertStatus = |ot|::InsertStatus::Accepted;
     let conflict: |ot|::InsertStatus = |ot|::InsertStatus::Conflict;
@@ -86,8 +82,7 @@ public machine test_overlap_tracker_conflicts_and_alternatives()
 
 public machine test_overlap_tracker_beyond_eight_destinations()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|ot|::WriteDestination; 12];
     let accepted: |ot|::InsertStatus = |ot|::InsertStatus::Accepted;
     let conflict: |ot|::InsertStatus = |ot|::InsertStatus::Conflict;
@@ -118,8 +113,7 @@ public machine test_overlap_tracker_beyond_eight_destinations()
         requires count <= entries.length
         ensures result <= entries.length
         crashes? Trap
-        terminates by entries.length - count
-    {
+        terminates by entries.length - count {
         transition count < 8u64 && count < entries.length {
             false -> count,
             true -> {
@@ -132,8 +126,7 @@ public machine test_overlap_tracker_beyond_eight_destinations()
 
 public machine test_exact_storage_and_parameter_init_policy()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exact_clean: |tp|::ProjectionFlags = |tp|::ProjectionFlags {
         exact: true,
         upgraded_mutability: false,
@@ -185,8 +178,7 @@ public machine test_exact_storage_and_parameter_init_policy()
 
 public machine test_cleanup_sequence_validation()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable calls: [|tp|::CleanupCallMeta; 10] = [
         cleanup(0u64),
         cleanup(2u64),
@@ -237,8 +229,7 @@ public machine test_cleanup_sequence_validation()
 
 public machine test_in_place_compaction_and_last_write_wins()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted targets: root1.f1 subsumes root1.f1.f2 and root1.f1.f2.f3; root1.f2 and root2 remain.
     mutable targets: [|ot|::Location4; 5] = [
         |ot|::loc_1(1u64, 1u64),
@@ -282,8 +273,7 @@ machine ready_with(
 
 public machine test_shuffled_updates_keep_last_write_per_path()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nested: |ot|::Location4 = |ot|::loc_2(1u64, 2u64, 1u64);
     mutable updates: [|ot|::KeyedUpdateRow; 9] = [
         |ot|::KeyedUpdateRow { location: |ot|::loc_whole(3u64), value_tag: 10u64 },
@@ -308,8 +298,7 @@ public machine test_shuffled_updates_keep_last_write_per_path()
 
 public machine test_invalid_update_locations()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable updates: [|ot|::KeyedUpdateRow; 1];
     assert_true(
         match |ot|::sort_and_dedup_last_wins(@mutable updates[..]) {
@@ -329,8 +318,7 @@ public machine test_invalid_update_locations()
 
 public machine test_changed_assignments_keep_missing_slots_and_order()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nested: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_2(1u64, 1u64, 2u64), value_tag: 0u64 };
     let missing: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 0u64 };
     let last: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(3u64), value_tag: 1u64 };
@@ -384,8 +372,7 @@ public machine test_changed_assignments_keep_missing_slots_and_order()
 
 public machine test_invalid_assignment_runs()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(1u64), value_tag: 1u64 };
     let last: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 2u64 };
     let slots: [|ot|::KeyedUpdateRow; 1] = [first];
@@ -445,8 +432,7 @@ public machine test_invalid_assignment_runs()
 
 public machine test_wired_all_descriptor_dataflow_transfer_entrypoints()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // overlap_tracker.omg through facade
     let w1: |ot|::Location4 = |ep|::loc_whole(1u64);
     let f1: |ot|::Location4 = |ep|::loc_1(1u64, 3u64);
@@ -470,8 +456,7 @@ public machine test_wired_all_descriptor_dataflow_transfer_entrypoints()
 
 public machine test_unbounded_overlap_tracker_spans_past_4_segments()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Flat segment arena for deep 10-segment paths (> Location4 cap of 4):
     // segs[0..10]  = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]  (deep path p10; prefix p8 = segs[0..8])
     // segs[10..20] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 99]  (sibling p10_sib diverging at segment 9 > 4!)
@@ -559,8 +544,7 @@ public machine test_unbounded_overlap_tracker_spans_past_4_segments()
         idx: u64
     )
         requires buf.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx
-    {
+        terminates by 20u64 - idx {
         transition idx == 20u64 {
             true -> {},
             false -> {

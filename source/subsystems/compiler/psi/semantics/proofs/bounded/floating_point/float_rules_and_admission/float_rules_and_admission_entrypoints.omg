@@ -22,8 +22,7 @@ public machine float_rules_egraph_root_slices(
     id: u64
 ) -> u64
     requires id < parents.length
-    ensures result < parents.length
-{
+    ensures result < parents.length {
     |egh|::egraph_root_slices(parents, id)
 }
 

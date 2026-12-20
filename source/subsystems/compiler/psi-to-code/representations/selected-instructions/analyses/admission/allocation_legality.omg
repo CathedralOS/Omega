@@ -101,8 +101,7 @@ machine frag_partition_point(
     ) -> u64
         requires base <= low_index && low_index <= upper_bound && upper_bound <= frags.length && remaining_span <= upper_bound - low_index
         ensures result >= base && result <= upper_bound
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -135,8 +134,7 @@ machine action_lower_bound(
     len: u64,
     point: u32
 ) -> u64
-    ensures result <= len
-{
+    ensures result <= len {
     transition (len == 0u64 || start > actions.length || len > actions.length - start) {
         true -> 0u64,
         false -> {
@@ -155,8 +153,7 @@ machine action_lower_bound(
     ) -> u64
         requires base <= low_index && low_index <= upper_bound && upper_bound <= actions.length && remaining_span <= upper_bound - low_index
         ensures result >= base && result <= upper_bound
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -192,8 +189,7 @@ machine action_matches_block(
     point: u32
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || start > actions.length || idx >= actions.length - start) {
         true -> false,
         false -> {
@@ -318,8 +314,7 @@ machine find_arch_unit_row(
         unit: u16
     ) -> u64
         requires low_index <= arch_units.length && remaining_span <= arch_units.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -380,8 +375,7 @@ machine units_conflict_arch(
     point: u32
 ) -> bool
     requires offset <= u_len
-    terminates by u_len - offset
-{
+    terminates by u_len - offset {
     transition (u_start > all_units.length || u_len > all_units.length - u_start || arch_len > arch_units.length) {
         true -> true,
         false -> {
@@ -409,8 +403,7 @@ machine units_any_reserved(
     reserved_len: u64
 ) -> bool
     requires offset <= u_len
-    terminates by u_len - offset
-{
+    terminates by u_len - offset {
     transition (u_start > all_units.length || u_len > all_units.length - u_start || reserved_len > reserved.length) {
         true -> true,
         false -> {
@@ -565,8 +558,7 @@ machine collect_unconstrained_candidates_loop(
     out_pos: u64
 ) -> CandidateCollectResult
     requires offset <= cv_len
-    terminates by cv_len - offset
-{
+    terminates by cv_len - offset {
     transition (cv_start > class_view_ids.length || cv_len > class_view_ids.length - cv_start) {
         true -> CandidateCollectResult { ok: false, pool_len: out_pos },
         false -> {
@@ -634,8 +626,7 @@ machine slices_equal_u16(
     offset: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition (offset >= len) {
         true -> true,
         false -> {
@@ -660,8 +651,7 @@ machine is_write_point(
     point: u32
 ) -> bool
     requires offset <= o_len
-    terminates by o_len - offset
-{
+    terminates by o_len - offset {
     transition (offset >= o_len || o_start > occurrences.length || offset >= occurrences.length - o_start) {
         true -> false,
         false -> {
@@ -813,8 +803,7 @@ machine occurrences_valid_loop(
     offset: u64
 ) -> bool
     requires o_start <= occurrences.length && o_len <= occurrences.length - o_start && offset <= o_len
-    terminates by o_len - offset
-{
+    terminates by o_len - offset {
     transition (offset >= o_len) {
         true -> true,
         false -> {
@@ -971,8 +960,7 @@ machine compute_vfrags_loop(
     pool_len: u64
 ) -> SpanComputeResult
     requires vf_idx <= vf_len
-    terminates by vf_len - vf_idx
-{
+    terminates by vf_len - vf_idx {
     transition (vf_idx >= vf_len) {
         true -> SpanComputeResult {
                 status: LEGAL_OK,
@@ -1124,8 +1112,7 @@ machine compute_frag_points_loop(
     pool_len: u64
 ) -> SpanComputeResult
     requires point <= frag_end
-    terminates by frag_end - point
-{
+    terminates by frag_end - point {
     transition (point >= frag_end) {
         true -> SpanComputeResult {
                 status: LEGAL_OK,
@@ -1410,8 +1397,7 @@ machine diff_frags_loop(
     limit: u32
 ) -> u32
     requires idx <= left.frags_len
-    terminates by left.frags_len - idx
-{
+    terminates by left.frags_len - idx {
     transition (idx >= left.frags_len || idx >= right.frags_len) {
         true -> {
             transition (left.frags_len == right.frags_len) {
@@ -1465,8 +1451,7 @@ machine diff_actions_loop(
     limit: u32
 ) -> u32
     requires idx <= left.actions_len
-    terminates by left.actions_len - idx
-{
+    terminates by left.actions_len - idx {
     transition (idx >= left.actions_len || idx >= right.actions_len) {
         true -> {
             transition (left.actions_len == right.actions_len) {
@@ -1514,8 +1499,7 @@ machine block_domains_limit(
     idx: u64
 ) -> u32
     requires idx <= prev_len
-    terminates by prev_len - idx
-{
+    terminates by prev_len - idx {
     transition (idx >= prev_len || idx >= curr_len) {
         true -> {
             transition (prev_len == curr_len) {
@@ -1592,8 +1576,7 @@ machine drain_arch_tail(
     limit: u32
 ) -> u32
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || idx >= units.length) {
         true -> limit,
         false -> {
@@ -1619,8 +1602,7 @@ machine advance_curr_below(
 ) -> ArchAdvanceResult
     requires j <= curr_len
     ensures result.next_j <= curr_len
-    terminates by curr_len - j
-{
+    terminates by curr_len - j {
     transition (j >= curr_len || j >= curr_units.length) {
         true -> ArchAdvanceResult { next_j: j, limit: limit },
         false -> {
@@ -1650,8 +1632,7 @@ machine merge_arch_diff_loop(
     limit: u32
 ) -> u32
     requires i <= prev_len && j <= curr_len
-    terminates by prev_len - i
-{
+    terminates by prev_len - i {
     transition (i >= prev_len || i >= prev_units.length) {
         true -> drain_arch_tail(curr_units, curr_len, curr_frags, curr_actions, j, limit),
         false -> {
@@ -1758,8 +1739,7 @@ machine count_spans_loop(
     trans_count: u64
 ) -> FunctionCounts
     requires idx <= span_len
-    terminates by span_len - idx
-{
+    terminates by span_len - idx {
     transition (idx >= span_len || idx >= spans.length) {
         true ->
             FunctionCounts {
@@ -1831,8 +1811,7 @@ machine zero_early_offsets_loop(
     slot_index: u64
 )
     requires limit <= buf.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index >= limit {
         true -> {},
         false -> {
@@ -1860,8 +1839,7 @@ machine count_early_by_reg_loop(
     entry_index: u64
 ) -> bool
     requires early_count <= early_regs.length && reg_count < early_offsets.length && entry_index <= early_count
-    terminates by early_count - entry_index
-{
+    terminates by early_count - entry_index {
     transition entry_index >= early_count {
         true -> true,
         false -> {
@@ -1891,8 +1869,7 @@ machine prefix_sum_early_offsets_loop(
     running_total: u64
 ) -> EarlyClobberCsrResult
     requires reg_count < early_offsets.length && reg_count <= write_cursors.length && reg_index <= reg_count
-    terminates by reg_count - reg_index
-{
+    terminates by reg_count - reg_index {
     transition reg_index >= reg_count {
         true -> EarlyClobberCsrResult { ok: true, total_entries: running_total },
         false -> {
@@ -1920,8 +1897,7 @@ machine scatter_early_by_reg_loop(
     entry_index: u64
 ) -> bool
     requires early_count <= early_regs.length && reg_count <= write_cursors.length && entry_index <= early_count
-    terminates by early_count - entry_index
-{
+    terminates by early_count - entry_index {
     transition entry_index >= early_count {
         true -> true,
         false -> {
@@ -1955,8 +1931,7 @@ public machine try_build_early_clobbers_csr(
     write_cursors: @mutable [u64],
     flat_early_indices: @mutable [u64]
 ) -> EarlyClobberCsrResult
-    requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length
-{
+    requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length {
     match early_count > flat_early_indices.length {
         true -> EarlyClobberCsrResult { ok: false, total_entries: 0u64 },
         false -> {
@@ -1990,8 +1965,7 @@ public machine build_early_clobbers_csr(
     flat_early_indices: @mutable [u64]
 ) -> u64
     requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length
-    requires early_count <= flat_early_indices.length
-{
+    requires early_count <= flat_early_indices.length {
     try_build_early_clobbers_csr(reg_count, early_regs, early_count, early_offsets, write_cursors, flat_early_indices).total_entries
 }
 
@@ -2001,8 +1975,7 @@ machine partition_point_u32_loop(
     span_length: u64,
     target_point: u32
 ) -> u64
-    terminates by span_length
-{
+    terminates by span_length {
     transition span_length > 0u64 {
         false -> low_index,
         true -> {
@@ -2034,8 +2007,7 @@ public machine try_flat_class_cell_index(
     cell_start: u64,
     point: u32
 ) -> ClassCellIndexResult
-    requires boundary_start <= boundary_end && boundary_end <= boundaries.length
-{
+    requires boundary_start <= boundary_end && boundary_end <= boundaries.length {
     let bound_pos: u64 = partition_point_u32_loop(boundaries, boundary_start, boundary_end - boundary_start, point);
     let cell_offset: u64 = match bound_pos >= boundary_start {
         true -> bound_pos - boundary_start,
@@ -2056,8 +2028,7 @@ public machine flat_class_cell_index(
     cell_start: u64,
     point: u32
 ) -> u64
-    requires boundary_start <= boundary_end && boundary_end <= boundaries.length
-{
+    requires boundary_start <= boundary_end && boundary_end <= boundaries.length {
     let checked: ClassCellIndexResult = try_flat_class_cell_index(boundaries, boundary_start, boundary_end, cell_start, point);
     match checked.ok {
         true -> checked.index,

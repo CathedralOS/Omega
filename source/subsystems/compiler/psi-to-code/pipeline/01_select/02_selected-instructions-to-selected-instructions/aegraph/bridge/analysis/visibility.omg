@@ -136,8 +136,7 @@ machine count_uses_in_consumers(
     acc: u64
 ) -> u64
     requires idx <= consumers.length
-    terminates by consumers.length - idx
-{
+    terminates by consumers.length - idx {
     transition idx < consumers.length {
         true -> {
             let add: u64 = count_vreg_in_inst(consumers[idx], target);
@@ -165,8 +164,7 @@ machine check_separators_loop(
     idx: u64
 ) -> bool
     requires idx <= gap.length
-    terminates by gap.length - idx
-{
+    terminates by gap.length - idx {
     transition idx < gap.length {
         true -> {
             let sep: VisibilityInst = gap[idx];
@@ -309,8 +307,7 @@ public machine propagate_vreg_ranges_csr_worklist(
     requires watch_props.length >= propagators.length
     requires worklist.length >= vreg_count + 1u64
     requires in_worklist.length >= vreg_count
-    requires pop_counts.length >= vreg_count
-{
+    requires pop_counts.length >= vreg_count {
     zero_u64_slice(watch_offsets, vreg_count + 1u64, 0u64);
     zero_bool_slice(in_worklist, vreg_count, 0u64);
     zero_u8_slice(pop_counts, vreg_count, 0u64);
@@ -345,8 +342,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -362,8 +358,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -379,8 +374,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -422,8 +416,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         v_count: u64,
         current_ranges: @[VregRangeInterval]
     ) -> VregRangeInterval
-        requires v_count <= current_ranges.length
-    {
+        requires v_count <= current_ranges.length {
         let src: VregRangeInterval = match spec.src_vreg < v_count && spec.src_vreg < current_ranges.length {
             true -> current_ranges[spec.src_vreg],
             false -> VregRangeInterval { has_range: false, min_val: 0u64, max_val: 0u64 }
@@ -477,8 +470,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         ring_capacity: u64
     ) -> u64
         requires ring_capacity > 0u64 && ring_index < ring_capacity
-        ensures result < ring_capacity
-    {
+        ensures result < ring_capacity {
         let next_index: u64 = ring_index +% 1u64;
         match next_index < ring_capacity {
             true -> next_index,
@@ -501,8 +493,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         requires offsets.length >= v_count + 1u64 && wl.length >= v_count + 1u64 && in_wl.length >= v_count
         requires prop_index <= props.length && tail < wl.length
         ensures result < wl.length
-        terminates by props.length - prop_index
-    {
+        terminates by props.length - prop_index {
         transition prop_index < props.length {
             false -> tail,
             true -> {
@@ -555,8 +546,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         running_sum: u64
     )
         requires v_count <= 256u64 && offsets.length >= v_count + 1u64 && vreg_index <= v_count
-        terminates by v_count - vreg_index
-    {
+        terminates by v_count - vreg_index {
         transition vreg_index < v_count {
             false -> {
                 offsets[v_count] = running_sum;
@@ -579,8 +569,7 @@ public machine propagate_vreg_ranges_csr_worklist(
     )
         requires v_count <= 256u64 && defs.length >= v_count && cursors.length >= v_count + 1u64
         requires prop_index <= props.length
-        terminates by props.length - prop_index
-    {
+        terminates by props.length - prop_index {
         transition prop_index < props.length {
             false -> {},
             true -> {
@@ -607,8 +596,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         offsets: @mutable [u64],
         v_count: u64
     )
-        requires v_count <= 256u64 && offsets.length >= v_count + 1u64
-    {
+        requires v_count <= 256u64 && offsets.length >= v_count + 1u64 {
         shift_back(offsets, v_count)
 
         machine shift_back(
@@ -616,8 +604,7 @@ public machine propagate_vreg_ranges_csr_worklist(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor
-        {
+            terminates by cursor {
             transition cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
@@ -649,8 +636,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         requires end_pos <= watch_list.length && pos <= end_pos
         requires ring_head < wl.length && ring_tail < wl.length
         ensures result < wl.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> ring_tail,
             true -> {
@@ -714,8 +700,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         requires offsets.length >= v_count + 1u64 && wl.length >= v_count + 1u64
         requires in_wl.length >= v_count && pops.length >= v_count
         requires ring_head < wl.length && ring_tail < wl.length
-        terminates by budget
-    {
+        terminates by budget {
         transition ring_head == ring_tail || budget == 0u64 {
             true -> total_pops,
             false -> {

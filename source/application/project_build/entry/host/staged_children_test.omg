@@ -33,8 +33,7 @@ public trait StagedChildrenTests {
 public data TestFunction = machine(buffers: @mutable Buffers) crashes? Trap;
 
 public machine with_buffers<const Test: TestFunction>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: Buffers;
     Test(@mutable buffers);
 }
@@ -42,8 +41,7 @@ public machine with_buffers<const Test: TestFunction>()
 machine require_ok(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -55,8 +53,7 @@ machine require_ok(
 machine issue(
     host: @mutable |requests|::Host
 )
-    crashes? Trap
-{
+    crashes? Trap {
     issue_for(host, 7);
 }
 
@@ -64,8 +61,7 @@ machine issue_for(
     host: @mutable |requests|::Host,
     owner: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     host.registrations.owner.activation_id = owner;
     _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
     _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
@@ -103,8 +99,7 @@ machine collect(
     buffers: @mutable Buffers,
     second: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let next: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, second.length);
@@ -115,8 +110,7 @@ machine collect(
 public machine collect_bundles(
     buffers: @mutable Buffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     collect(buffers, "system");
 }
@@ -125,8 +119,7 @@ public machine test_child_names_follow_the_issued_alias_and_the_returned_product
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     collect_bundles(buffers);
     match |children|::check(@buffers.host, @mutable buffers.work) {
         |children|::Result::Checked { count } -> require_ok(count == 2),
@@ -152,8 +145,7 @@ public machine test_checked_directory_survives_sibling_reuse_until_reset(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     mutable key: [u8; 32];
     mutable content: [u8; 32];
@@ -195,8 +187,7 @@ public machine test_bundled_child_cannot_return_the_explicit_alias_as_its_name(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 5);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
@@ -211,8 +202,7 @@ public machine test_bundled_child_must_match_the_live_requested_name(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     collect(buffers, "server");
     mutable manifest: |planner|::ParsedBuildManifest;
@@ -234,8 +224,7 @@ public machine test_child_rows_reject_foreign_markers_and_wrong_ordinals(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     collect(buffers, "system");
     buffers.work.markers[1] = buffers.work.markers[0];
@@ -255,8 +244,7 @@ public machine test_no_child_result_survives_a_failed_return(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let wrong: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_APPLICATION, 3);
@@ -274,8 +262,7 @@ public machine test_settled_aliases_survive_child_storage_reuse(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     collect(buffers, "system");
     mutable manifest: |planner|::ParsedBuildManifest;
@@ -303,8 +290,7 @@ public machine test_settled_aliases_survive_child_storage_reuse(
         span: |planner|::ManifestTextSpan,
         text: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|views|::view_bytes_equal(@plan.normalized_pool[..], |views|::FieldSpan { offset: span.offset, length: span.length }, text));
     }
 }
@@ -313,8 +299,7 @@ public machine test_restricted_dependencies_keep_their_returned_activation_names
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
@@ -377,8 +362,7 @@ public machine test_invalid_late_child_cannot_leave_a_partial_plan(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     collect(buffers, "system");
     mutable manifest: |planner|::ParsedBuildManifest;
@@ -415,8 +399,7 @@ machine local_second(
     host: @mutable |requests|::Host,
     alias: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let name: |codec|::WriteResult = |codec|::write_bytes(@mutable host.text[..], 8, alias);
     let locator: @[u8] = "../subsystems/compiler/psi";
     let written: |codec|::WriteResult = |codec|::write_bytes(@mutable host.text[..], name.next_pos, locator);
@@ -434,8 +417,7 @@ machine collect_mixed(
     buffers: @mutable Buffers,
     member: @[u8]
 ) -> |children|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
@@ -457,8 +439,7 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     local_second(@mutable buffers.host, "");
     let member: @[u8] = "source/subsystems/compiler/psi";
@@ -496,8 +477,7 @@ public machine test_a_path_child_cannot_be_redirected_or_joined_as_bundled(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     local_second(@mutable buffers.host, "engine");
     collect(buffers, "compiler_psi");
@@ -532,8 +512,7 @@ machine external(
     requester: @[u8],
     member: @[u8]
 ) -> |children|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     |children|::reset(@mutable buffers.work);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
@@ -555,8 +534,7 @@ public machine test_returned_external_child_retains_its_issued_locator(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     local_second(@mutable buffers.host, "engine");
     let requester: @[u8] = "/work tree/source/application";
@@ -586,8 +564,7 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
@@ -638,8 +615,7 @@ public machine test_nested_return_refuses_an_unmatched_child_without_resuming_th
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
     require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack, @mutable buffers.packages) in |scope|::Step::Entered);
@@ -661,8 +637,7 @@ public machine test_repeated_local_declarations_require_the_same_captured_pages(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: [|custody|::SourceFile; 1];
     mutable flags: [bool; 1];
     files[0].path = |custody|::TextSpan { start: 1, len: 2 };
@@ -691,8 +666,7 @@ public machine test_installed_declaration_requires_matching_catalog_and_content(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable package_key: [u8; 32];
     mutable content: [u8; 32];
     mutable output: [u8; 3];

@@ -91,8 +91,7 @@ public machine boot_services_extent<'s, 'st>(
     reaches none
     invokes EfiSystemTableExtents
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     EfiSystemTableExtents::boot_services_extent(session, system_table) as + |extent|::Extent::Granted + EfiBootServicesTableExtent
 }
 
@@ -105,8 +104,7 @@ public machine console_out_extent<'s, 'st>(
     reaches none
     invokes EfiSystemTableExtents
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     EfiSystemTableExtents::console_out_extent(session, system_table) as + |extent|::Extent::Granted + EfiConsoleOutTableExtent
 }
 
@@ -119,16 +117,14 @@ public machine runtime_services_extent<'s, 'st>(
     reaches none
     invokes EfiSystemTableExtents
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     EfiSystemTableExtents::runtime_services_extent(session, system_table) as + |extent|::Extent::Granted + EfiRuntimeServicesTableExtent
 }
 
 machine readonly_field_entry<'text>(
     field: |reflect|::FieldInfo<'text>
 ) -> |layout|::AccessFieldEntry<'text>
-    reaches none
-{
+    reaches none {
     |layout|::AccessFieldEntry {
         field: field,
         access: |layout|::FieldAccess::Stable {
@@ -146,8 +142,7 @@ public EfiBootServicesTableAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::raise_tpl));
         plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::restore_tpl));
@@ -187,8 +182,7 @@ public EfiTextOutputProtocolAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::reset));
         plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::output_string));
@@ -211,8 +205,7 @@ public EfiRuntimeServicesTableAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::get_time));
         plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::set_time));
@@ -253,8 +246,7 @@ public EfiFirmwareTableProfileSupply satisfies |layout|::ResourceProfileSupply<E
     machine profile(
         storage: @|extent|::Extent in |extent|::Extent::Granted
     ) -> |layout|::ResourceProfile
-        reaches none
-    {
+        reaches none {
         let services: [u64; 32];
         mutable regions: [|layout|::ResourceRegion; 32];
         regions[0] = |layout|::ResourceRegion {

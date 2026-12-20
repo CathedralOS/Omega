@@ -11,30 +11,50 @@ use hardware/assembly.omg;
 // have RPL0 and name present DPL0 writable data with reserved L=0.
 // A separate successful code-selector reload is not rolled back by this call.
 
-public data DataSelectors { ds: u16; es: u16; ss: u16; fs: u16; gs: u16; }
+public data DataSelectors {
+    ds: u16;
+    es: u16;
+    ss: u16;
+    fs: u16;
+    gs: u16;
+}
 
 public boundary trait DataSegmentControl {
-    machine reload<const Entries: u64>(gdt: @mutable [u64; Entries], selector: u16) -> bool
-    requires Entries >= 1 && Entries <= 8192
-    reaches |assembly|::MachineControl
-;
+    machine reload<const Entries: u64>(
+        gdt: @mutable [u64; Entries],
+        selector: u16
+    ) -> bool
+        requires Entries >= 1 && Entries <= 8192
+        reaches |assembly|::MachineControl;
 
-    machine selectors() -> DataSelectors reaches |assembly|::MachineControl;
+    machine
+        selectors()
+        -> DataSelectors
+        reaches |assembly|::MachineControl;
 }
 
 // Build selects the implementation. This implementation requires x86-64.
 public X86DataSegmentControl satisfies DataSegmentControl {
-    machine reload<const Entries: u64>(gdt: @mutable [u64; Entries], selector: u16) -> bool
-    requires Entries >= 1 && Entries <= 8192
-    reaches |assembly|::MachineControl {
+    machine reload<const Entries: u64>(
+        gdt: @mutable [u64; Entries],
+        selector: u16
+    ) -> bool
+        requires Entries >= 1 && Entries <= 8192
+        reaches |assembly|::MachineControl {
         mutable observed: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         reload_data_segments::<Entries>(gdt, selector, @mutable observed) == 1
     }
 
-    machine selectors() -> DataSelectors reaches |assembly|::MachineControl {
+    machine
+        selectors()
+        -> DataSelectors
+        reaches |assembly|::MachineControl {
         DataSelectors {
-            ds: read_data_selector(), es: read_extra_selector(),
-            ss: read_stack_selector(), fs: read_fs_selector(), gs: read_gs_selector()
+            ds: read_data_selector(),
+            es: read_extra_selector(),
+            ss: read_stack_selector(),
+            fs: read_fs_selector(),
+            gs: read_gs_selector()
         }
     }
 }
@@ -42,10 +62,28 @@ public X86DataSegmentControl satisfies DataSegmentControl {
 // All descriptor checks precede the first selector change. The compiler keeps
 // FS/GS bases across the group and consumes the MOV SS shadow before returning.
 boundary machine reload_data_segments<const Entries: u64>(
-    gdt: @mutable [u64; Entries], selector: u16, scratch: @mutable [u8; 10]
-) -> u8 reaches |assembly|::MachineControl;
-boundary machine read_data_selector() -> u16 reaches |assembly|::MachineControl;
-boundary machine read_extra_selector() -> u16 reaches |assembly|::MachineControl;
-boundary machine read_stack_selector() -> u16 reaches |assembly|::MachineControl;
-boundary machine read_fs_selector() -> u16 reaches |assembly|::MachineControl;
-boundary machine read_gs_selector() -> u16 reaches |assembly|::MachineControl;
+    gdt: @mutable [u64; Entries],
+    selector: u16,
+    scratch: @mutable [u8; 10]
+) -> u8
+    reaches |assembly|::MachineControl;
+
+boundary machine read_data_selector(
+) -> u16
+    reaches |assembly|::MachineControl;
+
+boundary machine read_extra_selector(
+) -> u16
+    reaches |assembly|::MachineControl;
+
+boundary machine read_stack_selector(
+) -> u16
+    reaches |assembly|::MachineControl;
+
+boundary machine read_fs_selector(
+) -> u16
+    reaches |assembly|::MachineControl;
+
+boundary machine read_gs_selector(
+) -> u16
+    reaches |assembly|::MachineControl;

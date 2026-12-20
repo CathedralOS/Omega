@@ -52,8 +52,7 @@ public machine lexeme_equals(
         index: u64
     ) -> bool
         requires index <= lexeme.length && lexeme.length == word.length
-        terminates by lexeme.length - index
-    {
+        terminates by lexeme.length - index {
         transition {
             index == lexeme.length -> true,
             lexeme[index] != word[index] -> false,

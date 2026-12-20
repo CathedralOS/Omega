@@ -78,8 +78,7 @@ machine evaluate(
     walk: @mutable Walk,
     fuel: u64
 ) -> u8
-    terminates by fuel
-{
+    terminates by fuel {
     transition {
         walk.value.valid != 0 && walk.depth == 0 -> |prep|::PREP_REFUSAL_NONE,
         fuel == 0 -> |prep|::PREP_REFUSAL_INVALID_HANDLE,

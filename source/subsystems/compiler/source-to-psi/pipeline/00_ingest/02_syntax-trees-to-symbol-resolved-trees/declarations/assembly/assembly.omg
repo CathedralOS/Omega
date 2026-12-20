@@ -27,8 +27,7 @@ public machine asm_clobber_insert_slice(
     reg: |cs|::RegSlice
 ) -> |cs|::ClobberInsertResult
     requires len <= regs.length
-    ensures result.new_len <= regs.length
-{
+    ensures result.new_len <= regs.length {
     |cs|::clobber_insert_slice(regs, len, pool, reg)
 }
 
@@ -40,8 +39,7 @@ public machine asm_clobber_union_slices(
     rhs_len: u64,
     pool: @[u8]
 ) -> |cs|::ClobberUnionResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     |cs|::clobber_union_slices(out, lhs, lhs_len, rhs, rhs_len, pool)
 }
 

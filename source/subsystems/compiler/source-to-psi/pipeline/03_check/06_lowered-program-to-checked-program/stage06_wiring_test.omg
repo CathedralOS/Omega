@@ -29,8 +29,7 @@ public trait Stage06WiringTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -41,8 +40,7 @@ machine require_ok(
 
 public machine test_wired_stage06_subsystems()
     satisfies Stage06WiringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. calls
     require_ok(|s6_entrypoints|::stage06_calls_block_exists(3u64, 2u64));
     require_ok(!|s6_entrypoints|::stage06_calls_block_exists(3u64, 4u64));
@@ -102,8 +100,7 @@ public machine test_wired_stage06_subsystems()
 
 public machine test_wired_stage06_calls_and_effects_check()
     satisfies Stage06WiringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. calls: generic_storage, machine_inputs, nominal_calls
     let types_ok: [|s6_calls_gen|::StructuralTypeRow; 1] = [|s6_calls_gen|::StructuralTypeRow { identity_hash: 10u64, declaration_identity_hash: 10u64, type_id: 1u32, requires_count: 0u32, shape: |s6_calls_gen|::SHAPE_CONCRETE, multiplicity: 0u8, owns_linear_claim: false, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: false, has_quotient_carrier: false, has_scalar_restriction: false }];
     let no_sources: [|s6_calls_gen|::GenericStorageSource; 0] = [];
@@ -255,8 +252,7 @@ public machine test_wired_stage06_calls_and_effects_check()
 
 public machine test_wired_all_stage06_root_sibling_entrypoints()
     satisfies Stage06WiringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bm: |s6_bitmask|::InlineBitmaskSet = |s6_entrypoints|::stage06_bitmask_empty();
     let no_spill: [u64; 0] = [];
     require_ok(|s6_entrypoints|::stage06_bitmask_is_empty(@bm, @no_spill[..]));
@@ -289,8 +285,7 @@ public machine test_wired_all_stage06_root_sibling_entrypoints()
 
 public machine test_wired_all_stage06_subpackage_entrypoints()
     satisfies Stage06WiringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // control_flow + joins
     require_ok(|s6_entrypoints|::stage06_control_flow_joins_dom_dominates(1u64, 10u64, 2u64, 8u64));
     require_ok(!|s6_entrypoints|::stage06_control_flow_joins_dom_dominates(1u64, 4u64, 5u64, 9u64));
@@ -350,8 +345,7 @@ public machine test_wired_all_stage06_subpackage_entrypoints()
 
 public machine test_wired_stage06_csr_entrypoints_beyond_64()
     satisfies Stage06WiringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Deadlock CSR check over 70 locks (> 64): acyclic passes, closing cycle 69 -> 65 rejects.
     mutable offsets: [u64; 71];
     mutable targets: [u64; 3];

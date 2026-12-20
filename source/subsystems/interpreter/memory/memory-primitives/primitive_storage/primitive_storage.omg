@@ -550,8 +550,7 @@ machine find_cell_slot_slice_loop(
     requires cell_count <= cells.length
     requires scan_index <= cell_count
     ensures result <= cell_count
-    terminates by cell_count - scan_index
-{
+    terminates by cell_count - scan_index {
     match scan_index == cell_count {
         true -> cell_count,
         false -> {
@@ -574,8 +573,7 @@ public machine primitive_storage_cells_set_slice(
     raw_bits: u64
 ) -> SliceCountStatus
     requires cell_count <= cells.length
-    ensures result.count <= cells.length
-{
+    ensures result.count <= cells.length {
     let existing_slot: u64 = find_cell_slot_slice_loop(@cells[..], cell_count, endpoint, 0u64);
     match existing_slot < cell_count {
         true -> {
@@ -625,8 +623,7 @@ public machine primitive_storage_cells_get_slice(
     cell_count: u64,
     endpoint: PrimitiveStorageEndpointRecord
 ) -> ScalarConvertOutcome
-    requires cell_count <= cells.length
-{
+    requires cell_count <= cells.length {
     let slot_index: u64 = find_cell_slot_slice_loop(cells, cell_count, endpoint, 0u64);
     match slot_index == cell_count {
         true -> ScalarConvertOutcome { status: STORAGE_ERROR_CELL_NOT_FOUND, raw_bits: 0u64 },
@@ -663,8 +660,7 @@ public machine primitive_storage_writes_stage_slice(
     array_length: u64
 ) -> SliceCountStatus
     requires write_count <= writes.length
-    ensures result.count <= writes.length
-{
+    ensures result.count <= writes.length {
     match value_scalar_type != storage.logical_scalar_type {
         true -> SliceCountStatus { status: STORAGE_ERROR_TYPE_MISMATCH, count: write_count },
         false ->
@@ -751,8 +747,7 @@ machine commit_staged_writes_slice_loop(
     requires entry_index <= write_count
     requires cell_count <= cells.length
     ensures result.count <= cells.length
-    terminates by write_count - entry_index
-{
+    terminates by write_count - entry_index {
     match entry_index == write_count {
         true -> SliceCountStatus { status: STORAGE_OK, count: cell_count },
         false -> {
@@ -786,8 +781,7 @@ public machine primitive_storage_writes_commit_slices(
 ) -> SliceCountStatus
     requires write_count <= writes.length
     requires cell_count <= cells.length
-    ensures result.count <= cells.length
-{
+    ensures result.count <= cells.length {
     commit_staged_writes_slice_loop(writes, write_count, cells, cell_count, 0u64)
 }
 
@@ -841,8 +835,7 @@ public machine scalar_reference_observation_slice(
     cells: @[PrimitiveStorageCell],
     cell_count: u64
 ) -> ScalarObservationOutcome
-    requires cell_count <= cells.length
-{
+    requires cell_count <= cells.length {
     let resolved: EndpointResolveOutcome = original_scalar_storage_endpoint(storage.endpoint);
     match resolved.status != STORAGE_OK {
         true -> ScalarObservationOutcome {

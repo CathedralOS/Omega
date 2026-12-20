@@ -60,8 +60,7 @@ machine bsearch_pkg_slice_loop(
 ) -> u64
     requires low_index <= upper_bound && upper_bound <= pkgs.length && remaining_span <= upper_bound - low_index
     ensures result == NO_IDX_SENTINEL || result < upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -99,8 +98,7 @@ machine bsearch_pkg_slice(
     key_id: u64
 ) -> u64
     requires pkg_len <= pkgs.length
-    ensures result == NO_IDX_SENTINEL || result < pkg_len
-{
+    ensures result == NO_IDX_SENTINEL || result < pkg_len {
     match pkg_len == 0u64 {
         true -> NO_IDX_SENTINEL,
         false -> {
@@ -189,8 +187,7 @@ machine bsearch_edge_slice_loop(
 ) -> u64
     requires low_index <= upper_bound && upper_bound <= edges.length && remaining_span <= upper_bound - low_index
     ensures result == NO_IDX_SENTINEL || result < upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -230,8 +227,7 @@ machine bsearch_edge_slice(
     ordinal: u64
 ) -> u64
     requires edge_len <= edges.length
-    ensures result == NO_IDX_SENTINEL || result < edge_len
-{
+    ensures result == NO_IDX_SENTINEL || result < edge_len {
     match edge_len == 0u64 {
         true -> NO_IDX_SENTINEL,
         false -> {
@@ -277,8 +273,7 @@ machine pkgs_sorted_slice_loop(
     idx: u64
 ) -> bool
     requires pkg_len <= pkgs.length && idx <= pkg_len
-    terminates by pkg_len - idx
-{
+    terminates by pkg_len - idx {
     transition idx >= 1u64 && idx < pkg_len {
         false -> true,
         true -> {
@@ -294,8 +289,7 @@ machine pkgs_sorted_slice(
     pkgs: @[LockedPackageRow],
     pkg_len: u64
 ) -> bool
-    requires pkg_len <= pkgs.length
-{
+    requires pkg_len <= pkgs.length {
     transition pkg_len <= 1u64 {
         true -> true,
         false -> pkgs_sorted_slice_loop(pkgs, pkg_len, 1u64)
@@ -308,8 +302,7 @@ machine edges_sorted_slice_loop(
     idx: u64
 ) -> bool
     requires edge_len <= edges.length && idx <= edge_len
-    terminates by edge_len - idx
-{
+    terminates by edge_len - idx {
     transition idx >= 1u64 && idx < edge_len {
         false -> true,
         true -> {
@@ -326,8 +319,7 @@ machine edges_sorted_slice(
     edges: @[LockedEdgeRow],
     edge_len: u64
 ) -> bool
-    requires edge_len <= edges.length
-{
+    requires edge_len <= edges.length {
     transition edge_len <= 1u64 {
         true -> true,
         false -> edges_sorted_slice_loop(edges, edge_len, 1u64)
@@ -464,8 +456,7 @@ machine scan_origin_matches_slice(
     acc: OriginScan
 ) -> OriginScan
     requires pkg_len <= pkgs.length && idx <= pkg_len
-    terminates by pkg_len - idx
-{
+    terminates by pkg_len - idx {
     transition idx < pkg_len {
         false -> acc,
         true -> {
@@ -514,8 +505,7 @@ machine scan_catalog_observer_slice(
     acc: CatalogObserverScan
 ) -> CatalogObserverScan
     requires cat_len <= cats.length && idx <= cat_len
-    terminates by cat_len - idx
-{
+    terminates by cat_len - idx {
     transition idx < cat_len {
         false -> acc,
         true -> {
@@ -653,8 +643,7 @@ machine scan_build_activation_slice_loop(
     saw_recorded: bool
 ) -> u64
     requires pkg_len <= pkgs.length && idx <= pkg_len
-    terminates by pkg_len - idx
-{
+    terminates by pkg_len - idx {
     transition idx < pkg_len {
         false -> {
             transition saw_recorded {

@@ -15,8 +15,7 @@ public trait StructuralCopyObserveTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_true(
 
 public machine test_byte_carrier_record_decode()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two u16 fields at offsets 0 and 2 (total 4 bytes) starting at index 2:
     // bytes[2..4] = 0x0102 = 258, bytes[4..6] = 0x0203 = 515.
     let buf: [u64; 16] = [
@@ -136,8 +134,7 @@ public machine test_byte_carrier_record_decode()
 
 public machine test_leaf_copy_and_range_referents()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|lc|::validate_leaf_copy_header(false, |lc|::MULT_UNRESTRICTED, false, false, false) == |lc|::COPY_OK);
     assert_true(|lc|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, false, false, false) == |lc|::COPY_AFFINE_CASE_FORBIDDEN);
     assert_true(|lc|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, true, false, false) == |lc|::COPY_OK);
@@ -196,8 +193,7 @@ public machine test_leaf_copy_and_range_referents()
 
 public machine test_structural_observations_and_byte_seq_read()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_row: |obs|::OwnerStorageRow = |obs|::OwnerStorageRow {
         present: false,
         opaque_identity: 0u64,
@@ -269,8 +265,7 @@ public machine test_structural_observations_and_byte_seq_read()
 
 public machine test_byte_region_projection_and_anchor_agreement()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let non_region_anchor: |brp|::ByteRegionAnchor = |brp|::ByteRegionAnchor {
         has_byte_region: false,
         opaque_identity: 10u64,
@@ -372,8 +367,7 @@ public machine test_byte_region_projection_and_anchor_agreement()
 
 public machine test_unified_structural_copy_observe_entrypoints()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // byte_record: layout bounds fit positive + fail-closed overflow.
     assert_true(|entry|::layout_fits_at(4u64, 8u64, 16u64));
     assert_true(!|entry|::layout_fits_at(12u64, 8u64, 16u64));
@@ -429,8 +423,7 @@ public machine test_unified_structural_copy_observe_entrypoints()
 
 public machine test_decode_zeroed_byte_carrier_record()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f0: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
         field_id: 1u64,
         offset: 0u64,
@@ -473,8 +466,7 @@ machine populate_eight_fields_and_bytes(
     requires field_count == 8u64
     requires bytes.length >= 40u64
     requires fields.length >= 8u64
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index < field_count {
         false -> {},
         true -> {
@@ -504,8 +496,7 @@ machine populate_sorted_referents(
     requires row_index <= row_count
     requires row_count == 16u64
     requires rows.length >= 16u64
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> {},
         true -> {
@@ -530,8 +521,7 @@ machine populate_ten_owners(
     requires row_index <= row_count
     requires row_count == 10u64
     requires owners.length >= 10u64
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> {},
         true -> {
@@ -550,8 +540,7 @@ machine populate_ten_owners(
 
 public machine test_structural_copy_observe_unbounded_slices()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Byte record decoding: 40-byte buffer (> legacy 16) and 8 fields (> legacy 4) at start_index 8.
     mutable bytes_40: [u64; 40];
     mutable fields_8: [|br|::ByteRecordLeaf; 8];
@@ -634,8 +623,7 @@ public machine test_structural_copy_observe_unbounded_slices()
 
 public machine test_leaf_copy_shared_byte_view_reborrow_skips_transplant()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `#20629` (`byte_carrier_leaf_copy_tests.rs`):
     // 1. Positive twin: shared byte-view reborrow (`CARRIER_BYTE_SEQUENCE`) skips
     //    `transplant_subtree` even when `source_identity` holds a live mutable

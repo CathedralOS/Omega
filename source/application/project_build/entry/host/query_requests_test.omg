@@ -24,8 +24,7 @@ public trait QueryRequestTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -94,8 +93,7 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryRequestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: |local|::Files;
     |local|::prepare(product, @mutable files);
     files.build.package_root = files.page.package_root;

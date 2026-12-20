@@ -8,25 +8,24 @@ public trait ContextTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_expression_context_transitions()
     satisfies ContextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ctx|::ctx_allows_struct_literal(|ctx|::CTX_DEFAULT));
     require_true(!|ctx|::ctx_allows_struct_literal(|ctx|::CTX_NO_STRUCT_LITERAL));
     require_true(|ctx|::ctx_allows_membership(|ctx|::CTX_DEFAULT));

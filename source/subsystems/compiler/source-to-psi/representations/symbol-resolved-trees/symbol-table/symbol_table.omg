@@ -31,8 +31,7 @@ public machine symt_mcr_from_members_into(
     children_out: @mutable [|osr|::OwnerKey],
     sort_scratch: @mutable [|idx|::ModuleMemberPair]
 ) -> |idx|::ModuleChildRosterCounts
-    ensures result.module_len <= modules_out.length && result.child_len <= children_out.length
-{
+    ensures result.module_len <= modules_out.length && result.child_len <= children_out.length {
     |idx|::mcr_from_members_into(pairs, count, modules_out, children_out, sort_scratch)
 }
 
@@ -139,8 +138,7 @@ public machine symt_build_selected_toolchain_identities_slices(
     flag_len: u64,
     out_entries: @mutable [|ssel|::SelectedToolchainEntry]
 ) -> |ssel|::ToolchainBuildSliceResult
-    ensures result.len <= out_entries.length
-{
+    ensures result.len <= out_entries.length {
     |ssel|::build_selected_toolchain_identities_slices(files, file_len, selection_kind, flags, flag_len, out_entries)
 }
 
@@ -238,8 +236,7 @@ public machine symt_sym_rows_insert_slice(
     meta: |stor|::SymRowsMeta,
     node: |stor|::SymbolNode
 ) -> |stor|::SymRowsInsertResult
-    ensures result.meta.len <= rows.length || !result.ok
-{
+    ensures result.meta.len <= rows.length || !result.ok {
     |stor|::sym_rows_insert_slice(rows, meta, node)
 }
 

@@ -13,8 +13,7 @@ public machine write_unsigned_bytes_into(
     little_endian: bool,
     value: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |encoder_mod|::write_unsigned_bytes_into(bytes, offset, byte_width, little_endian, value)
 }
 
@@ -25,8 +24,7 @@ public machine write_unsigned_bytes(
     little_endian: bool,
     value: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |encoder_mod|::write_unsigned_bytes(buffer, offset, byte_width, little_endian, value)
 }
 
@@ -40,8 +38,7 @@ public machine write_bitfield_value_into(
     width: u64,
     raw_bits: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |encoder_mod|::write_bitfield_value_into(bytes, container_offset, container_width, little_endian, destination_lsb, source_lsb, width, raw_bits)
 }
 
@@ -55,8 +52,7 @@ public machine write_bitfield_value(
     width: u64,
     raw_bits: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |encoder_mod|::write_bitfield_value(buffer, container_offset, container_width, little_endian, destination_lsb, source_lsb, width, raw_bits)
 }
 
@@ -65,8 +61,7 @@ public machine write_bitfield_value(
 public machine validate_exported_data_const(
     check: |contracts_mod|::ExportedDataConstCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     |contracts_mod|::validate_exported_data_const(check)
 }
 
@@ -75,8 +70,7 @@ public machine needs_data_only_shared_library_anchor(
     export_constant_count: u64,
     callback_binding_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |contracts_mod|::needs_data_only_shared_library_anchor(export_machines_empty, export_constant_count, callback_binding_count)
 }
 
@@ -84,15 +78,13 @@ public machine check_foreign_callable_contract(
     check: |contracts_mod|::ForeignCallableCheck,
     crash_causes: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |contracts_mod|::check_foreign_callable_contract(check, crash_causes)
 }
 
 public machine resolve_private_callback_target(
     demand: |contracts_mod|::PrivateCallbackDemandCheck
 ) -> |contracts_mod|::PrivateCallbackTargetOutcome
-    reaches none
-{
+    reaches none {
     |contracts_mod|::resolve_private_callback_target(demand)
 }

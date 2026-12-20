@@ -43,8 +43,7 @@ machine bit_get(
     mask: u64,
     slot: u64
 ) -> bool
-    requires slot < 32u64
-{
+    requires slot < 32u64 {
     ((mask >> slot) & 1u64) != 0u64
 }
 
@@ -52,8 +51,7 @@ machine bit_set(
     mask: u64,
     slot: u64
 ) -> u64
-    requires slot < 32u64
-{
+    requires slot < 32u64 {
     mask | (1u64 << slot)
 }
 
@@ -88,8 +86,7 @@ machine compact_stores_loop(
     kept_mask: u64
 ) -> u64
     requires remaining <= events.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64) {
         true -> kept_mask,
         false -> {
@@ -141,8 +138,7 @@ machine find_guard_loop(
     incoming: GuardDecision
 ) -> u64
     requires idx <= guards.length
-    terminates by guards.length - idx
-{
+    terminates by guards.length - idx {
     transition (idx < guards.length) {
         false -> ASSUME_PUSH,
         true -> {
@@ -187,8 +183,7 @@ public machine append_call_budget_step(
     requires running_size <= 1000000u64
     requires raw_path_size <= 1000000u64
     requires compacted_path_size <= 1000000u64
-    requires limit <= 1000000u64
-{
+    requires limit <= 1000000u64 {
     let raw_total: u64 = running_size + raw_path_size;
     transition (raw_total <= limit) {
         true -> raw_total,

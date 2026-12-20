@@ -8,8 +8,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ public machine check_returned_receiver(
     publication: @mutable |canonical|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check(publication.input.machines[0].result_structural_type != 0);
     check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
     check(publication.input.struct_args[0].access == publication.input.structural_params[0].access);

@@ -229,8 +229,7 @@ machine cmp_digest32_loop(
     idx: u64
 ) -> u8
     requires idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx < 32u64 {
         false -> CMP_EQ,
         true -> {
@@ -249,8 +248,7 @@ machine bytes_eq_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         false -> true,
         true ->
@@ -281,8 +279,7 @@ machine slice_contains_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= xs.length
-    terminates by xs.length - idx
-{
+    terminates by xs.length - idx {
     transition idx < xs.length {
         false -> false,
         true ->
@@ -300,8 +297,7 @@ machine candidates_reference_req_loop(
     idx: u64
 ) -> bool
     requires idx <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     transition idx < candidates.length {
         false -> false,
         true ->
@@ -333,8 +329,7 @@ machine heapsort_u64_range(
     base: u64,
     count: u64
 )
-    requires base <= values.length && count <= values.length - base
-{
+    requires base <= values.length && count <= values.length - base {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -351,8 +346,7 @@ machine heapsort_u64_range(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -388,8 +382,7 @@ machine heapsort_u64_range(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -402,8 +395,7 @@ machine heapsort_u64_range(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -426,8 +418,7 @@ machine dedup_u64_range_loop(
     count: u64
 ) -> u64
     requires base <= buf.length && count <= buf.length - base && w <= r && r <= count
-    terminates by count - r
-{
+    terminates by count - r {
     transition r < count {
         false -> w,
         true -> {
@@ -462,8 +453,7 @@ machine heapsort_imports_prefix(
     values: @mutable [ImportSlotRow],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -479,8 +469,7 @@ machine heapsort_imports_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -519,8 +508,7 @@ machine heapsort_imports_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -533,8 +521,7 @@ machine heapsort_imports_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -582,8 +569,7 @@ machine heapsort_outgoing_prefix(
     values: @mutable [OutgoingAuthorityRow],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -599,8 +585,7 @@ machine heapsort_outgoing_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -639,8 +624,7 @@ machine heapsort_outgoing_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -653,8 +637,7 @@ machine heapsort_outgoing_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -690,8 +673,7 @@ machine heapsort_obligations_prefix(
     values: @mutable [InstallationObligationRow],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -707,8 +689,7 @@ machine heapsort_obligations_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -747,8 +728,7 @@ machine heapsort_obligations_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -761,8 +741,7 @@ machine heapsort_obligations_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -784,8 +763,7 @@ machine dedup_obligations_loop(
     count: u64
 ) -> u64
     requires w <= r && r <= count && count <= buf.length
-    terminates by count - r
-{
+    terminates by count - r {
     transition r < count {
         false -> w,
         true -> {
@@ -831,8 +809,7 @@ machine filter_plan_reqs_loop(
 ) -> FilterReqsState
     requires src_start <= plan_req_ids.length && count <= plan_req_ids.length - src_start && slot <= count
     requires dst_base <= out_req_ids.length && written <= out_req_ids.length - dst_base
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition slot < count {
         false -> FilterReqsState { status: CD_OK, written: written },
         true -> {
@@ -898,8 +875,7 @@ machine append_seals_for_provider_loop(
 ) -> FilterReqsState
     requires base <= out_req_ids.length && count <= out_req_ids.length - base && slot <= count
     requires seal_cursor <= seal_entries.length
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition slot < count {
         false -> FilterReqsState { status: CD_OK, written: seal_cursor },
         true ->
@@ -928,8 +904,7 @@ machine retain_providers_loop(
 ) -> RetainProvidersState
     requires idx <= selected_plans.length && prov_cursor <= out_providers.length
     requires req_cursor <= out_req_ids.length && seal_cursor <= seal_entries.length
-    terminates by selected_plans.length - idx
-{
+    terminates by selected_plans.length - idx {
     transition idx < selected_plans.length {
         false -> RetainProvidersState {
                 status: CD_OK,
@@ -1071,8 +1046,7 @@ machine derive_called_requirements_loop(
     out_cursor: u64
 ) -> DeriveCursor
     requires idx <= called_requirements.length && imp_cursor <= out_imports.length && out_cursor <= out_outgoing.length
-    terminates by called_requirements.length - idx
-{
+    terminates by called_requirements.length - idx {
     transition idx < called_requirements.length {
         false -> DeriveCursor {
                 status: CD_OK,
@@ -1158,8 +1132,7 @@ machine derive_port_writes_loop(
     assump_cursor: u64
 ) -> DeriveCursor
     requires idx <= port_writes.length && out_cursor <= out_outgoing.length && assump_cursor <= out_assumptions.length
-    terminates by port_writes.length - idx
-{
+    terminates by port_writes.length - idx {
     transition idx < port_writes.length {
         false -> DeriveCursor {
                 status: CD_OK,
@@ -1200,8 +1173,7 @@ machine derive_register_accesses_loop(
     assump_cursor: u64
 ) -> DeriveCursor
     requires idx <= reg_accesses.length && out_cursor <= out_outgoing.length && assump_cursor <= out_assumptions.length
-    terminates by reg_accesses.length - idx
-{
+    terminates by reg_accesses.length - idx {
     transition idx < reg_accesses.length {
         false -> DeriveCursor {
                 status: CD_OK,
@@ -1240,8 +1212,7 @@ machine derive_service_ceilings_loop(
     out_cursor: u64
 ) -> FilterReqsState
     requires idx <= service_reach.length && out_cursor <= out_outgoing.length
-    terminates by service_reach.length - idx
-{
+    terminates by service_reach.length - idx {
     transition idx < service_reach.length {
         false -> FilterReqsState { status: CD_OK, written: out_cursor },
         true ->
@@ -1269,8 +1240,7 @@ machine emit_import_obligations_loop(
     ob_cursor: u64
 ) -> FilterReqsState
     requires idx <= count && count <= imports.length && ob_cursor <= out_obligations.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true ->
@@ -1297,8 +1267,7 @@ machine emit_provider_obligations_loop(
     ob_cursor: u64
 ) -> FilterReqsState
     requires idx <= count && count <= providers.length && ob_cursor <= out_obligations.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true ->
@@ -1324,8 +1293,7 @@ machine emit_custody_obligations_loop(
     ob_cursor: u64
 ) -> FilterReqsState
     requires idx <= custody.length && ob_cursor <= out_obligations.length
-    terminates by custody.length - idx
-{
+    terminates by custody.length - idx {
     transition idx < custody.length {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true -> {

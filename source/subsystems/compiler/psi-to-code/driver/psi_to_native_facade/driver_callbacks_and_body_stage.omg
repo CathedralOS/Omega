@@ -93,8 +93,7 @@ machine failed_callback_body_result(
     routed_error_domain: u64,
     pipeline_failure_class: u64
 ) -> CallbackAndBodyStageResult
-    reaches none
-{
+    reaches none {
     CallbackAndBodyStageResult {
         ok: false,
         status: status,
@@ -119,8 +118,7 @@ machine init_prepared_slots(
 )
     requires slot_index <= slots.length
     reaches none
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         true -> {
             slots[slot_index] = |callback_thunks|::empty_slot();
@@ -135,8 +133,7 @@ machine record_stage_entry(
     install_observation: @mutable |installation_inputs|::PipelineObservation,
     stage_index: u64
 )
-    reaches none
-{
+    reaches none {
     |compile_body_and_observations|::observation_enter(body_observation, stage_index);
     |installation_inputs|::enter_stage(install_observation, stage_index);
 }
@@ -145,8 +142,7 @@ machine route_body_stage_error(
     body_error_stage: u64,
     body_error_subkind: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match body_error_stage == BODY_ERROR_STAGE_SELECTION {
         true -> |compile_body_and_observations|::route_selection_error(body_error_subkind),
         false ->
@@ -189,8 +185,7 @@ public machine execute_callbacks_and_body_stage_with_scratch(
     body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
     install_observation: @mutable |installation_inputs|::PipelineObservation
 ) -> CallbackAndBodyStageResult
-    reaches none
-{
+    reaches none {
     let signature_status: u32 = |callback_thunks|::check_callback_signature_drift(
         config.emitted_param_count,
         config.declared_param_count,
@@ -446,8 +441,7 @@ public machine execute_callbacks_and_body_stage(
     body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
     install_observation: @mutable |installation_inputs|::PipelineObservation
 ) -> CallbackAndBodyStageResult
-    reaches none
-{
+    reaches none {
     mutable prepared_slots: [|callback_thunks|::PreparedEntrySlot; 16];
     mutable handler_states: [u8; 16];
     mutable stack_nodes: [u64; 16];

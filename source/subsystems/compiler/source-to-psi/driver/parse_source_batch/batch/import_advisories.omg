@@ -7,8 +7,7 @@ public machine use_queried_file(
     source_rank: u64,
     alias_id: u64
 )
-    reaches none
-{
+    reaches none {
     let first: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_rank: path_rank, .. };
     let start: u64 = |advisories|::find_insert_slot(@entries[..], entries.length, first);
     scan(entries, start, path_rank, source_rank, alias_id)
@@ -21,8 +20,7 @@ public machine use_queried_file(
         alias_id: u64
     )
         requires index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index < entries.length && entries[index].key.path_rank == path_rank {
             false -> {},
             true -> {

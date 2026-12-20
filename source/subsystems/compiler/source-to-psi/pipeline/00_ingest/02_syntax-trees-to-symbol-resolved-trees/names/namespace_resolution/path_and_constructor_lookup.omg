@@ -91,8 +91,7 @@ machine find_probe_by_prefix_length(
     probe_index: u64
 ) -> PrefixLookupProbe
     requires probe_index <= probes.length
-    terminates by probes.length - probe_index
-{
+    terminates by probes.length - probe_index {
     transition probe_index >= probes.length {
         true ->
             PrefixLookupProbe {
@@ -119,8 +118,7 @@ machine extend_nested_data_head(
     current_prefix_length: u32
 ) -> PathHeadResult
     requires current_prefix_length <= total_segments
-    terminates by total_segments - current_prefix_length
-{
+    terminates by total_segments - current_prefix_length {
     transition current_role != SYMBOL_ROLE_DATA || current_prefix_length >= total_segments {
         true -> PathHeadResult {
                 lookup_status: LOOKUP_STATUS_UNIQUE,
@@ -146,8 +144,7 @@ machine try_longest_certified_prefix(
     probes: @[PrefixLookupProbe],
     candidate_length: u32
 ) -> PathHeadResult
-    terminates by candidate_length
-{
+    terminates by candidate_length {
     transition candidate_length < 2u32 {
         true -> PathHeadResult {
                 lookup_status: LOOKUP_STATUS_NOT_FOUND,
@@ -203,8 +200,7 @@ machine find_direct_child(
     child_index: u64
 ) -> u32
     requires child_index <= children.length
-    terminates by children.length - child_index
-{
+    terminates by children.length - child_index {
     transition child_index >= children.length {
         true -> RESOLUTION_ABSENT,
         false -> {
@@ -223,8 +219,7 @@ machine find_fallback_owner(
     fallback_index: u64
 ) -> u32
     requires fallback_index <= fallbacks.length
-    terminates by fallbacks.length - fallback_index
-{
+    terminates by fallbacks.length - fallback_index {
     transition fallback_index >= fallbacks.length {
         true -> RESOLUTION_ABSENT,
         false -> {
@@ -265,8 +260,7 @@ machine walk_member_suffix(
     segment_index: u64
 ) -> ScopedPathPair
     requires segment_index <= suffix_hashes.length
-    terminates by suffix_hashes.length - segment_index
-{
+    terminates by suffix_hashes.length - segment_index {
     transition segment_index >= suffix_hashes.length {
         true -> ScopedPathPair { head_symbol: head_symbol, leaf_symbol: current_symbol },
         false -> {
@@ -363,8 +357,7 @@ machine scan_domain_candidates(
     first_domain: u32
 ) -> DomainMembershipResult
     requires candidate_index <= candidates.length
-    terminates by candidates.length - candidate_index
-{
+    terminates by candidates.length - candidate_index {
     transition candidate_index >= candidates.length {
         true ->
             match first_domain == RESOLUTION_ABSENT {
@@ -493,8 +486,7 @@ machine find_alias_expansion(
     alias_index: u64
 ) -> AliasExpansionRow
     requires alias_index <= aliases.length
-    terminates by aliases.length - alias_index
-{
+    terminates by aliases.length - alias_index {
     transition alias_index >= aliases.length {
         true -> AliasExpansionRow {
                 alias_symbol: RESOLUTION_ABSENT,
@@ -532,8 +524,7 @@ public machine follow_transparent_alias_case_carrier(
         case_name_hash: u64,
         remaining_hops: u32
     ) -> u32
-        terminates by remaining_hops
-    {
+        terminates by remaining_hops {
         transition remaining_hops == 0u32 || current_symbol == RESOLUTION_ABSENT {
             true -> RESOLUTION_ABSENT,
             false ->

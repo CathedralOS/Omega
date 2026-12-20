@@ -144,8 +144,7 @@ machine first_set_bit_loop(
 ) -> u16
     requires idx <= 64u16
     ensures result <= 64u16
-    terminates by 64u16 - idx
-{
+    terminates by 64u16 - idx {
     transition (idx < 64u16) {
         false -> 64u16,
         true -> {
@@ -270,8 +269,7 @@ machine rows_strictly_increasing_loop(
     prev_id: u32
 ) -> bool
     requires len <= rows.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         false -> true,
         true -> {
@@ -288,8 +286,7 @@ public machine rows_strictly_increasing_inst_ids(
     rows: @[ExitInstRow],
     len: u64
 ) -> bool
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len <= 1u64 {
         true -> true,
         false -> rows_strictly_increasing_loop(rows, len, 1u64, rows[0u64].instruction_id)
@@ -303,8 +300,7 @@ machine has_dup_inst_inner_loop(
     idx: u64
 ) -> bool
     requires len <= rows.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         false -> false,
         true -> {
@@ -323,8 +319,7 @@ machine find_dup_inst_loop(
 ) -> u64
     requires len <= rows.length && idx <= len
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         false -> len,
         true -> {
@@ -341,8 +336,7 @@ machine find_dup_inst(
     len: u64
 ) -> u64
     requires len <= rows.length
-    ensures result <= len
-{
+    ensures result <= len {
     match rows_strictly_increasing_inst_ids(rows, len) {
         true -> len,
         false -> find_dup_inst_loop(rows, len, 0u64)
@@ -367,8 +361,7 @@ machine check_exit_rows_loop(
     trap_cnt: u64
 ) -> ExitCheckResult
     requires row_count <= rows.length && idx <= row_count && ret_cnt <= idx && exit_cnt <= idx && trap_cnt <= idx
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     transition (idx < row_count) {
         false -> {
             match has_frame && !unit_mask_eq(modified, allowed_callee_saved) {
@@ -787,8 +780,7 @@ public machine verify_function_exit_contract(
     rows: @[ExitInstRow],
     row_count: u64
 ) -> ExitCheckResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match arch == ARCH_X86_64 || arch == ARCH_AARCH64 {
         false ->
             ExitCheckResult {
@@ -850,8 +842,7 @@ public machine exit_instruction_ids_strictly_increasing(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false -> true,
             true -> {
@@ -875,8 +866,7 @@ public machine find_exit_instruction_index(
     target_id: u32,
     is_strictly_increasing: bool
 ) -> u64
-    ensures result <= inst_ids.length
-{
+    ensures result <= inst_ids.length {
     match hint_index < inst_ids.length {
         true ->
             match inst_ids[hint_index] == target_id {
@@ -891,8 +881,7 @@ public machine find_exit_instruction_index(
         target: u32,
         sorted: bool
     ) -> u64
-        ensures result <= ids.length
-    {
+        ensures result <= ids.length {
         match sorted {
             true -> {
                 let pos: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
@@ -917,8 +906,7 @@ public machine find_exit_instruction_index(
     ) -> u64
         requires lo <= ids.length && len <= ids.length - lo
         ensures result <= ids.length
-        terminates by len
-    {
+        terminates by len {
         match len == 0u64 {
             true -> lo,
             false -> {
@@ -944,8 +932,7 @@ public machine find_exit_instruction_index(
     ) -> u64
         requires idx <= ids.length
         ensures result <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false -> ids.length,
             true ->

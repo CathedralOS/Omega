@@ -101,8 +101,7 @@ machine binary_search_store_step(
     hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> planned.length,
         false -> {
@@ -132,8 +131,7 @@ machine update_stores_step(
     changed: bool
 ) -> bool
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx == ops.length {
         true -> changed,
         false -> {
@@ -167,8 +165,7 @@ machine binary_search_cleanup_edge_step(
     hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> planned.length,
         false -> {
@@ -212,8 +209,7 @@ machine retain_edge_actions_step(
     removed_invoke_owned: bool
 ) -> RetainActionsOut
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> RetainActionsOut {
                 out_cursor: out_cursor,
@@ -284,8 +280,7 @@ machine append_planned_actions_step(
     added_invoke_owned: bool
 ) -> AppendActionsOut
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> AppendActionsOut {
                 out_cursor: out_cursor,
@@ -340,8 +335,7 @@ machine update_rosters_step(
     invoke_owned_changed: bool
 ) -> RosterLoopOut
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx == edges.length {
         true -> RosterLoopOut {
                 out_cursor: out_cursor,
@@ -482,8 +476,7 @@ machine any_non_discardable_type_step(
     idx: u64
 ) -> bool
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx == types.length {
         true -> false,
         false -> {
@@ -502,8 +495,7 @@ machine find_type_flags_step(
     idx: u64
 ) -> u64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx == types.length {
         true -> types.length,
         false ->
@@ -522,8 +514,7 @@ machine filter_displaced_ops_step(
     count: u64
 ) -> u64
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx == ops.length {
         true -> count,
         false -> {

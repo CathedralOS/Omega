@@ -313,8 +313,7 @@ machine path_tag(
     tags: u64,
     index: u64
 ) -> u8
-    requires index < MAX_PATH_DEPTH
-{
+    requires index < MAX_PATH_DEPTH {
     (|vals|::wshr64(tags, ((index * 8u64) & 63u64) as u8) & 255u64) as u8
 }
 
@@ -349,8 +348,7 @@ public machine path_concat_loop(
     i: u64
 ) -> PathKey
     requires i <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - i
-{
+    terminates by MAX_PATH_DEPTH - i {
     transition i >= (b.len as u64) || i >= MAX_PATH_DEPTH {
         true -> a,
         false -> path_concat_loop(path_append(a, path_tag(b.tags, i), b.ids[i]), b, i + 1u64)
@@ -363,8 +361,7 @@ public machine path_equal_loop(
     i: u64
 ) -> bool
     requires i <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - i
-{
+    terminates by MAX_PATH_DEPTH - i {
     transition i >= (a.len as u64) || i >= MAX_PATH_DEPTH {
         true -> true,
         false ->
@@ -392,8 +389,7 @@ machine find_machine_loop(
     idx: u64
 ) -> IndexLookupResult
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition idx >= machines.length {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
@@ -418,8 +414,7 @@ machine find_block_loop(
     end: u64
 ) -> OffsetLookupResult
     requires idx <= end && end <= MAX_BLOCKS_INDEXED
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> OffsetLookupResult { found: false, offset: 0u64 },
         false ->
@@ -465,8 +460,7 @@ machine frame_get_scalar_loop(
     end: u64
 ) -> ScalarLookupResult
     requires idx <= end && end <= MAX_SCALAR_SLOTS
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         false ->
@@ -508,8 +502,7 @@ machine frame_find_scalar_slot(
     end: u64
 ) -> IndexLookupResult
     requires idx <= end && end <= MAX_SCALAR_SLOTS
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
@@ -570,8 +563,7 @@ machine frame_get_place_loop(
     end: u64
 ) -> PlaceLookupResult
     requires idx <= end && end <= MAX_PLACE_SLOTS
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> PlaceLookupResult { found: false, binding: empty_place() },
         false ->
@@ -613,8 +605,7 @@ machine frame_find_place_slot(
     end: u64
 ) -> IndexLookupResult
     requires idx <= end && end <= MAX_PLACE_SLOTS
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
@@ -741,8 +732,7 @@ machine cell_find_loop(
     count: u64
 ) -> IndexLookupResult
     requires idx <= count && count <= MAX_LEAF_CELLS
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
@@ -876,8 +866,7 @@ machine case_find_loop(
     count: u64
 ) -> IndexLookupResult
     requires idx <= count && count <= MAX_CASE_CELLS
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
@@ -958,8 +947,7 @@ public machine copy_slice_to_out(
     idx: u64
 )
     requires dst_off <= dst.length, src.length <= dst.length - dst_off, idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx >= src.length {
         true -> {},
         false -> {
@@ -977,8 +965,7 @@ public machine copy_arena_to_out(
     idx: u64
 )
     requires src_off <= MAX_BYTE_ARENA, len <= MAX_BYTE_ARENA - src_off, dst_off <= MAX_OUT_BUF, len <= MAX_OUT_BUF - dst_off, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> {},
         false -> {
@@ -994,8 +981,7 @@ machine path_has_prefix_loop(
     i: u64
 ) -> bool
     requires i <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - i
-{
+    terminates by MAX_PATH_DEPTH - i {
     transition i >= (prefix.len as u64) || i >= MAX_PATH_DEPTH {
         true -> true,
         false ->
@@ -1022,8 +1008,7 @@ machine path_append_suffix_loop(
     i: u64
 ) -> PathKey
     requires i <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - i
-{
+    terminates by MAX_PATH_DEPTH - i {
     transition i >= (full.len as u64) || i >= MAX_PATH_DEPTH {
         true -> dst_base,
         false -> path_append_suffix_loop(path_append(dst_base, path_tag(full.tags, i), full.ids[i]), full, i + 1u64)
@@ -1040,8 +1025,7 @@ machine copy_subtree_cells_loop(
     orig_count: u64
 ) -> bool
     requires idx <= orig_count && orig_count <= MAX_LEAF_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH
-    terminates by orig_count - idx
-{
+    terminates by orig_count - idx {
     transition idx >= orig_count {
         true -> true,
         false -> {
@@ -1112,8 +1096,7 @@ machine contains_root(
     index: u64
 ) -> bool
     requires index <= roots.length
-    terminates by roots.length - index
-{
+    terminates by roots.length - index {
     transition {
         index == roots.length -> false,
         roots[index] == root -> true,
@@ -1150,8 +1133,7 @@ machine collect_backing(
     index: u64
 ) -> bool
     requires index <= fields.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     transition index == fields.length {
         true -> true,
         false -> {
@@ -1185,8 +1167,7 @@ machine follow_backing(
     index: u64
 ) -> bool
     requires index <= MAX_BYTE_FIELDS
-    terminates by MAX_BYTE_FIELDS - index
-{
+    terminates by MAX_BYTE_FIELDS - index {
     transition {
         index == roots.count -> true,
         index >= MAX_BYTE_FIELDS -> false,
@@ -1271,8 +1252,7 @@ machine prepare_cells(
     count: u64
 ) -> bool
     requires kept <= cursor && cursor <= count && count <= MAX_LEAF_CELLS
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count {
         true -> {
             vm.cell_count = kept;
@@ -1310,8 +1290,7 @@ machine prepare_cases(
     count: u64
 ) -> bool
     requires kept <= cursor && cursor <= count && count <= MAX_CASE_CELLS
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count {
         true -> {
             vm.case_count = kept;
@@ -1349,8 +1328,7 @@ machine prepare_views(
     count: u64
 ) -> bool
     requires kept <= cursor && cursor <= count && count <= MAX_BYTE_FIELDS
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count {
         true -> {
             vm.byte_field_count = kept;
@@ -1441,8 +1419,7 @@ machine copy_subtree_cases_loop(
     orig_count: u64
 ) -> bool
     requires idx <= orig_count && orig_count <= MAX_CASE_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH
-    terminates by orig_count - idx
-{
+    terminates by orig_count - idx {
     transition idx >= orig_count {
         true -> true,
         false -> {
@@ -1485,8 +1462,7 @@ machine stage_elem_view_loop(
     idx: u64
 ) -> bool
     requires len <= MAX_OUT_BUF, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false -> {
@@ -1578,8 +1554,7 @@ machine packed_layout_loop(
     depth: u64
 ) -> ScalarViewLayout
     requires idx <= MAX_FIELD_MAP
-    terminates by MAX_FIELD_MAP - idx
-{
+    terminates by MAX_FIELD_MAP - idx {
     transition {
         idx >= MAX_FIELD_MAP || idx >= vm.field_map_count || (size != 0u64 && vm.field_owner_types[idx] != owner) -> {
             transition size == 0u64 || depth >= MAX_PATH_DEPTH || alignment == 0u64 || alignment > 8u64 || size % alignment != 0u64 {
@@ -1644,8 +1619,7 @@ machine representation_path(
     position: u64,
     remaining: u64
 ) -> PathKey
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0u64 || base.len as u64 >= MAX_PATH_DEPTH || cells == 0u64 -> empty_path(),
         _ -> {
@@ -1792,8 +1766,7 @@ machine record_leaf_at(
     offset: u64,
     remaining: u64
 ) -> LayoutLeaf
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0u64 || idx >= vm.field_map_count || idx >= MAX_FIELD_MAP || record.len as u64 >= MAX_PATH_DEPTH -> no_leaf(),
         _ -> {
@@ -1965,8 +1938,7 @@ machine resolve_field_identity_loop(
     count: u64
 ) -> u64
     requires idx <= count && count <= MAX_FIELD_MAP
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> field_id,
         false ->
@@ -1997,8 +1969,7 @@ machine lookup_field_target_loop(
     count: u64
 ) -> u64
     requires idx <= count && count <= MAX_FIELD_MAP
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> 0u64,
         false ->
@@ -2063,8 +2034,7 @@ machine lookup_array_shape_loop(
     count: u64
 ) -> ArrayShape
     requires idx <= count && count <= MAX_ARRAY_MAP
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> ArrayShape { element: 0u64, extent: 0u64 },
         false ->
@@ -2141,8 +2111,7 @@ public machine staged_field_index(
         index: u64
     ) -> u64
         requires index <= MAX_PATH_DEPTH
-        terminates by MAX_PATH_DEPTH - index
-    {
+        terminates by MAX_PATH_DEPTH - index {
         transition {
             owner == 0 || index >= MAX_PATH_DEPTH -> 0,
             index == (path.len as u64) -> owner,
@@ -2175,8 +2144,7 @@ public machine staged_field_index(
         index: u64
     ) -> u64
         requires index <= MAX_FIELD_MAP
-        terminates by MAX_FIELD_MAP - index
-    {
+        terminates by MAX_FIELD_MAP - index {
         transition {
             index >= MAX_FIELD_MAP || index >= vm.field_map_count -> MAX_FIELD_MAP,
             vm.field_owner_types[index] == owner && vm.field_case_ids[index] == 0 && vm.field_ids[index] == field_id -> index,
@@ -2231,8 +2199,7 @@ machine place_bytes_equal_loop(
     len: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false -> {
@@ -2352,8 +2319,7 @@ machine copy_place_bytes_into_arena_loop(
     cursor: u64
 ) -> bool
     requires destination_offset <= MAX_BYTE_ARENA, byte_length <= MAX_BYTE_ARENA - destination_offset, cursor <= byte_length
-    terminates by byte_length - cursor
-{
+    terminates by byte_length - cursor {
     transition cursor >= byte_length {
         true -> true,
         false -> {
@@ -2434,8 +2400,7 @@ machine read_le_bytes_loop(
     assembled: u64
 ) -> ScalarLookupResult
     requires base_index <= binding.len, remaining <= binding.len - base_index, remaining <= 8u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true ->
             ScalarLookupResult {
@@ -2509,8 +2474,7 @@ machine project_field(
     offset: u64,
     remaining: u64
 ) -> Projection
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         idx >= MAX_FIELD_MAP || idx >= vm.field_map_count || remaining == 0u64 -> no_projection(),
         _ -> {
@@ -2533,8 +2497,7 @@ machine project_leaf(
     current: Projection
 ) -> Projection
     requires step <= MAX_PATH_DEPTH
-    terminates by MAX_PATH_DEPTH - step
-{
+    terminates by MAX_PATH_DEPTH - step {
     let layout: ScalarViewLayout = current.layout;
     transition {
         current.size == 0u64 -> no_projection(),
@@ -2645,8 +2608,7 @@ machine copy_projected_leaves(
     offset: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
         false -> {
@@ -2752,8 +2714,7 @@ machine can_store_lane(
     remaining: u64,
     free: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
         false -> {
@@ -2824,8 +2785,7 @@ machine commit_le_bytes_loop(
     lane_index: u64
 ) -> bool
     requires width_bytes <= 8u64, lane_index <= width_bytes
-    terminates by width_bytes - lane_index
-{
+    terminates by width_bytes - lane_index {
     transition lane_index >= width_bytes {
         true -> true,
         false ->
@@ -2923,8 +2883,7 @@ machine byte_field_find_loop(
     count: u64
 ) -> IndexLookupResult
     requires cursor <= count && count <= MAX_BYTE_FIELDS
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
@@ -2990,8 +2949,7 @@ machine copy_subtree_byte_fields_loop(
     original_count: u64
 ) -> bool
     requires cursor <= original_count && original_count <= MAX_BYTE_FIELDS && (src_prefix.len as u64) <= MAX_PATH_DEPTH
-    terminates by original_count - cursor
-{
+    terminates by original_count - cursor {
     transition cursor >= original_count {
         true -> true,
         false -> {

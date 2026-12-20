@@ -67,8 +67,7 @@ public machine classify_block_lookup_mode(
         dense: bool
     ) -> u32
         requires position > 0u64 && position <= block_ids.length
-        terminates by block_ids.length - position
-    {
+        terminates by block_ids.length - position {
         transition {
             position == block_ids.length && dense -> LOOKUP_MODE_DENSE,
             position == block_ids.length -> LOOKUP_MODE_ORDERED,
@@ -89,8 +88,7 @@ machine linear_unique_block_loop(
     found_slot: u64
 ) -> BlockLookupResult
     requires scan_index <= block_ids.length
-    terminates by block_ids.length - scan_index
-{
+    terminates by block_ids.length - scan_index {
     match scan_index == block_ids.length {
         true -> BlockLookupResult { found: found_any, slot_index: found_slot },
         false ->
@@ -117,8 +115,7 @@ machine search_blocks(
 ) -> BlockLookupResult
     requires start <= block_ids.length && span <= block_ids.length - start
     requires ordered || sorted_pairs.length == block_ids.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> BlockLookupResult { .. },
         false -> {
@@ -185,8 +182,7 @@ machine operations_are_typed_memory_loop(
     operation_index: u64
 ) -> bool
     requires operation_index <= operations.length
-    terminates by operations.length - operation_index
-{
+    terminates by operations.length - operation_index {
     match operation_index == operations.length {
         true -> true,
         false -> {
@@ -213,8 +209,7 @@ machine sorted_u64_contains_loop(
 ) -> bool
     requires low_index <= high_index
     requires high_index <= sorted_values.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     match low_index == high_index {
         true -> false,
         false -> {
@@ -276,8 +271,7 @@ machine advance_output_cursor(
 ) -> u64
     requires output_cursor <= sorted_outputs.length
     ensures result >= output_cursor && result <= sorted_outputs.length
-    terminates by sorted_outputs.length - output_cursor
-{
+    terminates by sorted_outputs.length - output_cursor {
     match output_cursor < sorted_outputs.length {
         false -> output_cursor,
         true ->
@@ -305,8 +299,7 @@ machine cover_unique_slots_loop(
 ) -> bool
     requires slot_cursor <= sorted_slots.length
     requires output_cursor <= sorted_outputs.length
-    terminates by sorted_slots.length - slot_cursor
-{
+    terminates by sorted_slots.length - slot_cursor {
     match slot_cursor < sorted_slots.length {
         false -> true,
         true -> {

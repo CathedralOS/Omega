@@ -66,8 +66,7 @@ public machine normalize_lifetime_partition(
         requires idx <= raw.length
         requires rep_len <= reps.length
         requires reps.length <= 4294967295u64
-        terminates by raw.length - idx
-    {
+        terminates by raw.length - idx {
         transition idx < raw.length {
             false -> true,
             true -> {
@@ -100,8 +99,7 @@ public machine normalize_lifetime_partition(
         len: u64
     ) -> u64
         requires len <= reps.length
-        ensures result <= len
-    {
+        ensures result <= len {
         scan(reps, needle, len, 0u64)
 
         machine scan(
@@ -113,8 +111,7 @@ public machine normalize_lifetime_partition(
             requires len <= reps.length
             requires pos <= len
             ensures result <= len
-            terminates by len - pos
-        {
+            terminates by len - pos {
             transition pos < len {
                 false -> len,
                 true ->
@@ -163,8 +160,7 @@ public machine scan_raw_framed_value(
         decoded: u64
     ) -> RawFramedScanResult
         requires cur <= bytes.length
-        terminates by bytes.length - cur
-    {
+        terminates by bytes.length - cur {
         transition cur < bytes.length {
             false -> RawFramedScanResult {
                     ok: false,
@@ -257,8 +253,7 @@ public machine validate_hex_byte_atom(
         acc: u64
     ) -> HexAtomResult
         requires cur <= end && end <= bytes.length
-        terminates by end - cur
-    {
+        terminates by end - cur {
         transition cur < end {
             false -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
             true -> {
@@ -310,8 +305,7 @@ public machine validate_hex_byte_atom(
         end: u64
     ) -> bool
         requires cur <= end && end <= bytes.length
-        terminates by end - cur
-    {
+        terminates by end - cur {
         transition cur < end {
             false -> true,
             true -> {

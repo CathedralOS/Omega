@@ -37,8 +37,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -53,8 +52,7 @@ machine check_int_geom(
     expected_standalone: u64,
     expected_field: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let s: |dil|::StorageGeometryResult = |dil|::standalone_integer_geometry(bits);
     let f: |dil|::StorageGeometryResult = |dil|::field_integer_geometry(bits);
     s.found && f.found && s.geometry.byte_size == expected_size && s.geometry.byte_alignment == expected_standalone && f.geometry.byte_size == expected_size
@@ -64,8 +62,7 @@ machine check_int_geom(
 // 1:1 port of `default_integer_layouts.rs::tests::only_closed_host_widths_have_default_storage`
 public machine test_default_integer_layouts_closed_host_widths()
     satisfies PsiSemanticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rej_ok: bool = !|dil|::standalone_integer_geometry(0u16).found && !|dil|::field_integer_geometry(0u16).found && !|dil|::standalone_integer_geometry(4097u16).found
         && !|dil|::field_integer_geometry(4097u16).found && !|dil|::standalone_integer_geometry(65535u16).found && !|dil|::field_integer_geometry(65535u16).found;
 
@@ -221,8 +218,7 @@ machine valid_dataflow_cells_spin_request(
 
 public machine test_wired_dataflow_cells_and_spin_verifier()
     satisfies PsiSemanticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_req: |dcv|::DataflowCellsSpinRequest = valid_dataflow_cells_spin_request();
 
     // Positive: all 3 substages (27 subpackages) admit cleanly through `psi_semantics_verifiers`.
@@ -250,8 +246,7 @@ public machine test_wired_dataflow_cells_and_spin_verifier()
 
 public machine test_wired_control_graph_module_analyses_and_sync_model()
     satisfies PsiSemanticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let env_ok: |env2|::PsiSemanticsEnvelopePart2Result = |env2|::validate_psi_semantics_part2(true);
     let env_off: |env2|::PsiSemanticsEnvelopePart2Result = |env2|::validate_psi_semantics_part2(false);
     require_true(env_ok.status == |env2|::SEM_P2_OK && env_ok.checked_subpackages == 106u64);
@@ -277,8 +272,7 @@ public machine test_wired_control_graph_module_analyses_and_sync_model()
 
 public machine test_wired_psi_semantics_part1_envelope()
     satisfies PsiSemanticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let env_ok: |env1|::PsiSemanticsEnvelopePart1Result = |env1|::validate_psi_semantics_part1(true);
     let env_off: |env1|::PsiSemanticsEnvelopePart1Result = |env1|::validate_psi_semantics_part1(false);
     require_true(env_ok.status == |env1|::SEM_P1_OK && env_ok.checked_subpackages == 102u64);
@@ -300,8 +294,7 @@ public machine test_wired_psi_semantics_part1_envelope()
 
 public machine test_wired_all_psi_semantics_entrypoints()
     satisfies PsiSemanticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p1_off: |env1|::PsiSemanticsEnvelopePart1Result = |entrypoints|::psi_semantics_validate_part1(false);
     require_true(p1_off.status == |env1|::SEM_P1_DISABLED && p1_off.checked_subpackages == 0u64);
     require_true(|entrypoints|::psi_semantics_admits_literal_bits(64u64));

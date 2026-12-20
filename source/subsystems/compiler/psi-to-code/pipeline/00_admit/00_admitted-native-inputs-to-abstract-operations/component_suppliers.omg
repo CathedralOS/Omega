@@ -53,8 +53,7 @@ machine find_supplier_loop(
     rem: u64
 ) -> SupplierLookupResult
     requires lo <= hi && hi <= suppliers.length
-    terminates by rem
-{
+    terminates by rem {
     match rem > 0u64 && lo < hi {
         false -> SupplierLookupResult { found: false, component_id: 0u64 },
         true -> {
@@ -90,8 +89,7 @@ machine clear_ordinals_loop(
     idx: u64
 ) -> bool
     requires idx <= present.length
-    terminates by (present.length - idx)
-{
+    terminates by (present.length - idx) {
     match idx < present.length {
         false -> true,
         true -> {
@@ -110,8 +108,7 @@ machine populate_ordinals_loop(
     idx: u64
 ) -> u8
     requires idx <= projections.length && formal_count <= present.length && formal_count <= native_out.length && populated <= formal_count
-    terminates by (projections.length - idx)
-{
+    terminates by (projections.length - idx) {
     match idx < projections.length {
         false ->
             match populated == formal_count {
@@ -168,8 +165,7 @@ machine upper_bound_placement_loop(
     rem: u64
 ) -> u64
     requires lo <= hi && hi <= positions.length
-    terminates by rem
-{
+    terminates by rem {
     match rem > 0u64 && lo < hi {
         false -> lo,
         true -> {
@@ -227,8 +223,7 @@ machine lower_bound_assumption_loop(
     rem: u64
 ) -> u64
     requires lo <= hi && hi <= count && count <= keys.length
-    terminates by rem
-{
+    terminates by rem {
     match rem > 0u64 && lo < hi {
         false -> lo,
         true -> {
@@ -251,8 +246,7 @@ machine shift_right_assumption_loop(
     cur: u64
 ) -> bool
     requires insert_pos <= cur && cur < keys.length
-    terminates by (cur - insert_pos)
-{
+    terminates by (cur - insert_pos) {
     match cur > insert_pos {
         false -> true,
         true -> {
@@ -271,8 +265,7 @@ machine validate_assumptions_loop(
     idx: u64
 ) -> u8
     requires idx <= assumptions.length && b_count <= bootstrap.length && d_count <= delivery.length
-    terminates by (assumptions.length - idx)
-{
+    terminates by (assumptions.length - idx) {
     match idx < assumptions.length {
         false -> CS_OK,
         true -> {

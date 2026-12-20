@@ -24,8 +24,7 @@ public trait FnvTableTests {
 public data FnvTableTestFn = machine(bufs: @mutable FnvTableTestBufs) crashes? Trap;
 
 public machine with_fnv_table_bufs<const Test: FnvTableTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: FnvTableTestBufs;
     Test(@mutable bufs);
 }
@@ -33,17 +32,17 @@ public machine with_fnv_table_bufs<const Test: FnvTableTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -52,8 +51,7 @@ public machine test_fnv1a_hash_vectors_and_power_of_two_helpers(
     bufs: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact 64-bit FNV-1a reference vectors (matching Rust `fnv_table.rs`).
     require_true(|fnv|::fnv1a_hash_bytes("") == |fnv|::FNV1A_64_OFFSET_BASIS);
     // "a" = 0xaf63dc4c8601ec8c = 12638153115695167455? Let's verify via mix:
@@ -81,8 +79,7 @@ public machine test_flat_fnv_pair_u32_inserts_rehashes_updates_and_clears(
     bufs: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable header: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
     |fnv|::fnv_clear_buckets(@mutable bufs.large_buckets[..]);
     require_true(!|fnv|::flat_fnv_pair_u32_get(@header, @bufs.pair_entries[..], @bufs.large_buckets[..], 1u32, 2u32).found);
@@ -130,8 +127,7 @@ public machine test_flat_fnv_pair_u32_inserts_rehashes_updates_and_clears(
     )
         requires index <= 200u32
         terminates by 200u32 - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < 200u32 {
             false -> {},
             true -> {
@@ -150,8 +146,7 @@ public machine test_flat_fnv_pair_u32_inserts_rehashes_updates_and_clears(
     )
         requires index <= 200u32
         terminates by 200u32 - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < 200u32 {
             false -> {},
             true -> {
@@ -167,8 +162,7 @@ public machine test_flat_fnv_u64_rehash_and_negative_twins(
     bufs: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable header: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
     |fnv|::fnv_clear_buckets(@mutable bufs.small_buckets[..]);
 
@@ -214,8 +208,7 @@ public machine test_flat_fnv_u64_rehash_and_negative_twins(
     )
         requires cursor <= limit && limit <= 256u64
         terminates by limit - cursor
-        crashes? Trap
-    {
+        crashes? Trap {
         transition cursor < limit {
             false -> {},
             true -> {
@@ -235,8 +228,7 @@ public machine test_flat_fnv_u64_rehash_and_negative_twins(
     )
         requires cursor <= limit && limit <= 256u64
         terminates by limit - cursor
-        crashes? Trap
-    {
+        crashes? Trap {
         transition cursor < limit {
             false -> {},
             true -> {
@@ -252,8 +244,7 @@ public machine test_flat_fnv_bytes_separates_scopes_and_borrows_lookups(
     bufs: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let text_pool: @[u8] = "alphabetagamma";
     mutable header: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
     |fnv|::fnv_clear_buckets(@mutable bufs.small_buckets[..]);

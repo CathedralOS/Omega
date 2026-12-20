@@ -69,8 +69,7 @@ machine checked_mul_u64(
         multiplier: u64,
         accumulator: u64
     ) -> CheckedU64
-        terminates by multiplier
-    {
+        terminates by multiplier {
         transition {
             multiplier == 0u64 -> CheckedU64 { ok: true, value: accumulator },
             _ -> {
@@ -190,8 +189,7 @@ machine contains_nul_byte_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition {
         byte_index >= bytes.length -> false,
         _ ->
@@ -223,8 +221,7 @@ machine pack_win64_message_loop(
     word_index: u64
 )
     requires word_index <= WIN64_MESSAGE_WORDS
-    terminates by WIN64_MESSAGE_WORDS - word_index
-{
+    terminates by WIN64_MESSAGE_WORDS - word_index {
     transition {
         word_index >= WIN64_MESSAGE_WORDS -> {},
         _ -> {
@@ -249,8 +246,7 @@ machine unpack_win64_message_loop(
     word_index: u64
 )
     requires word_index <= WIN64_MESSAGE_WORDS
-    terminates by WIN64_MESSAGE_WORDS - word_index
-{
+    terminates by WIN64_MESSAGE_WORDS - word_index {
     transition {
         word_index >= WIN64_MESSAGE_WORDS -> {},
         _ -> {
@@ -274,8 +270,7 @@ machine pack_win32_rect_loop(
     word_index: u64
 )
     requires word_index <= WIN32_RECT_WORDS
-    terminates by WIN32_RECT_WORDS - word_index
-{
+    terminates by WIN32_RECT_WORDS - word_index {
     transition {
         word_index >= WIN32_RECT_WORDS -> {},
         _ -> {
@@ -300,8 +295,7 @@ machine unpack_win32_rect_loop(
     word_index: u64
 )
     requires word_index <= WIN32_RECT_WORDS
-    terminates by WIN32_RECT_WORDS - word_index
-{
+    terminates by WIN32_RECT_WORDS - word_index {
     transition {
         word_index >= WIN32_RECT_WORDS -> {},
         _ -> {
@@ -323,8 +317,7 @@ public machine unpack_win32_rect(
 machine unsigned_abs_i32_to_u64(
     signed_value: i32
 ) -> u64
-    ensures result <= 2147483648u64
-{
+    ensures result <= 2147483648u64 {
     match signed_value >= 0i32 {
         true -> (signed_value as i64) as u64,
         false -> (-(signed_value as i64)) as u64
@@ -562,8 +555,7 @@ machine unpack_cocoa_rect_bits_loop(
     word_index: u64
 )
     requires word_index <= COCOA_RECT_WORDS
-    terminates by COCOA_RECT_WORDS - word_index
-{
+    terminates by COCOA_RECT_WORDS - word_index {
     transition {
         word_index >= COCOA_RECT_WORDS -> {},
         _ -> {
@@ -589,8 +581,7 @@ machine pack_cocoa_rect_bits_loop(
     word_index: u64
 )
     requires word_index <= COCOA_RECT_WORDS
-    terminates by COCOA_RECT_WORDS - word_index
-{
+    terminates by COCOA_RECT_WORDS - word_index {
     transition {
         word_index >= COCOA_RECT_WORDS -> {},
         _ -> {

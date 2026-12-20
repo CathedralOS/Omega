@@ -21,8 +21,7 @@ public trait RestrictedBuildGrantsTests {
 public data TestFn = machine(bufs: @mutable GrantTestBufs) crashes? Trap;
 
 public machine with_grant_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: GrantTestBufs;
     Test(@mutable bufs);
 }
@@ -30,8 +29,7 @@ public machine with_grant_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -47,8 +45,7 @@ machine copy_bytes_at(
     idx: u64
 )
     requires off <= 96u64, src.length <= 96u64 - off, idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             dst[off + idx] = src[idx];
@@ -63,8 +60,7 @@ public machine test_upsert_and_blake3_phase_keys(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable comp_id: [u8; 32];
     comp_id[0] = 0x11u8;
     mutable prog_id: [u8; 32];
@@ -112,8 +108,7 @@ public machine test_occurrence_build_grants(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.sections[0] = |rbg|::SectionOriginMatch {
         match_count: 1,
         package_name_id: 7,
@@ -158,8 +153,7 @@ public machine test_decision_document_parsing(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|rbg|::review_doc_format_valid("header\n"));
     require_true(!|rbg|::review_doc_format_valid("header"));
     require_true(!|rbg|::review_doc_format_valid("header\r\n"));
@@ -194,8 +188,7 @@ public machine test_merge_sorted_requests(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable k1: [u8; 32];
     k1[0] = 1u8;
     mutable k2: [u8; 32];
@@ -243,8 +236,7 @@ machine bytes_eq_loop(
     byte_index: u64
 ) -> bool
     requires left.length == right.length, byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true -> {
@@ -275,8 +267,7 @@ machine write_slice_at(
     idx: u64
 )
     requires off <= dst.length, src.length <= dst.length - off, idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -291,8 +282,7 @@ public machine test_review_document_render_and_decisions_round_trip(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable k1: [u8; 32];
     k1[0] = 0x01u8;
     mutable k2: [u8; 32];
@@ -411,8 +401,7 @@ machine upsert_descending_evens(
     count: u64
 ) -> |rbg|::UpsertResult
     requires count <= rows.length && count <= 100u64 && cur_len <= count && step <= count
-    terminates by count - step
-{
+    terminates by count - step {
     transition step < count {
         false -> |rbg|::UpsertResult { err: |rbg|::GRANT_OK, new_len: cur_len },
         true -> {
@@ -433,8 +422,7 @@ machine fill_incoming_rows(
     count: u64
 )
     requires count <= rows.length && count <= 100u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -452,8 +440,7 @@ machine fill_sections(
     count: u64
 )
     requires count <= sections.length && count <= 64u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -473,8 +460,7 @@ public machine test_unbounded_grant_upsert_merge_and_deployment_selection(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Upsert 24 descending even keys (> MAX_REQUEST_ROWS = 16).
     mutable existing: [|rbg|::RequestRow; 24];
     let up_res: |rbg|::UpsertResult = upsert_descending_evens(@mutable existing[..], 0u64, 0u64, 24u64);

@@ -50,8 +50,7 @@ public machine liveness_sorted_unit_union_diff_len(
         && use_len <= uses.length
         && exit_len <= 1000000u64
         && kill_len <= 1000000u64
-        && use_len <= 1000000u64
-{
+        && use_len <= 1000000u64 {
     let res: |flow_sets|::SortedUnitUnionResult = |flow_sets|::sorted_unit_union_diff(exit_units, exit_len, kills, kill_len, uses, use_len, out);
     match res.ok {
         true -> res.len,

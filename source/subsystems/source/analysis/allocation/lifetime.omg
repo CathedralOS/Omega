@@ -67,8 +67,7 @@ machine find_lifetime_block(
     requires block_count <=
     blocks.length
     requires cursor <= block_count
-    terminates by block_count - cursor
-{
+    terminates by block_count - cursor {
     transition cursor == block_count {
         true -> BlockIndexLookup { found: false, index: 0u64 },
         false -> {
@@ -88,8 +87,7 @@ machine find_case_target(
 ) -> BlockIndexLookup
     requires end_index <= edges.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> BlockIndexLookup { found: false, index: 0u64 },
         false -> {
@@ -108,8 +106,7 @@ machine scan_activation_arm(
 ) -> u8
     requires end_index <= ops.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> |model|::LIFETIME_ACTIVATION,
         false -> {
@@ -141,8 +138,7 @@ public machine classify_activation_lifetime(
 ) -> u8
     requires block_count <=
     blocks.length
-    requires cycle_count <= sorted_cycle_blocks.length
-{
+    requires cycle_count <= sorted_cycle_blocks.length {
     transition block_index >= block_count {
         true -> |model|::LIFETIME_ACTIVATION,
         false -> {
@@ -245,8 +241,7 @@ machine args_own_place(
 ) -> bool
     requires end_index <= args.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> false,
         false -> {
@@ -276,8 +271,7 @@ machine check_exit_edges_carry_place(
     requires end_index <= edges.length
     requires cursor <= end_index
     requires cycle_count <= sorted_cycle_blocks.length
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> false,
         false -> {
@@ -377,8 +371,7 @@ machine walk_library_chain(
     requires block_count <=
     blocks.length
     requires cycle_count <= sorted_cycle_blocks.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u64 || block_index >= block_count {
         true -> |model|::LIFETIME_UNKNOWN,
         false -> {
@@ -495,8 +488,7 @@ public machine classify_library_lifetime(
 ) -> u8
     requires block_count <=
     blocks.length
-    requires cycle_count <= sorted_cycle_blocks.length
-{
+    requires cycle_count <= sorted_cycle_blocks.length {
     transition !operation.has_result_place {
         true -> |model|::LIFETIME_UNKNOWN,
         false -> {

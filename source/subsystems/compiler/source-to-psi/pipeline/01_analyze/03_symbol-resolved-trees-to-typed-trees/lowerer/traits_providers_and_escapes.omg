@@ -83,8 +83,7 @@ machine seen_has(
     idx: u64
 ) -> bool
     requires idx <= seen_len && seen_len <= seen_names.length
-    terminates by seen_len - idx
-{
+    terminates by seen_len - idx {
     transition idx < seen_len {
         true ->
             match seen_names[idx] == needle {
@@ -103,8 +102,7 @@ public machine validate_refinement_clause(
     seen_names: @mutable [u32],
     seen_len: u64
 ) -> RefinementCheckResult
-    requires seen_len <= seen_names.length
-{
+    requires seen_len <= seen_names.length {
     match clause.has_requirement_name {
         true -> match_named(base_machines, clause, seen_names, seen_len, 0u64, 0u8, 0u64),
         _ -> check_all_base(base_machines, clause, 0u64)
@@ -120,8 +118,7 @@ public machine validate_refinement_clause(
         first_idx: u64
     ) -> RefinementCheckResult
         requires idx <= base_machines.length && seen_len <= seen_names.length && first_idx <= base_machines.length
-        terminates by base_machines.length - idx
-    {
+        terminates by base_machines.length - idx {
         transition idx < base_machines.length {
             true ->
                 match base_machines[idx].name_id == clause.requirement_name_id {
@@ -193,8 +190,7 @@ public machine validate_refinement_clause(
         idx: u64
     ) -> RefinementCheckResult
         requires idx <= base_machines.length
-        terminates by base_machines.length - idx
-    {
+        terminates by base_machines.length - idx {
         transition idx < base_machines.length {
             true -> {
                 let narrow: u8 = check_single_machine_narrowing(clause, base_machines[idx]);
@@ -255,8 +251,7 @@ public machine finalize_provider_selections_in_place(
         already: u64
     ) -> ProviderFinalizeResult
         requires idx <= occurrences.length
-        terminates by occurrences.length - idx
-    {
+        terminates by occurrences.length - idx {
         transition idx < occurrences.length {
             true -> {
                 let occ: u64 = occurrences[idx] as u64;
@@ -330,8 +325,7 @@ machine openings_lower_bound(
 ) -> u64
     requires low_index <= openings.length && remaining_span <= openings.length - low_index
     ensures result <= openings.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -358,8 +352,7 @@ machine openings_upper_bound(
 ) -> u64
     requires low_index <= openings.length && remaining_span <= openings.length - low_index
     ensures result >= low_index && result <= openings.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -385,8 +378,7 @@ public machine find_state_openings_range(
     state_symbol: u32
 ) -> OpeningRange
     ensures result.start <= openings.length
-    ensures result.count <= openings.length - result.start
-{
+    ensures result.count <= openings.length - result.start {
     let start: u64 = openings_lower_bound(openings, state_symbol, 0u64, openings.length);
     let end: u64 = openings_upper_bound(openings, state_symbol, start, openings.length - start);
     OpeningRange { start: start, count: end - start }
@@ -422,8 +414,7 @@ machine find_binding(
 ) -> u64
     requires idx <= len && len <= bindings.length
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true ->
             match bindings[idx].symbol == sym {
@@ -441,8 +432,7 @@ machine invalidate_all(
 ) -> u64
     requires idx <= len && len <= bindings.length
     ensures result == len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let b: WitnessBindingRow = bindings[idx];
@@ -459,8 +449,7 @@ machine record_binding(
     sym: u32
 ) -> u64
     requires len <= bindings.length
-    ensures result <= bindings.length
-{
+    ensures result <= bindings.length {
     let hit: u64 = find_binding(bindings, len, sym, 0u64);
     match hit < len {
         true -> len,
@@ -482,8 +471,7 @@ public machine check_witness_escape_events(
     bindings: @mutable [WitnessBindingRow],
     binding_len: u64
 ) -> u8
-    requires binding_len <= bindings.length
-{
+    requires binding_len <= bindings.length {
     walk(events, 0u64, bindings, binding_len)
 
     machine walk(
@@ -493,8 +481,7 @@ public machine check_witness_escape_events(
         len: u64
     ) -> u8
         requires idx <= events.length && len <= bindings.length
-        terminates by events.length - idx
-    {
+        terminates by events.length - idx {
         transition idx < events.length {
             true -> {
                 let ev: EscapeEventRow = events[idx];

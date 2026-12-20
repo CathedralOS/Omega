@@ -223,8 +223,7 @@ machine witnesses_strictly_ascending_step(
     i: u64
 ) -> bool
     requires 1u64 <= i && i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match arr[i - 1u64] < arr[i] {
@@ -239,8 +238,7 @@ machine witnesses_strictly_ascending(
     arr: @[u64],
     n: u64
 ) -> bool
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     match n <= 1u64 {
         true -> true,
         _ -> witnesses_strictly_ascending_step(arr, n, 1u64)
@@ -253,8 +251,7 @@ machine sift_down_u64(
     heap_len: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -290,8 +287,7 @@ machine build_u64_heap(
     rem: u64
 )
     requires n <= arr.length && rem <= n
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         true -> {
             let parent: u64 = rem - 1u64;
@@ -307,8 +303,7 @@ machine drain_u64_heap(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -330,8 +325,7 @@ machine dedup_sorted_u64_loop(
 ) -> u64
     requires n <= arr.length && read <= n && write <= read
     ensures result <= n
-    terminates by n - read
-{
+    terminates by n - read {
     transition read < n {
         true -> {
             let v: u64 = arr[read];
@@ -354,8 +348,7 @@ public machine sort_and_dedup_package_witnesses_slice(
     count: u64
 ) -> u64
     requires count <= witnesses.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         _ ->
@@ -432,8 +425,7 @@ public machine catalog_insert_package_witness(
         pos: u64
     )
         requires pos <= idx && idx < CATALOG_MAX_WITNESSES
-        terminates by idx - pos
-    {
+        terminates by idx - pos {
         transition idx > pos {
             true -> {
                 lf.package_witnesses[idx] = lf.package_witnesses[idx - 1u64];
@@ -487,8 +479,7 @@ public machine catalog_set_quotients_canonical(
         i: u64
     )
         requires i <= src.length && src.length <= CATALOG_MAX_CANONICAL_BYTES
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 c.quotient_canonical[i] = src[i];
@@ -527,8 +518,7 @@ public machine catalog_set_access_lifecycles_canonical(
         i: u64
     )
         requires i <= src.length && src.length <= CATALOG_MAX_CANONICAL_BYTES
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 c.access_lifecycle_canonical[i] = src[i];
@@ -545,8 +535,7 @@ machine lower_bound(
     target: u64
 ) -> u64
     requires n <= arr.length
-    ensures result <= n
-{
+    ensures result <= n {
     search(arr, 0u64, n, n, target)
 
     machine search(
@@ -558,8 +547,7 @@ machine lower_bound(
     ) -> u64
         requires lo <= n && span <= n - lo && n <= arr.length
         ensures result <= n
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -621,8 +609,7 @@ public machine owned_sequence_bound_slice(
         found_bound: u64
     ) -> OwnedSequenceBoundResult
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].structural_type == id {
@@ -664,8 +651,7 @@ public machine unique_structural_type(
         found_idx: u64
     ) -> UniqueIndexResult
         requires i <= decls.length
-        terminates by decls.length - i
-    {
+        terminates by decls.length - i {
         transition i < decls.length {
             true ->
                 match decls[i].id == id {
@@ -693,8 +679,7 @@ machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -711,8 +696,7 @@ machine unique_access_input_slice(
     machine_id: u64,
     runtime_position: u32
 ) -> UniqueIndexResult
-    ensures !result.found || result.index < inputs.length
-{
+    ensures !result.found || result.index < inputs.length {
     scan(inputs, machine_id, runtime_position, 0u64, false, 0u64)
 
     machine scan(
@@ -725,8 +709,7 @@ machine unique_access_input_slice(
     ) -> UniqueIndexResult
         requires i <= rows.length && (!seen || found_idx < rows.length)
         ensures !result.found || result.index < rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].machine_id == machine_id && rows[i].runtime_position == runtime_position {
@@ -746,8 +729,7 @@ machine unique_access_plan_slice(
     plans: @[TerminalAccessViewPlan],
     carrier_id: u64
 ) -> UniqueIndexResult
-    ensures !result.found || result.index < plans.length
-{
+    ensures !result.found || result.index < plans.length {
     scan(plans, carrier_id, 0u64, false, 0u64)
 
     machine scan(
@@ -759,8 +741,7 @@ machine unique_access_plan_slice(
     ) -> UniqueIndexResult
         requires i <= rows.length && (!seen || found_idx < rows.length)
         ensures !result.found || result.index < rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].carrier == carrier_id {
@@ -869,8 +850,7 @@ public machine catalog_eq_declarations_slices(
         i: u64
     ) -> bool
         requires i <= left.length && left.length == right.length
-        terminates by left.length - i
-    {
+        terminates by left.length - i {
         transition i < left.length {
             true ->
                 match left[i].id == right[i].id && left[i].identity == right[i].identity {

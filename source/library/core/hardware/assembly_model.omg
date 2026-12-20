@@ -6,4 +6,4 @@ public proposition model_specific_written(index: u32, value: u64);
 
 // Records a release (or stronger) atomic store of `value` to `cell`; does
 // not by itself prove synchronization with any reader.
-public proposition atomic_release_written < Cell, Value >(destination: @Cell, value: Value);
+public proposition atomic_release_written<Cell, Value>(destination: @Cell, value: Value);

@@ -28,8 +28,7 @@ machine check(
     ok: bool
 )
     ensures ok
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -71,8 +70,7 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "/p/tables.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::field(|t|::Services::allocate_pages); }public data Result { case Ok; } public data Services { allocate_pages: address; }";
     mutable file: |custody|::SourceFile;
     file.origin = |custody|::SOURCE_ORIGIN_USER;
@@ -213,8 +211,7 @@ public machine test_field_type_uses_the_imported_record_declaration(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "/p/packet.omguse types/header.omg as doc; public data Packet { header: |doc|::Header; }";
     mutable file: |custody|::SourceFile;
     file.origin = |custody|::SOURCE_ORIGIN_USER;
@@ -306,8 +303,7 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "/p/tables.omgpublic data Result { case Empty; case Ok(seed: address, value: address); }";
     mutable file: |custody|::SourceFile;
     file.origin = |custody|::SOURCE_ORIGIN_USER;

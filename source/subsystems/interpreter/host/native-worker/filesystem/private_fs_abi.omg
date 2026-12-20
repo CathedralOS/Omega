@@ -186,8 +186,7 @@ machine zero_bytes(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < count && idx < buf.length {
         false -> {},
         true -> {
@@ -203,8 +202,7 @@ machine copy_bytes_loop(
     idx: u64
 )
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length && idx < dst.length {
         false -> {},
         true -> {
@@ -410,8 +408,7 @@ machine skip_slashes(
     idx: u64
 ) -> u64
     requires idx <= input.length
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     transition idx < input.length {
         false -> idx,
         true -> {
@@ -428,8 +425,7 @@ machine scan_component_end(
     idx: u64
 ) -> u64
     requires idx <= input.length
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     transition idx < input.length {
         false -> idx,
         true -> {
@@ -494,8 +490,7 @@ machine norm_loop(
     depth: u64
 ) -> PathNormResult
     requires idx <= input.length
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     let start: u64 = skip_slashes(input, idx);
     transition start >= input.length {
         true -> {

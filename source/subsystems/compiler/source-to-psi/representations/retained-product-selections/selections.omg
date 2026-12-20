@@ -85,8 +85,7 @@ public data RetainedProductApplication [copy] {
 public machine is_operator_family_member_kind(
     kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     kind == |sym|::SYM_MACHINE || kind == |sym|::SYM_OPERATOR || kind == |sym|::SYM_STATE
 }
 
@@ -95,8 +94,7 @@ machine bytes_lex_lt(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     cmp(a, b, 0u64)
 
     machine cmp(
@@ -106,8 +104,7 @@ machine bytes_lex_lt(
     ) -> bool
         requires idx <= a.length && idx <= b.length
         reaches none
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition {
             idx >= a.length -> (a.length < b.length),
             idx >= b.length -> false,
@@ -127,8 +124,7 @@ public machine validate_retained_operator_family(
     coordinates: @[RetainedOperatorCoordinate],
     text_pool: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match canonical_path.len > 0u64 && canonical_path.start <= MAX_POOL_LEN && canonical_path.len <= MAX_POOL_LEN && canonical_path.start + canonical_path.len <= text_pool.length {
         false -> FAMILY_ERR_EMPTY_PATH,
         true ->
@@ -145,8 +141,7 @@ public machine validate_retained_operator_family(
     ) -> u8
         requires idx <= coords.length
         reaches none
-        terminates by coords.length - idx
-    {
+        terminates by coords.length - idx {
         transition idx < coords.length {
             true -> {
                 let member: RetainedOperatorCoordinate = coords[idx];
@@ -188,8 +183,7 @@ public machine selection_record_declaration_count(
     sel: RetainedProviderSelection
 ) -> u64
     requires sel.record_const_len < 1048576u64
-    reaches none
-{
+    reaches none {
     sel.record_const_len + 1u64
 }
 
@@ -203,8 +197,7 @@ public machine selection_record_declaration_at(
         && sel.record_const_len <= MAX_POOL_LEN
         && sel.record_const_start + sel.record_const_len <= record_constants.length
         && idx <= sel.record_const_len
-    reaches none
-{
+    reaches none {
     match idx < sel.record_const_len {
         true -> record_constants[sel.record_const_start + idx],
         _ -> sel.provider
@@ -214,8 +207,7 @@ public machine selection_record_declaration_at(
 public machine subject_declaration_count(
     subject: RetainedProviderSubject
 ) -> u64
-    reaches none
-{
+    reaches none {
     match subject.kind == SUBJECT_DECLARATION {
         true -> 1u64,
         _ -> subject.family.coord_len
@@ -229,8 +221,7 @@ public machine subject_declaration_at(
 ) -> |cu|::RetainedDeclaration
     requires (subject.kind == SUBJECT_DECLARATION && idx == 0u64)
         || (subject.kind != SUBJECT_DECLARATION && subject.family.coord_start <= MAX_POOL_LEN && subject.family.coord_len <= MAX_POOL_LEN && subject.family.coord_start + subject.family.coord_len <= family_coords.length && idx < subject.family.coord_len)
-    reaches none
-{
+    reaches none {
     match subject.kind == SUBJECT_DECLARATION {
         true -> subject.declaration,
         _ -> family_coords[subject.family.coord_start + idx].declaration
@@ -240,8 +231,7 @@ public machine subject_declaration_at(
 public machine subject_has_application(
     subject: RetainedProviderSubject
 ) -> bool
-    reaches none
-{
+    reaches none {
     subject.kind == SUBJECT_DECLARATION && subject.has_application
 }
 
@@ -251,8 +241,7 @@ machine source_span_eq(
     a: |st|::SourceSpan,
     b: |st|::SourceSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
 }
 
@@ -265,8 +254,7 @@ public machine collect_application_declaration_spans(
     out: @mutable [|st|::SourceSpan]
 ) -> u64
     ensures result <= out.length
-    reaches none
-{
+    reaches none {
     let after_names: u64 = scan_names(names, out, 0u64, 0u64);
     scan_operands(names, operands, out, 0u64, after_names)
 
@@ -279,8 +267,7 @@ public machine collect_application_declaration_spans(
         requires idx <= names.length && written <= out.length
         ensures result <= out.length
         reaches none
-        terminates by names.length - idx
-    {
+        terminates by names.length - idx {
         transition idx < names.length && written < out.length {
             true -> {
                 let name: |po|::ProductOperandName = names[idx];
@@ -300,8 +287,7 @@ public machine collect_application_declaration_spans(
         names: @[|po|::ProductOperandName],
         op: |po|::ProductStaticOperand
     ) -> bool
-        reaches none
-    {
+        reaches none {
         match op.path_len > 0u64 && op.path_start <= MAX_POOL_LEN && op.path_len <= MAX_POOL_LEN {
             true -> {
                 let last_idx: u64 = op.path_start + (op.path_len - 1u64);
@@ -327,8 +313,7 @@ public machine collect_application_declaration_spans(
         requires idx <= operands.length && written <= out.length
         ensures result <= out.length
         reaches none
-        terminates by operands.length - idx
-    {
+        terminates by operands.length - idx {
         transition idx < operands.length && written < out.length {
             true -> {
                 let op: |po|::ProductStaticOperand = operands[idx];

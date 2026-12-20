@@ -129,8 +129,7 @@ public machine scope_find_loop(
     requires low_index <= scope.length
     requires remaining_span <= scope.length - low_index
     terminates by remaining_span
-    ensures result <= scope.length
-{
+    ensures result <= scope.length {
     match remaining_span == 0u64 {
         true -> scope.length,
         false -> {
@@ -165,8 +164,7 @@ public machine scope_find(
     scope: @[ScopeEntry],
     symbol: u64
 ) -> u64
-    ensures result <= scope.length
-{
+    ensures result <= scope.length {
     match scope.length == 0u64 {
         true -> 0u64,
         false -> scope_find_loop(scope, symbol, 0u64, scope.length)
@@ -182,8 +180,7 @@ public machine const_scope_find_loop(
     requires low_index <= const_scope.length
     requires remaining_span <= const_scope.length - low_index
     terminates by remaining_span
-    ensures result <= const_scope.length
-{
+    ensures result <= const_scope.length {
     match remaining_span == 0u64 {
         true -> const_scope.length,
         false -> {
@@ -218,8 +215,7 @@ public machine const_scope_find(
     const_scope: @[ConstScopeEntry],
     symbol: u64
 ) -> u64
-    ensures result <= const_scope.length
-{
+    ensures result <= const_scope.length {
     match const_scope.length == 0u64 {
         true -> 0u64,
         false -> const_scope_find_loop(const_scope, symbol, 0u64, const_scope.length)
@@ -232,8 +228,7 @@ public machine find_substitution_loop(
     idx: u64
 ) -> u64
     requires idx <= subs.length
-    terminates by subs.length - idx
-{
+    terminates by subs.length - idx {
     match idx >= subs.length {
         true -> handle,
         false -> {
@@ -286,8 +281,7 @@ public machine declared_value_shape_loop(
     handle: u64,
     steps: u64
 ) -> u64
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 || handle >= refs.length {
         true -> STATUS_FOREIGN_IDENTITY,
         false -> {
@@ -405,8 +399,7 @@ public machine visited_contains_loop(
 ) -> bool
     requires count <= visited.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> false,
         false ->
@@ -427,8 +420,7 @@ public machine storage_carrier_chain(
     steps: u64
 ) -> CarrierResult
     requires count <= visited.length
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 || handle >= refs.length {
         true -> CarrierResult { status: STATUS_FOREIGN_IDENTITY, handle: 0u64 },
         false ->
@@ -459,8 +451,7 @@ machine zero_bool_prefix_vt(
 )
     requires idx <= limit
     requires limit <= buf.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -477,8 +468,7 @@ machine storage_carrier_chain_into(
     steps: u64
 ) -> CarrierResult
     requires refs.length <= visited.length
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 || handle >= refs.length {
         true -> CarrierResult { status: STATUS_FOREIGN_IDENTITY, handle: 0u64 },
         false ->
@@ -580,8 +570,7 @@ public machine open_width_find_loop(
 ) -> u64
     requires idx <= open_widths.length
     terminates by open_widths.length - idx
-    ensures result <= open_widths.length
-{
+    ensures result <= open_widths.length {
     match idx >= open_widths.length {
         true -> open_widths.length,
         false ->
@@ -816,8 +805,7 @@ public machine type_qualification_loop(
     state: QualificationState
 ) -> QualificationState
     requires idx <= constraints.length
-    terminates by constraints.length - idx
-{
+    terminates by constraints.length - idx {
     match idx >= constraints.length {
         true -> state,
         false -> {

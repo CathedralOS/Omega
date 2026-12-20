@@ -180,8 +180,7 @@ machine u64_in_slice_loop(
     i: u64
 ) -> bool
     requires start <= arr.length && len <= arr.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition arr[start + i] == val {
@@ -198,8 +197,7 @@ public machine leaf_matches_any_requirement(
     unbound: @[u64],
     unbound_len: u64
 ) -> bool
-    requires unbound_len <= unbound.length
-{
+    requires unbound_len <= unbound.length {
     transition leaf.row_count == 0u64 || unbound_len == 0u64 {
         true -> false,
         _ -> u64_in_slice_loop(unbound, 0u64, unbound_len, leaf.row_requirement_identity, 0u64)
@@ -211,8 +209,7 @@ public machine leaf_matches_any_sorted_requirement(
     sorted_unbound: @[u64],
     unbound_len: u64
 ) -> bool
-    requires unbound_len <= sorted_unbound.length
-{
+    requires unbound_len <= sorted_unbound.length {
     transition leaf.row_count == 0u64 || unbound_len == 0u64 {
         true -> false,
         _ ->
@@ -229,8 +226,7 @@ machine find_boundary_by_id_loop(
     i: u64
 ) -> u64
     requires i <= boundaries.length
-    terminates by boundaries.length - i
-{
+    terminates by boundaries.length - i {
     transition i < boundaries.length {
         true -> {
             transition boundaries[i].id == id {
@@ -248,8 +244,7 @@ machine find_abi_by_boundary_loop(
     i: u64
 ) -> u64
     requires i <= abis.length
-    terminates by abis.length - i
-{
+    terminates by abis.length - i {
     transition i < abis.length {
         true -> {
             transition abis[i].boundary_id == boundary_id {
@@ -270,8 +265,7 @@ machine mark_ordinal_mask_loop(
     mask: u64
 ) -> u64
     requires start <= arr.length && len <= arr.length - start && i <= len && limit <= 64u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let ord: u64 = arr[start + i];
@@ -298,8 +292,7 @@ machine check_abi_operands_loop(
     requires op_start <= operands.length && op_len <= operands.length - op_start
     requires cb_start <= cb_formals.length && cb_len <= cb_formals.length - cb_start
     requires ord <= method_arg_count
-    terminates by method_arg_count - ord
-{
+    terminates by method_arg_count - ord {
     transition ord < method_arg_count {
         true -> {
             let in_ops: bool = u64_in_slice_loop(operands, op_start, op_len, ord, 0u64);
@@ -414,8 +407,7 @@ machine find_unique_service_loop(
     first_idx: u64
 ) -> LookupResult
     requires i <= services.length
-    terminates by services.length - i
-{
+    terminates by services.length - i {
     transition i < services.length {
         true -> {
             transition services[i].id == id {
@@ -443,8 +435,7 @@ machine find_terminal_schema_loop(
     i: u64
 ) -> u64
     requires i <= schemas.length
-    terminates by schemas.length - i
-{
+    terminates by schemas.length - i {
     transition i < schemas.length {
         true -> {
             let s: TerminalServiceSchemaSpec = schemas[i];
@@ -467,8 +458,7 @@ machine find_unique_method_loop(
     first_idx: u64
 ) -> LookupResult
     requires start <= methods.length && len <= methods.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition methods[start + i].requirement_identity == req_id {
@@ -597,8 +587,7 @@ machine receiving_decl_loop(
     first_idx: u64
 ) -> LookupResult
     requires i <= boundaries.length
-    terminates by boundaries.length - i
-{
+    terminates by boundaries.length - i {
     transition i < boundaries.length {
         true -> {
             let b: |sch|::BoundaryDeclInput = boundaries[i];
@@ -637,8 +626,7 @@ machine count_calling_for_req_loop(
     acc: u64
 ) -> u64
     requires start <= apps.length && len <= apps.length - start && i <= len && acc <= i
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let next_acc: u64 = match apps[start + i].requirement_identity == req_id {
@@ -659,8 +647,7 @@ machine find_calling_by_abi_loop(
     i: u64
 ) -> u64
     requires start <= apps.length && len <= apps.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition apps[start + i].abi_id == abi_id {
@@ -682,8 +669,7 @@ machine calling_app_dup_before_loop(
     j: u64
 ) -> bool
     requires start <= apps.length && len <= apps.length - start && i < len && j <= i
-    terminates by i - j
-{
+    terminates by i - j {
     transition j < i {
         true -> {
             transition apps[start + j].abi_id == apps[start + i].abi_id {
@@ -707,8 +693,7 @@ machine validate_foreign_calling_apps_loop(
 ) -> u8
     requires f_start <= calling_apps.length && f_len <= calling_apps.length - f_start && i <= f_len
     requires s_start <= calling_apps.length && s_len <= calling_apps.length - s_start
-    terminates by f_len - i
-{
+    terminates by f_len - i {
     transition i < f_len {
         true -> {
             let dup: bool = calling_app_dup_before_loop(calling_apps, f_start, f_len, i, 0u64);
@@ -872,8 +857,7 @@ machine find_float_entry_loop(
     i: u64
 ) -> u64
     requires i <= entries.length
-    terminates by entries.length - i
-{
+    terminates by entries.length - i {
     transition i < entries.length {
         true -> {
             let e: FloatTargetEntry = entries[i];
@@ -1099,8 +1083,7 @@ machine find_unique_receipt_loop(
     first_idx: u64
 ) -> LookupResult
     requires i <= evaluated.length
-    terminates by evaluated.length - i
-{
+    terminates by evaluated.length - i {
     transition i < evaluated.length {
         true -> {
             let r: EvaluatedReceiptSpec = evaluated[i];

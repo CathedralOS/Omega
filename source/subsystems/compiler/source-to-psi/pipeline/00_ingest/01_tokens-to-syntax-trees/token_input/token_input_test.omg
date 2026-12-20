@@ -22,8 +22,7 @@ public trait TokenInputTests {
 public data TokenInputTestFn = machine(bufs: @mutable TokenInputTestBufs) crashes? Trap;
 
 public machine with_token_input_bufs<const Test: TokenInputTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TokenInputTestBufs;
     Test(@mutable bufs);
 }
@@ -31,17 +30,17 @@ public machine with_token_input_bufs<const Test: TokenInputTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -50,8 +49,7 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
     bufs: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // " item " has a semantic token at 1..5 and ends after trailing trivia.
     |cm|::stream_init(@mutable bufs.stream, 6u32);
     require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
@@ -88,8 +86,7 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
         cursor: |ti|::ParserCursor,
         at_end: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         transition |ti|::cursor_deepen(stream, cursor) {
             |ti|::DeepenResult::NestingLimit { refusal } -> {
                 require_true(refusal.source_span.source_id == 7u32 && refusal.expected_count == 0u8);
@@ -114,8 +111,7 @@ public machine test_qualified_head_span_trims_only_the_outer_trivia(
     bufs: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // " |m|:: /*x*/ item /*y*/ "
     let pipe: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_PIPE);
     let separator: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_COLON_COLON);
@@ -149,8 +145,7 @@ public machine test_unmatched_closers_leave_other_delimiter_depths_unchanged(
     bufs: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // " ]{);};"
     |cm|::stream_init(@mutable bufs.stream, 7u32);
     require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
@@ -170,8 +165,7 @@ public machine test_static_argument_end_respects_groups_and_cursor_bounds(
     bufs: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Delimiter-only fixture: <<[;](>){<}>> (
     let less: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_LESS);
     let greater: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_GREATER);
@@ -213,8 +207,7 @@ public machine test_leading_group_ignores_nested_and_following_commas(
     bufs: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Delimiter-only fixture: ((,)[,]{,}),(,)
     |cm|::stream_init(@mutable bufs.stream, 15u32);
     require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 0u32));
@@ -245,8 +238,7 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     bufs: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Simulates: " f(a, [b; c]);" (len 14)
     // 0: WS (0..1)
     // 1: Ident f (1..2)
@@ -335,8 +327,7 @@ public machine test_reference_access_stops_at_the_cursor_end(
     buffers: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "mutable write";
     |cm|::stream_init(@mutable buffers.stream, 13);
     require_true(|cm|::stream_push_raw(@mutable buffers.stream, |cm|::KIND_IDENTIFIER, 0));
@@ -361,8 +352,7 @@ public machine test_string_cursor_respects_slice_end_and_token_kind(
     bufs: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cm|::stream_init(@mutable bufs.stream, 7u32);
     require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 0u32, 0u64));
     require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 2u32));
@@ -397,8 +387,7 @@ public machine test_pull_ring_lookahead_advance_spans_and_nesting_depth(
     bufs: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _unused: u64 = bufs.stream.token_len;
     mutable ring: |pull|::ParserPullRing = |pull|::pull_ring_init(9u32, 32u32);
     require_true(|pull|::pull_ring_is_eof(@ring));
@@ -435,8 +424,7 @@ public machine test_integer_suffix_owns_the_whole_word_after_the_radix_digits(
     bufs: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The separator before the suffix belongs to the digit span.
     let source: @[u8] = " 0Xf_F_u13";
     |cm|::stream_init(@mutable bufs.stream, 10u32);
@@ -490,8 +478,7 @@ public machine test_integer_suffix_owns_the_whole_word_after_the_radix_digits(
         base: u8,
         rest: |ti|::ParserCursor
     ) -> |lit|::IntegerResult
-        requires spelling.length <= 4294967295u64
-    {
+        requires spelling.length <= 4294967295u64 {
         let kind: |cm|::IntegerLiteralKind = |cm|::IntegerLiteralKind { base: base, empty_digits: false, has_suffix: true };
         let span: |cm|::TokenSpan = |cm|::TokenSpan { start: 0u32, end: spelling.length as u32 };
         |lit|::parse_integer_literal(spelling, span, kind, rest)
@@ -502,8 +489,7 @@ public machine test_wired_all_token_input_entrypoints(
     bufs: @mutable TokenInputTestBufs
 )
     satisfies TokenInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // token_input: cursor_new, cursor_code, cursor_advance
     |cm|::stream_init(@mutable bufs.stream, 3u32);
     let p0: bool = |cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32);

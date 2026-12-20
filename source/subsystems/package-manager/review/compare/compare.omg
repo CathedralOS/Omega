@@ -121,8 +121,7 @@ machine error_result(
     code: u8,
     offending_index: u64
 ) -> ComparePolicyChangesResult
-    reaches none
-{
+    reaches none {
     mutable zero: [u8; 32];
     ComparePolicyChangesResult {
         status: code,
@@ -149,8 +148,7 @@ machine extract_package_digests(
 )
     requires pkgs.length <= out.length && idx <= pkgs.length
     reaches none
-    terminates by pkgs.length - idx
-{
+    terminates by pkgs.length - idx {
     transition idx < pkgs.length {
         true -> {
             out[idx] = pkgs[idx].key_digest;
@@ -164,8 +162,7 @@ machine path_steps_equal(
     a: @[|pth|::DependencyPathStep],
     b: @[|pth|::DependencyPathStep]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.length != b.length {
         true -> false,
         false -> scan(a, b, 0u64)
@@ -178,8 +175,7 @@ machine path_steps_equal(
     ) -> bool
         requires lhs.length == rhs.length && idx <= lhs.length
         reaches none
-        terminates by lhs.length - idx
-    {
+        terminates by lhs.length - idx {
         transition idx < lhs.length {
             true -> {
                 let s0: |pth|::DependencyPathStep = lhs[idx];
@@ -203,8 +199,7 @@ machine any_row_audit_present(
 ) -> bool
     requires idx <= rows.length
     reaches none
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true ->
             match rows[idx].audit_recommended_when_present {
@@ -235,8 +230,7 @@ machine reconstruct_pair_paths(
     path_cursor: u64
 ) -> PairPathsResult
     requires path_cursor <= path_steps_out.length
-    ensures result.next_cursor <= path_steps_out.length
-{
+    ensures result.next_cursor <= path_steps_out.length {
     let cap: u64 = path_steps_out.length;
     let base_res: |pth|::ReconstructPathResult = match has_old {
         true ->
@@ -339,8 +333,7 @@ machine merge_one_purpose(
     row_cursor: u64
 ) -> PurposeMergeOut
     requires row_cursor <= row_changes_out.length
-    ensures row_cursor <= result.next_cursor && result.next_cursor <= row_changes_out.length
-{
+    ensures row_cursor <= result.next_cursor && result.next_cursor <= row_changes_out.length {
     match old_offset <= old_rows.length && old_count <= old_rows.length - old_offset && new_offset <= new_rows.length && new_count <= new_rows.length - new_offset {
         false -> PurposeMergeOut {
                 status: |lim|::CMP_ERR_INVALID_INPUT,
@@ -421,8 +414,7 @@ machine assemble_single_package(
     requires row_cursor <= row_changes_out.length
     requires path_cursor <= path_steps_out.length
     ensures result.row_cursor <= row_changes_out.length
-    ensures result.path_cursor <= path_steps_out.length
-{
+    ensures result.path_cursor <= path_steps_out.length {
     let has_old: bool = pair.old_package_index < old_pkgs.length;
     let has_new: bool = pair.new_package_index < new_pkgs.length;
     match !has_old && !has_new {
@@ -643,8 +635,7 @@ machine assemble_packages_loop(
     requires pkg_idx <= aligned.length
     requires row_cursor <= row_changes_out.length
     requires path_cursor <= path_steps_out.length
-    terminates by aligned.length - pkg_idx
-{
+    terminates by aligned.length - pkg_idx {
     transition pkg_idx < aligned.length {
         false -> AssembleLoopState {
                 status: |lim|::CMP_OK,
@@ -719,8 +710,7 @@ machine finish_packages_loop(
     pkg_idx: u64
 )
     requires pkg_count <= packages_out.length && pkg_idx <= pkg_count
-    terminates by pkg_count - pkg_idx
-{
+    terminates by pkg_count - pkg_idx {
     transition pkg_idx < pkg_count {
         true -> {
             let pkg: AssembledPackageChange = packages_out[pkg_idx];

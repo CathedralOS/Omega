@@ -158,8 +158,7 @@ public machine find_constraint_by_key_sorted(
         high_index: u64
     ) -> u64
         requires low_index <= high_index && high_index <= constraints.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -215,8 +214,7 @@ machine constraint_ids_sequential(
     row_index: u64
 ) -> bool
     requires row_index <= constraints.length
-    terminates by constraints.length - row_index
-{
+    terminates by constraints.length - row_index {
     transition row_index < constraints.length {
         true -> {
             transition (constraints[row_index].id as u64) == row_index {
@@ -251,8 +249,7 @@ machine keys_strictly_sorted(
         key_index: u64
     ) -> bool
         requires keys.length >= 2u64 && key_index <= keys.length - 1u64
-        terminates by keys.length - key_index
-    {
+        terminates by keys.length - key_index {
         transition key_index < keys.length - 1u64 {
             true -> {
                 transition keys[key_index + 1u64].family <= CONSTRAINT_FAMILY_INSTRUCTION && constraint_key_cmp(keys[key_index], keys[key_index + 1u64]) < 0i8 {
@@ -288,8 +285,7 @@ machine constraint_rows_keys_strictly_sorted(
         row_index: u64
     ) -> bool
         requires rows.length >= 2u64 && row_index <= rows.length - 1u64
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length - 1u64 {
             true -> {
                 transition rows[row_index + 1u64].key.family <= CONSTRAINT_FAMILY_INSTRUCTION && constraint_key_cmp(
@@ -312,8 +308,7 @@ machine check_inventory_merge(
     row_index: u64
 ) -> ConstraintCatalogResult
     requires required_index <= required.length && row_index <= rows.length
-    terminates by required.length - required_index
-{
+    terminates by required.length - required_index {
     transition required_index < required.length && row_index < rows.length {
         true -> {
             let ek: RegisterConstraintKey = required[required_index];
@@ -356,8 +351,7 @@ machine operands_strictly_sorted(
         operand_index: u64
     ) -> bool
         requires ops.length >= 2u64 && operand_index <= ops.length - 1u64
-        terminates by ops.length - operand_index
-    {
+        terminates by ops.length - operand_index {
         transition operand_index < ops.length - 1u64 {
             true -> {
                 transition ops[operand_index].operand < ops[operand_index + 1u64].operand {
@@ -392,8 +386,7 @@ public machine find_operand_sorted(
         high_index: u64
     ) -> u64
         requires low_index <= high_index && high_index <= ops.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -443,8 +436,7 @@ public machine find_row_matching_sorted(
         operand_index: u64
     ) -> bool
         requires row_operands.length == views.length && row_operands.length == accesses.length && operand_index <= row_operands.length
-        terminates by row_operands.length - operand_index
-    {
+        terminates by row_operands.length - operand_index {
         transition operand_index < row_operands.length {
             true -> {
                 let row_operand: RegisterOperandConstraint = row_operands[operand_index];
@@ -464,8 +456,7 @@ public machine find_row_matching_sorted(
         views: @[u16],
         accesses: @[u8]
     ) -> bool
-        requires views.length == accesses.length
-    {
+        requires views.length == accesses.length {
         transition row.operands.start <= row.operands.end && row.operands.end <= operand_pool.length {
             true -> {
                 let row_operands: @[RegisterOperandConstraint] = operand_pool[row.operands.start..row.operands.end];
@@ -488,8 +479,7 @@ public machine find_row_matching_sorted(
         best_row_index: u64
     ) -> u64
         requires views.length == accesses.length && key_index <= keys.length && best_row_index <= constraints.length
-        terminates by keys.length - key_index
-    {
+        terminates by keys.length - key_index {
         transition key_index < keys.length {
             true -> {
                 let candidate_row_index: u64 = find_constraint_by_key_sorted(constraints, keys[key_index]);
@@ -514,8 +504,7 @@ machine class_has_allocatable_view(
     class_view_index: u64
 ) -> bool
     requires class_view_index <= class_views.length
-    terminates by class_views.length - class_view_index
-{
+    terminates by class_views.length - class_view_index {
     transition class_view_index < class_views.length {
         true -> {
             let view_index: u64 = class_views[class_view_index] as u64;
@@ -550,8 +539,7 @@ machine check_constraint_unit_set(
         unit_offset: u64
     ) -> ConstraintCatalogResult
         requires unit_offset <= set.length
-        terminates by set.length - unit_offset
-    {
+        terminates by set.length - unit_offset {
         transition unit_offset < set.length {
             true -> {
                 let unit_id: u16 = set[unit_offset];
@@ -572,8 +560,7 @@ machine check_def_clobber_disjoint(
     def_index: u64
 ) -> ConstraintCatalogResult
     requires def_index <= defs.length
-    terminates by defs.length - def_index
-{
+    terminates by defs.length - def_index {
     transition def_index < defs.length {
         true -> {
             let unit_id: u16 = defs[def_index];
@@ -644,8 +631,7 @@ public machine compute_register_constraint_catalog_identity(
         key_index: u64
     ) -> |cb|::WriteResult
         requires key_index <= keys.length
-        terminates by keys.length - key_index
-    {
+        terminates by keys.length - key_index {
         transition !cur.ok || key_index >= keys.length {
             true -> cur,
             _ -> {
@@ -662,8 +648,7 @@ public machine compute_register_constraint_catalog_identity(
         operand_index: u64
     ) -> |cb|::WriteResult
         requires operand_index <= ops.length
-        terminates by ops.length - operand_index
-    {
+        terminates by ops.length - operand_index {
         transition !cur.ok || operand_index >= ops.length {
             true -> cur,
             _ -> {
@@ -738,8 +723,7 @@ public machine compute_register_constraint_catalog_identity(
         row_index: u64
     ) -> |cb|::WriteResult
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition !cur.ok || row_index >= rows.length {
             true -> cur,
             _ -> {
@@ -858,8 +842,7 @@ public machine validate_register_constraint_catalog(
         row_index: u64
     ) -> ConstraintCatalogResult
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 let row: RegisterInstructionConstraint = rows[row_index];
@@ -953,8 +936,7 @@ public machine validate_register_constraint_catalog(
         operand_index: u64
     ) -> ConstraintCatalogResult
         requires operand_index <= ops.length
-        terminates by ops.length - operand_index
-    {
+        terminates by ops.length - operand_index {
         transition operand_index < ops.length {
             true -> {
                 let op: RegisterOperandConstraint = ops[operand_index];
@@ -1025,8 +1007,7 @@ public machine validate_register_constraint_catalog(
         operand_index: u64
     ) -> ConstraintCatalogResult
         requires operand_index <= ops.length
-        terminates by ops.length - operand_index
-    {
+        terminates by ops.length - operand_index {
         transition operand_index < ops.length {
             true -> {
                 let op: RegisterOperandConstraint = ops[operand_index];

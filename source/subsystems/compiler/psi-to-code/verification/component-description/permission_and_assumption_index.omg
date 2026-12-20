@@ -89,8 +89,7 @@ machine check_strict_order_loop(
 ) -> bool
     requires idx >= 1u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> true,
         true -> {
@@ -123,8 +122,7 @@ machine lookup_realized_permission_range(
 ) -> OptDisposition
     requires lo <= rows.length
     requires len <= rows.length - lo
-    terminates by len
-{
+    terminates by len {
     match len > 0u64 {
         false -> OptDisposition { found: false, disposition: 0u8 },
         true -> {
@@ -175,8 +173,7 @@ machine record_assumption_binding_range(
 ) -> bool
     requires lo <= slots.length
     requires len <= slots.length - lo
-    terminates by len
-{
+    terminates by len {
     match len > 0u64 {
         false -> false,
         true -> {
@@ -230,8 +227,7 @@ machine all_assumptions_bound_loop(
     idx: u64
 ) -> bool
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx < slots.length {
         false -> true,
         true ->

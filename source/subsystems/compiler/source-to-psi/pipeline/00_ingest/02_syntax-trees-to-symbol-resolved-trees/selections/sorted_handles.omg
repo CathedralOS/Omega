@@ -23,8 +23,7 @@ public data SortedExpressionHandles [copy] {
 public machine ehk_is_valid(
     key: ExprHandleKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     key.generation != 0u32
 }
 
@@ -32,8 +31,7 @@ public machine ehk_lt(
     a: ExprHandleKey,
     b: ExprHandleKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
 }
 
@@ -41,16 +39,14 @@ public machine ehk_eq(
     a: ExprHandleKey,
     b: ExprHandleKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
 public machine seh_reset(
     set: @mutable SortedExpressionHandles
 )
-    reaches none
-{
+    reaches none {
     set.len = 0u64;
 }
 
@@ -58,8 +54,7 @@ public machine seh_push_raw(
     set: @mutable SortedExpressionHandles,
     key: ExprHandleKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition ehk_is_valid(key) {
         true -> {
             let len: u64 = set.len;
@@ -83,8 +78,7 @@ machine seh_is_strictly_sorted(
 ) -> bool
     requires len <= SEH_MAX_KEYS && i <= len
     reaches none
-    terminates by len - i
-{
+    terminates by len - i {
     transition i + 1u64 < len {
         true -> {
             let ordered: bool = ehk_lt(set.keys[i], set.keys[i + 1u64]);
@@ -104,8 +98,7 @@ machine seh_sift_down(
 )
     requires heap_len <= SEH_MAX_KEYS && root_index < heap_len
     reaches none
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -142,8 +135,7 @@ machine seh_build_heap(
 )
     requires len <= SEH_MAX_KEYS && remaining <= len
     reaches none
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -160,8 +152,7 @@ machine seh_extract_heap(
 )
     requires heap_len <= SEH_MAX_KEYS
     reaches none
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -180,8 +171,7 @@ machine seh_heapsort(
     len: u64
 )
     requires len <= SEH_MAX_KEYS
-    reaches none
-{
+    reaches none {
     transition len <= 1u64 {
         true -> {},
         _ -> {
@@ -200,8 +190,7 @@ machine seh_dedup_sorted(
     requires len <= SEH_MAX_KEYS && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
     ensures result <= len
     reaches none
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition read_idx < len {
         true -> {
             let cur: ExprHandleKey = set.keys[read_idx];
@@ -223,8 +212,7 @@ machine seh_dedup_sorted(
 public machine seh_finalize(
     set: @mutable SortedExpressionHandles
 )
-    reaches none
-{
+    reaches none {
     let len: u64 = set.len;
     transition len > 1u64 && len <= SEH_MAX_KEYS {
         true -> {
@@ -250,8 +238,7 @@ machine seh_bsearch(
 ) -> bool
     requires limit <= SEH_MAX_KEYS && low_index <= limit && remaining_span <= limit - low_index
     reaches none
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> false,
         _ -> {
@@ -280,8 +267,7 @@ public machine seh_contains(
     set: @SortedExpressionHandles,
     key: ExprHandleKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = set.len;
     transition len > 0u64 && len <= SEH_MAX_KEYS && ehk_is_valid(key) {
         true -> seh_bsearch(set, len, 0u64, len, key),

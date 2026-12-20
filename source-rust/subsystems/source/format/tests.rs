@@ -29,8 +29,7 @@ machine has_duplicate(
     prior: u64
 ) -> bool
     requires i < 4u64
-    terminates by prior -> |nat|::Nat::IncreasingTo(4u64)
-{
+    terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {
     transition prior < i {
         true -> compare(entries, i, contract, prior),
         _ -> (false)
@@ -100,16 +99,18 @@ machine mark_tile(context: @mutable |context|::UiContext) -> bool { context.chan
     let expected = "\
 machine asdf() {
 }
+
 machine with_ret(
 ) -> bool {
     true
 }
+
 machine with_ret_clause(
 ) -> bool
-    reaches none
-{
+    reaches none {
     true
 }
+
 machine mark_tile(
     context: @mutable |context|::UiContext
 ) -> bool {
@@ -286,6 +287,49 @@ fn formats_all_bundled_library_sources_idempotently() {
         library_dir.display()
     );
     assert_dir_formats_idempotently(&library_dir, 50);
+}
+
+#[test]
+fn formats_operator_machine_generics_lifetime_slices_and_inline_semicolons() {
+    let input = "\
+public machine [] read<'backing, Element [copy]>(
+    items: @'backing [Element], index: u64
+) -> Element
+reaches none
+requires index < items.length
+;
+
+public machine [..] range<'backing, Element>(
+    items: @'backing [Element], start: u64, end: u64
+) -> @'backing [Element]
+reaches none
+requires start <= end && end <= items.length
+ensures result.length == end - start
+;
+";
+    let expected = "\
+public machine [] read<'backing, Element [copy]>(
+    items: @'backing [Element],
+    index: u64
+) -> Element
+    reaches none
+    requires index < items.length;
+
+public machine [..] range<'backing, Element>(
+    items: @'backing [Element],
+    start: u64,
+    end: u64
+) -> @'backing [Element]
+    reaches none
+    requires start <= end && end <= items.length
+    ensures result.length == end - start;
+";
+    let formatted = format_text(input).expect("format should succeed");
+    assert_eq!(formatted, expected);
+    assert_eq!(
+        format_text(&formatted).expect("format must be idempotent"),
+        expected
+    );
 }
 
 #[test]

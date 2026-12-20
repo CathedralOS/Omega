@@ -8,8 +8,7 @@ public trait BoundedDataSubjectsAndTheoremsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_subject_uniqueness_and_carrier_binders()
     satisfies BoundedDataSubjectsAndTheoremsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|dst|::subjects_are_unique(empty, 0u64));
     assert_true(|dst|::subjects_are_unique(empty, 1u64));
@@ -54,8 +52,7 @@ public machine test_subject_uniqueness_and_carrier_binders()
 
 public machine test_hypothesis_constant_shift_and_disjunct_injection()
     satisfies BoundedDataSubjectsAndTheoremsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok: |dst|::ShiftConstantResult = |dst|::shift_closed_hypothesis_constant(2u64, 10u64, 5u64, 1000u64);
     assert_true(ok.closed);
     assert_true(ok.shifted == 12u64);
@@ -85,8 +82,7 @@ public machine test_hypothesis_constant_shift_and_disjunct_injection()
 
 public machine test_case_exhaustion_and_data_identity()
     satisfies BoundedDataSubjectsAndTheoremsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let perm_ok: [u64; 8] = [2u64, 0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|dst|::validate_case_exhaustion_permutation(perm_ok, 3u64, 3u64) == |dst|::EXHAUST_OK);
 
@@ -117,8 +113,7 @@ machine fill_shuffled_unique_loop(
     idx: u64
 )
     requires count > 0u64 && count <= arr.length && count <= 1000000u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {},
         false -> {
@@ -131,8 +126,7 @@ machine fill_shuffled_unique_loop(
 
 public machine test_data_subjects_and_theorems_unbounded_slices()
     satisfies BoundedDataSubjectsAndTheoremsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unbounded subject uniqueness (> 8 subjects): 130 unsorted unique IDs + duplicate + fail-closed.
     mutable ids: [u64; 130];
     fill_shuffled_unique_loop(@mutable ids[..], 130u64, 0u64);

@@ -212,8 +212,7 @@ public machine u64_list_contains_loop(
     needle: u64
 ) -> bool
     requires index <= items.length
-    terminates by items.length - index
-{
+    terminates by items.length - index {
     match index >= count || index >= items.length {
         true -> false,
         false ->
@@ -231,8 +230,7 @@ public machine find_bound_region_loop(
     formal: u64
 ) -> u64
     requires index <= bound.length
-    terminates by bound.length - index
-{
+    terminates by bound.length - index {
     // Returns index, or bound.length if absent.
     match index >= count || index >= bound.length {
         true -> bound.length,
@@ -289,8 +287,7 @@ public machine seed_fixed_from_bound_loop(
     fixed_count: @mutable u64
 ) -> bool
     requires index <= bound.length
-    terminates by bound.length - index
-{
+    terminates by bound.length - index {
     match index >= bound_count || index >= bound.length {
         true -> true,
         false -> {
@@ -349,8 +346,7 @@ public machine collect_invariant_formals_loop(
     fixed_count: @mutable u64
 ) -> bool
     requires index <= formals.length
-    terminates by formals.length - index
-{
+    terminates by formals.length - index {
     match index >= formal_count || index >= formals.length {
         true -> true,
         false -> {
@@ -461,8 +457,7 @@ public machine apply_record_lifetimes_loop(
     bound_count: @mutable u64
 ) -> u64
     requires index <= record_lifetimes.length
-    terminates by record_lifetimes.length - index
-{
+    terminates by record_lifetimes.length - index {
     match index >= record_lifetime_count || index >= record_lifetimes.length {
         true -> call_ok(),
         false -> {
@@ -569,8 +564,7 @@ public machine read_call_arguments_loop(
     unify_calls: @mutable u64
 ) -> u64
     requires index <= formals.length
-    terminates by formals.length - index
-{
+    terminates by formals.length - index {
     match index >= arg_count || index >= formals.length || index >= actuals.length {
         true -> call_ok(),
         false -> {
@@ -620,8 +614,7 @@ public machine verify_arguments_loop(
     sub_calls: @mutable u64
 ) -> u64
     requires index <= formals.length
-    terminates by formals.length - index
-{
+    terminates by formals.length - index {
     match index >= arg_count || index >= formals.length || index >= actuals.length {
         true -> call_ok(),
         false -> {
@@ -652,8 +645,7 @@ public machine formal_mentions_lifetime_loop(
     lifetime_id: u64
 ) -> bool
     requires index <= formals.length
-    terminates by formals.length - index
-{
+    terminates by formals.length - index {
     match index >= formal_count || index >= formals.length {
         true -> false,
         false -> {
@@ -681,8 +673,7 @@ public machine assign_caller_chosen_lifetimes_loop(
     next_fresh_var: @mutable u64
 ) -> bool
     requires index <= free.length
-    terminates by free.length - index
-{
+    terminates by free.length - index {
     match index >= free_count || index >= free.length {
         true -> true,
         false -> {
@@ -946,8 +937,7 @@ public machine copy_bindings_loop(
     dst_count: @mutable u64
 ) -> bool
     requires index <= src.length
-    terminates by src.length - index
-{
+    terminates by src.length - index {
     match index >= count || index >= src.length {
         true -> true,
         false -> {
@@ -971,8 +961,7 @@ public machine find_const_formal_pos_loop(
     value_id: u64
 ) -> u64
     requires index <= const_formals.length
-    terminates by const_formals.length - index
-{
+    terminates by const_formals.length - index {
     match index >= count || index >= const_formals.length {
         true -> const_formals.length,
         false ->
@@ -992,8 +981,7 @@ public machine const_scope_matches_loop(
     slot_symbol: u64
 ) -> bool
     requires index <= const_scope.length
-    terminates by const_scope.length - index
-{
+    terminates by const_scope.length - index {
     match index >= count || index >= const_scope.length {
         true -> false,
         false -> {

@@ -39,8 +39,7 @@ machine copy_fields_loop(
     idx: u64
 ) -> bool
     requires idx <= 6u64 && out.length >= 6u64
-    terminates by 6u64 - idx
-{
+    terminates by 6u64 - idx {
     match (idx < src.field_count) && (idx < 6u64) {
         false -> true,
         true -> {
@@ -60,8 +59,7 @@ machine append_erased_loop(
     write_idx: u64
 ) -> u64
     requires erased_idx <= 4u64
-    terminates by 4u64 - erased_idx
-{
+    terminates by 4u64 - erased_idx {
     match (erased_idx < src.erased_count) && (erased_idx < 4u64) {
         false -> write_idx,
         true -> {

@@ -47,8 +47,7 @@ machine win_x64_align_up(
     alignment: u64
 ) -> u64
     requires value <= 16777216, alignment > 0 && alignment <= 32768
-    ensures result <= 16809984
-{
+    ensures result <= 16809984 {
     let rem: u64 = value % alignment;
     transition rem == 0 {
         true -> value,
@@ -70,8 +69,7 @@ machine win_x64_sat_sub(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a
-{
+    ensures result <= a {
     transition a > b {
         true -> (a - b),
         _ -> 0
@@ -109,10 +107,12 @@ machine win_x64_classify_root(
         true -> check_shape(@signature.shapes[root]),
         _ -> invalid()
     }
+
     machine invalid(
     ) -> WinX64Classified {
         WinX64Classified { kind: 0, byte_size: 0, alignment: 0 }
     }
+
     machine check_shape(
         shape: @|abi|::ValueShape
     ) -> WinX64Classified {
@@ -121,6 +121,7 @@ machine win_x64_classify_root(
             _ -> invalid()
         }
     }
+
     machine check_zero(
         shape: @|abi|::ValueShape
     ) -> WinX64Classified {
@@ -129,6 +130,7 @@ machine win_x64_classify_root(
             _ -> by_class(shape)
         }
     }
+
     machine zero_shape(
         shape: @|abi|::ValueShape
     ) -> WinX64Classified {
@@ -137,6 +139,7 @@ machine win_x64_classify_root(
             _ -> invalid()
         }
     }
+
     machine zero_int(
         shape: @|abi|::ValueShape
     ) -> WinX64Classified {
@@ -145,6 +148,7 @@ machine win_x64_classify_root(
             _ -> invalid()
         }
     }
+
     machine by_class(
         shape: @|abi|::ValueShape
     ) -> WinX64Classified {
@@ -157,6 +161,7 @@ machine win_x64_classify_root(
                 }
         }
     }
+
     machine float_shape(
         shape: @|abi|::ValueShape
     ) -> WinX64Classified {
@@ -191,8 +196,7 @@ machine windows_x64_c_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
     ) -> bool
-        requires signature.parameter_count <= 32
-    {
+        requires signature.parameter_count <= 32 {
         plan.call.parameter_count = signature.parameter_count;
         plan.call.callback_materialization_count = 0;
         mutable st: WinX64PlacementState = WinX64PlacementState { ok: true, slot: 0, copy_offset: 32 };
@@ -208,8 +212,7 @@ machine windows_x64_c_signature(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState
     ) -> bool
-        requires signature.parameter_count <= 32
-    {
+        requires signature.parameter_count <= 32 {
         win_x64_place_parameters(signature, plan, st, 0, 32);
         transition st.ok {
             true -> finish_copies(plan, st, signature.parameter_count),
@@ -222,8 +225,7 @@ machine windows_x64_c_signature(
         st: @mutable WinX64PlacementState,
         count: u64
     ) -> bool
-        requires count <= 32
-    {
+        requires count <= 32 {
         let stack_slots: u64 = win_x64_sat_sub(st.slot, 4);
         transition stack_slots <= 32 {
             true -> reserve(plan, st, count, stack_slots),
@@ -237,8 +239,7 @@ machine windows_x64_c_signature(
         count: u64,
         stack_slots: u64
     ) -> bool
-        requires count <= 32, stack_slots <= 32
-    {
+        requires count <= 32, stack_slots <= 32 {
         st.copy_offset = 32 + stack_slots * 8;
         win_x64_reserve_indirect_copies(plan, st, 0, count, 32);
         st.ok
@@ -349,8 +350,7 @@ machine win_x64_place_parameters(
     remaining: u64
 )
     requires signature.parameter_count <= 32
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         !st.ok -> done(),
         ordinal == signature.parameter_count -> done(),
@@ -374,8 +374,7 @@ machine win_x64_place_parameters(
         ordinal: u64,
         remaining: u64
     )
-        requires signature.parameter_count <= 32, ordinal < 32, remaining > 0
-    {
+        requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
         let c: WinX64Classified = win_x64_classify_root(signature, signature.parameters[ordinal]);
         transition c.kind == 0 {
             true -> fail(st),
@@ -391,8 +390,7 @@ machine win_x64_place_parameters(
         c: WinX64Classified,
         remaining: u64
     )
-        requires signature.parameter_count <= 32, ordinal < 32, remaining > 0
-    {
+        requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
         transition {
             c.byte_size == 0 -> place_zero(signature, plan, st, ordinal, c, remaining),
             st.slot >= 33 -> fail(st),
@@ -410,8 +408,7 @@ machine win_x64_place_parameters(
         c: WinX64Classified,
         remaining: u64
     )
-        requires signature.parameter_count <= 32, ordinal < 32, remaining > 0
-    {
+        requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
         mutable place: |abi|::ValuePlacement;
         place.shape = win_x64_to_abi_shape(c);
         place.location_count = 0;
@@ -422,8 +419,7 @@ machine win_x64_place_parameters(
     machine indirect_pointer_for_slot(
         slot: u64
     ) -> |abi|::IndirectPointerLocation
-        requires slot < 33
-    {
+        requires slot < 33 {
         transition slot < 4 {
             true -> |abi|::IndirectPointerLocation::Register { register: windows_x64_scalar_argument_register(slot) },
             _ -> |abi|::IndirectPointerLocation::Stack { stack_byte_offset: 32 + (slot - 4) * 8, alignment: 8 }
@@ -434,8 +430,7 @@ machine win_x64_place_parameters(
         kind: u64,
         slot: u64
     ) -> |abi|::MachineRegister
-        requires slot < 4
-    {
+        requires slot < 4 {
         transition kind == 2 {
             true -> |abi|::MachineRegister::X86Xmm { index: slot },
             _ -> windows_x64_scalar_argument_register(slot)
@@ -450,8 +445,7 @@ machine win_x64_place_parameters(
         c: WinX64Classified,
         remaining: u64
     )
-        requires signature.parameter_count <= 32, ordinal < 32, st.slot < 33, remaining > 0
-    {
+        requires signature.parameter_count <= 32, ordinal < 32, st.slot < 33, remaining > 0 {
         mutable place: |abi|::ValuePlacement;
         place.shape = win_x64_to_abi_shape(c);
         place.location_count = 1;
@@ -475,8 +469,7 @@ machine win_x64_place_parameters(
         c: WinX64Classified,
         remaining: u64
     )
-        requires signature.parameter_count <= 32, ordinal < 32, st.slot < 4, remaining > 0
-    {
+        requires signature.parameter_count <= 32, ordinal < 32, st.slot < 4, remaining > 0 {
         mutable place: |abi|::ValuePlacement;
         place.shape = win_x64_to_abi_shape(c);
         place.location_count = 1;
@@ -498,8 +491,7 @@ machine win_x64_place_parameters(
         c: WinX64Classified,
         remaining: u64
     )
-        requires signature.parameter_count <= 32, ordinal < 32, st.slot >= 4, st.slot < 33, remaining > 0
-    {
+        requires signature.parameter_count <= 32, ordinal < 32, st.slot >= 4, st.slot < 33, remaining > 0 {
         mutable place: |abi|::ValuePlacement;
         place.shape = win_x64_to_abi_shape(c);
         place.location_count = 1;
@@ -523,8 +515,7 @@ machine win_x64_reserve_indirect_copies(
     remaining: u64
 )
     requires count <= 32
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         !st.ok -> done(),
         ordinal == count -> done(),
@@ -548,8 +539,7 @@ machine win_x64_reserve_indirect_copies(
         count: u64,
         remaining: u64
     )
-        requires count <= 32, ordinal < 32, remaining > 0
-    {
+        requires count <= 32, ordinal < 32, remaining > 0 {
         transition plan.call.parameters[ordinal].location_count == 1 {
             true -> check_loc(plan, st, ordinal, count, remaining),
             _ -> win_x64_reserve_indirect_copies(plan, st, ordinal + 1, count, remaining - 1)
@@ -563,8 +553,7 @@ machine win_x64_reserve_indirect_copies(
         count: u64,
         remaining: u64
     )
-        requires count <= 32, ordinal < 32, remaining > 0
-    {
+        requires count <= 32, ordinal < 32, remaining > 0 {
         let info: WinX64IndirectInfo = win_x64_read_indirect_info(@plan.call.parameters[ordinal].locations[0]);
         transition info.has_copy && st.copy_offset <= 16777216 && info.byte_size <= 65535 && info.alignment > 0 && info.alignment <= 32768 {
             true -> reserve(plan, st, ordinal, count, info.byte_size, info.alignment, remaining),
@@ -581,8 +570,7 @@ machine win_x64_reserve_indirect_copies(
         alignment: u64,
         remaining: u64
     )
-        requires count <= 32, ordinal < 32, st.copy_offset <= 16777216, byte_size <= 65535, alignment > 0 && alignment <= 32768, remaining > 0
-    {
+        requires count <= 32, ordinal < 32, st.copy_offset <= 16777216, byte_size <= 65535, alignment > 0 && alignment <= 32768, remaining > 0 {
         let offset: u64 = win_x64_align_up(st.copy_offset, 16);
         let updated: |abi|::ValueLocation = win_x64_rewrite_indirect_copy(@plan.call.parameters[ordinal].locations[0], offset);
         plan.call.parameters[ordinal].locations[0] = updated;
@@ -631,6 +619,7 @@ machine win_x64_rewrite_indirect_copy(
                 alignment: 1
             }
     }
+
     machine copy_pointer(
         ptr: @|abi|::IndirectPointerLocation
     ) -> |abi|::IndirectPointerLocation {
@@ -671,18 +660,19 @@ machine windows_x64_scalar_signature(
         true -> completion(signature, plan),
         _ -> false
     }
+
     machine completion(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
     ) -> bool
-        requires signature.parameter_count <= 4
-    {
+        requires signature.parameter_count <= 4 {
         plan.call.parameter_count = signature.parameter_count;
         transition signature.has_result {
             true -> result_index(signature, plan),
             _ -> windows_x64_scalar_parameters(signature, plan, 0, 4)
         }
     }
+
     machine result_index(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
@@ -692,6 +682,7 @@ machine windows_x64_scalar_signature(
             _ -> false
         }
     }
+
     machine result_shape(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -702,6 +693,7 @@ machine windows_x64_scalar_signature(
             _ -> false
         }
     }
+
     machine result_integer(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -712,6 +704,7 @@ machine windows_x64_scalar_signature(
             _ -> false
         }
     }
+
     machine result_place(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -729,13 +722,13 @@ machine windows_x64_scalar_parameters(
     ordinal: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         ordinal == signature.parameter_count -> true,
         ordinal < signature.parameter_count && ordinal < 4 && remaining > 0 -> root(signature, plan, ordinal, remaining, signature.parameters[ordinal]),
         _ -> false
     }
+
     machine root(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -743,13 +736,13 @@ machine windows_x64_scalar_parameters(
         remaining: u64,
         root: u64
     ) -> bool
-        requires ordinal < 4, remaining > 0
-    {
+        requires ordinal < 4, remaining > 0 {
         transition root < signature.shape_count && root < 256 {
             true -> shape(signature, plan, ordinal, remaining, @signature.shapes[root]),
             _ -> false
         }
     }
+
     machine shape(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -757,14 +750,14 @@ machine windows_x64_scalar_parameters(
         remaining: u64,
         shape: @|abi|::ValueShape
     ) -> bool
-        requires ordinal < 4, remaining > 0
-    {
+        requires ordinal < 4, remaining > 0 {
         transition shape.class {
             |abi|::ValueClass::Integer -> integer(signature, plan, ordinal, remaining, shape),
             |abi|::ValueClass::Reference -> reference(signature, plan, ordinal, remaining, shape),
             _ -> false
         }
     }
+
     machine integer(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -772,13 +765,13 @@ machine windows_x64_scalar_parameters(
         remaining: u64,
         shape: @|abi|::ValueShape
     ) -> bool
-        requires ordinal < 4, remaining > 0
-    {
+        requires ordinal < 4, remaining > 0 {
         transition (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size {
             true -> place(signature, plan, ordinal, remaining, shape.byte_size),
             _ -> false
         }
     }
+
     machine reference(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -786,13 +779,13 @@ machine windows_x64_scalar_parameters(
         remaining: u64,
         shape: @|abi|::ValueShape
     ) -> bool
-        requires ordinal < 4, remaining > 0
-    {
+        requires ordinal < 4, remaining > 0 {
         transition shape.byte_size == 8 && shape.alignment == 8 {
             true -> place(signature, plan, ordinal, remaining, 8),
             _ -> false
         }
     }
+
     machine place(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -800,8 +793,7 @@ machine windows_x64_scalar_parameters(
         remaining: u64,
         bytes: u64
     ) -> bool
-        requires ordinal < 4, remaining > 0
-    {
+        requires ordinal < 4, remaining > 0 {
         plan.call.parameters[ordinal] = windows_x64_register_place(bytes, windows_x64_scalar_argument_register(ordinal));
         windows_x64_scalar_parameters(signature, plan, ordinal + 1, remaining - 1)
     }
@@ -810,8 +802,7 @@ machine windows_x64_scalar_parameters(
 machine windows_x64_scalar_argument_register(
     ordinal: u64
 ) -> |abi|::MachineRegister
-    requires ordinal < 4
-{
+    requires ordinal < 4 {
     transition ordinal {
         0 -> |abi|::MachineRegister::X86Rcx,
         1 -> |abi|::MachineRegister::X86Rdx,

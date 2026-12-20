@@ -63,8 +63,7 @@ machine candidates_span_multiple_traits_loop(
     index: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || index >= candidates.length {
         true -> false,
         false ->
@@ -85,8 +84,7 @@ machine match_realizations_for_candidate_loop(
     selected_machine: u32,
     remaining: u64
 ) -> OverloadMatchSummary
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || index >= realizations.length {
         true ->
             OverloadMatchSummary {
@@ -137,8 +135,7 @@ machine match_candidates_by_shape_loop(
     selected_machine: u32,
     remaining: u64
 ) -> OverloadMatchSummary
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || cand_index >= candidates.length {
         true ->
             OverloadMatchSummary {
@@ -236,8 +233,7 @@ machine row_table_contains_loop(
     index: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || index >= rows.length {
         true -> false,
         false -> {
@@ -313,8 +309,7 @@ machine closure_contains_trait_step(
     index: u64
 ) -> bool
     requires index <= closure_traits.length
-    terminates by closure_traits.length - index
-{
+    terminates by closure_traits.length - index {
     match index >= closure_traits.length {
         true -> false,
         false ->
@@ -333,8 +328,7 @@ machine any_qualifier_in_closure_step(
 ) -> bool
     requires len <= qualifiers.length
     requires index <= len
-    terminates by len - index
-{
+    terminates by len - index {
     match index >= len {
         true -> false,
         false ->
@@ -356,8 +350,7 @@ machine compact_inherited_qualifiers_step(
     requires read_idx <= len
     requires write_idx <= read_idx
     ensures result <= len
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx >= len {
         true -> write_idx,
         false -> {
@@ -384,8 +377,7 @@ public machine filter_inherited_qualifiers_in_place(
     closure_traits: @[u32]
 ) -> u64
     requires len <= qualifiers.length
-    ensures result <= len
-{
+    ensures result <= len {
     match len == 0u64 {
         true -> 0u64,
         false ->
@@ -409,8 +401,7 @@ machine overload_param_meta_step(
     requires len <= supplied_is_const.length
     requires len <= supplied_relevance.length
     requires index <= len
-    terminates by len - index
-{
+    terminates by len - index {
     match index >= len {
         true -> true,
         false ->

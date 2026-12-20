@@ -65,8 +65,7 @@ public machine reset_const_cache(
         reg_index: u64
     )
         requires reg_index <= flags.length
-        terminates by flags.length - reg_index
-    {
+        terminates by flags.length - reg_index {
         transition reg_index < flags.length {
             false -> {},
             true -> {
@@ -84,8 +83,7 @@ machine find_known_const(
     reg_index: u64
 ) -> u8
     requires reg_index <= valid.length && valid.length == values.length && valid.length <= 32u64
-    terminates by valid.length - reg_index
-{
+    terminates by valid.length - reg_index {
     transition {
         reg_index >= valid.length -> 255u8,
         valid[reg_index] && values[reg_index] == bits -> reg_index as u8,

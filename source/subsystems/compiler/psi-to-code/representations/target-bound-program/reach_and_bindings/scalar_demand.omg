@@ -80,8 +80,7 @@ machine find_formal_requires_storage_loop(
     idx: u64
 ) -> bool
     requires idx <= formals.length
-    terminates by formals.length - idx
-{
+    terminates by formals.length - idx {
     match idx < formals.length {
         false -> true,
         true ->
@@ -112,8 +111,7 @@ machine paths_equal_loop(
     requires a_start <= 4096u64 && b_start <= 4096u64 && len <= 4096u64
     requires a_start + len <= segments.length && b_start + len <= segments.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true ->
@@ -133,8 +131,7 @@ machine matches_checked_borrow_arg_loop(
     requires proj.path_start <= 4096u64 && proj.path_len <= 4096u64
     requires proj.path_start + proj.path_len <= segments.length
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx < args.length {
         false -> false,
         true -> {
@@ -201,8 +198,7 @@ machine u32_nondecreasing_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx < items.length {
         false -> true,
         true ->
@@ -230,8 +226,7 @@ machine contains_sorted_u32_loop(
     rem: u64
 ) -> bool
     requires lo <= hi && hi <= items.length
-    terminates by rem
-{
+    terminates by rem {
     match rem > 0u64 && lo < hi {
         false -> false,
         true -> {
@@ -270,8 +265,7 @@ machine shift_right_u32_loop(
     cur: u64
 ) -> bool
     requires pos <= cur && cur < buf.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     match cur > pos {
         false -> true,
         true -> {
@@ -290,8 +284,7 @@ machine find_insert_pos_u32_bsearch(
 ) -> u64
     requires count <= buf.length && lo <= count && span <= count - lo
     ensures result <= count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -322,8 +315,7 @@ public machine insert_unique_sorted_u32(
     val: u32
 ) -> DemandCountOutcome
     requires count <= buf.length
-    ensures result.count <= buf.length
-{
+    ensures result.count <= buf.length {
     let pos: u64 = find_insert_pos_u32_bsearch(@buf[..], count, val, 0u64, count);
     match pos < count {
         true ->
@@ -359,8 +351,7 @@ machine contains_sorted_u64_loop(
     rem: u64
 ) -> bool
     requires len <= items.length && lo <= hi && hi <= len
-    terminates by rem
-{
+    terminates by rem {
     match rem > 0u64 && lo < hi {
         false -> false,
         true -> {
@@ -390,8 +381,7 @@ machine u32_sift_down(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -427,8 +417,7 @@ machine u32_build_heap(
     cursor: u64
 )
     requires value_count <= values.length && cursor <= value_count
-    terminates by cursor
-{
+    terminates by cursor {
     match cursor > 0u64 {
         false -> {},
         true -> {
@@ -444,8 +433,7 @@ machine u32_drain_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size > 1u64 {
         false -> {},
         true -> {
@@ -467,8 +455,7 @@ machine u32_compact_sorted(
 ) -> u64
     requires len <= buf.length && write_len >= 1u64 && write_len <= read_index && read_index <= len
     ensures result <= len
-    terminates by len - read_index
-{
+    terminates by len - read_index {
     transition read_index < len {
         false -> write_len,
         true -> {
@@ -489,8 +476,7 @@ machine sort_dedup_u32(
     len: u64
 ) -> u64
     requires len <= buf.length
-    ensures result <= len
-{
+    ensures result <= len {
     match len <= 1u64 {
         true -> len,
         false -> {
@@ -507,8 +493,7 @@ machine append_u32_compacting(
     val: u32
 ) -> DemandCountOutcome
     requires count <= buf.length
-    ensures result.count <= buf.length
-{
+    ensures result.count <= buf.length {
     match count < buf.length {
         true -> {
             buf[count] = val;
@@ -538,8 +523,7 @@ machine u64_sift_down(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -575,8 +559,7 @@ machine u64_build_heap(
     cursor: u64
 )
     requires value_count <= values.length && cursor <= value_count
-    terminates by cursor
-{
+    terminates by cursor {
     match cursor > 0u64 {
         false -> {},
         true -> {
@@ -592,8 +575,7 @@ machine u64_drain_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size > 1u64 {
         false -> {},
         true -> {
@@ -615,8 +597,7 @@ machine u64_compact_sorted(
 ) -> u64
     requires len <= buf.length && write_len >= 1u64 && write_len <= read_index && read_index <= len
     ensures result <= len
-    terminates by len - read_index
-{
+    terminates by len - read_index {
     transition read_index < len {
         false -> write_len,
         true -> {
@@ -637,8 +618,7 @@ machine sort_dedup_u64(
     len: u64
 ) -> u64
     requires len <= buf.length
-    ensures result <= len
-{
+    ensures result <= len {
     match len <= 1u64 {
         true -> len,
         false -> {
@@ -655,8 +635,7 @@ machine append_u64_compacting(
     val: u64
 ) -> DemandCountOutcome
     requires count <= buf.length
-    ensures result.count <= buf.length
-{
+    ensures result.count <= buf.length {
     match count < buf.length {
         true -> {
             buf[count] = val;
@@ -688,8 +667,7 @@ machine collect_borrowed_slices_loop(
 ) -> DemandCountOutcome
     requires idx <= formals.length && count <= out_places.length
     ensures result.count <= out_places.length
-    terminates by formals.length - idx
-{
+    terminates by formals.length - idx {
     match idx < formals.length {
         false -> DemandCountOutcome { status: DEMAND_OK, count: count },
         true -> {
@@ -730,8 +708,7 @@ machine shift_right_u64_loop(
     cur: u64
 ) -> bool
     requires pos <= cur && cur < buf.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     match cur > pos {
         false -> true,
         true -> {
@@ -750,8 +727,7 @@ machine find_insert_pos_u64_bsearch(
 ) -> u64
     requires count <= buf.length && lo <= count && span <= count - lo
     ensures result <= count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -782,8 +758,7 @@ public machine insert_unique_sorted_u64(
     val: u64
 ) -> DemandCountOutcome
     requires count <= buf.length
-    ensures result.count <= buf.length
-{
+    ensures result.count <= buf.length {
     let pos: u64 = find_insert_pos_u64_bsearch(@buf[..], count, val, 0u64, count);
     match pos < count {
         true ->
@@ -829,8 +804,7 @@ machine collect_extents_loop(
 ) -> DemandCountOutcome
     requires idx <= extent_apps.length && count <= out_apps.length
     ensures result.count <= out_apps.length
-    terminates by extent_apps.length - idx
-{
+    terminates by extent_apps.length - idx {
     match idx < extent_apps.length {
         false -> DemandCountOutcome { status: DEMAND_OK, count: count },
         true -> {
@@ -853,8 +827,7 @@ machine collect_reads_loop(
 ) -> DemandCountOutcome
     requires idx <= reads.length && count <= out_apps.length
     ensures result.count <= out_apps.length
-    terminates by reads.length - idx
-{
+    terminates by reads.length - idx {
     match idx < reads.length {
         false -> DemandCountOutcome { status: DEMAND_OK, count: count },
         true -> {
@@ -883,8 +856,7 @@ machine collect_catalog_loop(
 ) -> DemandCountOutcome
     requires idx <= catalog_rows.length && count <= out_apps.length
     ensures result.count <= out_apps.length
-    terminates by catalog_rows.length - idx
-{
+    terminates by catalog_rows.length - idx {
     match idx < catalog_rows.length {
         false -> DemandCountOutcome { status: DEMAND_OK, count: count },
         true -> {

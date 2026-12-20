@@ -5,8 +5,7 @@ public machine find_scalar_domain_idx(
     domains: @[|c|::ScalarDomainRow],
     target_id: u64
 ) -> |c|::FoundIdx
-    ensures result.found == false || result.index < domains.length
-{
+    ensures result.found == false || result.index < domains.length {
     |c|::find_scalar_domain_idx(domains, target_id)
 }
 
@@ -38,8 +37,7 @@ public machine finalize_establishment_routes(
     remap_scratch: @mutable [u64]
 ) -> |r|::EstablishmentRoutesOutcome
     requires route_count <= routes.length
-    requires issuer_count <= issuers.length
-{
+    requires issuer_count <= issuers.length {
     |r|::finalize_establishment_routes(issuance_kind, routes, route_count, issuers, issuer_count, remap_scratch)
 }
 

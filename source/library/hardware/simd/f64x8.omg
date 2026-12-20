@@ -73,8 +73,7 @@ public machine from_le_bytes(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<f64, 8>
-    requires source.length >= 64u64 && offset <= source.length - 64u64
-{
+    requires source.length >= 64u64 && offset <= source.length - 64u64 {
     let lo: |simd|::Lanes<f64, 4> = |f64x4|::from_le_bytes(source, offset);
     let hi: |simd|::Lanes<f64, 4> = |f64x4|::from_le_bytes(source, offset + 32u64);
     from_halves(@lo, @hi)
@@ -85,8 +84,7 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<f64, 8>
 )
-    requires destination.length >= 64u64 && offset <= destination.length - 64u64
-{
+    requires destination.length >= 64u64 && offset <= destination.length - 64u64 {
     let lo: |simd|::Lanes<f64, 4> = low(value);
     let hi: |simd|::Lanes<f64, 4> = high(value);
     |f64x4|::store_le_bytes(destination, offset, @lo);
@@ -137,8 +135,7 @@ public machine fma(
     b: @|simd|::Lanes<f64, 8>,
     c: @|simd|::Lanes<f64, 8>
 ) -> |simd|::Lanes<f64, 8>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
     let a0: |simd|::Lanes<f64, 4> = low(a);
     let b0: |simd|::Lanes<f64, 4> = low(b);
     let c0: |simd|::Lanes<f64, 4> = low(c);

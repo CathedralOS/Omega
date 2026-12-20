@@ -8,8 +8,7 @@ public machine mm_cmpgt_epi64(
     left: @|reg|::M128i,
     right: @|reg|::M128i
 ) -> |reg|::M128i
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_2)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_2) {
     let left_lanes: [u64; 2] = |reg|::m128i_to_u64x2(left);
     let right_lanes: [u64; 2] = |reg|::m128i_to_u64x2(right);
     mutable output: [u64; 2];
@@ -22,8 +21,7 @@ asm machine vpcmpgtq(
     left: @[u64; 2],
     right: @[u64; 2]
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_2)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_2) {
     vpcmpgtq $destination, left, right;
     ret;
 }

@@ -82,8 +82,7 @@ public machine capture(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     queue: @mutable Queue
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     clear(queue);
     let count: u64 = execution.dependencies.native.formation_count;
     let first: |bundle|::Source = library.batch.sources[0];
@@ -154,8 +153,7 @@ machine visit(
     cursor: u64,
     count: u64
 ) -> bool
-    requires cursor <= count
-{
+    requires cursor <= count {
     let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@input_slabs.typed_pages);
     let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@input_slabs.additional);
     visit_loop(execution, build, inputs, typed_pages, additional, scratch, queue, cursor, count)
@@ -173,8 +171,7 @@ machine visit_loop(
     count: u64
 ) -> bool
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition {
         cursor == count -> true,
         cursor >= execution.dependencies.native.formations.length || cursor >= queue.by_formation.length -> false,
@@ -309,8 +306,7 @@ machine lookup(
     index: u64
 ) -> u64
     requires index <= queue.count
-    terminates by queue.count - index
-{
+    terminates by queue.count - index {
     transition {
         index == queue.count || index >= queue.pages.length -> index,
         queue.pages[index].source_id == id && queue.pages[index].generation == generation && queue.pages[index].ordinal == ordinal -> index,
@@ -331,8 +327,7 @@ machine pin(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     queue: @mutable Queue
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     let joined: |pages|::Pages = |pages|::join(
         library,
         0,
@@ -408,8 +403,7 @@ machine check_pages(
 ) -> bool
     requires index <= limit
     terminates by limit - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         index == limit -> queue.checked == execution.dependencies.native.formation_count,
         index >= queue.pages.length -> false,
@@ -476,8 +470,7 @@ machine verify_group(
 ) -> bool
     requires cursor <= count
     terminates by count - cursor
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         cursor == count -> true,
         cursor >= queue.by_formation.length || cursor >= queue.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,

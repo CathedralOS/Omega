@@ -17,8 +17,7 @@ public trait CallPlansTests {
 public data CallPlansTestFn = machine() crashes? Trap;
 
 public machine run_call_plans_test<const Test: CallPlansTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -26,8 +25,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_true(
 
 public machine test_floating_control_plan_validates_envelope_alignment_and_spans()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let block_inst_ids: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     let homes: [|fc|::BoundaryLocalSlot; 1] = [|fc|::BoundaryLocalSlot { is_boundary: true, operation: 77u64, byte_size: 8u64, alignment: 8u64 }];
     let placements: [|fc|::FrameLocalPlacement; 1] = [|fc|::FrameLocalPlacement { is_boundary: true, operation: 77u64, size_bytes: 8u64, alignment_bytes: 8u64, frame_offset_bytes: 32u64 }];
@@ -109,8 +106,7 @@ public machine test_floating_control_plan_validates_envelope_alignment_and_spans
 
 public machine test_foreign_scalar_argument_spans_cover_register_and_remat_stack_paths()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let call_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
     let vregs: [|fc|::ArgVirtualRegMeta; 3] = [
         |fc|::ArgVirtualRegMeta {
@@ -270,8 +266,7 @@ public machine test_foreign_scalar_argument_spans_cover_register_and_remat_stack
 
 public machine test_internal_scalar_call_result_validates_authored_tail_and_call_scalar()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machine_rows: [|ic|::MachineIndexRow; 3] = [
         |ic|::MachineIndexRow { machine_id: 1u64, payload_index: 10u64 },
         |ic|::MachineIndexRow { machine_id: 2u64, payload_index: 20u64 },
@@ -376,8 +371,7 @@ public machine test_internal_scalar_call_result_validates_authored_tail_and_call
 
 public machine test_established_and_block_view_custody_validates_carriers_and_rejects_red_zone()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let arg: |ic|::ViewArgumentSpec = |ic|::ViewArgumentSpec {
         place: 4u64,
         root_structural_type: 12u64,
@@ -452,8 +446,7 @@ public machine test_established_and_block_view_custody_validates_carriers_and_re
 
 public machine test_primitive_locals_establishment_argument_and_frame_location()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Primitive size table.
     assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 8u16) == 1u8);
     assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 16u16) == 2u8);
@@ -601,8 +594,7 @@ public machine test_primitive_locals_establishment_argument_and_frame_location()
 
 public machine test_descriptor_input_guard_validation()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let spec: |di|::DescriptorGuardSpec = |di|::DescriptorGuardSpec {
         has_guard: true,
         has_operation: true,
@@ -717,8 +709,7 @@ public machine test_descriptor_input_guard_validation()
 
 public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_op: |fc|::TransportOperand = |fc|::empty_transport_operand();
     let slots: [|fc|::SpillSlotRecord; 1] = [|fc|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 }];
 
@@ -1301,8 +1292,7 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
 
 public machine test_call_plans_fail_closed_guards()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. foreign_calls: derive_floating_control_plan enforces save_position < call_position < restore_position
     //    and block_inst_ids[call_position] == call_inst_id.
     let block_ids: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
@@ -2003,8 +1993,7 @@ public machine test_call_plans_fail_closed_guards()
 
 public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_op: |fc|::TransportOperand = |fc|::empty_transport_operand();
     let empty_rows: |fc|::SpillRows = |fc|::SpillRows {
         word: |fc|::empty_spill_row_spec(),
@@ -2367,8 +2356,7 @@ public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
 
 public machine test_foreign_call_durable_homes_and_producer_resolution()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted candidates with duplicate op 100 and unaligned sizes -> sorted by inst_id, deduped, 8-byte aligned.
     let cands: [|fct|::DurableProducerCandidate; 4] = [
         |fct|::DurableProducerCandidate { instruction_id: 20u32, operation_id: 200u64, byte_size: 4u32 },
@@ -2421,8 +2409,7 @@ public machine test_foreign_call_durable_homes_and_producer_resolution()
 
 public machine test_foreign_call_result_counts_normalization_and_provenance()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_locs: [u8; 0] = [];
     let reg_pair: [u8; 2] = [|fct|::RESULT_LOC_REGISTER, |fct|::RESULT_LOC_REGISTER];
     let mixed_locs: [u8; 2] = [|fct|::RESULT_LOC_REGISTER, |fct|::RESULT_LOC_STACK];
@@ -2520,8 +2507,7 @@ public machine test_foreign_call_result_counts_normalization_and_provenance()
 
 public machine test_foreign_call_structural_result_indirect_and_direct_capture()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ScalarReferenceLayout::NATIVE vs ordinary structural layout check.
     let sref_ok: |fcr|::StructuralResultLayoutCheck = |fcr|::StructuralResultLayoutCheck {
         has_scalar_ref_codec: true,
@@ -2703,8 +2689,7 @@ public machine test_foreign_call_structural_result_indirect_and_direct_capture()
 
 public machine test_foreign_call_scalar_result_custody_and_durable_lookup()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let offsets: [|fct|::DurableHomeOffset; 2] = [
         |fct|::DurableHomeOffset { operation_id: 100u64, byte_offset: 0u32 },
         |fct|::DurableHomeOffset { operation_id: 200u64, byte_offset: 16u32 }
@@ -2769,8 +2754,7 @@ public machine test_foreign_call_scalar_result_custody_and_durable_lookup()
 
 public machine test_internal_call_incoming_location_and_parameter_homes()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
         kind: |icp|::LOC_REGISTER,
         register_id: 2u32,
@@ -2917,8 +2901,7 @@ public machine test_internal_call_incoming_location_and_parameter_homes()
 
 public machine test_internal_call_published_call_and_owned_span()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reg_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
         kind: |icp|::LOC_REGISTER,
         register_id: 1u32,
@@ -3077,8 +3060,7 @@ public machine test_internal_call_published_call_and_owned_span()
 
 public machine test_wired_all_call_plans_entrypoints()
     satisfies CallPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. descriptor_input
     mutable spec: |di|::DescriptorGuardSpec;
     spec.has_operation = false;

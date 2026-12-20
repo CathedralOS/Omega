@@ -60,8 +60,7 @@ machine is_strictly_ascending_slice_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     transition (idx == arr.length) {
         true -> true,
         false -> {
@@ -87,8 +86,7 @@ machine all_member_kinds_valid_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= kinds.length
-    terminates by kinds.length - idx
-{
+    terminates by kinds.length - idx {
     transition (idx == kinds.length) {
         true -> true,
         false -> {
@@ -139,8 +137,7 @@ machine filter_catalog_slice_loop(
 ) -> u64
     requires idx <= kinds.length
     requires kept <= idx
-    terminates by kinds.length - idx
-{
+    terminates by kinds.length - idx {
     transition (idx >= kinds.length) {
         true -> kept,
         false -> {
@@ -193,8 +190,7 @@ machine project_member_slice_loop(
     requires idx <= entries.length
     requires projected <= idx
     requires blobs <= projected
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> MemberProjectPlan {
                 status: PROJ_OK,
@@ -338,8 +334,7 @@ machine merge_sorted_union_slice_loop(
     requires declaration_index <= declaration_ids.length
     requires member_index <= member_blob_ids.length
     requires unique_count <= declaration_index + member_index
-    terminates by declaration_ids.length - declaration_index + (member_blob_ids.length - member_index)
-{
+    terminates by declaration_ids.length - declaration_index + (member_blob_ids.length - member_index) {
     let has_decl: bool = declaration_index < declaration_ids.length;
     let has_member: bool = member_index < member_blob_ids.length;
     transition (!has_decl && !has_member) {
@@ -437,8 +432,7 @@ machine hydrate_member_merge_slice_loop(
     requires member_index <= member_ids.length
     requires opened_index <= opened_ids.length
     requires hydrated_blobs <= member_index
-    terminates by member_ids.length - member_index + (opened_ids.length - opened_index)
-{
+    terminates by member_ids.length - member_index + (opened_ids.length - opened_index) {
     transition (member_index >= member_ids.length) {
         true -> HydrationResult { status: HYDRATE_OK, hydrated_blobs: hydrated_blobs },
         false -> {

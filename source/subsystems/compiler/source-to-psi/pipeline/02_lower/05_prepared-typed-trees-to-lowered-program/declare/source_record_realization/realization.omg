@@ -74,8 +74,7 @@ public machine copy_coords_loop(
     requires symbols.length == field_ids.length
     requires symbols.length <= out.length
     requires idx <= symbols.length
-    terminates by symbols.length - idx
-{
+    terminates by symbols.length - idx {
     match idx >= symbols.length {
         true -> true,
         false -> {
@@ -92,8 +91,7 @@ public machine is_strictly_sorted_coords_loop(
 ) -> bool
     requires count <= coords.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match count <= 1u64 || idx >= count - 1u64 {
         true -> true,
         false ->
@@ -110,8 +108,7 @@ machine sift_down_coords(
     root_index: u64
 )
     requires heap_len <= coords.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -147,8 +144,7 @@ machine build_coords_heap(
     remaining: u64
 )
     requires count <= coords.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -164,8 +160,7 @@ machine extract_coords_heap(
     heap_len: u64
 )
     requires heap_len <= coords.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -183,8 +178,7 @@ public machine sort_coords_heapsort(
     coords: @mutable [FieldCoord],
     count: u64
 )
-    requires count <= coords.length
-{
+    requires count <= coords.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -201,8 +195,7 @@ public machine has_duplicate_coords_loop(
 ) -> bool
     requires count <= coords.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match count <= 1u64 || idx >= count - 1u64 {
         true -> false,
         false ->
@@ -219,8 +212,7 @@ public machine build_field_coordinates(
     field_ids: @[u64],
     out: @mutable [FieldCoord]
 ) -> CoordBuildResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match symbols.length != field_ids.length || symbols.length > out.length {
         true -> CoordBuildResult { status: RL_MALFORMED, count: 0u64 },
         false ->
@@ -259,8 +251,7 @@ public machine lookup_coord_loop(
 ) -> CoordLookupResult
     requires low_index <= coords.length
     requires remaining_span <= coords.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> CoordLookupResult { status: RL_MALFORMED, field_id: 0u64 },
         false -> {
@@ -296,8 +287,7 @@ public machine lookup_field_coordinate(
     count: u64,
     symbol: u64
 ) -> CoordLookupResult
-    requires count <= coords.length
-{
+    requires count <= coords.length {
     match count == 0u64 {
         true -> CoordLookupResult { status: RL_MALFORMED, field_id: 0u64 },
         false -> lookup_coord_loop(coords, symbol, 0u64, count)
@@ -328,8 +318,7 @@ public machine publish_record_fields_loop(
     requires idx <= source.length
     terminates by source.length - idx
     ensures result.arg_count <= out_args.length
-    ensures result.placement_count <= out_placements.length
-{
+    ensures result.placement_count <= out_placements.length {
     match idx >= source.length {
         true ->
             match source.length != field_coord_count || source.length != schema_coord_count {
@@ -408,8 +397,7 @@ public machine publish_record_fields(
     requires schema_coord_count <= schema_coords.length
     requires placement_base <= out_placements.length
     ensures result.arg_count <= out_args.length
-    ensures result.placement_count <= out_placements.length
-{
+    ensures result.placement_count <= out_placements.length {
     match source.length != plan_field_symbols.length || source.length != plan_schema_symbols.length || source.length > out_args.length || source.length > out_placements.length - placement_base {
         true -> PublishResult {
                 status: RL_MALFORMED,
@@ -450,8 +438,7 @@ public machine publish_sum_single_field(
     requires schema_coord_count <= schema_coords.length
     requires placement_base <= out_placements.length
     ensures result.arg_count <= out_args.length
-    ensures result.placement_count <= out_placements.length
-{
+    ensures result.placement_count <= out_placements.length {
     match field_coord_count != 1u64 || schema_coord_count != 1u64 || out_args.length < 1u64 || placement_base >= out_placements.length {
         true -> PublishResult {
                 status: RL_MALFORMED,
@@ -497,8 +484,7 @@ public machine find_arg_by_key_loop(
     requires count <= args.length
     requires idx <= count
     terminates by count - idx
-    ensures result <= count
-{
+    ensures result <= count {
     match idx >= count {
         true -> count,
         false ->
@@ -519,8 +505,7 @@ public machine collect_overlay_members_loop(
     requires arg_count <= args.length
     requires specs.length <= out.length
     requires idx <= specs.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     match idx >= specs.length {
         true -> CoordBuildResult { status: RL_OK, count: specs.length },
         false -> {

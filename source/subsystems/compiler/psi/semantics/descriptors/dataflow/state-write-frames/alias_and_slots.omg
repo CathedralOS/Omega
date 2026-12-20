@@ -21,8 +21,7 @@ machine root_lower_bound(
 ) -> u64
     requires start <= rows.length && span <= rows.length - start
     ensures result <= rows.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> start,
         false -> {
@@ -47,8 +46,7 @@ machine roots_strictly_sorted_step(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> true,
         true ->
@@ -77,8 +75,7 @@ public machine index_root(
     storage: RootStorage
 ) -> u64
     requires count < rows.length
-    ensures result <= rows.length && result <= count + 1u64
-{
+    ensures result <= rows.length && result <= count + 1u64 {
     transition root == 0u64 || storage == RootStorage::Dependent || !roots_strictly_sorted(@rows[..count]) {
         true -> count,
         false -> {
@@ -103,8 +100,7 @@ public machine index_root(
         entry: RootAlias
     )
         requires position <= cursor && cursor < rows.length
-        terminates by cursor - position
-    {
+        terminates by cursor - position {
         transition cursor == position {
             true -> {
                 rows[position] = entry;
@@ -190,8 +186,7 @@ machine alias_step(
     update: u64,
     outermost: u64
 ) -> AliasStep
-    requires prior < existing.length || update < updates.length
-{
+    requires prior < existing.length || update < updates.length {
     let order: i8 = match {
         prior >= existing.length -> 1i8,
         update >= updates.length -> -1i8,
@@ -258,8 +253,7 @@ machine existing_paths_valid_and_sorted(
     idx: u64
 ) -> bool
     requires idx <= existing.length
-    terminates by existing.length - idx
-{
+    terminates by existing.length - idx {
     transition idx < existing.length {
         false -> true,
         true -> {
@@ -286,8 +280,7 @@ machine updates_valid_and_sorted(
     idx: u64
 ) -> bool
     requires idx <= updates.length
-    terminates by updates.length - idx
-{
+    terminates by updates.length - idx {
     transition idx < updates.length {
         false -> true,
         true -> {
@@ -343,8 +336,7 @@ machine apply_alias_updates(
     ) -> AliasBatch
         requires prior <= existing.length && update <= updates.length
         requires written <= output.length
-        terminates by 0u128 + ((existing.length - prior) as u128) + ((updates.length - update) as u128)
-    {
+        terminates by 0u128 + ((existing.length - prior) as u128) + ((updates.length - update) as u128) {
         transition {
             prior < existing.length && existing[prior].len > |paths|::RD_MAX_SEGMENTS -> AliasBatch::InvalidPath,
             update < updates.length && updates[update].path.len > |paths|::RD_MAX_SEGMENTS -> AliasBatch::InvalidPath,
@@ -412,8 +404,7 @@ public data StorageCoordinate [copy] {
 public machine singular_coordinate(
     resolution: StorageResolution
 ) -> StorageCoordinate
-    reaches none
-{
+    reaches none {
     match resolution {
         StorageResolution::Missing -> StorageCoordinate::Missing,
         StorageResolution::Unique { location as local } -> local_handle(local),
@@ -428,8 +419,7 @@ public machine singular_coordinate(
     machine local_handle(
         location: u64
     ) -> StorageCoordinate
-        reaches none
-    {
+        reaches none {
         match location == 0u64 {
             true -> StorageCoordinate::Missing,
             false -> StorageCoordinate::Local { location: location }
@@ -439,8 +429,7 @@ public machine singular_coordinate(
     machine projected_handle(
         origin: u64
     ) -> StorageCoordinate
-        reaches none
-    {
+        reaches none {
         match origin == 0u64 {
             true -> StorageCoordinate::Missing,
             false -> StorageCoordinate::Projected { origin: origin }
@@ -451,8 +440,7 @@ public machine singular_coordinate(
 public machine local_coordinate(
     resolution: StorageResolution
 ) -> u64
-    reaches none
-{
+    reaches none {
     match singular_coordinate(resolution) {
         StorageCoordinate::Local { location as local } -> local,
         _ -> 0u64
@@ -465,8 +453,7 @@ public machine slot_coordinate(
     resolution: StorageResolution,
     carrier: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match singular_coordinate(resolution) {
         StorageCoordinate::Local { location as local } -> local,
         StorageCoordinate::Projected { origin as _origin } -> carrier,
@@ -478,8 +465,7 @@ public machine slot_coordinate(
 public machine resolution_is_unavailable(
     resolution: StorageResolution
 ) -> bool
-    reaches none
-{
+    reaches none {
     match resolution {
         StorageResolution::Unique { location as local } -> local == 0u64,
         StorageResolution::CapturedEntry { location as local, entry as captured } -> local == 0u64 || captured == 0u64,
@@ -497,8 +483,7 @@ public machine has_unknown_ancestor(
     unknown_prefixes: @[u64]
 ) -> bool
     reaches none
-    requires !root_may_have_unknown_projected || path_length < 2u64 || (path_length - 2u64) / 64u64 < unknown_prefixes.length
-{
+    requires !root_may_have_unknown_projected || path_length < 2u64 || (path_length - 2u64) / 64u64 < unknown_prefixes.length {
     transition path_length < 2u64 || !root_may_have_unknown_projected {
         true -> false,
         false -> {
@@ -519,8 +504,7 @@ public machine has_unknown_ancestor(
     ) -> bool
         reaches none
         requires count <= words.length
-        terminates by count
-    {
+        terminates by count {
         transition count == 0u64 {
             true -> false,
             false -> {
@@ -552,8 +536,7 @@ public machine merge_slot_entry(
     previous_excluded_by_case: bool,
     arriving_excluded_by_case: bool
 ) -> SlotMergeResult
-    reaches none
-{
+    reaches none {
     let unchanged: SlotMergeResult = SlotMergeResult { changed: false, value: previous };
     let unknown: SlotMergeResult = SlotMergeResult { changed: true, value: SlotValue::Unknown };
     match previous {
@@ -629,8 +612,7 @@ machine contents_bound(
 ) -> u64
     requires start <= entries.length && span <= entries.length - start
     ensures result <= entries.length
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> start,
         true -> {
@@ -668,8 +650,7 @@ machine contents_strictly_sorted_step(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition idx < entries.length {
         false -> true,
         true ->
@@ -695,8 +676,7 @@ public machine contents_get(
     root: u64,
     path_tag: u64
 ) -> ContentsHit
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     transition contents_strictly_sorted(@entries[..len]) {
         false -> ContentsHit { found: false, idx: 0u64, known: false, origin_mask: 0u64 },
         true -> {
@@ -726,8 +706,7 @@ public machine contents_for_root_range(
     root: u64
 ) -> ContentsRange
     requires count <= entries.length
-    ensures result.start <= count && result.end <= count
-{
+    ensures result.start <= count && result.end <= count {
     transition contents_strictly_sorted(@entries[..count]) {
         false -> ContentsRange { start: 0u64, end: 0u64 },
         true -> {
@@ -750,8 +729,7 @@ machine contents_shift_right(
 )
     requires position <= cursor
     requires cursor < entries.length
-    terminates by cursor - position
-{
+    terminates by cursor - position {
     match cursor > position {
         false -> {},
         true -> {
@@ -772,8 +750,7 @@ public machine contents_upsert(
     entry: ContentsEntry
 ) -> ContentsUpsertResult
     requires count <= entries.length
-    ensures result.new_len <= entries.length
-{
+    ensures result.new_len <= entries.length {
     write_contents(entries, count, entry, ContentsWrite::Replace)
 }
 
@@ -783,8 +760,7 @@ public machine contents_insert_or_merge(
     entry: ContentsEntry
 ) -> ContentsUpsertResult
     requires count <= entries.length
-    ensures result.new_len <= entries.length
-{
+    ensures result.new_len <= entries.length {
     write_contents(entries, count, entry, ContentsWrite::Merge)
 }
 
@@ -795,8 +771,7 @@ machine write_contents(
     operation: ContentsWrite
 ) -> ContentsUpsertResult
     requires count <= entries.length
-    ensures result.new_len <= entries.length
-{
+    ensures result.new_len <= entries.length {
     let unchanged: ContentsUpsertResult = ContentsUpsertResult { new_len: count, changed: false, inserted: false };
     transition contents_strictly_sorted(@entries[..count]) {
         false -> unchanged,
@@ -845,8 +820,7 @@ machine write_contents(
         root: u64,
         path_tag: u64
     ) -> u64
-        ensures result <= entries.length
-    {
+        ensures result <= entries.length {
         transition entries.length == 0u64 {
             true -> 0u64,
             false -> {
@@ -867,8 +841,7 @@ public machine contents_retain_drop_root(
     drop_root: u64
 ) -> u64
     requires count <= entries.length
-    ensures result <= count
-{
+    ensures result <= count {
     let removed: ContentsRange = contents_for_root_range(@entries[..], count, drop_root);
     transition removed.start >= removed.end {
         true -> count,
@@ -883,8 +856,7 @@ public machine contents_retain_drop_root(
     ) -> u64
         requires destination <= source && source <= count && count <= entries.length
         ensures result <= count
-        terminates by count - source
-    {
+        terminates by count - source {
         transition source < count && destination < count {
             true -> {
                 entries[destination] = entries[source];

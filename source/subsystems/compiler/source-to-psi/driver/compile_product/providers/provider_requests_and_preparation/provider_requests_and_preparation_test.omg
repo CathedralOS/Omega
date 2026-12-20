@@ -11,8 +11,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_formation_authors_and_product_application_classification()
     satisfies CompilerDriverProviderRequestsAndPreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let span: |reqs_mod|::RequestSpanKey = |reqs_mod|::RequestSpanKey { source_id: 0u64, span_start: 4u64, span_end: 9u64 };
     let req_service: |reqs_mod|::DeclaredRequestSummary = |reqs_mod|::DeclaredRequestSummary {
         operation: |reqs_mod|::OP_SERVICE_AUDIT,
@@ -81,8 +79,7 @@ public machine test_formation_authors_and_product_application_classification()
 
 public machine test_stage_roots_and_settled_selection_batch()
     satisfies CompilerDriverProviderRequestsAndPreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roots: [u64; 2] = [10u64, 11u64];
     let selected_ok: [u64; 3] = [10u64, 11u64, 12u64];
     let selected_missing: [u64; 1] = [10u64];
@@ -113,8 +110,7 @@ public machine test_stage_roots_and_settled_selection_batch()
 
 public machine test_wired_all_provider_requests_and_preparation_entrypoints()
     satisfies CompilerDriverProviderRequestsAndPreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // provider_requests.omg through facade
     let req_app: |reqs_mod|::DeclaredRequestSummary = |reqs_mod|::DeclaredRequestSummary {
         operation: |reqs_mod|::OP_PROVIDER_SELECTION,
@@ -141,8 +137,7 @@ public machine test_wired_all_provider_requests_and_preparation_entrypoints()
 
 public machine test_provider_requests_and_preparation_into_exceed_legacy_caps()
     satisfies CompilerDriverProviderRequestsAndPreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. resolve_formation_authors_into with 16 declared requests (> MAX_FORMATIONS = 8).
     mutable declared: [|reqs_mod|::DeclaredRequestSummary; 16];
     mutable occurrences: [|reqs_mod|::SelectionOccurrenceRow; 16];
@@ -222,8 +217,7 @@ public machine test_provider_requests_and_preparation_into_exceed_legacy_caps()
         reaches none
         requires declared.length == 16u64 && occurrences.length == 16u64
         requires idx <= 16u64
-        terminates by 16u64 - idx
-    {
+        terminates by 16u64 - idx {
         match idx == 16u64 {
             true -> {},
             false -> {
@@ -253,8 +247,7 @@ public machine test_provider_requests_and_preparation_into_exceed_legacy_caps()
         requires idx <= dst.length
         requires dst.length <= 8u64
         requires base_id <= 200u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {

@@ -58,8 +58,7 @@ public machine incoming_value(
         i: u64
     ) -> u64
         requires i <= bindings.length
-        terminates by bindings.length - i
-    {
+        terminates by bindings.length - i {
         transition i < bindings.length {
             true -> {
                 let row: ValueBinding = bindings[i];
@@ -128,8 +127,7 @@ public machine validate_and_collapse_adjacency(
         ensures result <=
         blocks.length
         terminates by
-        blocks.length - i
-    {
+        blocks.length - i {
         transition i < blocks.length {
             true -> {
                 let b: AdjacencyBlockRow = blocks[i];
@@ -149,8 +147,7 @@ public machine validate_and_collapse_adjacency(
         requires i <=
         blocks.length
         terminates by
-        blocks.length - i
-    {
+        blocks.length - i {
         transition i < blocks.length {
             true -> {
                 transition blocks[i].exit_kind == EXIT_ADJACENT {
@@ -169,8 +166,7 @@ public machine validate_and_collapse_adjacency(
         i: u64
     )
         requires i <= src.length && src.length <= dst.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 let row: ValueBinding = src[i];
@@ -190,8 +186,7 @@ public machine validate_and_collapse_adjacency(
         i: u64
     )
         requires i <= src.length && src.length <= dst.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[i];
@@ -212,8 +207,7 @@ public machine validate_and_collapse_adjacency(
         requires idx <=
         blocks.length && cur_len <= cur_in.length
         terminates by
-        blocks.length - idx
-    {
+        blocks.length - idx {
         transition idx < blocks.length {
             true -> {
                 let blk: AdjacencyBlockRow = blocks[idx];

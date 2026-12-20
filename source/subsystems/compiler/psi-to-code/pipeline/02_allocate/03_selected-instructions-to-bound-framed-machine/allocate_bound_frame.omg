@@ -315,8 +315,7 @@ machine populate_solved_homes_loop(
     requires domain_index <= domain_count && domain_count <= 4294967296u64
     requires domain_count <= solved_assigned_homes.length && domain_count <= domain_register_classes.length
     requires domain_count <= invariant_homes.length && domain_count <= preservation_homes.length && domain_count <= assigned_physical_views.length
-    terminates by domain_count - domain_index
-{
+    terminates by domain_count - domain_index {
     transition domain_index < domain_count {
         false -> true,
         true -> {
@@ -357,8 +356,7 @@ machine copy_callee_save_slots_loop(
 )
     requires slot_index <= slot_count
     requires slot_count <= callee_save_storage_slots.length && slot_count <= callee_save_frame_slots.length
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index < slot_count {
         false -> {},
         true -> {
@@ -385,8 +383,7 @@ machine populate_unwind_restores_reversed_loop(
 )
     requires slot_index <= slot_count
     requires slot_count <= callee_save_frame_slots.length && slot_count <= unwind_restore_rows.length
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index < slot_count {
         false -> {},
         true -> {
@@ -616,8 +613,7 @@ public machine allocate_and_bind_function_into(
         planned_frame_slots: @mutable [|frame_protocol|::PlannedFrameSlot],
         manifest_overflow_scratch: @mutable [u16]
     ) -> Stage03AllocatedBoundFunction
-        requires local_slots.length <= placed_local_slots.length && planned_protocol_functions.length >= 1u64
-    {
+        requires local_slots.length <= placed_local_slots.length && planned_protocol_functions.length >= 1u64 {
         let function_rows: [|preservation|::FunctionRow; 1] = [|preservation|::FunctionRow { machine_id: request.machine_id, home_machine_id: request.machine_id, is_hardware_entry: request.is_hardware_entry, block_count: request.block_count, inst_start: 0u64, inst_end: instructions.length, home_start: 0u64, home_end: domain_count }];
         let preservation_outcome: |preservation|::PreservationResult = |preservation|::derive_callee_saved_requirements(
             |preservation|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
@@ -730,8 +726,7 @@ public machine allocate_and_bind_function_into(
         manifest_overflow_scratch: @mutable [u16]
     ) -> Stage03AllocatedBoundFunction
         requires saved_slot_count <= callee_save_frame_slots.length && saved_slot_count <= unwind_restore_rows.length
-        requires planned_protocol_functions.length >= 1u64
-    {
+        requires planned_protocol_functions.length >= 1u64 {
         populate_unwind_restores_reversed_loop(saved_slot_count, 0u64, callee_save_frame_slots, unwind_restore_rows);
         let protocol_custody: u8 = map_layout_custody_to_protocol(layout_outcome.return_custody_kind);
         let protocol_header: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {

@@ -225,8 +225,7 @@ machine find_binding_loop(
     cursor: u64
 ) -> u64
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count || cursor >= buf.length {
         true -> count,
         false ->
@@ -244,8 +243,7 @@ machine find_term_loop(
     cursor: u64
 ) -> u64
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count || cursor >= terms.length {
         true -> count,
         false ->
@@ -372,8 +370,7 @@ machine execute_rows_loop(
     state_count: @mutable u64
 ) -> u8
     requires cursor <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor >= rows.length {
         true -> PREG_STATUS_OK,
         false -> {
@@ -596,8 +593,7 @@ machine count_internal_reads_loop(
     acc: u32
 ) -> u32
     requires cursor <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor >= rows.length {
         true -> acc,
         false -> {
@@ -624,8 +620,7 @@ machine collect_outputs_loop(
     output_count: @mutable u64
 ) -> u8
     requires cursor <= original.length
-    terminates by original.length - cursor
-{
+    terminates by original.length - cursor {
     transition cursor >= original.length {
         true -> PREG_STATUS_OK,
         false -> {
@@ -670,8 +665,7 @@ machine last_read_position_loop(
     found_pos: u64
 ) -> u64
     requires cursor <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor >= rows.length {
         true -> found_pos,
         false -> {
@@ -693,8 +687,7 @@ machine output_cutoff_bsearch_loop(
 ) -> u64
     requires low_index <= outputs.length
     requires remaining_span <= outputs.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -735,8 +728,7 @@ machine check_single_form_classes_and_zero_picks_loop(
     cursor: u64
 ) -> u8
     requires cursor <= classes.length
-    terminates by classes.length - cursor
-{
+    terminates by classes.length - cursor {
     transition cursor >= classes.length {
         true -> PREG_STATUS_OK,
         false ->
@@ -757,8 +749,7 @@ machine fill_u32_none_loop(
     cursor: u64
 )
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor < count {
         true -> {
             match cursor < buf.length {
@@ -782,8 +773,7 @@ machine seed_pending_roots_loop(
     pending_term: @mutable [u32]
 ) -> u8
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count {
         true -> PREG_STATUS_OK,
         false ->
@@ -810,8 +800,7 @@ machine bind_graph_classes_loop(
     sp: u64,
     steps_left: u64
 ) -> u8
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition sp == 0u64 {
         true -> PREG_STATUS_OK,
         false ->
@@ -955,8 +944,7 @@ machine u32_buf_contains_loop(
     cursor: u64
 ) -> bool
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count || cursor >= buf.length {
         true -> false,
         false ->
@@ -983,8 +971,7 @@ machine verify_assigned_classes_and_leaves_loop(
     seen_terms: @mutable [u32]
 ) -> u8
     requires cursor <= class_count
-    terminates by class_count - cursor
-{
+    terminates by class_count - cursor {
     transition cursor >= class_count {
         true ->
             match $leaf_cursor != expected_leaves.length || $leaf_cursor != expected_cutoffs.length {
@@ -1151,8 +1138,7 @@ machine find_producer_row_loop(
     cursor: u64
 ) -> u64
     requires cursor <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor >= rows.length {
         true -> rows.length,
         false ->
@@ -1169,8 +1155,7 @@ machine find_premise_literal_loop(
     cursor: u64
 ) -> u64
     requires cursor <= premises.length
-    terminates by premises.length - cursor
-{
+    terminates by premises.length - cursor {
     transition cursor >= premises.length {
         true -> premises.length,
         false ->
@@ -1230,8 +1215,7 @@ machine verify_literal_inventory_loop(
     match_cursor: @mutable u64
 ) -> u8
     requires cursor <= incoming.length
-    terminates by incoming.length - cursor
-{
+    terminates by incoming.length - cursor {
     transition cursor >= incoming.length {
         true ->
             match $match_cursor != premises.length {
@@ -1279,8 +1263,7 @@ machine retain_external_direct_literals_loop(
     direct_count: @mutable u64
 ) -> u8
     requires cursor <= premises.length
-    terminates by premises.length - cursor
-{
+    terminates by premises.length - cursor {
     transition cursor >= premises.length {
         true -> PREG_STATUS_OK,
         false -> {
@@ -1345,8 +1328,7 @@ machine find_direct_literal_idx_loop(
     cursor: u64
 ) -> u64
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count || cursor >= regs.length {
         true -> count,
         false ->
@@ -1391,8 +1373,7 @@ machine find_tclass_loop(
     cursor: u64
 ) -> u64
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count || cursor >= tclasses.length {
         true -> count,
         false ->
@@ -1417,8 +1398,7 @@ machine build_tclasses_from_outputs_loop(
     tclass_roots: @mutable [u32]
 ) -> u8
     requires cursor <= output_count
-    terminates by output_count - cursor
-{
+    terminates by output_count - cursor {
     transition cursor >= output_count {
         true -> PREG_STATUS_OK,
         false ->
@@ -1495,8 +1475,7 @@ machine all_reads_are_dead_copies_loop(
     cursor: u64
 ) -> bool
     requires cursor <= incoming.length
-    terminates by incoming.length - cursor
-{
+    terminates by incoming.length - cursor {
     transition cursor >= incoming.length {
         true -> true,
         false -> {
@@ -1527,8 +1506,7 @@ machine validate_all_live_inputs_rooted_loop(
     tclass_count: u64
 ) -> u8
     requires cursor <= input_count
-    terminates by input_count - cursor
-{
+    terminates by input_count - cursor {
     transition cursor >= input_count {
         true -> PREG_STATUS_OK,
         false ->
@@ -1610,8 +1588,7 @@ machine collect_leaves_for_tclass_loop(
     gen_form_count: @mutable u64
 ) -> u8
     requires inp_cursor <= input_count
-    terminates by input_count - inp_cursor
-{
+    terminates by input_count - inp_cursor {
     transition inp_cursor >= input_count {
         true -> PREG_STATUS_OK,
         false ->
@@ -1759,8 +1736,7 @@ machine verify_tclass_outputs_loop(
     tclasses: @[PackedTransferClass]
 ) -> u8
     requires out_cursor <= output_count
-    terminates by output_count - out_cursor
-{
+    terminates by output_count - out_cursor {
     transition out_cursor >= output_count {
         true -> PREG_STATUS_OK,
         false ->
@@ -1873,8 +1849,7 @@ machine finalize_tclasses_loop(
     gen_form_count: @mutable u64
 ) -> u8
     requires tc_idx <= tclass_count
-    terminates by tclass_count - tc_idx
-{
+    terminates by tclass_count - tc_idx {
     transition tc_idx >= tclass_count {
         true -> PREG_STATUS_OK,
         false ->
@@ -2035,8 +2010,7 @@ machine u32_slices_match_loop(
     cursor: u64
 ) -> bool
     requires cursor <= len
-    terminates by len - cursor
-{
+    terminates by len - cursor {
     transition cursor >= len {
         true -> true,
         false ->
@@ -2054,8 +2028,7 @@ machine u64_slices_match_loop(
     cursor: u64
 ) -> bool
     requires cursor <= len
-    terminates by len - cursor
-{
+    terminates by len - cursor {
     transition cursor >= len {
         true -> true,
         false ->
@@ -2075,8 +2048,7 @@ machine verify_generated_class_forms_loop(
     offset: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset >= len {
         true -> true,
         false ->
@@ -2101,8 +2073,7 @@ machine verify_generated_classes_loop(
     gen_forms: @[PackedGraphForm]
 ) -> bool
     requires cursor <= tclass_count
-    terminates by tclass_count - cursor
-{
+    terminates by tclass_count - cursor {
     transition cursor >= tclass_count {
         true -> true,
         false ->
@@ -2298,8 +2269,7 @@ machine check_unique_row_ids_inner(
     limit: u64
 ) -> bool
     requires cursor <= limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor >= limit || cursor >= rows.length {
         true -> true,
         false ->
@@ -2315,8 +2285,7 @@ machine check_unique_row_ids_loop(
     cursor: u64
 ) -> bool
     requires cursor <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor >= rows.length {
         true -> true,
         false ->
@@ -2333,8 +2302,7 @@ machine rows_contain_id_loop(
     cursor: u64
 ) -> bool
     requires cursor <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor >= rows.length {
         true -> false,
         false ->
@@ -2351,8 +2319,7 @@ machine check_retained_ids_and_banks_loop(
     cursor: u64
 ) -> u8
     requires cursor <= retained.length
-    terminates by retained.length - cursor
-{
+    terminates by retained.length - cursor {
     transition cursor >= retained.length {
         true -> PREG_STATUS_OK,
         false -> {
@@ -2389,8 +2356,7 @@ machine check_retained_outputs_match_loop(
     ret_state_count: u64
 ) -> u8
     requires cursor <= out_count
-    terminates by out_count - cursor
-{
+    terminates by out_count - cursor {
     transition cursor >= out_count {
         true -> PREG_STATUS_OK,
         false ->
@@ -2415,8 +2381,7 @@ machine is_output_dest_loop(
     cursor: u64
 ) -> bool
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor >= count || cursor >= outputs.length {
         true -> false,
         false ->
@@ -2433,8 +2398,7 @@ machine later_row_reads_reg_loop(
     cursor: u64
 ) -> bool
     requires cursor <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor >= rows.length {
         true -> false,
         false ->
@@ -2452,8 +2416,7 @@ machine check_no_unused_scratch_loop(
     output_count: u64
 ) -> u8
     requires cursor <= retained.length
-    terminates by retained.length - cursor
-{
+    terminates by retained.length - cursor {
     transition cursor >= retained.length {
         true -> PREG_STATUS_OK,
         false -> {
@@ -2475,8 +2438,7 @@ machine prefix_writes_reg_loop(
     cursor: u64
 ) -> bool
     requires cursor <= limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor >= limit || cursor >= rows.length {
         true -> false,
         false ->
@@ -2496,8 +2458,7 @@ machine any_output_hazards_raw_input_loop(
     output_count: u64
 ) -> bool
     requires out_cursor <= output_count
-    terminates by output_count - out_cursor
-{
+    terminates by output_count - out_cursor {
     transition out_cursor >= output_count || out_cursor >= outputs.length {
         true -> false,
         false -> {
@@ -2521,8 +2482,7 @@ machine check_raw_input_hazards_loop(
     output_count: u64
 ) -> u8
     requires inp_cursor <= input_count
-    terminates by input_count - inp_cursor
-{
+    terminates by input_count - inp_cursor {
     transition inp_cursor >= input_count {
         true -> PREG_STATUS_OK,
         false ->

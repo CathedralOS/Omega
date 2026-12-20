@@ -97,13 +97,13 @@ public machine clear_symbol_row_positions(
     positions: @mutable [u32]
 ) {
     clear_loop(positions, 0u64)
+
     machine clear_loop(
         slots: @mutable [u32],
         slot_index: u64
     )
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index >= slots.length {
             true -> {},
             false -> {
@@ -288,6 +288,7 @@ public machine retain_package_callable_bindings(
             }
         }
     }
+
     machine binding_exists(
         bindings: @[PackageCallableBinding],
         binding_count: u64,
@@ -295,8 +296,7 @@ public machine retain_package_callable_bindings(
         cursor_index: u64
     ) -> bool
         requires cursor_index <= bindings.length
-        terminates by bindings.length - cursor_index
-    {
+        terminates by bindings.length - cursor_index {
         transition cursor_index >= binding_count || cursor_index >= bindings.length {
             true -> false,
             false -> {
@@ -312,6 +312,7 @@ public machine retain_package_callable_bindings(
             }
         }
     }
+
     machine append_unique_binding(
         bindings: @mutable [PackageCallableBinding],
         binding_count: u64,
@@ -329,6 +330,7 @@ public machine retain_package_callable_bindings(
                 }
         }
     }
+
     machine scan_projections(
         projection_rows: @[PackageProjectionRow],
         projection_index: u64,
@@ -336,8 +338,7 @@ public machine retain_package_callable_bindings(
         written_count: u64
     ) -> AppendBindingOutcome
         requires projection_index <= projection_rows.length
-        terminates by projection_rows.length - projection_index
-    {
+        terminates by projection_rows.length - projection_index {
         transition projection_index >= projection_rows.length {
             true -> AppendBindingOutcome { ok: true, binding_count: written_count },
             false -> {
@@ -363,13 +364,13 @@ public machine retain_package_callable_bindings(
             }
         }
     }
+
     machine literal_has_any_callable_field(
         field_slice: @[PackageLiteralFieldRow],
         offset: u64
     ) -> bool
         requires offset <= field_slice.length
-        terminates by field_slice.length - offset
-    {
+        terminates by field_slice.length - offset {
         transition offset >= field_slice.length {
             true -> false,
             false -> {
@@ -380,6 +381,7 @@ public machine retain_package_callable_bindings(
             }
         }
     }
+
     machine scan_literal_fields_for_owner(
         field_slice: @[PackageLiteralFieldRow],
         offset: u64,
@@ -389,8 +391,7 @@ public machine retain_package_callable_bindings(
         written_count: u64
     ) -> AppendBindingOutcome
         requires offset <= field_slice.length
-        terminates by field_slice.length - offset
-    {
+        terminates by field_slice.length - offset {
         transition offset >= field_slice.length {
             true -> AppendBindingOutcome { ok: true, binding_count: written_count },
             false -> {
@@ -417,6 +418,7 @@ public machine retain_package_callable_bindings(
             }
         }
     }
+
     machine scan_owners_for_witness(
         witness_rows: @[PackageOpeningWitnessRow],
         witness_index: u64,
@@ -426,8 +428,7 @@ public machine retain_package_callable_bindings(
         written_count: u64
     ) -> AppendBindingOutcome
         requires witness_index <= witness_rows.length
-        terminates by witness_rows.length - witness_index
-    {
+        terminates by witness_rows.length - witness_index {
         transition witness_index >= witness_rows.length {
             true -> AppendBindingOutcome { ok: true, binding_count: written_count },
             false -> {
@@ -452,6 +453,7 @@ public machine retain_package_callable_bindings(
             }
         }
     }
+
     machine scan_literal_inputs(
         witness_rows: @[PackageOpeningWitnessRow],
         input_slice: @[SymbolHandleKey],
@@ -461,8 +463,7 @@ public machine retain_package_callable_bindings(
         written_count: u64
     ) -> AppendBindingOutcome
         requires offset <= input_slice.length
-        terminates by input_slice.length - offset
-    {
+        terminates by input_slice.length - offset {
         transition offset >= input_slice.length {
             true -> AppendBindingOutcome { ok: true, binding_count: written_count },
             false -> {
@@ -474,6 +475,7 @@ public machine retain_package_callable_bindings(
             }
         }
     }
+
     machine scan_literals(
         witness_rows: @[PackageOpeningWitnessRow],
         literal_rows: @[PackageLiteralHeaderRow],
@@ -485,8 +487,7 @@ public machine retain_package_callable_bindings(
         skipped_count: u32
     ) -> RetainPackageBindingsResult
         requires literal_index <= literal_rows.length
-        terminates by literal_rows.length - literal_index
-    {
+        terminates by literal_rows.length - literal_index {
         transition literal_index >= literal_rows.length {
             true -> RetainPackageBindingsResult {
                     status: SYMBOL_ROW_OK,

@@ -54,8 +54,7 @@ machine parse_decimal_bits(
     acc: u64
 ) -> u64
     requires i <= lim && lim <= buf.length
-    terminates by lim - i
-{
+    terminates by lim - i {
     transition i < lim {
         true -> {
             let b: u8 = buf[i];
@@ -102,8 +101,7 @@ machine si_lower_bound_slice(
 ) -> u64
     requires end_bound <= carriers.length && low_index <= end_bound && remaining_span <= end_bound - low_index
     ensures result <= end_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -133,8 +131,7 @@ machine si_shift_right_slice(
     cur: u64
 )
     requires pos <= cur && cur < carriers.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             carriers[cur] = carriers[cur - 1u64];
@@ -153,8 +150,7 @@ public machine si_insert_sorted_unique_slice(
     c: FixedIntCarrier
 ) -> SpelledIntInsertResult
     requires len <= carriers.length
-    ensures result.new_len <= carriers.length
-{
+    ensures result.new_len <= carriers.length {
     transition len == 0u64 {
         true ->
             match carriers.length > 0u64 {
@@ -214,8 +210,7 @@ public machine si_record_name_slice(
     len: u64
 ) -> SpelledIntRecordResult
     requires carrier_len <= carriers.length
-    ensures result.new_len <= carriers.length
-{
+    ensures result.new_len <= carriers.length {
     let lim: u64 = match len <= buf.length {
         true -> len,
         false -> buf.length

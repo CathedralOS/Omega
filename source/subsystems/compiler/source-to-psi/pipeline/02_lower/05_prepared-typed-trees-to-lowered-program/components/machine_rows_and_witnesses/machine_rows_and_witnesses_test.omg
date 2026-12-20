@@ -10,8 +10,7 @@ public trait Stage05MachineRowsAndWitnessesTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine require_ok(
 
 public machine test_row_reserve_complete_and_abandon()
     satisfies Stage05MachineRowsAndWitnessesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |rw|::RowTable = |rw|::empty_row_table();
     require_ok(|rw|::next_identity(@table) == 1u64);
     require_ok(|rw|::complete_row(@mutable table, 1u64, 10u64, 0u64, true, false) == |rw|::STATUS_FOREIGN);
@@ -46,8 +44,7 @@ public machine test_row_reserve_complete_and_abandon()
 
 public machine test_machine_lookup_and_reading_modes()
     satisfies Stage05MachineRowsAndWitnessesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |rw|::RowTable = |rw|::empty_row_table();
     let r1: |rw|::ReserveResult = |rw|::reserve_row(@mutable table, 7u64);
     require_ok(r1.status == |rw|::STATUS_OK);
@@ -124,8 +121,7 @@ public machine test_machine_lookup_and_reading_modes()
 
 public machine test_witness_selection_and_signature_fast_path()
     satisfies Stage05MachineRowsAndWitnessesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let by_ref_generic: |wt|::WitnessSelectionInput = |wt|::WitnessSelectionInput {
         rigid: false,
         declaring_trait: 10u64,
@@ -180,8 +176,7 @@ public machine test_witness_selection_and_signature_fast_path()
 
 public machine test_applied_service_and_requirement_header_cache()
     satisfies Stage05MachineRowsAndWitnessesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_call: |wt|::AppliedServiceInput = |wt|::AppliedServiceInput {
         is_trait_method: true,
         owner_is_boundary: true,
@@ -250,8 +245,7 @@ machine insert_reverse_width_params_step(
 ) -> u64
     requires remaining <= 40u64
     requires slots.length > 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> 0u64,
         false -> {
@@ -270,8 +264,7 @@ machine insert_reverse_width_params_step(
 
 public machine test_width_parameter_table_inline_and_open_spill()
     satisfies Stage05MachineRowsAndWitnessesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_row: |rw|::WidthParameterRow = |rw|::WidthParameterRow {
         width_key: |rw|::WidthParameterKey { is_signed: false, arena_index: 0u32, generation: 0u32 },
         type_reference_id: 0u64
@@ -439,8 +432,7 @@ machine register_reverse_applied_step(
     symbol_slots: @mutable [u64]
 ) -> u64
     requires remaining <= 24u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> 0u64,
         false -> {
@@ -461,8 +453,7 @@ machine register_reverse_applied_step(
 
 public machine test_applied_machine_table_inline_and_open_spill()
     satisfies Stage05MachineRowsAndWitnessesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_entry: |rw|::AppliedMachineEntry = |rw|::AppliedMachineEntry {
         machine_id: 0u64,
         symbol_id: 0u64,
@@ -636,8 +627,7 @@ public machine test_applied_machine_table_inline_and_open_spill()
 
 public machine test_machine_rows_and_witnesses_entrypoints_wiring()
     satisfies Stage05MachineRowsAndWitnessesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tbl: |rw|::RowTable = |entry|::empty_row_table();
     let r: |rw|::ReserveResult = |entry|::reserve_row(@mutable tbl, 10u64);
     require_ok((r.status == |rw|::STATUS_OK) && (tbl.len == 1u64));

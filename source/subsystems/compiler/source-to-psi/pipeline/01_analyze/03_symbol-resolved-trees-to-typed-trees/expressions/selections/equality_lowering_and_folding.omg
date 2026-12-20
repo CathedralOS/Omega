@@ -52,8 +52,7 @@ machine check_rest_owners(
     prev_own_id: u64
 ) -> CohortSiteCheck
     requires cursor <= observations.length
-    terminates by observations.length - cursor
-{
+    terminates by observations.length - cursor {
     transition cursor == observations.length {
         true ->
             CohortSiteCheck {
@@ -194,8 +193,7 @@ machine fold_variants_loop(
     requires live_variants <= 4294967295u64
     requires and_nodes <= 4294967295u64
     requires or_nodes <= 4294967295u64
-    terminates by variants.length - cursor
-{
+    terminates by variants.length - cursor {
     transition cursor == variants.length {
         true ->
             StructuralFoldSummary {

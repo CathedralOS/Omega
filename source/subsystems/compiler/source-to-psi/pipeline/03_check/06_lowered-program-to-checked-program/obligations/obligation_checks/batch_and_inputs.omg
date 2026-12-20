@@ -163,8 +163,7 @@ machine sift_down_lpt_jobs(
     root_index: u64
 )
     requires heap_count <= jobs.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -201,8 +200,7 @@ machine build_lpt_jobs_heap(
 )
     requires heap_count <= jobs.length
     requires remaining <= heap_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -218,8 +216,7 @@ machine drain_lpt_jobs_heap(
     remaining: u64
 )
     requires remaining <= jobs.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
@@ -258,8 +255,7 @@ machine populate_lpt_jobs_step(
     written: u64
 ) -> u64
     requires idx <= input_jobs.length
-    terminates by input_jobs.length - idx
-{
+    terminates by input_jobs.length - idx {
     match idx < input_jobs.length && written < out_jobs.length {
         false -> written,
         true -> {
@@ -283,8 +279,7 @@ machine lpt_jobs_sorted(
     job_index: u64
 ) -> bool
     requires len <= jobs.length && job_index <= len
-    terminates by len - job_index
-{
+    terminates by len - job_index {
     match job_index < len {
         false -> true,
         true ->
@@ -319,8 +314,7 @@ machine find_outcome_spec_step(
     idx: u64
 ) -> u64
     requires idx <= specs.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     match idx < specs.length {
         false -> specs.length,
         true ->
@@ -339,8 +333,7 @@ machine verdicts_by_id_sorted(
     requires count <= verdicts.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -357,8 +350,7 @@ machine sift_down_verdicts(
     root_index: u64
 )
     requires heap_count <= verdicts.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -395,8 +387,7 @@ machine build_verdicts_heap(
 )
     requires heap_count <= verdicts.length
     requires remaining <= heap_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -412,8 +403,7 @@ machine drain_verdicts_heap(
     remaining: u64
 )
     requires remaining <= verdicts.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
@@ -460,8 +450,7 @@ machine run_lpt_step(
     skipped: u64
 ) -> BatchSummary
     requires idx <= scheduled.length
-    terminates by scheduled.length - idx
-{
+    terminates by scheduled.length - idx {
     match idx < len && idx < scheduled.length && idx < out_verdicts.length {
         false ->
             BatchSummary {
@@ -531,8 +520,7 @@ machine sum_search_steps_step(
     acc: u64
 ) -> u64
     requires idx <= verdicts.length
-    terminates by verdicts.length - idx
-{
+    terminates by verdicts.length - idx {
     match idx < len && idx < verdicts.length {
         false -> acc,
         true -> sum_search_steps_step(verdicts, len, idx + 1u64, sat_add_u64(acc, verdicts[idx].search_steps))
@@ -549,8 +537,7 @@ machine select_first_refusal_step(
     skipped: u64
 ) -> BatchSummary
     requires idx <= verdicts.length
-    terminates by verdicts.length - idx
-{
+    terminates by verdicts.length - idx {
     match idx < len && idx < verdicts.length {
         false ->
             BatchSummary {
@@ -643,8 +630,7 @@ machine init_machine_inputs_step(
     idx: u64
 ) -> u64
     requires idx <= out_inputs.length
-    terminates by out_inputs.length - idx
-{
+    terminates by out_inputs.length - idx {
     match idx < machine_count && idx < out_inputs.length {
         false -> idx,
         true -> {
@@ -662,8 +648,7 @@ machine attach_sources_step(
     visits: u64
 ) -> u64
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx < sources.length {
         false -> visits,
         true -> {
@@ -695,8 +680,7 @@ machine attach_requirements_step(
     visits: u64
 ) -> u64
     requires idx <= requirements.length
-    terminates by requirements.length - idx
-{
+    terminates by requirements.length - idx {
     match idx < requirements.length {
         false -> visits,
         true -> {
@@ -728,8 +712,7 @@ machine attach_carried_step(
     visits: u64
 ) -> u64
     requires idx <= carried.length
-    terminates by carried.length - idx
-{
+    terminates by carried.length - idx {
     match idx < carried.length {
         false -> visits,
         true -> {

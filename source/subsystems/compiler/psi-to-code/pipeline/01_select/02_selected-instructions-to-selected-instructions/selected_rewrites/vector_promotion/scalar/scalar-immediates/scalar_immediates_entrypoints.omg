@@ -46,8 +46,7 @@ public machine fold_block_scalar_immediates_with_scratch(
     requires count <= insts.length
     requires consts_stamps.length == consts_values.length
     requires clean_stamps.length == clean_values.length
-    requires masked_stamps.length == masked_values.length
-{
+    requires masked_stamps.length == masked_values.length {
     |si|::fold_block_scalar_immediates_with_scratch(
         arch,
         insts,
@@ -68,8 +67,7 @@ public machine stamp_slice_clear(
     generation: u32,
     stamps: @mutable [u32]
 ) -> u32
-    ensures result != 0u32
-{
+    ensures result != 0u32 {
     |si|::stamp_slice_clear(generation, stamps)
 }
 
@@ -80,8 +78,7 @@ public machine stamp_slice_insert(
     vreg: u32,
     val: u64
 )
-    requires stamps.length == values.length
-{
+    requires stamps.length == values.length {
     |si|::stamp_slice_insert(generation, stamps, values, vreg, val);
 }
 
@@ -98,7 +95,6 @@ public machine stamp_slice_get(
     values: @[u64],
     vreg: u32
 ) -> |cb|::OptU64
-    requires stamps.length == values.length
-{
+    requires stamps.length == values.length {
     |si|::stamp_slice_get(generation, stamps, values, vreg)
 }

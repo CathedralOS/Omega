@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_equal_bool(
 // 1. Copy history traces two places backward across assignments and a diamond join.
 public machine test_copy_history_relation_across_assignments_and_join()
     satisfies Stage03PackageOpeningsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Point 0: Assign place 2 = place 1 (prev: ABSENT)
     // Point 1: Assign place 3 = place 1 (prev: 0)
     // Point 2: Join(prev: 0, other: 1)
@@ -108,8 +105,7 @@ public machine test_copy_history_relation_across_assignments_and_join()
 // 2. Opening invalidation survival and named-opening conflict detection.
 public machine test_opening_survival_and_named_opening_conflicts()
     satisfies Stage03PackageOpeningsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|copy_history_and_invalidation|::opening_survives_invalidation(true, false, true, true), true);
     assert_equal_bool(|copy_history_and_invalidation|::opening_survives_invalidation(false, true, false, false), true);
     assert_equal_bool(|copy_history_and_invalidation|::opening_survives_invalidation(false, true, false, true), false);
@@ -126,8 +122,7 @@ public machine test_opening_survival_and_named_opening_conflicts()
 // 3. Closed call signature authority and scalar-buffer argument peeling.
 public machine test_closed_call_authority_and_scalar_buffer_peeling()
     satisfies Stage03PackageOpeningsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let clean_callee: |reborrow_and_call_authority|::CallableAuthoritySummary = |reborrow_and_call_authority|::CallableAuthoritySummary {
         is_callable_contract: true,
         blocks: false,
@@ -187,8 +182,7 @@ public machine test_closed_call_authority_and_scalar_buffer_peeling()
 // 4. Reborrowed opening selection requires one live non-index-bound opening across non-scalar arguments.
 public machine test_reborrowed_opening_selection_across_arguments()
     satisfies Stage03PackageOpeningsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|reborrow_and_call_authority|::CallArgumentReborrowRow; 2];
     rows[0u64] = |reborrow_and_call_authority|::CallArgumentReborrowRow {
         parameter_is_scalar_or_buffer: true,
@@ -222,8 +216,7 @@ public machine test_reborrowed_opening_selection_across_arguments()
 
 public machine test_wired_package_openings_entrypoints()
     satisfies Stage03PackageOpeningsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|ep|::package_openings_survives_invalidation(true, true, true, true), true);
     assert_equal_bool(|ep|::package_openings_survives_invalidation(false, true, true, false), false);
 

@@ -746,8 +746,7 @@ machine sort_leaves_in_place(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= leaves.length
-        terminates by leaves.length - idx
-    {
+        terminates by leaves.length - idx {
         transition idx < leaves.length {
             false -> true,
             true ->
@@ -766,8 +765,7 @@ machine sort_leaves_in_place(
         root_index: u64
     )
         requires heap_count <= leaves.length && root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -810,8 +808,7 @@ machine sort_leaves_in_place(
         cursor: u64
     )
         requires heap_count <= leaves.length && cursor <= heap_count
-        terminates by cursor
-    {
+        terminates by cursor {
         transition cursor > 0u64 {
             true -> {
                 let next_root: u64 = cursor - 1u64;
@@ -829,8 +826,7 @@ machine sort_leaves_in_place(
         remaining: u64
     )
         requires remaining <= leaves.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 1u64 {
             true -> {
                 let last: u64 = remaining - 1u64;
@@ -959,8 +955,7 @@ public machine compute_closure_review_identity_checked(
         i: u64
     ) -> bool
         requires i <= leaves.length
-        terminates by leaves.length - i
-    {
+        terminates by leaves.length - i {
         transition i < leaves.length {
             true -> {
                 transition encode_one_leaf(enc, leaves[i], id_spans, id_text_pool) {
@@ -1229,8 +1224,7 @@ public machine review_closure_leaves(
             i: u64
         ) -> bool
             requires leaves.length >= 2u64 && i <= leaves.length - 1u64
-            terminates by leaves.length - 1u64 - i
-        {
+            terminates by leaves.length - 1u64 - i {
             transition i < leaves.length - 1u64 {
                 true -> {
                     transition same_closure_leaf_key_resolved(leaves[i], leaves[i + 1u64], id_spans, id_text_pool) {
@@ -1249,8 +1243,7 @@ public machine review_closure_leaves(
         i: u64
     ) -> bool
         requires i <= leaves.length
-        terminates by leaves.length - i
-    {
+        terminates by leaves.length - i {
         transition i < leaves.length {
             true -> {
                 transition leaves[i].permitted.some != has_policy {
@@ -1269,8 +1262,7 @@ public machine review_closure_leaves(
         i: u64
     ) -> LeafValidationResult
         requires i <= leaves.length
-        terminates by leaves.length - i
-    {
+        terminates by leaves.length - i {
         transition i < leaves.length {
             true -> {
                 let leaf: TerminalAuthorityClosureLeaf = leaves[i];

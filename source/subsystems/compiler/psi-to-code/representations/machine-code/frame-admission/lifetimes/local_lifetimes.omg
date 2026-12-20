@@ -119,8 +119,7 @@ public machine predecessor_graph_init(
     graph: @mutable PredecessorGraph,
     block_count: u64
 )
-    requires block_count <= MAX_LIFETIME_BLOCKS
-{
+    requires block_count <= MAX_LIFETIME_BLOCKS {
     graph.block_count = block_count;
     graph.block_offsets[block_count] = block_count * 8u64;
     clear_counts(graph, 0u64, block_count);
@@ -131,8 +130,7 @@ public machine predecessor_graph_init(
         block_count: u64
     )
         requires block_index <= block_count && block_count <= MAX_LIFETIME_BLOCKS
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -185,8 +183,7 @@ public machine lifetimes_disjoint(
     ) -> bool
         requires left_index <= left_count && left_count <= MAX_LIFETIME_RANGES
         requires right_index <= right_count && right_count <= MAX_LIFETIME_RANGES
-        terminates by left_count - left_index + (right_count - right_index)
-    {
+        terminates by left_count - left_index + (right_count - right_index) {
         transition left_index < left_count && right_index < right_count {
             false -> true,
             true -> {
@@ -217,8 +214,7 @@ machine sort_accesses(
     accesses: @mutable [LocalAccess],
     count: u64
 )
-    requires count <= accesses.length
-{
+    requires count <= accesses.length {
     match count > 1u64 {
         true -> {
             build_heap(accesses, count, count / 2u64);
@@ -233,8 +229,7 @@ machine sort_accesses(
         root_index: u64
     )
         requires heap_len <= accesses.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let tail_count: u64 = heap_len - root_index;
         transition tail_count > root_index + 1u64 {
             true -> {
@@ -273,8 +268,7 @@ machine sort_accesses(
         remaining: u64
     )
         requires count <= accesses.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
@@ -290,8 +284,7 @@ machine sort_accesses(
         heap_len: u64
     )
         requires heap_len <= accesses.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
@@ -310,8 +303,7 @@ machine sort_boundaries_u32(
     values: @mutable [u32],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     match count > 1u64 {
         true -> {
             build_heap(values, count, count / 2u64);
@@ -326,8 +318,7 @@ machine sort_boundaries_u32(
         root_index: u64
     )
         requires heap_len <= values.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let tail_count: u64 = heap_len - root_index;
         transition tail_count > root_index + 1u64 {
             true -> {
@@ -363,8 +354,7 @@ machine sort_boundaries_u32(
         remaining: u64
     )
         requires count <= values.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
@@ -380,8 +370,7 @@ machine sort_boundaries_u32(
         heap_len: u64
     )
         requires heap_len <= values.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
@@ -401,8 +390,7 @@ machine dedup_boundaries_u32(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count
-{
+    ensures result <= count {
     transition count <= 1u64 {
         true -> count,
         false -> step(values, count, 1u64, 1u64)
@@ -416,8 +404,7 @@ machine dedup_boundaries_u32(
     ) -> u64
         requires read_index <= count && write_index <= read_index && write_index >= 1u64 && count <= values.length
         ensures result <= count
-        terminates by count - read_index
-    {
+        terminates by count - read_index {
         transition read_index < count {
             false -> write_index,
             true -> {
@@ -451,8 +438,7 @@ machine sort_occupied_ranges(
     ranges: @mutable [OccupiedRange],
     count: u64
 )
-    requires count <= ranges.length
-{
+    requires count <= ranges.length {
     match count > 1u64 {
         true -> {
             build_heap(ranges, count, count / 2u64);
@@ -467,8 +453,7 @@ machine sort_occupied_ranges(
         root_index: u64
     )
         requires heap_len <= ranges.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let tail_count: u64 = heap_len - root_index;
         transition tail_count > root_index + 1u64 {
             true -> {
@@ -507,8 +492,7 @@ machine sort_occupied_ranges(
         remaining: u64
     )
         requires count <= ranges.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
@@ -524,8 +508,7 @@ machine sort_occupied_ranges(
         heap_len: u64
     )
         requires heap_len <= ranges.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
@@ -655,8 +638,7 @@ public machine solve_local_lifetime(
         access_index: u64
     ) -> bool
         requires access_index <= access_count && access_count <= MAX_LIFETIME_ACCESSES
-        terminates by access_count - access_index
-    {
+        terminates by access_count - access_index {
         transition access_index < access_count {
             false -> true,
             true -> {
@@ -675,8 +657,7 @@ public machine solve_local_lifetime(
         range_index: u64
     ) -> bool
         requires range_index >= 1u64 && range_index <= occupied_count && occupied_count <= MAX_LIFETIME_RANGES
-        terminates by occupied_count - range_index
-    {
+        terminates by occupied_count - range_index {
         transition range_index < occupied_count {
             false -> true,
             true -> {
@@ -701,8 +682,7 @@ public machine solve_local_lifetime(
         access_index: u64
     )
         requires access_index <= access_count && access_count <= MAX_LIFETIME_ACCESSES
-        terminates by access_count - access_index
-    {
+        terminates by access_count - access_index {
         transition access_index < access_count {
             false -> {},
             true -> {
@@ -720,8 +700,7 @@ public machine solve_local_lifetime(
         block_count: u64
     )
         requires block_index <= block_count && block_count <= MAX_LIFETIME_BLOCKS
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -744,8 +723,7 @@ public machine solve_local_lifetime(
         access_index: u64
     ) -> bool
         requires access_index <= access_count && access_count <= MAX_LIFETIME_ACCESSES && block_count <= MAX_LIFETIME_BLOCKS
-        terminates by access_count - access_index
-    {
+        terminates by access_count - access_index {
         transition access_index < access_count {
             false -> false,
             true -> {
@@ -796,8 +774,7 @@ public machine solve_local_lifetime(
     ) -> bool
         requires target_block < MAX_LIFETIME_BLOCKS && block_count <= MAX_LIFETIME_BLOCKS
         requires pred_index <= pred_count && pred_count <= MAX_LIFETIME_PREDS_PER_BLOCK
-        terminates by pred_count - pred_index
-    {
+        terminates by pred_count - pred_index {
         transition pred_index < pred_count {
             false -> false,
             true -> {
@@ -836,8 +813,7 @@ public machine solve_local_lifetime(
         remaining_steps: u64
     ) -> bool
         requires block_count <= MAX_LIFETIME_BLOCKS && remaining_steps <= MAX_LIFETIME_BLOCKS
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition scratch.pending_count == 0u64 {
             true -> false,
             false -> {
@@ -876,8 +852,7 @@ public machine solve_local_lifetime(
         block_index: u64
     )
         requires block_index <= block_count && block_count <= MAX_LIFETIME_BLOCKS
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -908,8 +883,7 @@ public machine solve_local_lifetime(
         remaining: u64
     ) -> bool
         requires remaining <= MAX_LIFETIME_ACCESSES && block_count <= MAX_LIFETIME_BLOCKS
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -966,8 +940,7 @@ public machine solve_local_lifetime(
         block_index: u64
     ) -> bool
         requires block_index <= block_count && block_count <= MAX_LIFETIME_BLOCKS
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> false,
             true ->
@@ -994,8 +967,7 @@ public machine solve_local_lifetime(
     ) -> bool
         requires access_count <= MAX_LIFETIME_ACCESSES && block_count <= MAX_LIFETIME_BLOCKS && entry_block < block_count
         requires segment_index <= segment_count && segment_count < MAX_LIFETIME_BOUNDARIES
-        terminates by segment_count - segment_index
-    {
+        terminates by segment_count - segment_index {
         transition segment_index < segment_count {
             false -> false,
             true -> {
@@ -1050,8 +1022,7 @@ public machine solve_local_lifetime(
         requires range_index <= occupied_count && occupied_count <= MAX_LIFETIME_RANGES
         requires merged_count <= range_index && merged_count <= MAX_LIFETIME_RANGES
         ensures result <= occupied_count
-        terminates by occupied_count - range_index
-    {
+        terminates by occupied_count - range_index {
         transition range_index < occupied_count {
             false -> merged_count,
             true -> {
@@ -1095,8 +1066,7 @@ public machine solve_local_lifetime(
         merged_count: u64
     )
         requires range_index <= merged_count && merged_count <= MAX_LIFETIME_RANGES
-        terminates by merged_count - range_index
-    {
+        terminates by merged_count - range_index {
         transition range_index < merged_count {
             false -> {},
             true -> {
@@ -1112,8 +1082,7 @@ machine candidate_comes_before(
     left_slot: u64,
     right_slot: u64
 ) -> bool
-    requires left_slot < slots.length && right_slot < slots.length
-{
+    requires left_slot < slots.length && right_slot < slots.length {
     let left_geo: OverlaySlotGeometry = slots[left_slot];
     let right_geo: OverlaySlotGeometry = slots[right_slot];
     left_geo.byte_size > right_geo.byte_size || (left_geo.byte_size == right_geo.byte_size && (left_geo.alignment > right_geo.alignment || (left_geo.alignment == right_geo.alignment
@@ -1125,8 +1094,7 @@ machine interval_candidate_comes_before(
     left_slot: u64,
     right_slot: u64
 ) -> bool
-    requires left_slot < lifetimes.length && right_slot < lifetimes.length
-{
+    requires left_slot < lifetimes.length && right_slot < lifetimes.length {
     let left_start: u64 = lifetimes[left_slot].occupied[0u64].start_point;
     let right_start: u64 = lifetimes[right_slot].occupied[0u64].start_point;
     left_start < right_start || (left_start == right_start && left_slot < right_slot)
@@ -1144,8 +1112,7 @@ public machine color_local_storage_overlays(
     slot_count: u64,
     result: @mutable OverlayColoringResult
 )
-    requires slot_count <= MAX_OVERLAY_SLOTS && slot_count <= slots.length && slot_count <= lifetimes.length
-{
+    requires slot_count <= MAX_OVERLAY_SLOTS && slot_count <= slots.length && slot_count <= lifetimes.length {
     mutable candidates: [u64; 16];
     mutable group_counts: [u64; 16];
     mutable group_members: [u64; 256]; // flat `[group_index * 16 + member_offset]`
@@ -1199,8 +1166,7 @@ public machine color_local_storage_overlays(
         slot_index: u64
     ) -> bool
         requires slot_count > 0u64 && slot_index <= slot_count && slot_count <= slots.length
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             false -> true,
             true -> {
@@ -1220,8 +1186,7 @@ public machine color_local_storage_overlays(
         candidate_index: u64
     ) -> bool
         requires candidate_index <= candidate_count && candidate_count <= candidates.length
-        terminates by candidate_count - candidate_index
-    {
+        terminates by candidate_count - candidate_index {
         transition candidate_index < candidate_count {
             false -> true,
             true -> {
@@ -1242,8 +1207,7 @@ public machine color_local_storage_overlays(
         outer_index: u64
     )
         requires outer_index <= candidate_count && candidate_count <= candidates.length
-        terminates by candidate_count - outer_index
-    {
+        terminates by candidate_count - outer_index {
         transition outer_index < candidate_count {
             false -> {},
             true -> {
@@ -1264,8 +1228,7 @@ public machine color_local_storage_overlays(
         key_slot: u64
     )
         requires hole_index < candidates.length && key_slot < lifetimes.length
-        terminates by hole_index
-    {
+        terminates by hole_index {
         transition hole_index > 0u64 {
             false -> {
                 candidates[0u64] = key_slot;
@@ -1296,8 +1259,7 @@ public machine color_local_storage_overlays(
         requires home_count > 0u64 && home_count <= home_last_use.length && home_count <= home_slots.length
         requires best_index < home_count && home_index <= home_count
         ensures result < home_count
-        terminates by home_count - home_index
-    {
+        terminates by home_count - home_index {
         transition home_index < home_count {
             false -> best_index,
             true -> {
@@ -1326,8 +1288,7 @@ public machine color_local_storage_overlays(
         requires candidate_index <= candidate_count && candidate_count <= MAX_OVERLAY_SLOTS && candidate_count <= candidates.length
         requires home_count <= candidate_index && home_count <= MAX_OVERLAY_SLOTS
         requires MAX_OVERLAY_SLOTS <= home_last_use.length && MAX_OVERLAY_SLOTS <= home_slots.length
-        terminates by candidate_count - candidate_index
-    {
+        terminates by candidate_count - candidate_index {
         transition candidate_index < candidate_count {
             false -> {},
             true -> {
@@ -1392,8 +1353,7 @@ public machine color_local_storage_overlays(
         limit: u64
     )
         requires slot_index <= limit && limit <= MAX_OVERLAY_SLOTS
-        terminates by limit - slot_index
-    {
+        terminates by limit - slot_index {
         transition slot_index < limit {
             false -> {
                 result.has_any_sharing = false;
@@ -1416,8 +1376,7 @@ public machine color_local_storage_overlays(
         requires slot_index <= slot_count && slot_count <= MAX_OVERLAY_SLOTS
         requires slot_count <= lifetimes.length && slot_count <= candidates.length && candidate_count <= slot_index
         ensures result <= slot_count
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             false -> candidate_count,
             true -> {
@@ -1440,8 +1399,7 @@ public machine color_local_storage_overlays(
         outer_index: u64
     )
         requires outer_index <= candidate_count && candidate_count <= candidates.length
-        terminates by candidate_count - outer_index
-    {
+        terminates by candidate_count - outer_index {
         transition outer_index < candidate_count {
             false -> {},
             true -> {
@@ -1462,8 +1420,7 @@ public machine color_local_storage_overlays(
         key_slot: u64
     )
         requires hole_index < candidates.length && key_slot < slots.length
-        terminates by hole_index
-    {
+        terminates by hole_index {
         transition hole_index > 0u64 {
             false -> {
                 candidates[0u64] = key_slot;
@@ -1495,8 +1452,7 @@ public machine color_local_storage_overlays(
         requires candidate_slot < lifetimes.length && group_index < MAX_OVERLAY_SLOTS
         requires group_members.length >= MAX_OVERLAY_SLOTS * MAX_OVERLAY_SLOTS
         requires member_offset <= member_count && member_count <= MAX_OVERLAY_SLOTS
-        terminates by member_count - member_offset
-    {
+        terminates by member_count - member_offset {
         transition member_offset < member_count {
             false -> true,
             true -> {
@@ -1522,8 +1478,7 @@ public machine color_local_storage_overlays(
         requires group_index <= group_count && group_count <= MAX_OVERLAY_SLOTS
         requires group_count <= group_counts.length && group_members.length >= MAX_OVERLAY_SLOTS * MAX_OVERLAY_SLOTS
         ensures result <= group_count
-        terminates by group_count - group_index
-    {
+        terminates by group_count - group_index {
         transition group_index < group_count {
             false -> group_count,
             true -> {
@@ -1559,8 +1514,7 @@ public machine color_local_storage_overlays(
         requires group_count <= candidate_index && group_count <= MAX_OVERLAY_SLOTS
         requires MAX_OVERLAY_SLOTS <= group_counts.length && group_members.length >= MAX_OVERLAY_SLOTS * MAX_OVERLAY_SLOTS
         ensures result <= candidate_count
-        terminates by candidate_count - candidate_index
-    {
+        terminates by candidate_count - candidate_index {
         transition candidate_index < candidate_count {
             false -> group_count,
             true -> {
@@ -1631,8 +1585,7 @@ public machine color_local_storage_overlays(
         group_index: u64
     ) -> bool
         requires group_index <= group_count && group_count <= group_counts.length
-        terminates by group_count - group_index
-    {
+        terminates by group_count - group_index {
         transition group_index < group_count {
             false -> false,
             true -> {
@@ -1651,8 +1604,7 @@ machine zero_pred_csr_buf_loop(
     slot_index: u64
 )
     requires limit <= buf.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index >= limit {
         true -> {},
         false -> {
@@ -1680,8 +1632,7 @@ machine count_pred_csr_loop(
     edge_index: u64
 ) -> bool
     requires edge_count <= edge_targets.length && block_count < pred_offsets.length && edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> true,
         false -> {
@@ -1713,8 +1664,7 @@ machine prefix_sum_pred_csr_loop(
 ) -> PredecessorCsrResult
     requires block_count < pred_offsets.length && block_count <= write_cursors.length && block_index <= block_count
     requires running_total <= capacity
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index >= block_count {
         true -> PredecessorCsrResult { ok: true, total_preds: running_total },
         false -> {
@@ -1744,8 +1694,7 @@ machine scatter_pred_csr_loop(
 ) -> bool
     requires edge_count <= edge_sources.length && edge_count <= edge_targets.length
     requires block_count <= write_cursors.length && edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> true,
         false -> {
@@ -1780,8 +1729,7 @@ public machine build_predecessor_csr(
     pred_blocks: @mutable [u64]
 ) -> PredecessorCsrResult
     requires block_count < pred_offsets.length && block_count <= write_cursors.length
-    requires edge_count <= edge_sources.length && edge_count <= edge_targets.length
-{
+    requires edge_count <= edge_sources.length && edge_count <= edge_targets.length {
     zero_pred_csr_buf_loop(pred_offsets, block_count + 1u64, 0u64);
     match count_pred_csr_loop(block_count, edge_targets, edge_count, pred_offsets, 0u64) {
         false -> PredecessorCsrResult { ok: false, total_preds: 0u64 },
@@ -1808,8 +1756,7 @@ public machine append_intrusive_overlay_member(
     group_tails: @mutable [u64],
     group_next_slot: @mutable [u64]
 ) -> bool
-    requires group_index < group_tails.length && member_slot < group_next_slot.length
-{
+    requires group_index < group_tails.length && member_slot < group_next_slot.length {
     let prev_tail: u64 = group_tails[group_index];
     match prev_tail < group_next_slot.length && member_slot < 18446744073709551615u64 {
         true -> {
@@ -1830,8 +1777,7 @@ machine walk_intrusive_overlay_loop(
 ) -> OverlayGroupResult
     requires written <= out_members.length
     ensures result.count <= out_members.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u64 || current_slot >= group_next_slot.length || written >= out_members.length {
         true -> OverlayGroupResult { ok: false, count: written },
         false -> {
@@ -1850,8 +1796,7 @@ public machine collect_intrusive_overlay_group(
     group_next_slot: @[u64],
     out_members: @mutable [u64]
 ) -> OverlayGroupResult
-    ensures result.count <= out_members.length
-{
+    ensures result.count <= out_members.length {
     let step_budget: u64 = group_next_slot.length;
     walk_intrusive_overlay_loop(home_slot, group_next_slot, out_members, 0u64, step_budget)
 }
@@ -1890,8 +1835,7 @@ public machine ranges_disjoint_slices(
     right_count: u64
 ) -> bool
     requires left_count <= 1000000u64 && right_count <= 1000000u64
-    requires left_count <= left.length && right_count <= right.length
-{
+    requires left_count <= left.length && right_count <= right.length {
     scan(left, left_count, right, right_count, 0u64, 0u64)
 
     machine scan(
@@ -1904,8 +1848,7 @@ public machine ranges_disjoint_slices(
     ) -> bool
         requires left_index <= left_count && left_count <= 1000000u64 && left_count <= left.length
         requires right_index <= right_count && right_count <= 1000000u64 && right_count <= right.length
-        terminates by left_count - left_index + (right_count - right_index)
-    {
+        terminates by left_count - left_index + (right_count - right_index) {
         transition left_index < left_count && right_index < right_count {
             false -> true,
             true -> {
@@ -1948,8 +1891,7 @@ public machine solve_local_lifetime_csr(
     requires block_count + 1u64 <= pred_offsets.length && block_count + 1u64 <= block_offsets.length
     requires block_count <= block_state.length && block_count <= pending.length && block_count <= block_end.length
     requires initial_occupied_count <= occupied.length
-    ensures result.occupied_count <= occupied.length
-{
+    ensures result.occupied_count <= occupied.length {
     match access_count == 0u64 {
         true -> LifetimeCsrResult { pinned: false, occupied_count: initial_occupied_count },
         false ->
@@ -2058,8 +2000,7 @@ public machine solve_local_lifetime_csr(
         idx: u64
     ) -> bool
         requires idx <= len && len <= accesses.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -2084,8 +2025,7 @@ public machine solve_local_lifetime_csr(
         idx: u64
     ) -> bool
         requires idx <= len && len <= accesses.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -2105,8 +2045,7 @@ public machine solve_local_lifetime_csr(
         idx: u64
     )
         requires idx <= len && len <= accesses.length && len <= 500000u64 && len * 2u64 <= boundaries.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> {},
             true -> {
@@ -2131,8 +2070,7 @@ public machine solve_local_lifetime_csr(
         idx: u64
     )
         requires idx <= block_count && block_count <= block_state.length
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         transition idx < block_count {
             false -> {},
             true -> {
@@ -2156,8 +2094,7 @@ public machine solve_local_lifetime_csr(
         requires block_count <= block_state.length && block_count <= pending.length
         requires pending_count <= block_count
         ensures result.pending_count <= block_count
-        terminates by access_count - idx
-    {
+        terminates by access_count - idx {
         transition idx < access_count {
             false -> PendingPushResult { failed: false, pending_count: pending_count },
             true -> {
@@ -2218,8 +2155,7 @@ public machine solve_local_lifetime_csr(
         requires block_count <= block_state.length && block_count <= pending.length
         requires pending_count <= block_count
         ensures result.pending_count <= block_count
-        terminates by end_cursor - cursor
-    {
+        terminates by end_cursor - cursor {
         transition cursor < end_cursor {
             false -> PendingPushResult { failed: false, pending_count: pending_count },
             true -> {
@@ -2261,8 +2197,7 @@ public machine solve_local_lifetime_csr(
         requires block_count <= 1000000u64 && block_count + 1u64 <= pred_offsets.length
         requires block_count <= block_state.length && block_count <= pending.length
         requires pending_count <= block_count
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition pending_count == 0u64 {
             true -> false,
             false -> {
@@ -2321,8 +2256,7 @@ public machine solve_local_lifetime_csr(
         requires block_count <= 1000000u64 && block_count + 1u64 <= block_offsets.length
         requires block_count <= block_state.length && block_count <= block_end.length
         requires idx <= block_count
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         transition idx < block_count {
             false -> {},
             true -> {
@@ -2349,8 +2283,7 @@ public machine solve_local_lifetime_csr(
         requires remaining <= accesses.length && block_count <= block_offsets.length && block_count <= block_end.length
         requires occ_count <= occupied.length
         ensures result.occupied_count <= occupied.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> EmitRangesResult { failed: false, occupied_count: occ_count },
             true -> {
@@ -2422,8 +2355,7 @@ public machine solve_local_lifetime_csr(
         requires idx <= block_count && block_count <= block_offsets.length && block_count <= block_end.length
         requires occ_count <= occupied.length
         ensures result.occupied_count <= occupied.length
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         transition idx < block_count {
             false -> EmitRangesResult { failed: false, occupied_count: occ_count },
             true -> {
@@ -2452,8 +2384,7 @@ public machine solve_local_lifetime_csr(
         last_block: u64
     ) -> bool
         requires idx <= access_count && access_count <= accesses.length
-        terminates by access_count - idx
-    {
+        terminates by access_count - idx {
         transition idx < access_count {
             false -> false,
             true -> {
@@ -2492,8 +2423,7 @@ public machine solve_local_lifetime_csr(
         requires rem <= accesses.length && block_count <= 1000000u64 && block_count + 1u64 <= block_offsets.length
         requires occ_count <= occupied.length
         ensures result.occupied_count <= occupied.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> EmitRangesResult { failed: false, occupied_count: occ_count },
             true -> {
@@ -2587,8 +2517,7 @@ public machine solve_local_lifetime_csr(
         requires block_count <= block_state.length && block_count <= pending.length && block_count <= block_end.length
         requires occ_count <= occupied.length
         ensures result.occupied_count <= occupied.length
-        terminates by seg_count - seg_idx
-    {
+        terminates by seg_count - seg_idx {
         transition seg_idx < seg_count {
             false -> EmitRangesResult { failed: false, occupied_count: occ_count },
             true -> {
@@ -2707,8 +2636,7 @@ public machine solve_local_lifetime_csr(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= len && len <= occupied.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -2735,8 +2663,7 @@ public machine solve_local_lifetime_csr(
     ) -> u64
         requires idx <= len && len <= occupied.length && len <= merged.length && written <= idx
         ensures result <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> written,
             true -> {
@@ -2779,8 +2706,7 @@ public machine solve_local_lifetime_csr(
         idx: u64
     )
         requires idx <= len && len <= src.length && len <= dst.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> {},
             true -> {
@@ -2807,8 +2733,7 @@ public machine color_uniform_intervals_csr(
     requires slot_count <= 1000000u64
     requires slot_count <= starts.length && slot_count <= ends.length && slot_count <= eligible.length
     requires slot_count <= candidates.length && slot_count <= heap_last_use.length
-    requires slot_count <= heap_home_slot.length && slot_count <= backing.length
-{
+    requires slot_count <= heap_home_slot.length && slot_count <= backing.length {
     fill_no_backing(backing, slot_count, 0u64);
     let cand_count: u64 = collect_eligible(eligible, slot_count, candidates, 0u64, 0u64);
     match cand_count < 2u64 {
@@ -2828,8 +2753,7 @@ public machine color_uniform_intervals_csr(
         idx: u64
     )
         requires idx <= len && len <= backing.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> {},
             true -> {
@@ -2848,8 +2772,7 @@ public machine color_uniform_intervals_csr(
     ) -> u64
         requires idx <= slot_count && slot_count <= eligible.length && slot_count <= candidates.length && written <= idx
         ensures result <= slot_count
-        terminates by slot_count - idx
-    {
+        terminates by slot_count - idx {
         transition idx < slot_count {
             false -> written,
             true ->
@@ -2869,8 +2792,7 @@ public machine color_uniform_intervals_csr(
         a: u64,
         b: u64
     ) -> bool
-        requires slot_count <= starts.length
-    {
+        requires slot_count <= starts.length {
         match a < slot_count && b < slot_count {
             true -> starts[a] < starts[b] || (starts[a] == starts[b] && a < b),
             false -> a < b
@@ -2885,8 +2807,7 @@ public machine color_uniform_intervals_csr(
         idx: u64
     ) -> bool
         requires slot_count <= starts.length && idx <= len && len <= candidates.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -2911,8 +2832,7 @@ public machine color_uniform_intervals_csr(
         end: u64
     )
         requires slot_count <= starts.length && end <= candidates.length && start < end
-        terminates by end - start
-    {
+        terminates by end - start {
         let tail_count: u64 = end - start;
         transition tail_count > start + 1u64 {
             true -> {
@@ -2950,8 +2870,7 @@ public machine color_uniform_intervals_csr(
         cur: u64
     )
         requires slot_count <= starts.length && len <= candidates.length && cur <= len
-        terminates by cur
-    {
+        terminates by cur {
         transition cur > 0u64 {
             true -> {
                 sift_down_cands(starts, slot_count, candidates, cur - 1u64, len);
@@ -2968,8 +2887,7 @@ public machine color_uniform_intervals_csr(
         end: u64
     )
         requires slot_count <= starts.length && end <= candidates.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -2989,8 +2907,7 @@ public machine color_uniform_intervals_csr(
         candidates: @mutable [u64],
         len: u64
     )
-        requires slot_count <= starts.length && len <= candidates.length
-    {
+        requires slot_count <= starts.length && len <= candidates.length {
         build_cand_heap(starts, slot_count, candidates, len, len / 2u64);
         drain_cand_heap(starts, slot_count, candidates, len);
     }
@@ -3010,8 +2927,7 @@ public machine color_uniform_intervals_csr(
         idx: u64
     )
         requires idx < heap_last_use.length && idx < heap_home_slot.length
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = (idx - 1u64) / 2u64;
@@ -3039,8 +2955,7 @@ public machine color_uniform_intervals_csr(
         idx: u64
     )
         requires heap_len <= heap_last_use.length && heap_len <= heap_home_slot.length && idx < heap_len
-        terminates by heap_len - idx
-    {
+        terminates by heap_len - idx {
         let tail_count: u64 = heap_len - idx;
         transition tail_count > idx + 1u64 {
             true -> {
@@ -3094,8 +3009,7 @@ public machine color_uniform_intervals_csr(
         requires slot_count <= 1000000u64 && slot_count <= starts.length && slot_count <= ends.length && slot_count <= backing.length
         requires cand_count <= slot_count && cand_count <= candidates.length && idx <= cand_count
         requires heap_len <= idx && slot_count <= heap_last_use.length && slot_count <= heap_home_slot.length
-        terminates by cand_count - idx
-    {
+        terminates by cand_count - idx {
         transition idx < cand_count {
             false -> IntervalColoringCsrResult { ok: true, has_any_sharing: shared, home_count: heap_len },
             true -> {
@@ -3170,8 +3084,7 @@ public machine color_local_storage_overlays_csr(
     requires slot_count <= slots.length && slot_count <= pinned.length
     requires slot_count + 1u64 <= occ_offsets.length
     requires slot_count <= candidates.length && slot_count <= group_homes.length
-    requires slot_count <= group_tails.length && slot_count <= group_next_slot.length && slot_count <= backing.length
-{
+    requires slot_count <= group_tails.length && slot_count <= group_next_slot.length && slot_count <= backing.length {
     fill_u64_const(backing, slot_count, NO_OVERLAY_BACKING, 0u64);
     fill_u64_const(group_next_slot, slot_count, NO_OVERLAY_BACKING, 0u64);
     match validate_occ_offsets(occ_offsets, slot_count, occ_ranges.length, 0u64) {
@@ -3212,8 +3125,7 @@ public machine color_local_storage_overlays_csr(
         idx: u64
     )
         requires idx <= len && len <= dst.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> {},
             true -> {
@@ -3230,8 +3142,7 @@ public machine color_local_storage_overlays_csr(
         idx: u64
     ) -> bool
         requires idx <= slot_count && slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length
-        terminates by slot_count - idx
-    {
+        terminates by slot_count - idx {
         transition idx < slot_count {
             false -> occ_offsets[slot_count] <= range_len,
             true -> {
@@ -3256,8 +3167,7 @@ public machine color_local_storage_overlays_csr(
         requires idx <= slot_count && slot_count <= 1000000u64 && slot_count <= pinned.length && slot_count + 1u64 <= occ_offsets.length
         requires slot_count <= candidates.length && written <= idx
         ensures result <= slot_count
-        terminates by slot_count - idx
-    {
+        terminates by slot_count - idx {
         transition idx < slot_count {
             false -> written,
             true ->
@@ -3278,8 +3188,7 @@ public machine color_local_storage_overlays_csr(
         a: u64,
         b: u64
     ) -> bool
-        requires slot_count <= slots.length
-    {
+        requires slot_count <= slots.length {
         match a < slot_count && b < slot_count {
             false -> a < b,
             true -> {
@@ -3305,8 +3214,7 @@ public machine color_local_storage_overlays_csr(
         idx: u64
     ) -> bool
         requires slot_count <= slots.length && idx <= len && len <= candidates.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -3331,8 +3239,7 @@ public machine color_local_storage_overlays_csr(
         end: u64
     )
         requires slot_count <= slots.length && end <= candidates.length && start < end
-        terminates by end - start
-    {
+        terminates by end - start {
         let tail_count: u64 = end - start;
         transition tail_count > start + 1u64 {
             true -> {
@@ -3370,8 +3277,7 @@ public machine color_local_storage_overlays_csr(
         cur: u64
     )
         requires slot_count <= slots.length && len <= candidates.length && cur <= len
-        terminates by cur
-    {
+        terminates by cur {
         transition cur > 0u64 {
             true -> {
                 sift_down_general_cands(slots, slot_count, candidates, cur - 1u64, len);
@@ -3388,8 +3294,7 @@ public machine color_local_storage_overlays_csr(
         end: u64
     )
         requires slot_count <= slots.length && end <= candidates.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -3409,8 +3314,7 @@ public machine color_local_storage_overlays_csr(
         candidates: @mutable [u64],
         len: u64
     )
-        requires slot_count <= slots.length && len <= candidates.length
-    {
+        requires slot_count <= slots.length && len <= candidates.length {
         build_general_cand_heap(slots, slot_count, candidates, len, len / 2u64);
         drain_general_cand_heap(slots, slot_count, candidates, len);
     }
@@ -3427,8 +3331,7 @@ public machine color_local_storage_overlays_csr(
     ) -> bool
         requires slot_count <= 1000000u64 && slot_count + 1u64 <= occ_offsets.length && slot_count <= group_next_slot.length
         requires cand_start <= cand_end && cand_end <= occ_ranges.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition member_slot != NO_OVERLAY_BACKING && remaining > 0u64 {
             false -> member_slot == NO_OVERLAY_BACKING,
             true ->
@@ -3481,8 +3384,7 @@ public machine color_local_storage_overlays_csr(
         requires group_count <= slot_count && g <= group_count && cand < slot_count
         requires cand_start <= cand_end && cand_end <= occ_ranges.length
         ensures result <= group_count
-        terminates by group_count - g
-    {
+        terminates by group_count - g {
         transition g < group_count {
             false -> group_count,
             true -> {
@@ -3556,8 +3458,7 @@ public machine color_local_storage_overlays_csr(
         requires slot_count <= group_homes.length && slot_count <= group_tails.length
         requires slot_count <= group_next_slot.length && slot_count <= backing.length
         requires cand_count <= slot_count && cand_count <= candidates.length && idx <= cand_count && group_count <= idx
-        terminates by cand_count - idx
-    {
+        terminates by cand_count - idx {
         transition idx < cand_count {
             false -> IntervalColoringCsrResult { ok: true, has_any_sharing: shared, home_count: group_count },
             true -> {

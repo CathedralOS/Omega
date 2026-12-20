@@ -17,8 +17,7 @@ public trait CompactionTests {
 public data CompactionTestFn = machine(bufs: @mutable CompactionTestBufs) crashes? Trap;
 
 public machine with_compaction_bufs<const Test: CompactionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CompactionTestBufs;
     Test(@mutable bufs);
 }
@@ -26,17 +25,17 @@ public machine with_compaction_bufs<const Test: CompactionTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -45,8 +44,7 @@ public machine test_prune_dead_metadata_and_renumber_function(
     bufs: @mutable CompactionTestBufs
 )
     satisfies CompactionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a sparse function with dead slots, dead vregs, a live SpillAddress target,
     // and non-dense block/instruction IDs.
     bufs.func.entry_block = 7u32;
@@ -252,8 +250,7 @@ public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
     bufs: @mutable CompactionTestBufs
 )
     satisfies CompactionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a 1-block function (block 0, inst 10 + term 20) where:
     // - vreg 0: live INST_SCOPED anchored to deleted inst 99 (MUST survive prune!)
     // - vreg 1: unreferenced BLOCK_PARAMETER on removed block 7 (MUST be dropped!)
@@ -406,8 +403,7 @@ public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
         idx: u64
     )
         requires vregs.length == 12u64 && s_remaps.length == 12u64 && u_remaps.length == 12u64 && idx <= 12u64
-        terminates by 12u64 - idx
-    {
+        terminates by 12u64 - idx {
         transition idx < 12u64 {
             true -> {
                 let i32: u32 = idx as u32;
@@ -431,8 +427,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
     bufs: @mutable CompactionTestBufs
 )
     satisfies CompactionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.scratch.extra_vreg_count = 0u64;
     // Exceed every legacy compaction cap simultaneously:
     // - 40 blocks (> COMP_MAX_BLOCKS = 32) with sparse IDs 1030..1069 (> COMP_MAX_IDSET_BITS = 1024)
@@ -698,8 +693,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
         i: u64
     )
         requires arr.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 let i32: u32 = i as u32;
@@ -722,8 +716,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
         i: u64
     )
         requires arr.length == 160u64 && i <= 160u64
-        terminates by 160u64 - i
-    {
+        terminates by 160u64 - i {
         transition i < 160u64 {
             true -> {
                 let blk: u64 = i / 4u64;
@@ -754,8 +747,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
         i: u64
     )
         requires arr.length == 280u64 && i <= 280u64
-        terminates by 280u64 - i
-    {
+        terminates by 280u64 - i {
         transition i < 280u64 {
             true -> {
                 // Operands 0..274 reference vregs 900..1039 (cycled); operands 275..279 reference spill vregs 1050..1054.
@@ -775,8 +767,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
         i: u64
     )
         requires arr.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i
-    {
+        terminates by 80u64 - i {
         transition i < 80u64 {
             true -> {
                 let target_idx: u32 = (((i / 2u64) + 1u64) % 40u64) as u32;
@@ -803,8 +794,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
         i: u64
     )
         requires arr.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i
-    {
+        terminates by 80u64 - i {
         transition i < 80u64 {
             true -> {
                 let kind: u8 = match i < 10u64 {
@@ -823,8 +813,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
         i: u64
     )
         requires arr.length == 160u64 && i <= 160u64
-        terminates by 160u64 - i
-    {
+        terminates by 160u64 - i {
         transition i < 160u64 {
             true -> {
                 let i32: u32 = i as u32;
@@ -867,8 +856,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
             && mem_slots.length == 80u64
             && settlements.length == 80u64
             && i <= 80u64
-        terminates by 80u64 - i
-    {
+        terminates by 80u64 - i {
         transition i < 80u64 {
             true -> {
                 let i32: u32 = i as u32;
@@ -889,8 +877,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
         i: u64
     )
         requires flags.length == 1200u64 && i <= 1200u64
-        terminates by 1200u64 - i
-    {
+        terminates by 1200u64 - i {
         transition i < 1200u64 {
             true -> {
                 flags[i] = (i % 2u64) == 0u64;
@@ -905,8 +892,7 @@ public machine test_prune_no_prunable_slots_fast_path_and_fail_closed(
     bufs: @mutable CompactionTestBufs
 )
     satisfies CompactionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable blocks: [|comp|::SelectedBlock; 1];
     mutable insts: [|comp|::SelectedInst; 2];
     mutable operand_vregs: [u32; 1];

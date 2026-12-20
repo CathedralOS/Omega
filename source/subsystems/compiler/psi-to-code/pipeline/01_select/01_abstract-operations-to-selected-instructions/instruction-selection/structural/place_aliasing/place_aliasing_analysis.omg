@@ -283,8 +283,7 @@ machine heapsort_u32_prefix(
     values: @mutable [u32],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -300,8 +299,7 @@ machine heapsort_u32_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -337,8 +335,7 @@ machine heapsort_u32_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -351,8 +348,7 @@ machine heapsort_u32_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -377,8 +373,7 @@ machine dedup_u32_loop(
     requires r_idx <= len
     requires w_idx <= r_idx
     ensures result <= len
-    terminates by len - r_idx
-{
+    terminates by len - r_idx {
     transition r_idx < len {
         false -> w_idx,
         true -> {
@@ -411,8 +406,7 @@ machine bsearch_u32(
     requires len <= arr.length
     requires low <= len
     requires rem <= len - low
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> false,
         true -> {
@@ -451,8 +445,7 @@ machine lower_bound_u32_loop(
     requires len <= sorted.length
     requires low_index <= len && remaining_span <= len - low_index
     ensures result <= len
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -476,8 +469,7 @@ machine has_sole_u32(
     len: u64,
     target: u32
 ) -> bool
-    requires len <= sorted.length
-{
+    requires len <= sorted.length {
     let pos: u64 = lower_bound_u32_loop(sorted, len, target, 0u64, len);
     transition pos < len {
         false -> false,
@@ -514,8 +506,7 @@ machine heapsort_op_place_prefix(
     values: @mutable [OpPlacePair],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -531,8 +522,7 @@ machine heapsort_op_place_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -571,8 +561,7 @@ machine heapsort_op_place_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -585,8 +574,7 @@ machine heapsort_op_place_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -611,8 +599,7 @@ machine dedup_op_place_loop(
     requires r_idx <= len
     requires w_idx <= r_idx
     ensures result <= len
-    terminates by len - r_idx
-{
+    terminates by len - r_idx {
     transition r_idx < len {
         false -> w_idx,
         true -> {
@@ -645,8 +632,7 @@ machine bsearch_op_place(
     requires len <= arr.length
     requires low <= len
     requires rem <= len - low
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> false,
         true -> {
@@ -680,8 +666,7 @@ machine heapsort_deferred_prefix(
     values: @mutable [DeferredLocalAlias],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -697,8 +682,7 @@ machine heapsort_deferred_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -734,8 +718,7 @@ machine heapsort_deferred_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -748,8 +731,7 @@ machine heapsort_deferred_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -779,8 +761,7 @@ machine bsearch_deferred(
     requires len <= arr.length
     requires low <= len
     requires rem <= len - low
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> DeferredLookup {
                 found: false,
@@ -839,8 +820,7 @@ machine heapsort_pointer_backed_prefix(
     values: @mutable [PointerBackedEntry],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -856,8 +836,7 @@ machine heapsort_pointer_backed_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -893,8 +872,7 @@ machine heapsort_pointer_backed_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -907,8 +885,7 @@ machine heapsort_pointer_backed_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -938,8 +915,7 @@ machine bsearch_pb(
     requires len <= arr.length
     requires low <= len
     requires rem <= len - low
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> PbLookup {
                 found: false,
@@ -996,8 +972,7 @@ machine heapsort_mentions_prefix(
     values: @mutable [|pa|::PlaceMentionEntry],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -1013,8 +988,7 @@ machine heapsort_mentions_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -1050,8 +1024,7 @@ machine heapsort_mentions_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -1064,8 +1037,7 @@ machine heapsort_mentions_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -1090,8 +1062,7 @@ machine dedup_mentions_loop(
     requires r_idx <= len
     requires w_idx <= r_idx
     ensures result <= len
-    terminates by len - r_idx
-{
+    terminates by len - r_idx {
     transition r_idx < len {
         false -> w_idx,
         true -> {
@@ -1143,8 +1114,7 @@ machine zero_u32_prefix(
 )
     requires len <= arr.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -1329,8 +1299,7 @@ machine scan_func_params_loop(
     pointer_backed: @mutable [PointerBackedEntry]
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx < params.length {
         false -> true,
         true -> {
@@ -1368,8 +1337,7 @@ machine scan_u32_slice_both_mutated(
     other_mutated: @mutable [u32]
 ) -> bool
     requires start <= end && end <= places.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
@@ -1387,8 +1355,7 @@ machine scan_u32_slice_needs_home(
     needs_memory_home: @mutable [u32]
 ) -> bool
     requires start <= end && end <= places.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
@@ -1410,8 +1377,7 @@ machine scan_call_args_loop(
     other_mutated: @mutable [u32]
 ) -> bool
     requires start <= end && end <= args.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
@@ -1453,8 +1419,7 @@ machine scan_record_args_loop(
     needs_memory_home: @mutable [u32]
 ) -> bool
     requires start <= end && end <= args.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
@@ -1501,8 +1466,7 @@ machine scan_block_insts_step3(
     pointer_backed: @mutable [PointerBackedEntry]
 ) -> bool
     requires start <= end && end <= insts.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
@@ -1797,8 +1761,7 @@ machine scan_blocks_step2_3(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition idx < blocks.length {
         false -> true,
         true -> {
@@ -1924,8 +1887,7 @@ machine compute_pred_counts_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition idx < blocks.length {
         false -> true,
         true -> {
@@ -1983,8 +1945,7 @@ machine args_mention_place_loop(
     target: u32
 ) -> bool
     requires start <= end && end <= args.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> false,
         true ->
@@ -2021,8 +1982,7 @@ machine step5_scan_insts_range(
     requires start <= end && end <= insts.length
     requires mutated_len <= mutated.length
     requires pb_len <= pointer_backed.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> Step5WalkStep {
                 stopped: false,
@@ -2121,8 +2081,7 @@ machine step5_walk_blocks(
     blocks.length
     requires mutated_len <= mutated.length
     requires pb_len <= pointer_backed.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> Step5WalkStep {
                 stopped: true,
@@ -2247,8 +2206,7 @@ machine step5_block_insts_loop(
     blocks.length
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
-    terminates by inst_len - local_idx
-{
+    terminates by inst_len - local_idx {
     transition local_idx < inst_len {
         false -> true,
         true -> {
@@ -2500,8 +2458,7 @@ machine step5_blocks_loop(
     requires block_idx <=
     blocks.length
     terminates by
-    blocks.length - block_idx
-{
+    blocks.length - block_idx {
     transition block_idx < blocks.length {
         false -> true,
         true -> {
@@ -2561,8 +2518,7 @@ machine add_deferred_homes_loop(
 ) -> bool
     requires count <= deferred_locals.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true -> {
@@ -2588,8 +2544,7 @@ machine push_arg_mentions_loop(
     mention_entries: @mutable [|pa|::PlaceMentionEntry]
 ) -> bool
     requires start <= end && end <= args.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
@@ -2612,8 +2567,7 @@ machine build_mentions_insts_loop(
 ) -> bool
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
-    terminates by inst_len - local_idx
-{
+    terminates by inst_len - local_idx {
     transition local_idx < inst_len {
         false -> true,
         true -> {
@@ -2676,8 +2630,7 @@ machine push_term_mentions_loop(
     mention_entries: @mutable [|pa|::PlaceMentionEntry]
 ) -> bool
     requires start <= end && end <= term_places.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
@@ -2700,8 +2653,7 @@ machine build_mentions_blocks_loop(
     requires block_idx <=
     blocks.length
     terminates by
-    blocks.length - block_idx
-{
+    blocks.length - block_idx {
     transition block_idx < blocks.length {
         false -> true,
         true -> {
@@ -2766,8 +2718,7 @@ machine step6_check_opaque_loop(
 ) -> bool
     requires opaque_len <= opaque.length
     requires idx <= opaque_len
-    terminates by opaque_len - idx
-{
+    terminates by opaque_len - idx {
     transition idx < opaque_len {
         false -> true,
         true -> {
@@ -2817,8 +2768,7 @@ machine step6_scan_mentions_loop(
 ) -> Step6HopScan
     requires deferred_len <= deferred.length
     requires start <= end && end <= mentions.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> acc,
         true ->
@@ -3023,8 +2973,7 @@ machine step6_trace_hops(
     requires mention_len <= mention_entries.length
     requires opaque_len <= opaque_sites.length
     requires deferred_len <= deferred_locals.length
-    terminates by remaining_hops
-{
+    terminates by remaining_hops {
     transition remaining_hops > 0u64 {
         false -> false,
         true ->
@@ -3113,8 +3062,7 @@ machine step6_block_insts_loop(
 ) -> bool
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
-    terminates by inst_len - local_idx
-{
+    terminates by inst_len - local_idx {
     transition local_idx < inst_len {
         false -> true,
         true -> {
@@ -3293,8 +3241,7 @@ machine step6_blocks_loop(
     requires block_idx <=
     blocks.length
     terminates by
-    blocks.length - block_idx
-{
+    blocks.length - block_idx {
     transition block_idx < blocks.length {
         false -> true,
         true -> {
@@ -3365,8 +3312,7 @@ machine find_max_use_in_mentions(
     acc: MaxUseScan
 ) -> MaxUseScan
     requires start <= end && end <= mentions.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> acc,
         true -> {
@@ -3396,8 +3342,7 @@ machine find_max_use_in_opaque(
 ) -> MaxUseScan
     requires opaque_len <= opaque.length
     requires idx <= opaque_len
-    terminates by opaque_len - idx
-{
+    terminates by opaque_len - idx {
     transition idx < opaque_len {
         false -> acc,
         true -> {
@@ -3423,8 +3368,7 @@ machine any_intervening_mutation_loop(
     end: u64
 ) -> bool
     requires start <= end && end <= insts.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> false,
         true ->
@@ -3442,8 +3386,7 @@ machine call_args_owned_no_binding_loop(
     target: u32
 ) -> bool
     requires start <= end && end <= args.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
@@ -3480,8 +3423,7 @@ machine step7_block_insts_loop(
 ) -> bool
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
-    terminates by inst_len - local_idx
-{
+    terminates by inst_len - local_idx {
     transition local_idx < inst_len {
         false -> true,
         true -> {
@@ -3726,8 +3668,7 @@ machine step7_blocks_loop(
     requires block_idx <=
     blocks.length
     terminates by
-    blocks.length - block_idx
-{
+    blocks.length - block_idx {
     transition block_idx < blocks.length {
         false -> true,
         true -> {

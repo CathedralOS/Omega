@@ -48,8 +48,7 @@ machine slice_contains_u64(
     idx: u64
 ) -> bool
     requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> false,
         true -> {
@@ -69,8 +68,7 @@ machine validate_updates_slice_loop(
     idx: u64
 ) -> u64
     requires accepted_len <= accepted_pkgs.length && update_len <= updates.length && idx <= update_len
-    terminates by update_len - idx
-{
+    terminates by update_len - idx {
     transition idx < update_len {
         false -> UPD_OK,
         true -> {
@@ -125,8 +123,7 @@ machine bsearch_sorted_u64(
     requires lo <= len
     requires span <= len - lo
     ensures result.index <= len
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> SeenSearch { found: false, index: lo },
         false -> {
@@ -163,8 +160,7 @@ machine shift_u64_right(
     cursor: u64
 )
     requires insert_at <= cursor && cursor < buf.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     transition cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -182,8 +178,7 @@ machine copy_prefix_u64(
     index: u64
 )
     requires index <= limit && limit <= src.length && limit <= dst.length
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition index < limit {
         true -> {
             dst[index] = src[index];
@@ -200,8 +195,7 @@ machine slice_contains_prefix_u64(
     index: u64
 ) -> bool
     requires index <= limit && limit <= items.length
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition index < limit {
         false -> false,
         true ->
@@ -221,8 +215,7 @@ public machine first_duplicate_update_slice(
     seen_scratch: @mutable [u64]
 ) -> u64
     requires seen_scratch.length >= updates.length
-    ensures result <= updates.length
-{
+    ensures result <= updates.length {
     scan(updates, seen_scratch, 0u64, true, false, 0u64)
 
     machine scan(
@@ -237,8 +230,7 @@ public machine first_duplicate_update_slice(
         requires index <= updates.length
         requires seen_len <= seen_scratch.length
         ensures result <= updates.length
-        terminates by updates.length - index
-    {
+        terminates by updates.length - index {
         transition index < updates.length {
             false -> updates.length,
             true -> {
@@ -313,8 +305,7 @@ machine scan_accepted_git_slice_loop(
     acc: Consensus
 ) -> Consensus
     requires entry_len <= entries.length && idx <= entry_len
-    terminates by entry_len - idx
-{
+    terminates by entry_len - idx {
     transition idx < entry_len {
         false -> acc,
         true -> {

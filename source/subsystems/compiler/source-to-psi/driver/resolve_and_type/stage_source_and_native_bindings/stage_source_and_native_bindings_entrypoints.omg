@@ -12,8 +12,7 @@ public machine attach_native_bindings(
     evaluation_id: u64,
     output: @mutable |native_mod|::NativeBuildSupplyTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     |native_mod|::attach_native_bindings(selection_ids, has_evaluation, evaluation_id, output)
 }
 
@@ -26,8 +25,7 @@ public machine attach_native_bindings_into(
 ) -> |native_mod|::NativeBuildSupplyOutcome
     reaches none
     requires count <= out_rows.length
-    ensures result.count <= out_rows.length
-{
+    ensures result.count <= out_rows.length {
     |native_mod|::attach_native_bindings_into(selection_ids, has_evaluation, evaluation_id, out_rows, count)
 }
 
@@ -40,8 +38,7 @@ public machine collect_product_subject_files(
     product_subject_id: u64,
     output: @mutable |stage_mod|::SourceIdSet
 )
-    reaches none
-{
+    reaches none {
     |stage_mod|::collect_product_subject_files(initial_roots, selected_files, has_product_subject, product_subject_id, output)
 }
 
@@ -52,8 +49,7 @@ public machine collect_product_extra_files(
     selected_files: @[|stage_mod|::SelectedSourceFileDescriptor],
     output: @mutable |stage_mod|::SourceIdSet
 )
-    reaches none
-{
+    reaches none {
     |stage_mod|::collect_product_extra_files(has_policy_activity, policy_source_ids, described_binding_source_ids, selected_files, output)
 }
 
@@ -61,8 +57,7 @@ public machine find_authored_completion(
     table: @|stage_mod|::AuthoredCompletionTable,
     input_fingerprint: u64
 ) -> |stage_mod|::CompletionFindResult
-    reaches none
-{
+    reaches none {
     |stage_mod|::find_authored_completion(table, input_fingerprint)
 }
 
@@ -70,8 +65,7 @@ public machine retain_authored_completion(
     table: @mutable |stage_mod|::AuthoredCompletionTable,
     entry: |stage_mod|::CompletionEntry
 ) -> u8
-    reaches none
-{
+    reaches none {
     |stage_mod|::retain_authored_completion(table, entry)
 }
 
@@ -83,8 +77,7 @@ public machine collect_product_subject_files_into(
     out_source_ids: @mutable [u64]
 ) -> |stage_mod|::SourceIdSetOutcome
     reaches none
-    ensures result.count <= out_source_ids.length
-{
+    ensures result.count <= out_source_ids.length {
     |stage_mod|::collect_product_subject_files_into(initial_roots, selected_files, has_product_subject, product_subject_id, out_source_ids)
 }
 
@@ -96,8 +89,7 @@ public machine collect_product_extra_files_into(
     out_source_ids: @mutable [u64]
 ) -> |stage_mod|::SourceIdSetOutcome
     reaches none
-    ensures result.count <= out_source_ids.length
-{
+    ensures result.count <= out_source_ids.length {
     |stage_mod|::collect_product_extra_files_into(has_policy_activity, policy_source_ids, described_binding_source_ids, selected_files, out_source_ids)
 }
 
@@ -107,8 +99,7 @@ public machine find_authored_completion_in_slice(
     input_fingerprint: u64
 ) -> |stage_mod|::CompletionFindResult
     reaches none
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     |stage_mod|::find_authored_completion_in_slice(entries, count, input_fingerprint)
 }
 
@@ -119,7 +110,6 @@ public machine retain_authored_completion_into(
 ) -> |stage_mod|::CompletionRetainOutcome
     reaches none
     requires count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     |stage_mod|::retain_authored_completion_into(entries, count, entry)
 }

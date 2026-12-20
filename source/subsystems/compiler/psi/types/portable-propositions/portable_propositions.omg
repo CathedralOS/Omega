@@ -104,8 +104,7 @@ machine id_is_nonempty(
     id_len: u64,
     idx: u64
 ) -> bool
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     transition idx < id_len {
         false -> false,
         true -> {
@@ -120,8 +119,7 @@ machine id_digest(
     id_len: u64,
     idx: u64
 ) -> u64
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     transition idx < id_len {
         false -> 0u64,
         true -> identities[idx].digest
@@ -151,8 +149,7 @@ machine scan_type_matches_step(
 ) -> TypeMatchAcc
     requires type_index <= type_count
     requires type_count <= types.length
-    terminates by type_count - type_index
-{
+    terminates by type_count - type_index {
     transition type_index == type_count || matches.count > 1u64 {
         true -> matches,
         false -> {
@@ -178,8 +175,7 @@ public machine encode_type_id(
     target_id: u64
 ) -> DigestResult
     requires types_len <= types.length
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     let matched: TypeMatchAcc = scan_type_matches_step(types, 0u64, types_len, target_id, TypeMatchAcc { count: 0u64, identity: 0u64 });
     transition matched.count == 1u64 && id_is_nonempty(identities, id_len, matched.identity) {
         true -> DigestResult {
@@ -212,8 +208,7 @@ machine scan_field_matches_step(
 ) -> FieldMatchAcc
     requires field_index <= field_count
     requires field_count <= fields.length
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index == field_count || matches.count > 1u64 {
         true -> matches,
         false -> {
@@ -251,8 +246,7 @@ public machine encode_field_id(
     target_id: u64
 ) -> DigestResult
     requires fields_len <= fields.length
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     let init: FieldMatchAcc = FieldMatchAcc {
         count: 0u64,
         owner_identity: 0u64,
@@ -311,8 +305,7 @@ machine scan_case_matches_step(
 ) -> CaseMatchAcc
     requires case_index <= case_count
     requires case_count <= cases.length
-    terminates by case_count - case_index
-{
+    terminates by case_count - case_index {
     transition case_index == case_count || matches.count > 1u64 {
         true -> matches,
         false -> {
@@ -348,8 +341,7 @@ public machine encode_case_id(
     target_id: u64
 ) -> DigestResult
     requires cases_len <= cases.length
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     let init: CaseMatchAcc = CaseMatchAcc { count: 0u64, owner_identity: 0u64, case_identity: 0u64 };
     let matched: CaseMatchAcc = scan_case_matches_step(cases, 0u64, cases_len, target_id, init);
     transition matched.count == 1u64 && id_is_nonempty(identities, id_len, matched.owner_identity) && id_is_nonempty(identities, id_len, matched.case_identity) {
@@ -383,8 +375,7 @@ machine encode_segment(
 ) -> DigestResult
     requires fields_len <= fields.length
     requires cases_len <= cases.length
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     transition seg.kind == SEG_FIELD {
         true -> encode_field_id(mix_byte(h, 0u8), fields, fields_len, identities, id_len, strict, seg.value),
         false -> {
@@ -424,8 +415,7 @@ machine encode_path_step(
     requires id_len <= identities.length
     requires segment_index <= end
     requires end <= segments.length
-    terminates by end - segment_index
-{
+    terminates by end - segment_index {
     transition segment_index == end {
         true -> DigestResult { ok: true, digest: h },
         false -> {
@@ -454,8 +444,7 @@ public machine encode_path(
 ) -> DigestResult
     requires fields_len <= fields.length
     requires cases_len <= cases.length
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     let h1: u64 = mix_u64(h, len);
     transition start <= segments.length {
         false -> DigestResult { ok: false, digest: 0u64 },
@@ -482,8 +471,7 @@ machine encode_scalar_term(
 ) -> DigestResult
     requires fields_len <= fields.length
     requires cases_len <= cases.length
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     transition term.kind == TERM_APPLICATION {
         true -> {
             transition strict {
@@ -551,8 +539,7 @@ public machine portable_proposition_digest(
     requires types_len <= types.length
     requires fields_len <= fields.length
     requires cases_len <= cases.length
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     let h0: u64 = FNV1A_OFFSET_BASIS;
     transition prop.kind == PROP_TRUTH {
         true -> DigestResult { ok: true, digest: mix_byte(h0, 0u8) },

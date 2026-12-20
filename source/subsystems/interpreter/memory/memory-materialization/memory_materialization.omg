@@ -33,7 +33,6 @@ public machine zero_bytes_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     |materialization|::zero_bytes_loop(buf, len, idx)
 }

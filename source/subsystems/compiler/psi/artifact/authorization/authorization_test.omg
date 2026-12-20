@@ -32,8 +32,7 @@ public trait AuthorizationTests {
 public data AuthTestFn = machine(bufs: @mutable AuthTestBufs) crashes? Trap;
 
 public machine with_authorization_bufs<const Test: AuthTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: AuthTestBufs;
     Test(@mutable bufs);
 }
@@ -41,17 +40,17 @@ public machine with_authorization_bufs<const Test: AuthTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -69,8 +68,7 @@ machine make_id32(
         byte_index: u64
     )
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 digest[byte_index] = fill_byte;
@@ -85,8 +83,7 @@ public machine test_host_trust_and_contained_admission(
     bufs: @mutable AuthTestBufs
 )
     satisfies AuthorizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |auth|::trust_issuer_init(@mutable bufs.issuer);
     let desc: [u8; 16] = "trusted-compiler";
     require_true(|auth|::host_trust_accept(@mutable bufs.issuer, @desc[..], @mutable bufs.trust_a));
@@ -141,8 +138,7 @@ public machine test_product_schema_custody_and_conflicts(
     bufs: @mutable AuthTestBufs
 )
     satisfies AuthorizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id1: |auth|::TerminalArtifactIdentity = make_id32(5u8);
     let id_other: |auth|::TerminalArtifactIdentity = make_id32(6u8);
     let pkg_a: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(10u8) };
@@ -232,8 +228,7 @@ public machine test_selection_questions_validation_and_admission(
     bufs: @mutable AuthTestBufs
 )
     satisfies AuthorizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pkg_app: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(11u8) };
     let pkg_dep: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(22u8) };
 
@@ -312,14 +307,18 @@ public machine test_selection_questions_validation_and_admission(
     j_m1.kind = |sq|::JOIN_MACHINE;
     j_m1.declaration = 1u64;
     j_m1.
+
     machine = 1u64;
+
     j_m1.block_or_head = 10u64;
 
     mutable j_m2: |sq|::SelectionJoin;
     j_m2.kind = |sq|::JOIN_MACHINE;
     j_m2.declaration = 2u64;
     j_m2.
+
     machine = 2u64;
+
     j_m2.block_or_head = 20u64;
 
     mutable j_call: |sq|::SelectionJoin;
@@ -327,7 +326,9 @@ public machine test_selection_questions_validation_and_admission(
     j_call.question = 1u64;
     j_call.declaration = 1u64;
     j_call.
+
     machine = 1u64;
+
     j_call.site_kind = |sq|::SITE_INVOCATION;
     j_call.site_id = 100u64;
     j_call.target_kind = |sq|::CALL_TARGET_MACHINE;
@@ -374,8 +375,7 @@ public machine test_selection_questions_fast_paths(
     _bufs: @mutable AuthTestBufs
 )
     satisfies AuthorizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. O(1) dense 1-based probe + binary-search fallback on boundary origins.
     let borigins: [|sq|::BoundaryOriginEntry; 3] = [
         |sq|::BoundaryOriginEntry { boundary_id: 1u64, declaration_id: 10u64 },
@@ -405,8 +405,7 @@ public machine test_authorization_fail_closed_tags_and_ids(
     bufs: @mutable AuthTestBufs
 )
     satisfies AuthorizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Uninitialized HostTrustIssuer (next_token == 0) must fail closed instead of issuing token 0.
     mutable uninit_issuer: |auth|::HostTrustIssuer;
     let desc: [u8; 4] = "test";
@@ -469,7 +468,9 @@ public machine test_authorization_fail_closed_tags_and_ids(
     j_m1.kind = |sq|::JOIN_MACHINE;
     j_m1.declaration = 1u64;
     j_m1.
+
     machine = 1u64;
+
     j_m1.block_or_head = 10u64;
 
     mutable j_call: |sq|::SelectionJoin;
@@ -477,7 +478,9 @@ public machine test_authorization_fail_closed_tags_and_ids(
     j_call.question = 1u64;
     j_call.declaration = 1u64;
     j_call.
+
     machine = 1u64;
+
     j_call.site_kind = |sq|::SITE_INVOCATION;
     j_call.site_id = 100u64;
     j_call.target_kind = |sq|::CALL_TARGET_SELECTED;
@@ -540,8 +543,7 @@ public machine test_wired_authorization_entrypoints(
     bufs: @mutable AuthTestBufs
 )
     satisfies AuthorizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable id_a: |auth|::TerminalArtifactIdentity;
     mutable id_b: |auth|::TerminalArtifactIdentity;
     id_a[0u64] = 1u8;
@@ -569,8 +571,7 @@ machine fill_unbounded_schema_fixture(
     idx: u64
 )
     requires total_rows <= schema_reqs.length && total_rows <= decls.length && total_rows <= 200u64 && idx <= total_rows
-    terminates by total_rows - idx
-{
+    terminates by total_rows - idx {
     transition idx < total_rows {
         true -> {
             // Insert schema requests in reverse identity order to exercise binary-search insertion across >32 rows.
@@ -626,8 +627,7 @@ machine fill_unbounded_selection_fixture(
         && item_count <= allowed_questions.length
         && item_count * 3u64 <= joins.length
         && idx <= item_count
-    terminates by item_count - idx
-{
+    terminates by item_count - idx {
     transition idx < item_count {
         true -> {
             let name_bytes: [u8; 3] = [
@@ -686,7 +686,9 @@ machine fill_unbounded_selection_fixture(
                     j_m.kind = |sq|::JOIN_MACHINE;
                     j_m.declaration = id_num;
                     j_m.
+
                     machine = id_num;
+
                     j_m.block_or_head = entry_block;
                     joins[j_base] = j_m;
 
@@ -701,7 +703,9 @@ machine fill_unbounded_selection_fixture(
                     j_c.question = id_num;
                     j_c.declaration = id_num;
                     j_c.
+
                     machine = id_num;
+
                     j_c.site_kind = |sq|::SITE_INVOCATION;
                     j_c.site_id = site_id;
                     j_c.site_ordinal = 0u32;
@@ -736,8 +740,7 @@ public machine test_unbounded_selection_questions_slices(
     bufs: @mutable AuthTestBufs
 )
     satisfies AuthorizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ds|::scope_clear(@mutable bufs.build_scope);
     |ds|::scope_clear(@mutable bufs.product_scope);
     let art_a: |auth|::TerminalArtifactIdentity = make_id32(7u8);

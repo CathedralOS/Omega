@@ -10,8 +10,7 @@ public data TaskActivationsTestFn = machine() crashes? Trap reaches none;
 
 public machine run_task_activations_test<const Test: TaskActivationsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,28 +18,26 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
 
 machine make_valid_input(
 ) -> |ta|::ValidateActivationsInput
-    reaches none
-{
+    reaches none {
     mutable inp: |ta|::ValidateActivationsInput;
     inp.reach_target = 1;
     inp.profile_target = 1;
@@ -128,8 +125,7 @@ machine make_valid_input(
 public machine test_argument_packing_and_crossings()
     satisfies TaskActivationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Argument packing offsets & trailing alignment
     let inp: |ta|::ValidateActivationsInput = make_valid_input();
     let lay: |ta|::TaskArgumentLayout = |ta|::pack_task_argument_layout(@inp.demands[0].args[..], 3);
@@ -179,8 +175,7 @@ public machine test_argument_packing_and_crossings()
 public machine test_validate_task_activations()
     satisfies TaskActivationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Empty demands fast path (even with mismatched targets!)
     mutable empty: |ta|::ValidateActivationsInput;
     empty.reach_target = 1;
@@ -264,8 +259,7 @@ machine fill_unbounded_args(
     index: u64
 )
     requires index <= 12 && args.length >= 12
-    terminates by 12 - index
-{
+    terminates by 12 - index {
     transition index < 12 {
         true -> {
             let align: u64 = match (index & 1u64) == 0u64 {
@@ -285,8 +279,7 @@ machine fill_unbounded_plans(
     index: u64
 )
     requires index <= 12 && plans.length >= 12 && methods.length >= 12
-    terminates by 12 - index
-{
+    terminates by 12 - index {
     transition index < 12 {
         true -> {
             let owner: u64 = 100u64 + index;
@@ -314,8 +307,7 @@ machine fill_unbounded_claims(
     index: u64
 )
     requires index <= 8 && claims.length >= 8
-    terminates by 8 - index
-{
+    terminates by 8 - index {
     transition index < 8 {
         true -> {
             claims[index] = 100u64 + index;
@@ -330,8 +322,7 @@ machine fill_unbounded_carries(
     index: u64
 )
     requires index <= 12 && carries.length >= 12
-    terminates by 12 - index
-{
+    terminates by 12 - index {
     transition index < 12 {
         true -> {
             let claim_count: u64 = match index == 11u64 {
@@ -355,8 +346,7 @@ machine fill_unbounded_crossings(
     index: u64
 )
     requires index <= 12 && crossings.length >= 12
-    terminates by 12 - index
-{
+    terminates by 12 - index {
     transition index < 12 {
         true -> {
             let carry_count: u64 = match index == 11u64 {
@@ -379,8 +369,7 @@ machine fill_unbounded_demands(
     index: u64
 )
     requires index <= 12 && demands.length >= 12
-    terminates by 12 - index
-{
+    terminates by 12 - index {
     transition index < 12 {
         true -> {
             mutable row: |ta|::FlatTaskActivationDemand;
@@ -430,8 +419,7 @@ machine fill_unbounded_demands(
 public machine test_unbounded_task_activations_csr()
     satisfies TaskActivationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable args: [|ta|::ArgumentShape; 12];
     mutable scratch: [|ta|::TaskArgumentExtent; 16];
     mutable small_scratch: [|ta|::TaskArgumentExtent; 4];
@@ -571,8 +559,7 @@ public machine test_unbounded_task_activations_csr()
 public machine test_crossings_csr_indexed_48_sorted_and_reversed()
     satisfies TaskActivationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable sorted_claims: [u64; 48];
     mutable rev_claims: [u64; 48];
     mutable sorted_carries: [|ta|::FlatLiveCarryRow; 48];
@@ -624,8 +611,7 @@ public machine test_crossings_csr_indexed_48_sorted_and_reversed()
         i: u64
     )
         requires sc.length == 48u64 && rc.length == 48u64 && scar.length == 48u64 && rcar.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> done(),
             true -> {

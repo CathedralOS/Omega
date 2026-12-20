@@ -37,8 +37,7 @@ machine count_lits_slice_loop(
     requires idx <= has_lit.length
     requires acc <= idx
     ensures result <= has_lit.length
-    terminates by has_lit.length - idx
-{
+    terminates by has_lit.length - idx {
     transition idx == has_lit.length {
         true -> acc,
         false ->

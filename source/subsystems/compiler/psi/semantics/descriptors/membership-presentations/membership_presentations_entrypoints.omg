@@ -52,8 +52,7 @@ public machine same_presented_theory(
 ) -> bool
     requires domains_len <= domains.length
     requires src_idx < domains_len
-    requires dst_idx < domains_len
-{
+    requires dst_idx < domains_len {
     |mp|::same_presented_theory(domains, domains_len, reqs, src_idx, dst_idx)
 }
 
@@ -68,8 +67,7 @@ public machine same_presented_theory_with_scratch(
 ) -> bool
     requires domains_len <= domains.length
     requires src_idx < domains_len
-    requires dst_idx < domains_len
-{
+    requires dst_idx < domains_len {
     |mp|::same_presented_theory_with_scratch(domains, domains_len, reqs, src_idx, dst_idx, pending, marks)
 }
 
@@ -81,8 +79,7 @@ public machine present_domain_for_carrier(
     dest_carrier: u32,
     presentation_unchanged: bool
 ) -> |mp|::PresentDomainResult
-    requires domains_len <= domains.length
-{
+    requires domains_len <= domains.length {
     |mp|::present_domain_for_carrier(domains, domains_len, reqs, domain_id, dest_carrier, presentation_unchanged)
 }
 
@@ -96,8 +93,7 @@ public machine present_domain_for_carrier_with_scratch(
     pending: @mutable [|mp|::TheoryFrame],
     marks: @mutable [u8]
 ) -> |mp|::PresentDomainResult
-    requires domains_len <= domains.length
-{
+    requires domains_len <= domains.length {
     |mp|::present_domain_for_carrier_with_scratch(domains, domains_len, reqs, domain_id, dest_carrier, presentation_unchanged, pending, marks)
 }
 
@@ -107,7 +103,6 @@ public machine resolve_unique_domain_sorted(
     target_semantic: u32,
     target_carrier: u32
 ) -> |mp|::SortedDomainMatch
-    requires index_len <= sorted_index.length
-{
+    requires index_len <= sorted_index.length {
     |mp|::resolve_unique_domain_sorted(sorted_index, index_len, target_semantic, target_carrier)
 }

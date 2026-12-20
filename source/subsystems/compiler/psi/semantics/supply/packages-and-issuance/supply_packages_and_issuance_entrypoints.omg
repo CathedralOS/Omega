@@ -9,8 +9,7 @@ public machine supply_packages_excludes_machine(
     routes: @[|issuance|::IssuerRouteCheck],
     len: u64
 ) -> bool
-    requires len <= routes.length
-{
+    requires len <= routes.length {
     |issuance|::excludes_machine(has_checked_declaration, routes, len)
 }
 
@@ -21,8 +20,7 @@ public machine supply_packages_validate_formal_places_mapping(
     boundary_result_type: u64,
     actual_result_type: u64
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |issuance|::validate_formal_places_mapping(rows, len, result_place, boundary_result_type, actual_result_type)
 }
 
@@ -33,8 +31,7 @@ public machine supply_packages_fields_are_identical(
     sup_len: u64
 ) -> bool
     requires pub_len <= public_fields.length
-    requires sup_len <= supplied_fields.length
-{
+    requires sup_len <= supplied_fields.length {
     |requirements|::fields_are_identical(public_fields, pub_len, supplied_fields, sup_len)
 }
 
@@ -47,8 +44,7 @@ public machine supply_packages_remap_self_field_id(
     sup_len: u64
 ) -> u64
     requires pub_len <= public_fields.length
-    requires sup_len <= supplied_fields.length
-{
+    requires sup_len <= supplied_fields.length {
     |requirements|::remap_self_field_id(root_place, field_id, public_fields, pub_len, supplied_fields, sup_len)
 }
 
@@ -66,8 +62,7 @@ public machine supply_packages_requirements_same_with_scratch(
     requires pub_clen <= public_clauses.length
     requires act_clen <= actual_clauses.length
     requires pub_flen <= public_fields.length
-    requires sup_flen <= supplied_fields.length
-{
+    requires sup_flen <= supplied_fields.length {
     |requirements|::requirements_same_with_scratch(public_clauses, pub_clen, actual_clauses, act_clen, public_fields, pub_flen, supplied_fields, sup_flen, used)
 }
 
@@ -77,8 +72,7 @@ public machine supply_packages_follow_owned_origin_with_scratch(
     start_place: u64,
     seen: @mutable [bool]
 ) -> |requirements|::OwnedOriginResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |requirements|::follow_owned_origin_with_scratch(nodes, len, start_place, seen)
 }
 

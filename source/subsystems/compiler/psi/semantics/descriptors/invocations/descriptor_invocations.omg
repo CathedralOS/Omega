@@ -86,8 +86,7 @@ machine check_actual_access_loop(
 ) -> bool
     requires formals.length == actuals.length
     requires idx <= actuals.length
-    terminates by actuals.length - idx
-{
+    terminates by actuals.length - idx {
     match idx < actuals.length {
         false -> true,
         true -> {
@@ -140,8 +139,7 @@ machine any_writable_formal_holds_ref_loop(
     idx: u64
 ) -> bool
     requires idx <= formals.length
-    terminates by formals.length - idx
-{
+    terminates by formals.length - idx {
     match idx < formals.length {
         false -> false,
         true -> {
@@ -214,8 +212,7 @@ machine check_public_actuals_loop(
 ) -> PublicInvocationCheck
     requires formals.length == actuals.length
     requires idx <= actuals.length
-    terminates by actuals.length - idx
-{
+    terminates by actuals.length - idx {
     match idx < actuals.length {
         false -> PublicInvocationCheck {
                 ok: true,
@@ -341,8 +338,7 @@ machine find_supplying_boundary_rev(
     position: u64
 ) -> InputOriginPlan
     requires position <= steps.length
-    terminates by position
-{
+    terminates by position {
     let stored_view: bool = match position > 0u64 {
         true -> steps[position - 1u64].prefix_is_descriptor_or_borrowed_view,
         false -> false
@@ -393,8 +389,7 @@ machine all_formals_owned_without_borrows_loop(
     idx: u64
 ) -> bool
     requires idx <= formals.length
-    terminates by formals.length - idx
-{
+    terminates by formals.length - idx {
     match idx < formals.length {
         false -> true,
         true -> {
@@ -452,8 +447,7 @@ machine collect_leaf_origins_loop(
     requires inv_cnt <= idx
     requires param_cnt <= idx
     requires inc_cnt <= idx
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     match idx < regions.length {
         false -> LeafOriginCounts {
                 ok: true,
@@ -522,8 +516,7 @@ machine resolve_public_result_slots_loop(
     requires idx <= leaves.length
     requires slot_count <= idx
     requires empty_slots <= idx
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     match idx < leaves.length {
         false ->
             PublicResultSlotSummary {
@@ -662,8 +655,7 @@ machine any_non_value_unknown_loop(
     idx: u64
 ) -> bool
     requires idx <= unknown_kinds.length
-    terminates by unknown_kinds.length - idx
-{
+    terminates by unknown_kinds.length - idx {
     match idx < unknown_kinds.length {
         false -> false,
         true -> {
@@ -685,8 +677,7 @@ machine filter_observations_loop(
     requires observations.length <= out_ids.length
     requires idx <= observations.length
     requires kept <= idx
-    terminates by observations.length - idx
-{
+    terminates by observations.length - idx {
     match idx < observations.length {
         false -> kept,
         true -> {
@@ -715,8 +706,7 @@ public machine validate_writable_descriptor_slots(
     observations: @[ObservationSlotSpec],
     out_ids: @mutable [u32]
 ) -> WritableSlotsResult
-    requires observations.length <= out_ids.length
-{
+    requires observations.length <= out_ids.length {
     match unknown_kinds.length > 0u64 {
         true -> {
             let blocked: bool = actual_access != ACCESS_OWNED || !has_selected || any_non_value_unknown_loop(unknown_kinds, 0u64) || argument_is_copyable;

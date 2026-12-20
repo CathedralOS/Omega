@@ -34,8 +34,7 @@ machine module_scope(
     index: u64
 ) -> u32
     requires index <= aliases.length
-    terminates by aliases.length - index
-{
+    terminates by aliases.length - index {
     transition {
         alias == 0 -> 0,
         index == aliases.length -> found,
@@ -53,8 +52,7 @@ machine attached(
     found: bool,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let owner: u64 = (carrier as u64) -| 1;
     transition {
         leaf == 0 || carrier == 0 || carrier > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS || product.symbol_kind[owner] != |symbols|::KIND_DATA ->
@@ -88,8 +86,7 @@ machine directories(
 ) -> bool
     requires first <= index
     requires index <= path.length
-    terminates by path.length - index
-{
+    terminates by path.length - index {
     transition {
         !writer.ok -> false,
         index == path.length -> first < index,
@@ -217,8 +214,7 @@ machine compare(
 ) -> u8
     requires i <= a.length
     requires i <= b.length
-    terminates by a.length - i
-{
+    terminates by a.length - i {
     transition {
         i == a.length && i == b.length -> 1,
         i == a.length -> 0,
@@ -247,8 +243,7 @@ machine insert(
     index: u64
 ) -> bool
     requires index <= 512
-    terminates by 512 - index
-{
+    terminates by 512 - index {
     transition {
         index > names.count || index >= names.spans.length -> false,
         index == names.count -> {
@@ -284,8 +279,7 @@ machine collect(
     names: @mutable Names
 ) -> bool
     requires index <= end
-    terminates by end - index
-{
+    terminates by end - index {
     let start: u64 = names.writer.length;
     transition {
         index == end -> true,
@@ -310,8 +304,7 @@ machine write(
     index: u64
 ) -> bool
     requires index <= 512
-    terminates by 512 - index
-{
+    terminates by 512 - index {
     transition {
         !writer.ok -> false,
         index == names.count -> index != 0,

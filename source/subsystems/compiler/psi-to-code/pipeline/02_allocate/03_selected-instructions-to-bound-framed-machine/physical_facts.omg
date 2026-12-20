@@ -48,8 +48,7 @@ public machine function_temporary_stack_bound(
         best: u32
     ) -> u32
         requires inst_index <= insts.length
-        terminates by insts.length - inst_index
-    {
+        terminates by insts.length - inst_index {
         transition inst_index < insts.length {
             true -> {
                 let row: TempStackInstRow = insts[inst_index];
@@ -76,8 +75,7 @@ public machine validate_port_write_provenance(
         inst_index: u64
     ) -> bool
         requires inst_index <= insts.length
-        terminates by insts.length - inst_index
-    {
+        terminates by insts.length - inst_index {
         transition inst_index < insts.length {
             true -> {
                 let row: PortWriteCandidateRow = insts[inst_index];
@@ -129,8 +127,7 @@ public machine validate_hardware_entry(
         saw_stop: bool
     ) -> u8
         requires effect_index <= effects.length
-        terminates by effects.length - effect_index
-    {
+        terminates by effects.length - effect_index {
         transition effect_index < effects.length {
             true -> {
                 let eff: u8 = effects[effect_index];

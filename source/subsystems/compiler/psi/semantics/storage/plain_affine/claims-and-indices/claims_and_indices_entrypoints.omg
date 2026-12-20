@@ -10,8 +10,7 @@ public machine claims_and_indices_site_cmp(
     a: |cpt|::InvocationSiteKey,
     b: |cpt|::InvocationSiteKey
 ) -> i8
-    reaches none
-{
+    reaches none {
     |cpt|::site_cmp(a, b)
 }
 
@@ -23,8 +22,7 @@ public machine claims_and_indices_plan_record_frontier_slice(
     claim_count: u64,
     first_claim_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |cpt|::plan_record_frontier_slice(state, frontiers, slots, site, claim_count, first_claim_id)
 }
 
@@ -34,8 +32,7 @@ public machine claims_and_indices_plan_call_frontier_slice(
     slots: @[u64],
     site: |cpt|::InvocationSiteKey
 ) -> |cpt|::FrontierHit
-    reaches none
-{
+    reaches none {
     |cpt|::plan_call_frontier_slice(state, frontiers, slots, site)
 }
 
@@ -45,8 +42,7 @@ public machine claims_and_indices_plan_call_is_unreachable_slice(
     slots: @[u64],
     site: |cpt|::InvocationSiteKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     |cpt|::plan_call_is_unreachable_slice(state, unreachable, slots, site)
 }
 
@@ -56,8 +52,7 @@ public machine claims_and_indices_plan_mark_unreachable_slice(
     slots: @mutable [u64],
     site: |cpt|::InvocationSiteKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     |cpt|::plan_mark_unreachable_slice(state, unreachable, slots, site)
 }
 
@@ -66,8 +61,7 @@ public machine claims_and_indices_roster_reset_slice(
     dense_words: @mutable [u64],
     sparse_slots: @mutable [u64]
 )
-    reaches none
-{
+    reaches none {
     |cpt|::roster_reset_slice(state, dense_words, sparse_slots)
 }
 
@@ -76,8 +70,7 @@ public machine claims_and_indices_roster_contains_slice(
     sparse_slots: @[u64],
     id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |cpt|::roster_contains_slice(dense_words, sparse_slots, id)
 }
 
@@ -88,8 +81,7 @@ public machine claims_and_indices_roster_check_and_insert_slice(
     max_sparse: u64,
     id: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |cpt|::roster_check_and_insert_slice(state, dense_words, sparse_slots, max_sparse, id)
 }
 
@@ -102,8 +94,7 @@ public machine claims_and_indices_site_rows_record_slice(
     first_claim_id: u64,
     first_arg_index: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     |cpt|::site_rows_record_slice(state, rows, slots, site, row_count, first_claim_id, first_arg_index)
 }
 
@@ -113,8 +104,7 @@ public machine claims_and_indices_site_rows_at_slice(
     slots: @[u64],
     site: |cpt|::InvocationSiteKey
 ) -> |cpt|::SiteRowsHit
-    reaches none
-{
+    reaches none {
     |cpt|::site_rows_at_slice(state, rows, slots, site)
 }
 
@@ -125,8 +115,7 @@ public machine claims_and_indices_released_claim_record_slice(
     operation_id: u64,
     claim_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |cpt|::released_claim_record_slice(state, rows, slots, operation_id, claim_id)
 }
 
@@ -136,8 +125,7 @@ public machine claims_and_indices_released_claim_at_slice(
     slots: @[u64],
     operation_id: u64
 ) -> |cpt|::ReleasedClaimHit
-    reaches none
-{
+    reaches none {
     |cpt|::released_claim_at_slice(state, rows, slots, operation_id)
 }
 
@@ -259,7 +247,6 @@ public machine claims_and_indices_bucket_block_edge_facts_csr(
     bucketed_out: @mutable [|irt|::RawBlockEdgeFact]
 ) -> u64
     requires block_count <= cursors.length && block_count < offsets_out.length && raw_facts.length <= bucketed_out.length
-    ensures result <= raw_facts.length
-{
+    ensures result <= raw_facts.length {
     |irt|::bucket_block_edge_facts_csr(block_count, raw_facts, cursors, offsets_out, bucketed_out)
 }

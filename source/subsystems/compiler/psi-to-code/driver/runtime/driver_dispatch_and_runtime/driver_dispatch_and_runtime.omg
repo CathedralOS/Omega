@@ -52,8 +52,7 @@ public data NativeOptimizationBudgetSpec [copy] {
 
 public machine native_optimization_budget_spec(
 ) -> NativeOptimizationBudgetSpec
-    reaches none
-{
+    reaches none {
     NativeOptimizationBudgetSpec {
         max_pass_traversals: 1000000u64,
         max_rewrites: 100000u64,
@@ -68,8 +67,7 @@ public machine should_check_saved_policy_source(
     is_contained: bool,
     is_saved_psi: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     engine_kind == ENGINE_NATIVE && !is_contained && is_saved_psi
 }
 
@@ -78,8 +76,7 @@ public machine contained_forbids_components(
     export_count: u64,
     supplier_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     is_contained && (export_count > 0u64 || supplier_count > 0u64)
 }
 
@@ -93,8 +90,7 @@ public machine decide_produce_route(
     is_cohort: bool,
     has_runtime_provisions: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match contained_forbids_components(is_contained, export_count, supplier_count) {
         true -> PRODUCE_REFUSE_CONTAINED_COMPONENTS,
         false ->
@@ -138,8 +134,7 @@ public machine decide_admit_realization_entry_action(
     has_program_entry: bool,
     has_checked_entry: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match is_shared_library_root {
         true -> ADMIT_ENTRY_SHARED_LIBRARY_NONE,
         false ->
@@ -158,8 +153,7 @@ public machine classify_image_request_mode(
     has_foreign_shared_library: bool,
     metadata_status: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match has_foreign_shared_library {
         true -> IMAGE_REQ_FOREIGN_SHARED_LIBRARY,
         false ->
@@ -173,8 +167,7 @@ public machine classify_image_request_mode(
 public machine decide_runtime_adapter_action(
     is_contained: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match is_contained {
         true -> ADAPTER_ACTION_REFUSE_CONTAINED,
         false -> ADAPTER_ACTION_COMPILE_PIPELINE

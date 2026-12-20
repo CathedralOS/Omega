@@ -93,8 +93,7 @@ public machine byte_seq_remap_length_add(
     delta: u64
 )
     requires delta <= 1000000u64
-    requires op.length_value <= 1000000u64
-{
+    requires op.length_value <= 1000000u64 {
     op.length_value = op.length_value + delta;
 }
 

@@ -39,6 +39,7 @@ public data TerminalCallableContract [copy] {
 public data TerminalMachineDescriptor [copy] {
     id: u32;
     contract: u32;
+
     machine: u32;
 }
 
@@ -100,8 +101,7 @@ public machine catalog_contract_index(
     len: u64,
     id: u32
 ) -> u64
-    requires len <= contracts.length
-{
+    requires len <= contracts.length {
     transition id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
@@ -125,8 +125,7 @@ public machine catalog_descriptor_index(
     len: u64,
     id: u32
 ) -> u64
-    requires len <= descriptors.length
-{
+    requires len <= descriptors.length {
     transition id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
@@ -150,8 +149,7 @@ public machine catalog_indexed_envelope(
     len: u64,
     owner_id: u32
 ) -> u64
-    requires len <= envelopes.length
-{
+    requires len <= envelopes.length {
     transition owner_id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
@@ -178,8 +176,7 @@ machine decl_env_partition_point(
 ) -> u64
     requires low_index <= rows.length
     requires remaining_span <= rows.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -217,8 +214,7 @@ public machine catalog_declaration_envelope_index(
     len: u64,
     contract: u32
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len == 0u64 {
         true -> CATALOG_NOT_FOUND,
         false -> {
@@ -297,8 +293,7 @@ machine u32_slice_eq_step(
     requires item_count <= left.length - left_start
     requires right_start <= right.length
     requires item_count <= right.length - right_start
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index == item_count {
         true -> true,
         false -> {
@@ -325,8 +320,7 @@ machine u64_slice_eq_step(
     requires item_count <= left.length - left_start
     requires right_start <= right.length
     requires item_count <= right.length - right_start
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index == item_count {
         true -> true,
         false -> {
@@ -350,8 +344,7 @@ machine u32_contains_step(
     requires item_index <= item_count
     requires haystack_start <= haystack.length
     requires item_count <= haystack.length - haystack_start
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index == item_count {
         true -> false,
         false -> {
@@ -377,8 +370,7 @@ machine u32_subset_step(
     requires src_len <= src.length - src_start
     requires dst_start <= dst.length
     requires dst_len <= dst.length - dst_start
-    terminates by src_len - item_index
-{
+    terminates by src_len - item_index {
     transition item_index == src_len {
         true -> true,
         false -> {
@@ -400,8 +392,7 @@ machine u64_contains_step(
     requires item_index <= item_count
     requires haystack_start <= haystack.length
     requires item_count <= haystack.length - haystack_start
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index == item_count {
         true -> false,
         false -> {
@@ -427,8 +418,7 @@ machine u64_subset_step(
     requires src_len <= src.length - src_start
     requires dst_start <= dst.length
     requires dst_len <= dst.length - dst_start
-    terminates by src_len - item_index
-{
+    terminates by src_len - item_index {
     transition item_index == src_len {
         true -> true,
         false -> {
@@ -521,8 +511,7 @@ public machine catalog_structural_widens_from(
     destination: u32,
     actual: u32
 ) -> bool
-    requires len <= contracts.length
-{
+    requires len <= contracts.length {
     transition destination == actual {
         true -> false,
         false -> {
@@ -542,8 +531,7 @@ public machine catalog_contract_summary_index(
     len: u64,
     id: u32
 ) -> u64
-    requires len <= contracts.length
-{
+    requires len <= contracts.length {
     transition id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
@@ -567,8 +555,7 @@ public machine catalog_indexed_envelope_summary(
     len: u64,
     owner_id: u32
 ) -> u64
-    requires len <= envelopes.length
-{
+    requires len <= envelopes.length {
     transition owner_id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
@@ -595,8 +582,7 @@ machine decl_env_summary_partition_point(
 ) -> u64
     requires low_index <= rows.length
     requires remaining_span <= rows.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -634,8 +620,7 @@ public machine catalog_declaration_envelope_summary_index(
     len: u64,
     contract: u32
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len == 0u64 {
         true -> CATALOG_NOT_FOUND,
         false -> {
@@ -775,8 +760,7 @@ public machine catalog_summary_structural_widens_from(
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
 ) -> bool
-    requires len <= contracts.length
-{
+    requires len <= contracts.length {
     transition destination == actual {
         true -> false,
         false -> {

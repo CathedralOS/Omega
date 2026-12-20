@@ -449,8 +449,7 @@ machine wrap_lambdas(
     body_term: u32,
     binder_count: u8
 ) -> u32
-    terminates by binder_count
-{
+    terminates by binder_count {
     transition binder_count == 0u8 {
         true -> body_term,
         false -> {
@@ -466,8 +465,7 @@ machine wrap_pis(
     body_term: u32,
     binder_count: u8
 ) -> u32
-    terminates by binder_count
-{
+    terminates by binder_count {
     transition binder_count == 0u8 {
         true -> body_term,
         false -> {
@@ -815,8 +813,7 @@ machine push_arrow_law_1(
     layer_tag: u8,
     conclusion_kind: u8
 ) -> u32
-    requires param_count <= 200u8
-{
+    requires param_count <= 200u8 {
     let pi_tail: u32 = |dpa|::term_pi(arena, hyp_term, concl_term);
     let full_ty: u32 = wrap_pis(arena, domain_term, pi_tail, param_count);
     let lam_tail: u32 = |dpa|::term_lambda(arena, hyp_term, body_inner);
@@ -835,8 +832,7 @@ machine push_arrow_law_2(
     layer_tag: u8,
     conclusion_kind: u8
 ) -> u32
-    requires param_count <= 200u8
-{
+    requires param_count <= 200u8 {
     let pi2: u32 = |dpa|::term_pi(arena, hyp2_term, concl_term);
     let pi1: u32 = |dpa|::term_pi(arena, hyp1_term, pi2);
     let full_ty: u32 = wrap_pis(arena, domain_term, pi1, param_count);
@@ -858,8 +854,7 @@ machine push_arrow_law_3(
     layer_tag: u8,
     conclusion_kind: u8
 ) -> u32
-    requires param_count <= 200u8
-{
+    requires param_count <= 200u8 {
     let pi3: u32 = |dpa|::term_pi(arena, hyp3_term, concl_term);
     let pi2: u32 = |dpa|::term_pi(arena, hyp2_term, pi3);
     let pi1: u32 = |dpa|::term_pi(arena, hyp1_term, pi2);
@@ -1288,8 +1283,7 @@ machine verify_decl_range_step(
     remaining_steps: u64
 ) -> |dpa|::DivVerificationReport
     requires assumption_count <= 1000000u64 && steps_spent <= 1000000u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition decl_cursor >= end_index {
         true ->
             |dpa|::DivVerificationReport {
@@ -1402,8 +1396,7 @@ machine verify_prefix_matches_snapshot_step(
     prefix_limit: u64,
     remaining_steps: u64
 ) -> bool
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match cursor >= prefix_limit || cursor >= |dpa|::DIV_DECL_CAPACITY || remaining_steps == 0u64 {
         true -> cursor >= prefix_limit,
         false -> {
@@ -1428,8 +1421,7 @@ machine verify_prefix_terms_match_step(
     term_limit: u64,
     remaining_steps: u64
 ) -> bool
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match cursor >= term_limit || cursor >= |dpa|::DIV_TERM_CAPACITY || remaining_steps == 0u64 {
         true -> cursor >= term_limit,
         false -> {

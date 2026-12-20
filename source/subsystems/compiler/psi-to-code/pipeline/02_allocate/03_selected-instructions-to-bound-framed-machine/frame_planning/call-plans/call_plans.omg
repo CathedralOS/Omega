@@ -57,8 +57,7 @@ public machine cp_find_unique_machine(
     count: u64,
     target_machine: u64
 ) -> |cp_ic|::UniqueMachineHit
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     |cp_ic|::find_unique_machine(rows, count, target_machine)
 }
 

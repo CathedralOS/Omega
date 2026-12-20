@@ -26,8 +26,7 @@ public machine cb_validate_calling_abi_identity(
 ) -> u8
     requires decl.operands_start <= operands.length
     requires decl.operands_len <= operands.length - decl.operands_start
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     |cp|::validate_calling_abi_identity(decl, operands, identities, id_len)
 }
 

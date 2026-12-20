@@ -104,8 +104,7 @@ machine contains_same_source_loop(
     index: u64
 ) -> bool
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     match index < entries.length {
         false -> false,
         true ->
@@ -159,8 +158,7 @@ public machine evaluate_issued_request(
     purpose_request_count: u64,
     ordinal: u64
 ) -> IssuedRequestStatus
-    requires sources.length <= MAX_CLOSURE_PACKAGES
-{
+    requires sources.length <= MAX_CLOSURE_PACKAGES {
     match is_forwarded {
         true -> IssuedRequestStatus::ForwardedBindingRequiresSettled,
         false ->
@@ -319,8 +317,7 @@ machine binary_search_retained_sources_loop(
 ) -> RetainedSourceLookup
     requires low <= MAX_CLOSURE_PACKAGES
     requires span <= MAX_CLOSURE_PACKAGES
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> RetainedSourceLookup { found: false, slot_index: low },
         false -> {
@@ -351,8 +348,7 @@ machine entries_strictly_sorted_loop(
     index: u64
 ) -> bool
     requires count <= entries.length && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index >= count {
         true -> true,
         false ->
@@ -372,8 +368,7 @@ public machine lookup_source(
     count: u64,
     target: SourceCoordinate
 ) -> RetainedSourceLookup
-    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-{
+    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length {
     match entries_strictly_sorted_loop(entries, count, 0u64) {
         false -> RetainedSourceLookup { found: false, slot_index: count },
         true ->
@@ -409,8 +404,7 @@ machine shift_retained_sources_right_loop(
     cursor: u64
 )
     requires insert_at <= cursor && cursor < entries.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     transition (cursor <= insert_at) {
         true -> {},
         false -> {
@@ -427,8 +421,7 @@ public machine retain_root(
     acquired: SourceCoordinate
 ) -> RetainedInsertOutcome
     requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
-{
+    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length {
     transition root_request_matches {
         false -> RetainedInsertOutcome {
                 status: RetentionStatus::ForeignProjectRoot,
@@ -445,8 +438,7 @@ public machine retain_source(
     acquired: SourceCoordinate
 ) -> RetainedInsertOutcome
     requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
-{
+    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length {
     match entries_strictly_sorted_loop(entries, count, 0u64) {
         false -> RetainedInsertOutcome {
                 status: RetentionStatus::ConflictingContent,
@@ -498,8 +490,7 @@ public machine has_exact_custody(
     count: u64,
     requester: SourceCoordinate
 ) -> bool
-    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-{
+    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length {
     let lookup: RetainedSourceLookup = lookup_source(entries, count, requester);
     match lookup.found && lookup.slot_index < count {
         true -> exact_custody_match(entries[lookup.slot_index], requester),
@@ -517,8 +508,7 @@ public machine retain_pre_captured(
     acquired: SourceCoordinate
 ) -> RetainedInsertOutcome
     requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
-{
+    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length {
     match is_locked {
         true -> RetainedInsertOutcome {
                 status: RetentionStatus::LockedAcquisitionRefused,

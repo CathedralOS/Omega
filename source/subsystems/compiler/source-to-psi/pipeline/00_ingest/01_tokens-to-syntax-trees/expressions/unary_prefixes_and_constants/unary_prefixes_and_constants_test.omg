@@ -13,8 +13,7 @@ public trait Stage01UnaryPrefixesAndConstantsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine push(
     kind: u8,
     start: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|tokens|::stream_push_raw(stream, kind, start));
 }
 
@@ -40,8 +38,7 @@ machine prefix(
     end: u64,
     type_context: bool
 ) -> |upc|::UnaryPrefixResult
-    crashes? Trap
-{
+    crashes? Trap {
     match stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         true -> |upc|::classify_unary_prefix(source, stream, start, end, type_context),
         false -> {
@@ -56,8 +53,7 @@ machine starts_named_target(
     start: u64,
     end: u64
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     let result: |upc|::UnaryPrefixResult = prefix(source, stream, start, end, false);
     match result.status == |upc|::PREFIX_OK && result.next_index <= end && end <= |tokens|::COMPACT_MAX_TOKENS {
         true -> |upc|::starts_named_transition_target(@stream.kinds[0u64..end], result),
@@ -69,8 +65,7 @@ machine starts_named_target(
 
 public machine test_unary_prefixes()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "7 value !~$- move $x move:";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 26u32);
@@ -102,10 +97,10 @@ public machine test_unary_prefixes()
     assert_true(prefix(source, @stream, 9u64, 16u64, false).prefix_kind == |upc|::PREFIX_MOVE);
     assert_true(prefix(source, @stream, 14u64, 16u64, false).prefix_kind == |upc|::PREFIX_NONE);
 }
+
 public machine test_borrow_access()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "@'a @mutable x @ /*gap*/ write out @writer";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 42u32);
@@ -139,10 +134,10 @@ public machine test_borrow_access()
     assert_true(prefix(source, @stream, 9u64, 13u64, false).prefix_kind == |upc|::PREFIX_BORROW_SHARED);
     assert_true(prefix(source, @stream, 17u64, 19u64, false).prefix_kind == |upc|::PREFIX_BORROW_SHARED);
 }
+
 public machine test_acknowledgement_order_and_modalities()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "suspends? blocks work blocks? suspends work suspends suspends? work blocks blocks? work suspends blocks? work suspend work blocks requires";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 138u32);
@@ -205,10 +200,10 @@ public machine test_acknowledgement_order_and_modalities()
     assert_true(prefix(source, @stream, 35u64, 38u64, false).status == |upc|::PREFIX_ERR_RETIRED_ACK);
     assert_true(prefix(source, @stream, 39u64, 42u64, false).prefix_kind == |upc|::PREFIX_NONE);
 }
+
 public machine test_transition_acknowledgements()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "suspends? blocks? work";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 22u32);
@@ -227,10 +222,10 @@ public machine test_transition_acknowledgements()
     assert_true(starts_named_target(source, @stream, 6u64, 7u64));
     assert_true(!starts_named_target(source, @stream, 7u64, 7u64));
 }
+
 public machine test_parenthesized_call_with_trivia()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "blocks(next) /*gap*/ (args)";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 27u32);
@@ -253,10 +248,10 @@ public machine test_parenthesized_call_with_trivia()
     let call: |upc|::UnaryPrefixResult = prefix(source, @stream, 0u64, 10u64, false);
     assert_true(call.prefix_kind == |upc|::PREFIX_ACKNOWLEDGE && call.next_index == 1u64);
 }
+
 public machine test_nested_parenthesized_call()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "blocks(pick[a]{b})(x)";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 21u32);
@@ -276,10 +271,10 @@ public machine test_nested_parenthesized_call()
     |tokens|::stream_finish(@mutable stream);
     assert_true(prefix(source, @stream, 0u64, 13u64, false).prefix_kind == |upc|::PREFIX_ACKNOWLEDGE);
 }
+
 public machine test_unclosed_bracket()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "blocks([x)(y)";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 13u32);
@@ -294,10 +289,10 @@ public machine test_unclosed_bracket()
     |tokens|::stream_finish(@mutable stream);
     assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |upc|::PREFIX_NONE);
 }
+
 public machine test_unclosed_brace()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "blocks({x)(y)";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 13u32);
@@ -312,10 +307,10 @@ public machine test_unclosed_brace()
     |tokens|::stream_finish(@mutable stream);
     assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |upc|::PREFIX_NONE);
 }
+
 public machine test_boolean_is_not_a_named_target()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "true";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 4u32);
@@ -323,10 +318,10 @@ public machine test_boolean_is_not_a_named_target()
     |tokens|::stream_finish(@mutable stream);
     assert_true(!starts_named_target(source, @stream, 0u64, 1u64));
 }
+
 public machine test_capabilities_and_imports()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let colon: [u8; 2] = [
         |tokens|::KIND_WHITESPACE,
         |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON

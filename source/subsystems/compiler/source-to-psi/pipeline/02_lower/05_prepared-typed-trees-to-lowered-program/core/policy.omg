@@ -254,8 +254,7 @@ public machine build_saturating_shift_left_dag(
     is_signed: bool,
     nodes: @mutable [ShiftDagNode]
 ) -> SaturatingShiftPlan
-    requires nodes.length >= 16u64
-{
+    requires nodes.length >= 16u64 {
     // Slot 2: zero
     nodes[0] = ShiftDagNode { op: DAG_OP_CONST_ZERO, left: 0u8, right: 0u8 };
     // Slot 3: highest = bits - 1
@@ -312,8 +311,7 @@ public machine build_saturating_shift_left_dag(
 machine width_mask(
     bits: u64
 ) -> u64
-    requires bits >= 1u64 && bits <= 64u64
-{
+    requires bits >= 1u64 && bits <= 64u64 {
     match bits == 64u64 {
         true -> 18446744073709551615u64,
         false -> (1u64 << bits) - 1u64
@@ -326,8 +324,7 @@ machine arithmetic_shr_width(
     bits: u64
 ) -> u64
     requires bits >= 1u64 && bits <= 64u64
-    requires count < bits
-{
+    requires count < bits {
     let mask: u64 = width_mask(bits);
     let masked: u64 = value & mask;
     let sign_bit: u64 = 1u64 << (bits - 1u64);
@@ -357,8 +354,7 @@ public machine eval_saturating_shift_left_dag(
     requires count < bits
     requires nodes.length >= 16u64
     requires (plan.node_count as u64) <= 14u64
-    requires (plan.result_slot as u64) < 16u64
-{
+    requires (plan.result_slot as u64) < 16u64 {
     let mask: u64 = width_mask(bits);
     let highest: u64 = bits - 1u64;
     let maximum: u64 = match is_signed {
@@ -409,8 +405,7 @@ public machine eval_saturating_shift_left_dag(
         requires slots.length >= 16u64
         requires limit <= 14u64 && index <= limit
         requires result_slot < 16u64
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             true -> {
                 let node: ShiftDagNode = nodes[index];

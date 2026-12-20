@@ -76,8 +76,7 @@ public machine load_overlaps_pending(
     byte_offset: u32,
     byte_length: u32
 ) -> bool
-    requires pending_count <= pending_entries.length
-{
+    requires pending_count <= pending_entries.length {
     let start64: u64 = byte_offset as u64;
     let end64: u64 = start64 + (byte_length as u64);
     scan_pending_overlap(pending_entries, pending_count, slot_id, start64, end64, 0u64)
@@ -93,8 +92,7 @@ machine scan_pending_overlap(
 ) -> bool
     requires pending_count <= pending_entries.length
     requires entry_index <= pending_count
-    terminates by pending_count - entry_index
-{
+    terminates by pending_count - entry_index {
     transition (entry_index < pending_count) {
         false -> false,
         true -> {
@@ -194,8 +192,7 @@ public machine slot_read_raw_later(
     target_slot: u32
 ) -> bool
     requires inst_count <= later_insts.length
-    requires start_index <= inst_count
-{
+    requires start_index <= inst_count {
     match structural_edge_reads_slot || other_block_reads_slot_raw {
         true -> true,
         false -> scan_slot_read_raw_later(later_insts, start_index, inst_count, block_local_ptrs, target_slot)
@@ -211,8 +208,7 @@ machine scan_slot_read_raw_later(
 ) -> bool
     requires inst_count <= later_insts.length
     requires inst_index <= inst_count
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition (inst_index < inst_count) {
         false -> false,
         true ->
@@ -231,8 +227,7 @@ machine tracked_contains(
 ) -> bool
     requires tracked_len <= tracked.length
     requires scan_index <= tracked_len
-    terminates by tracked_len - scan_index
-{
+    terminates by tracked_len - scan_index {
     transition (scan_index < tracked_len) {
         false -> false,
         true ->
@@ -248,8 +243,7 @@ machine inst_uses_any_tracked(
     tracked: @[u32],
     tracked_len: u64
 ) -> bool
-    requires tracked_len <= tracked.length
-{
+    requires tracked_len <= tracked.length {
     let u0: bool = inst.operand_count >= 1u8 && tracked_contains(tracked, tracked_len, inst.op0_vreg, 0u64);
     let u1: bool = inst.operand_count >= 2u8 && tracked_contains(tracked, tracked_len, inst.op1_vreg, 0u64);
     let u2: bool = inst.operand_count >= 3u8 && tracked_contains(tracked, tracked_len, inst.op2_vreg, 0u64);
@@ -266,8 +260,7 @@ machine any_later_uses_tracked(
     requires inst_count <= rest_insts.length
     requires inst_index <= inst_count
     requires tracked_len <= tracked.length
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition (inst_index < inst_count) {
         false -> false,
         true ->
@@ -307,8 +300,7 @@ machine scan_dst_consumed_symbolically(
     requires inst_count <= rest_insts.length
     requires inst_index <= inst_count
     requires tracked_len <= tracked_scratch.length
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition (inst_index < inst_count) {
         false -> true,
         true -> {
@@ -546,8 +538,7 @@ public machine dst_consumed_only_symbolically(
     tracked_scratch: @mutable [u32]
 ) -> bool
     requires inst_count <= rest_insts.length
-    requires tracked_scratch.length >= 1u64
-{
+    requires tracked_scratch.length >= 1u64 {
     transition (flag_at(multi_def_vregs, loaded_vreg) || flag_at(escapes_block_vregs, loaded_vreg)) {
         true -> false,
         false -> {

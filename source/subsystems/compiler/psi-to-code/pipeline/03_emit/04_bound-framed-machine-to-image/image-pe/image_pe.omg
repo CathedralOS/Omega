@@ -28,8 +28,7 @@ public machine pe_emit_container(
     reloc_bytes: @[u8],
     out: @mutable [u8]
 ) -> |epe|::PeEmitResult
-    ensures result.bytes_written <= out.length
-{
+    ensures result.bytes_written <= out.length {
     |epe|::emit_pe_container(spec, text_bytes, rdata_bytes, data_bytes, reloc_bytes, out)
 }
 
@@ -78,8 +77,7 @@ public machine pe_emit_windows_internet_provider(
     host_bytes: @[u8],
     out: @mutable [u8]
 ) -> |wp|::ProviderEmitResult
-    ensures result.bytes_written <= out.length
-{
+    ensures result.bytes_written <= out.length {
     |wp|::emit_windows_internet_provider(make_bytes, host_bytes, out)
 }
 
@@ -165,8 +163,7 @@ public machine pe_emit_executable_with_imports(
     out: @mutable [u8]
 ) -> |epe|::PeEmitWithImportsResult
     requires text_length <= text_bytes.length
-    ensures result.bytes_written <= out.length
-{
+    ensures result.bytes_written <= out.length {
     |epe|::emit_pe_executable_with_imports(
         isa,
         subsystem,

@@ -18,8 +18,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -30,8 +29,7 @@ machine require_true(
 
 public machine test_uniform_pages_follow_the_worker_budget()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable flags: [bool; 1];
     mutable scratch: [u64; 1];
     let shared: |paging_mod|::PageEnds = |paging_mod|::page_ends(97, |paging_mod|::Layout::Shared, @flags[0..0], 8, @mutable scratch[0..0]);
@@ -60,8 +58,7 @@ public machine test_uniform_pages_follow_the_worker_budget()
 
 public machine test_adjacent_retained_files_split_fresh_pages()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable flags: [bool; 30];
     mutable ends: [u64; 30];
     let fresh: |paging_mod|::PageEnds = |paging_mod|::page_ends(30, |paging_mod|::Layout::Reuse, @flags[..], 1, @mutable ends[..]);
@@ -85,8 +82,7 @@ public machine test_adjacent_retained_files_split_fresh_pages()
         end: u64
     )
         requires index <= end, end <= flags.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition index < end {
             true -> {
                 flags[index] = true;
@@ -99,8 +95,7 @@ public machine test_adjacent_retained_files_split_fresh_pages()
 
 public machine test_batch_directory_overflow()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Page directory overflow checks
     require_true(!|paging_mod|::page_directory_fits(0u64, 1u64));
     require_true(|paging_mod|::page_directory_fits(|paging_mod|::MAX_PAGE_ID, 1u64));
@@ -109,8 +104,7 @@ public machine test_batch_directory_overflow()
 
 public machine test_page_error_priority_and_stage_attribution()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Slot order need not match capture order. The first page has no error.
     let pages: [|paging_mod|::PageError; 7] = [
         |paging_mod|::PageError { .. },
@@ -151,8 +145,7 @@ public machine test_page_error_priority_and_stage_attribution()
 
 public machine test_parsed_units_check_full_identity_after_collisions_and_growth()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |units|::ParsedUnitTable;
     mutable entries: [|units|::RetainedUnitEntry; 33];
     mutable buckets: [u32; 128];
@@ -213,8 +206,7 @@ machine slot(
     number: u64
 ) -> |toolchain_store|::RetainedParseSlot
     requires number > 0, number <= 1025
-    ensures result.unit_id > 0
-{
+    ensures result.unit_id > 0 {
     mutable entry: |toolchain_store|::RetainedParseSlot;
     entry.key[30] = (number / 256) as u8;
     entry.key[31] = (number % 256) as u8;
@@ -229,16 +221,14 @@ machine lookup(
     number: u64
 ) -> u64
     requires number > 0, number <= 1025
-    requires store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
-{
+    requires store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS {
     let entry: |toolchain_store|::RetainedParseSlot = slot(number);
     |toolchain_store|::lookup_retained_parse(store, @entry.key, "-data Item {}-", "data Item {}")
 }
 
 public machine test_sorted_store_checks_full_identity_and_evicts_only_the_old_minimum()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable store: |toolchain_store|::RetainedParseStore;
     require_true(store.count == 0);
     require_true(lookup(@store, 2) == 0);
@@ -271,8 +261,7 @@ public machine test_sorted_store_checks_full_identity_and_evicts_only_the_old_mi
         requires store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
         requires number > 0, number <= 1026
         ensures store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
-        terminates by 1026 - number
-    {
+        terminates by 1026 - number {
         transition number <= 1024 {
             false -> {},
             true -> {
@@ -290,8 +279,7 @@ public machine test_sorted_store_checks_full_identity_and_evicts_only_the_old_mi
         crashes? Trap
         requires store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
         requires incoming > 0, incoming <= 1025, evicted > 0, evicted <= 1025
-        ensures store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
-    {
+        ensures store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS {
         |toolchain_store|::insert_retained_parse_sorted(store, slot(incoming));
         require_true(store.count == 512);
         require_true(lookup(store, incoming) == incoming);
@@ -316,8 +304,7 @@ machine row(
 
 public machine test_import_advisories_queried_file_and_linear_merge()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stage: [|advisories|::AdvisoryEntry; 6];
     let captured: [|advisories|::AdvisoryEntry; 5] = [
         row(3, 0, 30, 300, false),
@@ -343,8 +330,7 @@ public machine test_import_advisories_queried_file_and_linear_merge()
     )
         crashes? Trap
         requires index <= captured.length, captured.length <= stage.length
-        terminates by captured.length - index
-    {
+        terminates by captured.length - index {
         transition index < captured.length {
             false -> {},
             true -> {
@@ -359,8 +345,7 @@ public machine test_import_advisories_queried_file_and_linear_merge()
 
 public machine test_interleaved_imports_keep_late_rows_and_usage_across_stages()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stage: [|advisories|::AdvisoryEntry; 32];
     mutable next: [|advisories|::AdvisoryEntry; 17];
     next[0] = row(1, 0, 1, 999, true);
@@ -380,8 +365,7 @@ public machine test_interleaved_imports_keep_late_rows_and_usage_across_stages()
         index: u64
     )
         requires index <= 16, stage.length == 32, next.length == 17
-        terminates by 16 - index
-    {
+        terminates by 16 - index {
         transition index < 16 {
             false -> {},
             true -> {
@@ -399,8 +383,7 @@ public machine test_interleaved_imports_keep_late_rows_and_usage_across_stages()
     )
         crashes? Trap
         requires index <= stage.length, stage.length == 32
-        terminates by stage.length - index
-    {
+        terminates by stage.length - index {
         transition index < stage.length {
             false -> {},
             true -> {
@@ -415,8 +398,7 @@ public machine test_interleaved_imports_keep_late_rows_and_usage_across_stages()
 // core_artifact_store.rs BLAKE3 backend.
 public machine test_retained_parse_key_framing()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable enc: |dde|::DomainDigestEncoder;
     let expected_1: [u8; 32] = [
         196,
@@ -566,8 +548,7 @@ public machine test_retained_parse_key_framing()
 
 public machine test_load_and_store_retained_toolchain_sources()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable store: |toolchain_store|::RetainedParseStore;
     |toolchain_store|::clear_in_process_parses(@mutable store);
     mutable ids: |toolchain_store|::ParseIdentities = |toolchain_store|::ParseIdentities {
@@ -602,8 +583,7 @@ public machine test_load_and_store_retained_toolchain_sources()
 
 public machine test_forked_catalogue_isolation_and_shared_parsed_unit_batches()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Base catalogue admits one file; two sibling forks keep that prefix and
     // derive identical independent sibling coordinates without mutating base.
     mutable base: |units|::ForkedSourceCatalogue = |units|::fork_source_catalogue(0);
@@ -772,8 +752,7 @@ public machine test_forked_catalogue_isolation_and_shared_parsed_unit_batches()
 
 public machine test_wired_parsed_files_subpackage()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|psbe|::psb_select_single_parsed_file_ok(1u64, true, 1u64));
     require_true(!|psbe|::psb_select_single_parsed_file_ok(1u64, false, 1u64));
     require_true(!|psbe|::psb_select_single_parsed_file_ok(1u64, true, 2u64));
@@ -781,8 +760,7 @@ public machine test_wired_parsed_files_subpackage()
 
 public machine test_wired_all_parse_source_batch_direct_modules()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. batch_paging + source_bytes
     let plan: |paging_mod|::PageEnds = |paging_mod|::PageEnds { count: 10u64, files_per_page: 4u64, page_count: 3u64 };
     let empty_splits: [u64; 0] = [];
@@ -804,8 +782,7 @@ public machine test_wired_all_parse_source_batch_direct_modules()
 
 public machine test_slice_backed_retained_parse_store_above_512_units()
     satisfies CompilerDriverParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Caller-owned 600-slot slice stores > MAX_IN_PROCESS_UNITS (512) unique units.
     mutable entries: [|toolchain_store|::RetainedParseSlot; 600];
     let filled_count: u64 = fill_slice(@mutable entries[..], 0u64, 1u64, 600u64);
@@ -866,8 +843,7 @@ public machine test_slice_backed_retained_parse_store_above_512_units()
         requires count <= entries.length
         requires number > 0u64, number <= limit + 1u64, limit <= 1024u64
         ensures result <= entries.length
-        terminates by 1025u64 - number
-    {
+        terminates by 1025u64 - number {
         match number > limit {
             true -> count,
             false -> {

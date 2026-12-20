@@ -250,8 +250,7 @@ public machine classify_membership_fact_rhs(
         requires token_index <= token_count
         requires domain_count <= token_index
         requires angle_depth <= token_index
-        terminates by (token_count - token_index) -> |nat|::Nat::Descending
-    {
+        terminates by (token_count - token_index) -> |nat|::Nat::Descending {
         transition token_index >= token_count {
             true -> {
                 transition phase == 1u32 || phase == 4u32 {

@@ -205,8 +205,7 @@ public machine invoke_compiled_build(
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
-    terminates?
-{
+    terminates? {
     transition |installed|::install(companion, selected, @fingerprint, session) {
         false -> Invocation::InvalidPublication,
         true -> {
@@ -247,8 +246,7 @@ machine launch(
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
-    terminates?
-{
+    terminates? {
     match |inspection|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
         |inspection|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
@@ -357,8 +355,7 @@ machine advance(
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
-    terminates?
-{
+    terminates? {
     let count: u64 = session.call_count;
     let start: u64 = summary.sections.semantic_start;
     let length: u64 = summary.sections.semantic_len;
@@ -519,8 +516,7 @@ public machine after_query(
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
-    terminates?
-{
+    terminates? {
     let consumed: bool = match next {
         |engine|::RecordStart::Requested { call } -> vm.waiting.call.available && call.serial == vm.waiting.serial && call.serial > serial,
         |engine|::RecordStart::Finished { .. } -> !vm.waiting.call.available && vm.waiting.serial == serial

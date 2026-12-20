@@ -130,8 +130,7 @@ machine pair_arguments(
     concrete: u32,
     remaining: u32
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         false -> {},
         true -> {
@@ -192,8 +191,7 @@ public machine finish(
         index: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             index >= values.length || index >= |types|::MAX_TYPE_ARGS -> false,
@@ -223,8 +221,7 @@ public machine finish(
         remaining: u64
     )
         requires remaining <= 3 && values.length >= 3 && 3 <= rows.length && 3 <= slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             false -> {},
             true -> {

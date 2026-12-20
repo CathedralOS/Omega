@@ -22,8 +22,7 @@ public trait InlineMemberTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -36,16 +35,14 @@ machine require_index_refusal(
     source: @[u8],
     work: @mutable |envelope|::Stage06Workspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::CheckRefused);
     check(!work.verdict.admitted && work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
 
 public machine test_same_member_name_in_distinct_provider_scopes()
     satisfies InlineMemberTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
     let valid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public First satisfies Required { machine get() -> u32 { 0u32 } } public Second satisfies Required { machine get() -> u32 { let table: [u32; 2] = [7, 11]; table[1] } } machine main() reaches Required { _ = Required::get(); }";
     check(|envelope|::parse_through_check_text(valid, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
@@ -55,8 +52,7 @@ public machine test_same_member_name_in_distinct_provider_scopes()
 
 public machine test_check_nested_state_in_provider()
     satisfies InlineMemberTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
     let valid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public Actual satisfies Required { machine get() -> u32 { read() machine read() -> u32 { let table: [u32; 2] = [7, 11]; table[1] } } } machine main() reaches Required { _ = Required::get(); }";
     check(|envelope|::parse_through_check_text(valid, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
@@ -66,8 +62,7 @@ public machine test_check_nested_state_in_provider()
 
 public machine test_inline_signature_and_refined_trait_argument_are_both_checked()
     satisfies InlineMemberTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
     let valid: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}";
     check(|envelope|::parse_resolve_and_type_text(valid, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -105,8 +100,7 @@ machine file(
 
 public machine test_selected_implementation_resumes_only_its_own_members()
     satisfies InlineMemberTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let policy: @[u8] = "public trait Layout<T> { machine get() -> u32 reaches none; } public boundary data Storage<T, const P: Layout<T>>; machine early() -> u32 { 1u32 } public Local satisfies Layout<u8> { machine get() -> u32 { early() } } public Other satisfies Layout<u8> { machine get() -> u32 { missing() } }";
     let local: @[u8] = "use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local>; machine main() {}";
     imported(local, policy, true, true);
@@ -120,8 +114,7 @@ machine imported(
     demand: bool,
     valid: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: [u8; 512];
     let limit: u64 = entry.length +| policy.length;
     _ = |wire|::write_bytes(@mutable storage[..], 0, entry);

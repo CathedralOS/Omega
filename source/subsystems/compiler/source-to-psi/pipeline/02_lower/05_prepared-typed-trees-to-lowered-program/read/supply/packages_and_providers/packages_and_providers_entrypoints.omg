@@ -46,8 +46,7 @@ public machine conformance_method_bodies_into(
     out_headers: @mutable [|packages|::SymbolKey],
     out_bodies: @mutable [|packages|::SymbolKey]
 ) -> |provider_methods|::MethodBodiesSliceResult
-    ensures result.count <= out_headers.length && result.count <= out_bodies.length
-{
+    ensures result.count <= out_headers.length && result.count <= out_bodies.length {
     |provider_methods|::conformance_method_bodies_into(
         required_is_generic,
         has_prepared_header,

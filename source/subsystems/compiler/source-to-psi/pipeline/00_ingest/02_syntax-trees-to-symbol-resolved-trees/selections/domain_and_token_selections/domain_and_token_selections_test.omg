@@ -13,8 +13,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_equal_u32(
 // 1. Domain access policy selection: atomic lookup, alias rejection, and staged rollback.
 public machine test_domain_access_policy_selection()
     satisfies Stage02DomainAndTokenSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable conformances: [|domain_establishment|::ConformanceCandidateRow; 4];
     conformances[0u64] = |domain_establishment|::ConformanceCandidateRow {
         name_hash: 100u64,
@@ -144,8 +142,7 @@ public machine test_domain_access_policy_selection()
 // 2. Nominal machine-parameter requirements and trait requirement-identity arguments.
 public machine test_nominal_and_trait_requirement_arguments()
     satisfies Stage02DomainAndTokenSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable traits: [|machine_parameter_requirements|::TraitGraphNode; 2];
     traits[0u64] = |machine_parameter_requirements|::TraitGraphNode {
         trait_symbol: 100u32,
@@ -418,8 +415,7 @@ public machine test_nominal_and_trait_requirement_arguments()
 // 3. Semantic-home, foreign-package, and primitive-family token binding rules.
 public machine test_token_binding_home_and_custody_rules()
     satisfies Stage02DomainAndTokenSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: Vec2 (owned declaration, pkg 1, symbol 50)
     // Node 1: u64 (builtin, symbol 1)
     // Node 2: ForeignData (owned declaration, pkg 2, symbol 60)
@@ -587,8 +583,7 @@ public machine test_token_binding_home_and_custody_rules()
 // 4. Alpha-normalized generic binder collision and dependent callable pending pair.
 public machine test_alpha_normalized_shape_duplicates_and_pending()
     satisfies Stage02DomainAndTokenSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: Box<T1> (Generic symbol 50, child [node 1])
     // Node 1: T1 (binder symbol 801)
     // Node 2: Box<U1> (Generic symbol 50, child [node 3])
@@ -765,8 +760,7 @@ public machine test_alpha_normalized_shape_duplicates_and_pending()
 // 9. Carrier-binder scan precheck skips const/lifetime-only data and validates alias heads.
 public machine test_carrier_binder_scan_and_alias_head_rules()
     satisfies Stage02DomainAndTokenSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let const_only: [bool; 2] = [false, false];
     let has_type_param: [bool; 2] = [false, true];
     let scan_const_only: bool = |cbdh|::data_needs_carrier_binder_scan(@const_only[..]);
@@ -794,8 +788,7 @@ public machine test_carrier_binder_scan_and_alias_head_rules()
 // 10. Hoisted hidden-binder stack shadows inner callable binders and restores cleanly on truncate.
 public machine test_carrier_binder_hoisted_hidden_stack_shadowing()
     satisfies Stage02DomainAndTokenSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_params: [u64; 2] = [10u64, 20u64];
     mutable hidden_stack: [u64; 4];
     let outer_mark: u64 = 0u64;
@@ -835,8 +828,7 @@ public machine test_carrier_binder_hoisted_hidden_stack_shadowing()
 
 public machine test_wired_all_domain_and_token_selections_entrypoints()
     satisfies Stage02DomainAndTokenSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. carrier_binder_domain_heads.omg
     let one_type: [bool; 1] = [true];
     let no_type: [bool; 1] = [false];

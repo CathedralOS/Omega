@@ -165,8 +165,7 @@ public machine lookup_prepared_primitive_store(
         span: u64
     ) -> PreparedStoreLookupResult
         requires upper_bound <= entries.length && low_index <= upper_bound && span <= upper_bound - low_index
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> PreparedStoreLookupResult { found: false, entry_index: 0u64 },
             false -> {
@@ -253,8 +252,7 @@ public machine program_has_provider(
         span: u64
     ) -> bool
         requires upper_bound <= entries.length && low_index <= upper_bound && span <= upper_bound - low_index
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> false,
             false -> {
@@ -394,8 +392,7 @@ public machine evaluate_entry_precondition(
         slot_index: u64
     ) -> bool
         requires slot_index <= established.length
-        terminates by established.length - slot_index
-    {
+        terminates by established.length - slot_index {
         transition slot_index < established.length {
             true ->
                 match established[slot_index] == wanted_id {
@@ -413,8 +410,7 @@ public machine evaluate_entry_precondition(
         clause_index: u64
     ) -> u8
         requires clause_index <= clause_table.length
-        terminates by clause_table.length - clause_index
-    {
+        terminates by clause_table.length - clause_index {
         transition clause_index < clause_table.length {
             true -> {
                 let clause: EntryClause = clause_table[clause_index];

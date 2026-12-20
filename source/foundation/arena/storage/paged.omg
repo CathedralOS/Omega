@@ -146,8 +146,7 @@ machine zero_u32_loop(
     entry_index: u64
 )
     requires entry_index <= count && count <= buf.length
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         true -> {
             buf[entry_index] = 0u32;
@@ -167,8 +166,7 @@ machine fill_positions_loop(
 ) -> bool
     requires page_index <= additional_count && additional_count <= additional_pages.length
     requires span <= page_positions.length
-    terminates by additional_count - page_index
-{
+    terminates by additional_count - page_index {
     match page_index < additional_count {
         false -> true,
         true -> {
@@ -243,8 +241,7 @@ machine partition_generation_loop(
     target_generation: u32
 ) -> u64
     requires low <= high && high <= additional_pages.length
-    terminates by high - low
-{
+    terminates by high - low {
     match low < high {
         false -> low,
         true -> {
@@ -308,8 +305,7 @@ machine shift_pages_right(
     current_index: u64
 )
     requires insert_position <= current_index && current_index < pages.length
-    terminates by current_index - insert_position
-{
+    terminates by current_index - insert_position {
     match current_index > insert_position {
         true -> {
             let previous_index: u64 = current_index - 1u64;
@@ -326,8 +322,7 @@ machine zero_u32_range(
     end: u64
 )
     requires start <= end && end <= buf.length
-    terminates by end - start
-{
+    terminates by end - start {
     match start < end {
         true -> {
             buf[start] = 0u32;
@@ -473,8 +468,7 @@ machine copy_taken_pages_loop(
     requires taken_count <= source.length - split_index
     requires taken_count <= destination.length
     requires entry_index <= taken_count
-    terminates by taken_count - entry_index
-{
+    terminates by taken_count - entry_index {
     match entry_index < taken_count {
         false -> active_accumulator,
         true -> {
@@ -658,8 +652,7 @@ machine validate_pages_loop(
 ) -> bool
     requires page_index <= count && count <= pages.length
     requires live_accumulator <= expected_live
-    terminates by count - page_index
-{
+    terminates by count - page_index {
     match page_index < count {
         false -> live_accumulator == expected_live,
         true -> {
@@ -712,8 +705,7 @@ machine locate_nth_additional(
     skip_count: u64
 ) -> PagedLocateResult
     requires page_index <= additional_count && additional_count <= additional_pages.length
-    terminates by additional_count - page_index
-{
+    terminates by additional_count - page_index {
     match page_index < additional_count {
         false -> PagedLocateResult {
                 found: false,
@@ -767,8 +759,7 @@ machine reverse_offset(
     live: u64,
     skip_count: u64
 ) -> u64
-    requires skip_count < live
-{
+    requires skip_count < live {
     let last: u64 = live - 1u64;
     last - skip_count
 }
@@ -780,8 +771,7 @@ machine locate_nth_back_additional(
     skip_count: u64
 ) -> PagedLocateResult
     requires remaining_pages <= additional_pages.length
-    terminates by remaining_pages
-{
+    terminates by remaining_pages {
     match remaining_pages == 0u64 {
         true ->
             match skip_count < first_live {

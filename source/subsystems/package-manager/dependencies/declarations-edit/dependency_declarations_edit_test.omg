@@ -28,8 +28,7 @@ public trait DependencyDeclarationsEditTests {
 public data TestFn = machine(bufs: @mutable EditTestBufs) crashes? Trap;
 
 public machine with_edit_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: EditTestBufs;
     Test(@mutable bufs);
 }
@@ -37,8 +36,7 @@ public machine with_edit_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -54,8 +52,7 @@ machine slice_eq_loop(
 ) -> bool
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx >= a.length {
         true -> true,
         false ->
@@ -81,8 +78,7 @@ public machine test_snake_case_and_package_key_golden_vectors(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok1: [u8; 3] = "kit";
     let ok2: [u8; 10] = "my_pkg_123";
     let bad_empty: [u8; 0] = "";
@@ -124,8 +120,7 @@ public machine test_display_literal_local_base_and_fresh_local(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw: [u8; 9] = [92u8, 34u8, 10u8, 13u8, 9u8, 0u8, 31u8, 127u8, 255u8];
     let r_esc: |rl|::WriteResult = |rl|::append_display_literal_bytes(@mutable bufs.out[..], 0u64, @raw[..]);
     let exp_esc: [u8; 28] = "\"\\\\\\\"\\n\\r\\t\\x00\\x1f\\x7f\\xff\"";
@@ -160,8 +155,7 @@ public machine test_canonical_statement_and_dependency_import(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: [u8; 0] = "";
     let imp: [u8; 10] = "dependency";
     let recv: [u8; 7] = "builder";
@@ -257,8 +251,7 @@ public machine test_layout_insert_statement_and_source_digest(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty body insertion: `machine build(b: @mutable BuildPlan) {}` (len 39, `{` at 37 -> open_end 38, `}` at 38)
     let src_empty: [u8; 39] = "machine build(b: @mutable BuildPlan) {}";
     let stmt1: [u8; 8] = "other();";
@@ -344,8 +337,7 @@ public machine test_local_project_package_key_binds_the_name_and_canonical_root(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_key(bufs, "example", "/work/demo", "f63f386b6b96309516180da464357a42692c77aa33716747079b8601893a201f");
     check_key(bufs, "other", "/work/demo", "f8c218dd8b8796ebe9f0afc65140b02e1f2e6fcba69a5125bafb5649bd6a7225");
     check_key(
@@ -361,8 +353,7 @@ public machine test_local_project_package_key_binds_the_name_and_canonical_root(
         root: @[u8],
         expected: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let key: [u8; 32] = |id|::package_key_identity_local_project(name, root);
         let encoded: |dde|::HexEncodeResult = |dde|::hex_encode(@key[..], @mutable scratch.hex[..]);
         require_true(encoded.ok && encoded.out_len == 64 && slice_eq(@scratch.hex[..], expected));
@@ -373,8 +364,7 @@ public machine test_wired_declarations_edit_entrypoints(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::declarations_edit_is_snake_case("valid_pkg_1"));
     require_true(!|ep|::declarations_edit_is_snake_case("InvalidPkg"));
     let digest_a: [u8; 32] = |ep|::declarations_edit_source_digest("use foo.omg;");
@@ -389,8 +379,7 @@ machine append_u8_test(
     value: u8
 ) -> u64
     requires cursor <= 512u64
-    ensures result <= 512u64
-{
+    ensures result <= 512u64 {
     match cursor < 512u64 {
         true -> {
             buf[cursor] = value;
@@ -406,8 +395,7 @@ machine append_u32_le_test(
     value: u64
 ) -> u64
     requires cursor <= 512u64
-    ensures result <= 512u64
-{
+    ensures result <= 512u64 {
     match cursor <= 508u64 {
         true -> {
             buf[cursor] = (value & 255u64) as u8;
@@ -429,8 +417,7 @@ machine append_raw_loop_test(
     requires index <= bytes.length
     requires cursor <= 512u64
     ensures result <= 512u64
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index >= bytes.length || cursor >= 512u64 {
         true -> cursor,
         false -> {
@@ -446,8 +433,7 @@ machine append_framed_test(
     bytes: @[u8]
 ) -> u64
     requires cursor <= 512u64
-    ensures result <= 512u64
-{
+    ensures result <= 512u64 {
     let after_len: u64 = append_u32_le_test(buf, cursor, bytes.length);
     append_raw_loop_test(buf, after_len, bytes, 0u64)
 }
@@ -462,8 +448,7 @@ machine append_pkg_row_test(
     content: @[u8]
 ) -> u64
     requires cursor <= 512u64
-    ensures result <= 512u64
-{
+    ensures result <= 512u64 {
     let core_rev: [u8; 32] = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
     let def_rev: [u8; 32] = "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
     let p0: u64 = append_u32_le_test(buf, cursor, 1u64);
@@ -484,8 +469,7 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name: [u8; 7] = "program";
     mutable wire_key: [u8; 32];
     mutable lin_buf: [u8; 512];

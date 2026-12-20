@@ -51,8 +51,7 @@ machine bsearch_rc_type(
     span: u64,
     type_id: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> types.length,
         false -> {
@@ -93,8 +92,7 @@ machine rc_types_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx >= types.length {
         true -> true,
         false -> {

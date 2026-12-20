@@ -92,8 +92,7 @@ machine lookup_existing_loop(
     retained_occurrence: u32
 ) -> ExistingLookupResult
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     match index < entries.length {
         false ->
             match has_retained {
@@ -151,8 +150,7 @@ machine contains_u32_loop(
     target: u32
 ) -> bool
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index < limit && index < items.length {
         false -> false,
         true ->

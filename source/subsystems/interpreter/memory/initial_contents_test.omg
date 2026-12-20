@@ -16,8 +16,7 @@ public trait InitialContentsTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -31,8 +30,7 @@ machine check(
 machine prepare(
     bufs: @mutable |engine|::EngineTestBufs
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
     bufs.vm.tmp_places[0] = |st|::PlaceBinding { kind: |st|::PLACE_HOME, root_id: root, type_id: 5, .. };
     check(|st|::register_field_map(@mutable bufs.vm, 5, 4, 8, 4, |st|::plain_layout()));
@@ -63,8 +61,7 @@ machine item(
     list: |st|::PlaceBinding,
     index: u64
 ) -> |st|::PlaceBinding
-    crashes? Trap
-{
+    crashes? Trap {
     let path: |st|::PathKey = |st|::path_append(list.path, |st|::SEG_KIND_INDEX, index);
     let got: |st|::PlaceLookupResult = |st|::byte_field_get(vm, list.root_id, path);
     check(got.found && got.binding.access == |tags|::ACCESS_SHARED_BORROW && got.binding.type_id == 2);
@@ -76,8 +73,7 @@ public machine test_ordered_views_survive_buffer_reuse_and_refuse_shared_writes(
 )
     satisfies InitialContentsTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let root: u64 = prepare(bufs);
     let spans: [|views|::FieldSpan; 3] = [
         |views|::FieldSpan { offset: 0, length: 2 },
@@ -109,8 +105,7 @@ public machine test_rejects_nonshared_or_affine_views_before_publishing(
 )
     satisfies InitialContentsTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let root: u64 = prepare(bufs);
     let spans: [|views|::FieldSpan; 1] = [|views|::FieldSpan { offset: 0, length: 1 }];
     check(!supply(bufs, "\x01\x03", @spans[..], "x"));
@@ -133,8 +128,7 @@ public machine test_late_invalid_span_and_exhaustion_leave_live_storage_unchange
 )
     satisfies InitialContentsTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let root: u64 = prepare(bufs);
     mutable spans: [|views|::FieldSpan; 2] = [
         |views|::FieldSpan { offset: 0, length: 2 },
@@ -161,8 +155,7 @@ public machine test_direct_list_checks_the_entire_buffer_before_binding(
 )
     satisfies InitialContentsTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let none: |st|::PathKey = |st|::empty_path();
     mutable spans: [|views|::FieldSpan; 2] = [
         |views|::FieldSpan { offset: 0, length: 1 },

@@ -60,8 +60,7 @@ public machine sel_plan_conformance_retention(
     discarded_roots_scratch: @mutable |seh|::SortedExpressionHandles,
     plan: @mutable |cr|::RetentionPlan
 )
-    requires machines.length <= |cr|::CR_MAX_MACHINES
-{
+    requires machines.length <= |cr|::CR_MAX_MACHINES {
     |cr|::cr_plan_retention(machines, selected_realizations, synthesized_candidates, discarded_roots_scratch, plan);
 }
 

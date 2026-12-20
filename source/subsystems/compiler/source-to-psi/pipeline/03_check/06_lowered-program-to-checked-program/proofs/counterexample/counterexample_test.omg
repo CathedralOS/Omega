@@ -12,8 +12,7 @@ public trait CounterexampleTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine expect(
 
 public machine test_known_bits_algebra_and_shifts()
     satisfies CounterexampleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect(|kb|::bit_not_u64(0u64) == 0xffffffffffffffffu64);
 
     // 8-bit values: a has bit 0 = 1, bit 7 = 1 (negative when signed); b is constant 0x0F.
@@ -57,8 +55,7 @@ public machine test_known_bits_algebra_and_shifts()
 
 public machine test_known_bits_propagation_and_refutation()
     satisfies CounterexampleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|kb|::BitTermNode; 12] = [
         |kb|::BitTermNode {
             kind: |kb|::TERM_VALUE,
@@ -358,8 +355,7 @@ public machine test_known_bits_propagation_and_refutation()
 
 public machine test_ranges_exclusion_and_var_order_relaxation()
     satisfies CounterexampleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let var_bits: [u32; 2] = [64u32, 64u32];
     let is_defined: [bool; 2] = [false, false];
     let cons: [|rg|::RangeConstraint; 4] = [
@@ -413,8 +409,7 @@ public machine test_ranges_exclusion_and_var_order_relaxation()
 
 public machine test_ranges_interior_cap_and_empty_interval()
     satisfies CounterexampleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let var_bits: [u32; 3] = [64u32, 64u32, 8u32];
     let is_defined: [bool; 3] = [false, false, false];
     let cons: [|rg|::RangeConstraint; 3] = [
@@ -459,8 +454,7 @@ public machine test_ranges_interior_cap_and_empty_interval()
 
 public machine test_ranges_csr_worklist_and_sorted_exclusions()
     satisfies CounterexampleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted `(var_slot, literal)` exclusion table binary search.
     let excluded: [|rg|::ExcludedEntry; 4] = [
         |rg|::ExcludedEntry { var_slot: 0u64, literal: 0u64 },
@@ -532,8 +526,7 @@ public machine test_ranges_csr_worklist_and_sorted_exclusions()
 
 public machine test_known_bits_watch_csr_worklist()
     satisfies CounterexampleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Same scenario as `test_known_bits_propagation_and_refutation` plus an unrelated equality
     // on value 2: (v0 & 2261) == 85, v1 == (v0 ^ 1), (v2 & 15) == 15 -> refutes (v1 & 2261) == 85 at bit 0.
     let nodes: [|kb|::BitTermNode; 12] = [
@@ -727,8 +720,7 @@ public machine test_known_bits_watch_csr_worklist()
 
 public machine test_counterexample_equation_kahn_csr_propagation()
     satisfies CounterexampleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Reverse-ordered directed equation rules over 7 values (0, 1 are scalar inputs):
     //   rule 0: v4 <- {v3, v2}
     //   rule 1: v3 <- {v2, v1}
@@ -788,8 +780,7 @@ public machine test_counterexample_equation_kahn_csr_propagation()
 
 public machine test_wired_counterexample_entrypoints()
     satisfies CounterexampleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect(|ep|::counterexample_all_bits_u64(8u32) == 255u64);
     expect(|ep|::counterexample_all_bits_u64(0u32) == 0u64);
 
@@ -799,8 +790,7 @@ public machine test_wired_counterexample_entrypoints()
 
 public machine test_counterexample_300_vars_and_equalities_unbounded()
     satisfies CounterexampleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 300-variable range relaxation chain (> legacy 256 cap): v_0 <= v_1 <= ... <= v_299
     // with v_0 in [100, 1000], v_1..v_298 in [0, 1000], v_299 in [0, 500].
     mutable constraints: [|rg|::RangeConstraint; 299];
@@ -976,8 +966,7 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
         requires lo_off.length == 301u64 && lo_edges.length == 299u64
         requires hi_off.length == 301u64 && hi_edges.length == 299u64
         requires ivs.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx
-    {
+        terminates by 300u64 - idx {
         transition idx == 300u64 {
             true -> {},
             false -> {
@@ -1020,8 +1009,7 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
     )
         requires rls.length == 299u64 && inps.length == 299u64
         requires unr.length == 300u64 && det.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx
-    {
+        terminates by 300u64 - idx {
         transition idx == 300u64 {
             true -> {},
             false -> {
@@ -1058,8 +1046,7 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
         requires w_off.length == 301u64 && w_eqs.length == 599u64
         requires vals_out.length == 300u64 && nb_out.length == 302u64 && nt_out.length == 302u64
         requires idx <= 300u64
-        terminates by 300u64 - idx
-    {
+        terminates by 300u64 - idx {
         transition idx == 300u64 {
             true -> {},
             false -> {
@@ -1107,8 +1094,7 @@ machine verify_kb_ctz_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     match bit < 64u64 {
         false -> {},
         true -> {
@@ -1122,8 +1108,7 @@ machine verify_kb_ctz_loop(
 
 public machine test_known_bits_binary_search_trailing_zeros_all_64_bits()
     satisfies CounterexampleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect(|kb|::trailing_zeros_u64(0u64) == 64u32);
     expect(|kb|::trailing_zeros_u64(18446744073709551615u64) == 0u32);
     verify_kb_ctz_loop(0u64);

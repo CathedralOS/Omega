@@ -158,15 +158,13 @@ public data BuildDemandsOutcome [copy] {
 // Mirrors `DemandedValues::waits_for_itself` for `AccessPlans`.
 public machine access_plans_waits_for_itself(
 ) -> bool
-    reaches none
-{
+    reaches none {
     false
 }
 
 public machine init_callable_site_inventory(
 ) -> CallableSiteInventoryState
-    reaches none
-{
+    reaches none {
     CallableSiteInventoryState {
         targets_loaded: false,
         target_count: 0u64,
@@ -181,8 +179,7 @@ public machine init_callable_site_inventory(
 
 public machine empty_checked_domain_access_plan(
 ) -> CheckedDomainAccessPlan
-    reaches none
-{
+    reaches none {
     CheckedDomainAccessPlan {
         plan_machine: |reflection|::invalid_symbol_key(),
         normalized: |returned_plan|::empty_normalized_access_plan(|returned_plan|::PLAN_STATUS_OK),
@@ -205,8 +202,7 @@ public machine refresh_callable_site_inventory(
     callable_sites_buf: @mutable [u64],
     descriptions_buf: @mutable [|reflection|::Description]
 ) -> InventoryRefreshOutcome
-    reaches none
-{
+    reaches none {
     match inventory.target_count > callable_targets_buf.length || inventory.site_count > callable_sites_buf.length || inventory.description_count > descriptions_buf.length {
         true ->
             InventoryRefreshOutcome {
@@ -328,8 +324,7 @@ machine find_policy_by_handle_loop(
     reaches none
     requires entry_index <= domain_policies.length
     ensures result <= domain_policies.length
-    terminates by domain_policies.length - entry_index
-{
+    terminates by domain_policies.length - entry_index {
     transition entry_index < domain_policies.length {
         false -> domain_policies.length,
         true ->
@@ -348,8 +343,7 @@ machine find_policy_by_symbol_loop(
     reaches none
     requires entry_index <= domain_policies.length
     ensures result <= domain_policies.length
-    terminates by domain_policies.length - entry_index
-{
+    terminates by domain_policies.length - entry_index {
     transition entry_index < domain_policies.length {
         false -> domain_policies.length,
         true ->
@@ -372,8 +366,7 @@ machine copy_roots_slice_loop(
     requires offset <= source_count
     requires destination_cursor <= destination_pool.length
     ensures result <= destination_pool.length
-    terminates by source_count - offset
-{
+    terminates by source_count - offset {
     transition offset < source_count {
         false -> destination_cursor,
         true ->
@@ -409,8 +402,7 @@ machine build_demands_loop(
     requires output_roots_cursor <= output_roots_pool.length
     ensures result.demand_count <= output_demands.length
     ensures result.total_roots_count <= output_roots_pool.length
-    terminates by demanded_count - handle_index
-{
+    terminates by demanded_count - handle_index {
     transition handle_index < demanded_count {
         false -> BuildDemandsOutcome {
                 status: DAP_STATUS_OK,
@@ -497,8 +489,7 @@ public machine build_demands_from_handles(
     reaches none
     requires demanded_count <= demanded_handles.length
     ensures result.demand_count <= output_demands.length
-    ensures result.total_roots_count <= output_roots_pool.length
-{
+    ensures result.total_roots_count <= output_roots_pool.length {
     build_demands_loop(
         demanded_handles,
         demanded_count,
@@ -524,8 +515,7 @@ machine find_conformance_loop(
     reaches none
     requires entry_index <= conformances.length
     ensures result <= conformances.length
-    terminates by conformances.length - entry_index
-{
+    terminates by conformances.length - entry_index {
     transition entry_index < conformances.length {
         false -> conformances.length,
         true ->
@@ -544,8 +534,7 @@ machine failed_domain_call(
     field_count: u64
 ) -> DomainCallPlan
     reaches none
-    ensures result.next_node_count == node_count && result.next_field_count == field_count
-{
+    ensures result.next_node_count == node_count && result.next_field_count == field_count {
     DomainCallPlan {
         status: status,
         detail_code: detail_code,
@@ -579,8 +568,7 @@ public machine plan_domain_call(
     requires node_count <= nodes.length
     requires field_count <= fields.length
     ensures result.next_node_count <= nodes.length
-    ensures result.next_field_count <= fields.length
-{
+    ensures result.next_field_count <= fields.length {
     let policy_index: u64 = find_policy_by_symbol_loop(domain_policies, domain_symbol, 0u64);
     match policy_index >= domain_policies.length {
         true -> failed_domain_call(DAP_ERR_MISSING_DOMAIN, 0u8, domain_symbol, node_count, field_count),
@@ -685,8 +673,7 @@ machine checked_routes_contains_loop(
     reaches none
     requires route_count <= checked_routes.length
     requires entry_index <= route_count
-    terminates by route_count - entry_index
-{
+    terminates by route_count - entry_index {
     transition entry_index < route_count {
         false -> false,
         true ->
@@ -724,8 +711,7 @@ machine authenticate_issuance_routes_loop(
     requires description_count <= descriptions.length
     requires checked_count <= checked_routes.length
     ensures result.checked_routes_count <= checked_routes.length
-    terminates by issuance_length - route_offset
-{
+    terminates by issuance_length - route_offset {
     transition route_offset < issuance_length {
         false -> AuthenticateIssuanceOutcome {
                 failure_kind: FAILURE_KIND_NONE,
@@ -803,8 +789,7 @@ machine unjudged_outcome(
     detail_code: u8,
     inventory: CallableSiteInventoryState
 ) -> EvaluateDomainOutcome
-    reaches none
-{
+    reaches none {
     EvaluateDomainOutcome {
         failure_kind: FAILURE_KIND_UNJUDGED,
         status: status,
@@ -853,8 +838,7 @@ public machine evaluate_domain(
     scratch_regions: @mutable [u32],
     checked_routes: @mutable [|reflection|::DomainEstablishmentRoute]
 ) -> EvaluateDomainOutcome
-    reaches none
-{
+    reaches none {
     match planned_call.status != DAP_STATUS_OK {
         true -> unjudged_outcome(planned_call.status, planned_call.detail_code, inventory),
         false ->
@@ -1050,8 +1034,7 @@ public machine writeback_domain_judgment(
     domain_handle: u32,
     evaluation: EvaluateDomainOutcome
 ) -> u8
-    reaches none
-{
+    reaches none {
     match evaluation.failure_kind == FAILURE_KIND_FATAL {
         true -> evaluation.status,
         false -> {

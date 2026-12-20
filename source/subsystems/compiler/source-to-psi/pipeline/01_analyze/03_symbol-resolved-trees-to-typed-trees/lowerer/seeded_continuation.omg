@@ -39,8 +39,7 @@ machine find_selected_ordinal(
 ) -> u64
     requires cursor <= selected.length
     ensures result <= selected.length
-    terminates by selected.length - cursor
-{
+    terminates by selected.length - cursor {
     transition cursor == selected.length {
         true -> selected.length,
         false -> {
@@ -57,8 +56,7 @@ machine scan_selected_duplicates(
     outer: u64
 ) -> bool
     requires outer <= selected.length
-    terminates by selected.length - outer
-{
+    terminates by selected.length - outer {
     transition outer == selected.length {
         true -> true,
         false -> {
@@ -92,8 +90,7 @@ machine scan_retained_machines(
     requires selected.length == matched_flags.length
     requires cursor <= base.length
     requires unique_matched <= cursor
-    terminates by base.length - cursor
-{
+    terminates by base.length - cursor {
     transition cursor == base.length {
         true -> {
             unique_matched == selected.length
@@ -137,8 +134,7 @@ machine clear_matched_flags(
     cursor: u64
 )
     requires cursor <= flags.length
-    terminates by flags.length - cursor
-{
+    terminates by flags.length - cursor {
     transition cursor == flags.length {
         true -> {},
         false -> {
@@ -159,8 +155,7 @@ public machine check_completion_retains_declarations(
     matched_flags: @mutable [bool]
 ) -> bool
     requires base.length <= 1048576u64
-    requires selected.length == matched_flags.length
-{
+    requires selected.length == matched_flags.length {
     let lengths_ok: bool = (candidate.length >= base.length) && (selected.length <= base.length);
     transition lengths_ok {
         false -> false,
@@ -183,8 +178,7 @@ machine prefix_u64_equal(
 ) -> bool
     requires base.length <= candidate.length
     requires cursor <= base.length
-    terminates by base.length - cursor
-{
+    terminates by base.length - cursor {
     transition cursor == base.length {
         true -> true,
         false -> {

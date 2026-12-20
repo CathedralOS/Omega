@@ -172,8 +172,7 @@ machine describe(
     count: u64
 ) -> bool
     requires slot <= count
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition {
         slot == count -> {
             let role: u8 = match parameter {
@@ -299,8 +298,7 @@ machine packed(
     index: u64
 ) -> bool
     requires index <= spans.length
-    terminates by spans.length - index
-{
+    terminates by spans.length - index {
     transition {
         index == spans.length -> start == end,
         spans[index].start != start || start > end || spans[index].len > end - start -> false,

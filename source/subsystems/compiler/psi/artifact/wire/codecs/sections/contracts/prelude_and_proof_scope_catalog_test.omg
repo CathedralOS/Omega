@@ -14,8 +14,7 @@ machine require_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine require_in_bounds(
     limit: u64
 )
     ensures end <= limit
-    crashes? Trap
-{
+    crashes? Trap {
     match end <= limit {
         true -> {},
         false -> {
@@ -48,8 +46,7 @@ machine put_u8(
     buffer: @mutable [u8],
     value: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_u8(writer, buffer, value) == |codec|::CODEC_OK);
 }
 
@@ -58,8 +55,7 @@ machine put_bool(
     buffer: @mutable [u8],
     value: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_bool(writer, buffer, value) == |codec|::CODEC_OK);
 }
 
@@ -68,8 +64,7 @@ machine put_u16(
     buffer: @mutable [u8],
     value: u16
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_u16(writer, buffer, value) == |codec|::CODEC_OK);
 }
 
@@ -78,8 +73,7 @@ machine put_u32(
     buffer: @mutable [u8],
     value: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_u32(writer, buffer, value) == |codec|::CODEC_OK);
 }
 
@@ -88,8 +82,7 @@ machine put_u64(
     buffer: @mutable [u8],
     value: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_u64(writer, buffer, value) == |codec|::CODEC_OK);
 }
 
@@ -98,8 +91,7 @@ machine put_id(
     buffer: @mutable [u8],
     identifier: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_id(writer, buffer, identifier) == |codec|::CODEC_OK);
 }
 
@@ -108,8 +100,7 @@ machine put_string(
     buffer: @mutable [u8],
     text: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_string(writer, buffer, text) == |codec|::CODEC_OK);
 }
 
@@ -118,8 +109,7 @@ machine put_raw_bytes(
     buffer: @mutable [u8],
     raw: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_bytes(writer, buffer, raw) == |codec|::CODEC_OK);
 }
 
@@ -128,8 +118,7 @@ machine put_digest_32(
     buffer: @mutable [u8],
     first_word: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u64(writer, buffer, first_word);
     put_u64(writer, buffer, 0u64);
     put_u64(writer, buffer, 0u64);
@@ -142,8 +131,7 @@ machine put_optional_package(
     present: bool,
     digest_seed: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_bool(writer, buffer, present);
     match present {
         true -> {
@@ -157,8 +145,7 @@ machine put_scalar_u64(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u8(writer, buffer, 2u8); // ScalarType::Integer
     put_u8(writer, buffer, 2u8); // Unsigned
     put_u16(writer, buffer, 64u16);
@@ -168,8 +155,7 @@ machine put_scalar_bool(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u8(writer, buffer, 1u8); // ScalarType::Boolean
 }
 
@@ -178,8 +164,7 @@ machine put_scalar_term_bool(
     buffer: @mutable [u8],
     literal: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u32(writer, buffer, 1u32); // 1 postorder row
     put_u8(writer, buffer, 2u8); // ScalarTerm::BoolLiteral
     put_bool(writer, buffer, literal);
@@ -189,8 +174,7 @@ machine put_proposition_truth(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u32(writer, buffer, 1u32); // 1 postorder row
     put_u8(writer, buffer, 1u8); // Proposition::Truth
 }
@@ -199,8 +183,7 @@ machine put_proposition_equal_bools(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u32(writer, buffer, 1u32);
     put_u8(writer, buffer, 4u8); // Proposition::Equal
     put_scalar_term_bool(writer, buffer, true);
@@ -212,8 +195,7 @@ machine put_proof_evidence_truth(
     buffer: @mutable [u8],
     evidence_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, buffer, evidence_id);
     put_u16(writer, buffer, 11u16); // ProofSystemMarker::CURRENT
     put_u32(writer, buffer, 1u32); // 1 proof row
@@ -228,8 +210,7 @@ machine put_bigint_single_word(
     negative: bool,
     magnitude: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_bool(writer, buffer, negative);
     match magnitude == 0u64 {
         true -> {
@@ -255,8 +236,7 @@ machine put_machine_declaration(
     result_identity: u32,
     with_extensions: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u32(writer, buffer, machine_identity);
     put_u32(writer, buffer, state_identity);
     put_u32(writer, buffer, semantic_identity);
@@ -292,8 +272,7 @@ machine put_machine_declaration(
         remaining_parameters: u32
     )
         terminates by remaining_parameters
-        crashes? Trap
-    {
+        crashes? Trap {
         match remaining_parameters == 0u32 {
             true -> {},
             false -> {
@@ -313,8 +292,7 @@ machine put_psicore_evidence(
     buffer: @mutable [u8],
     mode: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let length_slot: |wire|::ReserveU32Result = |wire|::reserve_u32(writer, buffer);
     require_true(length_slot.status == |codec|::CODEC_OK);
     let payload_start: u64 = writer.offset;
@@ -400,8 +378,7 @@ machine put_empty_prelude(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u32(writer, buffer, 0u32); // 1. theorem_parameters
     put_u32(writer, buffer, 0u32); // 2. theorem_applications
     put_u32(writer, buffer, 0u32); // 3. theorem_citations
@@ -440,8 +417,7 @@ machine put_empty_proof_plan(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u32(writer, buffer, 0u32); // callables
     put_proof_plan_tail(writer, buffer);
 }
@@ -450,8 +426,7 @@ machine put_proof_plan_tail(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_bool(writer, buffer, false); // has_obligations
     put_bool(writer, buffer, false); // unscoped_recipe
     put_u32(writer, buffer, 0u32); // plan.machines
@@ -468,8 +443,7 @@ machine put_populated_section_1_to_6(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. theorem_parameters (1 parameter with 1 nested hypothesis)
     put_u32(writer, buffer, 1u32);
     put_id(writer, buffer, 11u64); // machine_id
@@ -568,8 +542,7 @@ machine put_schema_runtime_image_minimal(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Schema runtime image: 64B header + 16B single node = 80 bytes
     put_u32(writer, buffer, 80u32);
     put_u64(writer, buffer, 2u64); // version == 2
@@ -590,8 +563,7 @@ machine write_false_boolean_flags(
     remaining_flags: u32
 )
     terminates by remaining_flags
-    crashes? Trap
-{
+    crashes? Trap {
     match remaining_flags == 0u32 {
         true -> {},
         false -> {
@@ -605,8 +577,7 @@ machine put_valid_access_policy(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_bool(writer, buffer, true); // access_policy present
     put_schema_runtime_image_minimal(writer, buffer);
     // issuance = Some([1 caller])
@@ -663,8 +634,7 @@ machine put_populated_section_7_to_9(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 7. scalar_qualifications (all 8 lists populated)
     // 7.1 domains (2 ordered domains: 10, 20)
     put_u32(writer, buffer, 2u32);
@@ -852,8 +822,7 @@ machine put_populated_proof_scope(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 4 declarations covering tags 1..4 (`floor` / `generics_heavy` shape)
     put_u32(writer, buffer, 4u32);
     // Declaration 1: Nominal
@@ -997,8 +966,7 @@ machine put_populated_section_10(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 10a. application declarations (2: LayoutObservation + Evaluate)
     put_u32(writer, buffer, 2u32);
     put_u8(writer, buffer, 1u8); // LayoutObservation
@@ -1092,8 +1060,7 @@ machine assert_prelude_rolled_back(
     expected_status: u8,
     original_offset: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(result.status == expected_status);
     require_true(result.next == original_offset);
     require_true(result.theorem_parameter_count == 0u64);
@@ -1134,8 +1101,7 @@ machine assert_prelude_rolled_back(
 
 public machine test_empty_prelude_at_nonzero_offset()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // 3 leading sentinel bytes
@@ -1176,8 +1142,7 @@ public machine test_empty_prelude_at_nonzero_offset()
 
 public machine test_populated_combined_prelude_and_proof_scope()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 3072];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_u8(@mutable writer, @mutable buffer[..], 171u8);
@@ -1235,8 +1200,7 @@ public machine test_populated_combined_prelude_and_proof_scope()
 
 public machine test_streaming_small_scratch_buffers()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `indexed_theorems` with 5 parameter types decoded using 1-slot parameter scratch.
     mutable theorem_bytes: [u8; 512];
     mutable theorem_writer: |wire|::WireWriter = |wire|::writer_new();
@@ -1292,8 +1256,7 @@ public machine test_streaming_small_scratch_buffers()
 
 public machine test_theorem_citation_checks_the_proof_root_handles()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 128];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_u32(@mutable writer, @mutable data [..], 1);
@@ -1339,8 +1302,7 @@ public machine test_theorem_citation_checks_the_proof_root_handles()
 
 public machine test_individual_section_decoders()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scope_bytes: [u8; 1024];
     mutable scope_writer: |wire|::WireWriter = |wire|::writer_new();
     put_populated_proof_scope(@mutable scope_writer, @mutable scope_bytes[..]);
@@ -1389,8 +1351,7 @@ public machine test_individual_section_decoders()
 
 public machine test_truncation_and_rollback()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 3072];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_u8(@mutable writer, @mutable buffer[..], 17u8);
@@ -1446,8 +1407,7 @@ public machine test_truncation_and_rollback()
 
 public machine test_invalid_tags_and_booleans()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parameter_scratch: [u32; 4];
 
     // 1. Invalid TheoremSource tag (3) in theorem_applications
@@ -1595,8 +1555,7 @@ public machine test_invalid_tags_and_booleans()
 
 public machine test_zero_ids_and_identity_bounds()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parameter_scratch: [u32; 4];
 
     // 1. Zero 64-bit machine_id in theorem_parameters
@@ -1704,8 +1663,7 @@ public machine test_zero_ids_and_identity_bounds()
 
 public machine test_non_canonical_ordering_and_semantic_refusals()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_non_canonical_theorems_and_formations();
     check_non_canonical_scalar_qualifications();
     check_non_canonical_scalar_applications();
@@ -1713,8 +1671,7 @@ public machine test_non_canonical_ordering_and_semantic_refusals()
 }
 
 machine check_non_canonical_theorems_and_formations()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parameter_scratch: [u32; 4];
 
     // 1. indexed_theorems: non-increasing assumption_closure [3, 3]
@@ -1778,8 +1735,7 @@ machine check_non_canonical_theorems_and_formations()
 }
 
 machine check_non_canonical_scalar_qualifications()
-    crashes? Trap
-{
+    crashes? Trap {
     // 4. scalar_qualifications: non-increasing domains [20, 10]
     mutable domain_order_bytes: [u8; 128];
     mutable domain_order_writer: |wire|::WireWriter = |wire|::writer_new();
@@ -1912,8 +1868,7 @@ machine check_non_canonical_scalar_qualifications()
 }
 
 machine check_non_canonical_scalar_applications()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parameter_scratch: [u32; 4];
 
     // 9. scalar_applications: non-canonical negative zero BigInt and trailing zero limb
@@ -1992,8 +1947,7 @@ machine check_non_canonical_scalar_applications()
 }
 
 machine check_non_canonical_proof_scope()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parameter_scratch: [u32; 4];
 
     // 12. proof_scope: non-increasing callable_headers [2, 1]
@@ -2144,8 +2098,7 @@ machine put_known_header(
     declaration: u32,
     callable: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u32(writer, buffer, declaration);
     put_bool(writer, buffer, true);
     put_u32(writer, buffer, callable);
@@ -2163,8 +2116,7 @@ machine check_header_binding(
     second: u32,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data_bytes: [u8; 2048];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // Only declarations 1 and 3 have headers. Identity 5 is valid in the
@@ -2190,8 +2142,7 @@ machine check_header_binding(
 
 public machine test_proof_header_must_match_its_own_callable()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_header_binding(6, |codec|::CODEC_OK);
     check_header_binding(5, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
@@ -2202,8 +2153,7 @@ machine check_proof_association(
     last_id: u64,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 128];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_u8(@mutable writer, @mutable buffer[..], 0); // scope starts at offset 1
@@ -2240,8 +2190,7 @@ machine check_proof_association(
 
 public machine test_proof_callable_associations_are_one_to_one()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Ordering is free. Machine and boundary IDs have distinct namespaces.
     check_proof_association(2, 1, 1, |codec|::CODEC_OK);
     check_proof_association(2, 1, 9223372036854775807u64, |codec|::CODEC_OK);
@@ -2256,8 +2205,7 @@ machine put_planned_machine(
     bytes: @mutable [u8],
     machine_id: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u32(writer, bytes, machine_id);
     put_u32(writer, bytes, 0); // states
     put_u32(writer, bytes, 0); // binders
@@ -2272,8 +2220,7 @@ machine check_machine_owners(
     second_summary: u32,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 3072];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_u8(@mutable writer, @mutable buffer[..], 0); // scope starts at offset 1
@@ -2318,8 +2265,7 @@ machine check_machine_owners(
         remaining: u32
     )
         terminates by remaining
-        crashes? Trap
-    {
+        crashes? Trap {
         match remaining == 0 {
             true -> {},
             false -> {
@@ -2335,8 +2281,7 @@ machine check_machine_owners(
         bytes: @mutable [u8],
         owner: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         put_u32(writer, bytes, owner);
         put_u32(writer, bytes, 0); // calls
         put_u32(writer, bytes, 0); // cleanup
@@ -2345,8 +2290,7 @@ machine check_machine_owners(
 
 public machine test_proof_machine_and_summary_ownership()
     satisfies PreludeAndProofScopeCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // A machine need not have a summary. Summaries can appear in either order.
     check_machine_owners(3, 1, 1, 3, |codec|::CODEC_OK);
     check_machine_owners(3, 1, 3, 0, |codec|::CODEC_OK);

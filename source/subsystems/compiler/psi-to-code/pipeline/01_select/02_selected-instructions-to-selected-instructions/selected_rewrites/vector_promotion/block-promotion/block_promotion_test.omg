@@ -10,16 +10,14 @@ public trait BlockPromotionTests {
 public data BlockPromotionTestFn = machine() crashes? Trap;
 
 public machine run_block_promotion_test<const Test: BlockPromotionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -29,8 +27,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -57,8 +54,7 @@ machine blank_later_inst(
 
 public machine test_symbolic_byte_algebra()
     satisfies BlockPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Constant round-trip + sign/zero extension.
     let c_neg1: |sym|::SymWord8 = |sym|::sym_word_from_const_u64(128u64);
     let sext_i8: |sym|::SymWord8 = |sym|::extend_sym_word(c_neg1, 1u8, true);
@@ -102,8 +98,7 @@ public machine test_symbolic_byte_algebra()
 
 public machine test_pending_overlap_and_slot_read_raw_later()
     satisfies BlockPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pending: [|bp|::PendingVecWrite; 2] = [
         |bp|::PendingVecWrite { slot_id: 1u32, byte_offset: 16u32, byte_length: 16u32 },
         |bp|::PendingVecWrite { slot_id: 2u32, byte_offset: 0u32, byte_length: 8u32 }
@@ -149,8 +144,7 @@ public machine test_pending_overlap_and_slot_read_raw_later()
 
 public machine test_dst_consumed_only_symbolically_and_external_store()
     satisfies BlockPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blank_ptr: |bp|::LocalPtrEntry = |bp|::LocalPtrEntry { kind: |bp|::PTR_KIND_NONE, slot_id: 0u32, byte_offset: 0u32 };
     mutable ptrs: [|bp|::LocalPtrEntry; 8] = [
         blank_ptr,
@@ -313,8 +307,7 @@ public machine test_dst_consumed_only_symbolically_and_external_store()
 
 public machine test_unknown_xor_and_malformed_symbolic_consumers()
     satisfies BlockPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. UNKNOWN ^ UNKNOWN must NOT collapse to zero (must produce symbolic dst_vreg lanes).
     let u: |sym|::SymByte = |sym|::sym_unknown();
     let unk_word: |sym|::SymWord8 = |sym|::SymWord8 { b0: u, b1: u, b2: u, b3: u, b4: u, b5: u, b6: u, b7: u };
@@ -423,8 +416,7 @@ public machine test_unknown_xor_and_malformed_symbolic_consumers()
 
 public machine test_block_promotion_entrypoints_wiring()
     satisfies BlockPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let w_zero: |sym|::SymWord8 = |ep|::block_promotion_sym_word_from_const_u64(0u64);
     let w_one: |sym|::SymWord8 = |ep|::block_promotion_sym_word_from_const_u64(1u64);
     require_true(|ep|::block_promotion_word_is_all_zero(w_zero, 8u8));

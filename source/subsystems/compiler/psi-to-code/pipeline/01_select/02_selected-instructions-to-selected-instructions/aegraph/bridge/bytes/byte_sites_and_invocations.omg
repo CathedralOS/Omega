@@ -356,8 +356,7 @@ machine block_is_settled_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= settled_blocks.length
-    terminates by settled_blocks.length - scan_index
-{
+    terminates by settled_blocks.length - scan_index {
     match scan_index < settled_blocks.length {
         false -> false,
         true ->
@@ -377,8 +376,7 @@ machine build_site_roster_loop(
     workspace: @mutable ByteSitesWorkspace
 ) -> u64
     requires instruction_index <= instructions.length
-    terminates by instructions.length - instruction_index
-{
+    terminates by instructions.length - instruction_index {
     match instruction_index < instructions.length {
         false -> instruction_index,
         true -> {
@@ -424,8 +422,7 @@ machine count_leading_copies_loop(
 ) -> u64
     requires start_offset <= cursor_index && cursor_index <= end_offset && end_offset <= instructions.length
     ensures result <= end_offset - start_offset
-    terminates by end_offset - cursor_index
-{
+    terminates by end_offset - cursor_index {
     match cursor_index < end_offset {
         false -> cursor_index - start_offset,
         true ->
@@ -445,8 +442,7 @@ machine find_entry_copy_ordinal_loop(
     cursor_index: u64
 ) -> u64
     requires start_offset <= cursor_index && cursor_index <= copy_end && copy_end <= instructions.length
-    terminates by copy_end - cursor_index
-{
+    terminates by copy_end - cursor_index {
     match cursor_index < copy_end {
         false -> copy_end - start_offset,
         true -> {
@@ -531,8 +527,7 @@ machine binary_search_u64_loop(
     remaining_span: u64
 ) -> bool
     requires lower_bound <= sorted_values.length && remaining_span <= sorted_values.length - lower_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -573,8 +568,7 @@ machine find_caller_parameter_position_loop(
     requires start_offset <= parameter_entries.length
     requires parameter_count <= parameter_entries.length - start_offset
     requires param_index <= parameter_count
-    terminates by parameter_count - param_index
-{
+    terminates by parameter_count - param_index {
     match param_index < parameter_count {
         false -> parameter_count,
         true ->
@@ -603,8 +597,7 @@ machine collect_invocation_slots_loop(
     requires invocation.caller_params_len <= parameter_entries.length - invocation.caller_params_start
     requires invocation.scalar_arguments_len == invocation.callee_params_len
     requires slot_index <= invocation.scalar_arguments_len
-    terminates by invocation.scalar_arguments_len - slot_index
-{
+    terminates by invocation.scalar_arguments_len - slot_index {
     match slot_index < invocation.scalar_arguments_len {
         false -> slot_index,
         true -> {
@@ -701,8 +694,7 @@ machine collect_forwarded_arguments_loop(
     workspace: @mutable ByteSitesWorkspace
 ) -> u64
     requires invocation_index <= invocations.length
-    terminates by invocations.length - invocation_index
-{
+    terminates by invocations.length - invocation_index {
     match invocation_index < invocations.length {
         false -> invocation_index,
         true -> {
@@ -817,8 +809,7 @@ machine encode_hex_range_loop(
     requires chunk_byte_len <= payload_bytes.length - chunk_start
     requires chunk_byte_len <= SEALED_CHUNK_BYTE_LIMIT
     requires byte_offset <= chunk_byte_len
-    terminates by chunk_byte_len - byte_offset
-{
+    terminates by chunk_byte_len - byte_offset {
     match byte_offset < chunk_byte_len {
         false -> byte_offset,
         true -> {
@@ -910,8 +901,7 @@ machine hash_u64_slice_loop(
     running_hash: u64
 ) -> u64
     requires item_index <= values.length
-    terminates by values.length - item_index
-{
+    terminates by values.length - item_index {
     match item_index < values.length {
         false -> running_hash,
         true -> {
@@ -957,8 +947,7 @@ machine call_instruction_exists_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= instructions.length
-    terminates by instructions.length - scan_index
-{
+    terminates by instructions.length - scan_index {
     match scan_index < instructions.length {
         false -> false,
         true -> {
@@ -978,8 +967,7 @@ machine prior_contract_matches_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= limit_index && limit_index <= contracts.length
-    terminates by limit_index - scan_index
-{
+    terminates by limit_index - scan_index {
     match scan_index < limit_index {
         false -> false,
         true ->
@@ -1001,8 +989,7 @@ machine tally_call_instructions_loop(
     unexpected_count: @mutable u64
 ) -> u64
     requires instruction_index <= instructions.length
-    terminates by instructions.length - instruction_index
-{
+    terminates by instructions.length - instruction_index {
     match instruction_index < instructions.length {
         false -> instruction_index,
         true -> {
@@ -1062,8 +1049,7 @@ machine tally_call_contracts_loop(
     duplicate_count: @mutable u64
 ) -> u64
     requires contract_index <= contracts.length
-    terminates by contracts.length - contract_index
-{
+    terminates by contracts.length - contract_index {
     match contract_index < contracts.length {
         false -> contract_index,
         true -> {

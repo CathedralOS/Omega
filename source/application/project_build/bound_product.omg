@@ -91,7 +91,7 @@ public machine name(
 public machine author<'source>(
     inputs: @'source |build|::Workspace,
     root: @[u8]
-) -> @'source[u8] {
+) -> @'source [u8] {
     let file: |custody|::SourceFile = inputs.files[0];
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
@@ -205,8 +205,7 @@ public machine capture_entry(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     workspace.machine_id = 0;
     workspace.mismatch = |product|::ArityMismatch { .. };
     workspace.unexpected_result = false;
@@ -288,8 +287,7 @@ machine same_members(
     i: u64
 ) -> bool
     requires i <= workspace.file_count
-    terminates by workspace.file_count - i
-{
+    terminates by workspace.file_count - i {
     transition {
         i == workspace.file_count -> true,
         i >= workspace.files.files.length || i >= workspace.imports.local_paths.length -> false,
@@ -320,8 +318,7 @@ machine binding_pages(
     output: @mutable [|imported|::Page],
     i: u64
 ) -> bool
-    requires i <= imports.count
-{
+    requires i <= imports.count {
     let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@page_slabs.additional);
     let additional_bindings: @[|resolver|::ResolvedPage] = |run|::Run::as_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(@page_slabs.additional_bindings);
     binding_pages_loop(imports, roots, primary, pages, additional, additional_bindings, parameters, output, i)
@@ -339,8 +336,7 @@ machine binding_pages_loop(
     i: u64
 ) -> bool
     requires i <= imports.count
-    terminates by imports.count - i
-{
+    terminates by imports.count - i {
     transition {
         i == imports.count -> true,
         i >= output.length || i >= imports.edges.length -> false,
@@ -388,8 +384,7 @@ public machine select_entry(
     target: u8,
     workspace: @mutable Workspace
 ) -> Preparation
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parameters: [|product|::Parameters; |product|::ENTRY_CAPACITY];
     mutable rows: [|imported|::Page; |product|::ENTRY_CAPACITY];
     let member: |custody|::SourceFile = captured_file(workspace, workspace.primary);

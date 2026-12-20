@@ -169,8 +169,7 @@ machine execute_worker_ticket(
     task_kind: u64,
     task_arg: u64
 )
-    reaches none
-{
+    reaches none {
     transition task_kind == 1u64 {
         true -> run_fetch_add(pool, worker_id, task_arg),
         false -> noop()
@@ -181,8 +180,7 @@ machine execute_worker_ticket(
         worker_id: u64,
         delta: u64
     )
-        reaches none
-    {
+        reaches none {
         let _prev: u64 = pool.shared_accumulator.fetch_add(delta, ReceivePublish);
         record_slot(pool, worker_id, delta);
     }
@@ -192,8 +190,7 @@ machine execute_worker_ticket(
         worker_id: u64,
         delta: u64
     )
-        reaches none
-    {
+        reaches none {
         transition worker_id < 64u64 {
             true -> write_slot(pool, worker_id, delta),
             false -> noop()
@@ -206,16 +203,14 @@ machine execute_worker_ticket(
         delta: u64
     )
         requires worker_id < 64u64
-        reaches none
-    {
+        reaches none {
         let slot: @WorkerSlot = @pool.slots[worker_id];
         let _c: u64 = slot.completed.fetch_add(1u64, NoOrdering);
         let _a: u64 = slot.accumulator.fetch_add(delta, NoOrdering);
     }
 
     machine noop()
-        reaches none
-    {
+        reaches none {
     }
 }
 
@@ -227,8 +222,7 @@ machine execute_task_ticket(
     task_arg: u64
 )
     reaches none
-    terminates?
-{
+    terminates? {
     transition task_kind == 2u64 {
         true -> run_custom_task(pool, worker_id, ticket, task_arg),
         false -> noop()
@@ -241,8 +235,7 @@ machine execute_task_ticket(
         task_arg: u64
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         WorkerTask::run(pool, worker_id, ticket, task_arg);
         record_completed(pool, worker_id);
     }
@@ -251,8 +244,7 @@ machine execute_task_ticket(
         pool: @WorkerPoolState,
         worker_id: u64
     )
-        reaches none
-    {
+        reaches none {
         transition worker_id < 64u64 {
             true -> write_slot(pool, worker_id),
             false -> noop()
@@ -264,15 +256,13 @@ machine execute_task_ticket(
         worker_id: u64
     )
         requires worker_id < 64u64
-        reaches none
-    {
+        reaches none {
         let slot: @WorkerSlot = @pool.slots[worker_id];
         let _c: u64 = slot.completed.fetch_add(1u64, NoOrdering);
     }
 
     machine noop()
-        reaches none
-    {
+        reaches none {
     }
 }
 
@@ -281,8 +271,7 @@ machine mark_worker_state(
     worker_id: u64,
     new_state: u64
 )
-    reaches none
-{
+    reaches none {
     transition worker_id < 64u64 {
         true -> write(pool, worker_id, new_state),
         false -> noop()
@@ -294,15 +283,13 @@ machine mark_worker_state(
         new_state: u64
     )
         requires worker_id < 64u64
-        reaches none
-    {
+        reaches none {
         let slot: @WorkerSlot = @pool.slots[worker_id];
         slot.state.store(new_state, Publish);
     }
 
     machine noop()
-        reaches none
-    {
+        reaches none {
     }
 }
 
@@ -314,8 +301,7 @@ public machine worker_pool_run_loop(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let worker_id: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
     mark_worker_state(pool, worker_id, 1u64);
     let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
@@ -331,8 +317,7 @@ public machine worker_pool_run_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let current_epoch: u64 = pool.epoch.load(Receive);
         transition current_epoch == seen_epoch {
             true -> blocks? check_shutdown_or_park(pool, worker_id, seen_epoch),
@@ -349,8 +334,7 @@ public machine worker_pool_run_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let stopping: u64 = pool.shutdown.load(Receive);
         transition stopping != 0u64 {
             true -> finish_worker(pool, worker_id),
@@ -367,8 +351,7 @@ public machine worker_pool_run_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@pool.epoch, seen_epoch);
         blocks? await_epoch(pool, worker_id, seen_epoch)
     }
@@ -382,8 +365,7 @@ public machine worker_pool_run_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let stopping: u64 = pool.shutdown.load(Receive);
         transition stopping != 0u64 {
             true -> finish_worker(pool, worker_id),
@@ -400,8 +382,7 @@ public machine worker_pool_run_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let limit: u64 = pool.ticket_limit.load(Receive);
         let kind: u64 = pool.task_kind.load(Receive);
         let arg: u64 = pool.task_arg.load(Receive);
@@ -420,8 +401,7 @@ public machine worker_pool_run_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let ticket: u64 = pool.next_ticket.fetch_add(1u64, ReceivePublish);
         transition ticket < limit {
             true -> blocks? do_ticket(pool, worker_id, current_epoch, limit, kind, arg),
@@ -441,8 +421,7 @@ public machine worker_pool_run_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         execute_worker_ticket(pool, worker_id, kind, arg);
         blocks? claim_tickets(pool, worker_id, current_epoch, limit, kind, arg)
     }
@@ -456,8 +435,7 @@ public machine worker_pool_run_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let prev_active: u64 = pool.active_workers.fetch_sub(1u64, ReceivePublish);
         transition prev_active == 1u64 {
             true -> blocks? wake_coordinator(pool, worker_id, current_epoch),
@@ -474,8 +452,7 @@ public machine worker_pool_run_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let _woke: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_epoch(pool, worker_id, current_epoch)
     }
@@ -484,8 +461,7 @@ public machine worker_pool_run_loop(
         pool: @WorkerPoolState,
         worker_id: u64
     )
-        reaches none
-    {
+        reaches none {
         mark_worker_state(pool, worker_id, 2u64);
     }
 }
@@ -498,8 +474,7 @@ public machine worker_pool_run_task_loop(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let worker_id: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
     mark_worker_state(pool, worker_id, 1u64);
     let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
@@ -515,8 +490,7 @@ public machine worker_pool_run_task_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let current_epoch: u64 = pool.epoch.load(Receive);
         transition current_epoch == seen_epoch {
             true -> blocks? check_shutdown_or_park(pool, worker_id, seen_epoch),
@@ -533,8 +507,7 @@ public machine worker_pool_run_task_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let stopping: u64 = pool.shutdown.load(Receive);
         transition stopping != 0u64 {
             true -> finish_worker(pool, worker_id),
@@ -551,8 +524,7 @@ public machine worker_pool_run_task_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@pool.epoch, seen_epoch);
         blocks? await_epoch(pool, worker_id, seen_epoch)
     }
@@ -566,8 +538,7 @@ public machine worker_pool_run_task_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let stopping: u64 = pool.shutdown.load(Receive);
         transition stopping != 0u64 {
             true -> finish_worker(pool, worker_id),
@@ -584,8 +555,7 @@ public machine worker_pool_run_task_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let limit: u64 = pool.ticket_limit.load(Receive);
         let kind: u64 = pool.task_kind.load(Receive);
         let arg: u64 = pool.task_arg.load(Receive);
@@ -604,8 +574,7 @@ public machine worker_pool_run_task_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let ticket: u64 = pool.next_ticket.fetch_add(1u64, ReceivePublish);
         transition ticket < limit {
             true -> blocks? do_ticket(pool, worker_id, current_epoch, limit, kind, arg, ticket),
@@ -626,8 +595,7 @@ public machine worker_pool_run_task_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         execute_task_ticket(pool, worker_id, ticket, kind, arg);
         blocks? claim_tickets(pool, worker_id, current_epoch, limit, kind, arg)
     }
@@ -641,8 +609,7 @@ public machine worker_pool_run_task_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let prev_active: u64 = pool.active_workers.fetch_sub(1u64, ReceivePublish);
         transition prev_active == 1u64 {
             true -> blocks? wake_coordinator(pool, worker_id, current_epoch),
@@ -659,8 +626,7 @@ public machine worker_pool_run_task_loop(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let _woke: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_epoch(pool, worker_id, current_epoch)
     }
@@ -669,8 +635,7 @@ public machine worker_pool_run_task_loop(
         pool: @WorkerPoolState,
         worker_id: u64
     )
-        reaches none
-    {
+        reaches none {
         mark_worker_state(pool, worker_id, 2u64);
     }
 }
@@ -696,8 +661,7 @@ public machine range_for_ticket(
     ticket: u64
 ) -> WorkerRange
     ensures result.start <= result.end
-    reaches none
-{
+    reaches none {
     let total: u64 = pool.range_total.load(Receive);
     let chunk: u64 = pool.range_chunk.load(Receive);
     transition total == 0u64 || chunk == 0u64 {
@@ -712,8 +676,7 @@ public machine range_for_ticket(
     ) -> WorkerRange
         requires total > 0u64, chunk > 0u64
         ensures result.start <= result.end
-        reaches none
-    {
+        reaches none {
         let max_q: u64 = total / chunk;
         transition ticket > max_q {
             true -> (WorkerRange { start: total, end: total }),
@@ -728,8 +691,7 @@ public machine range_for_ticket(
     ) -> WorkerRange
         requires total > 0u64, chunk > 0u64
         ensures result.start <= result.end
-        reaches none
-    {
+        reaches none {
         transition start >= total {
             true -> (WorkerRange { start: total, end: total }),
             false -> bounded(start, chunk, total)
@@ -743,8 +705,7 @@ public machine range_for_ticket(
     ) -> WorkerRange
         requires start < total, chunk > 0u64
         ensures result.start <= result.end
-        reaches none
-    {
+        reaches none {
         let rem: u64 = total - start;
         transition chunk >= rem {
             true -> (WorkerRange { start: start, end: total }),
@@ -761,8 +722,7 @@ public machine partition_for_worker(
     worker_id: u64
 ) -> WorkerRange
     ensures result.start <= result.end
-    reaches none
-{
+    reaches none {
     transition total_items == 0u64 || worker_count == 0u64 || worker_id >= worker_count {
         true -> (WorkerRange { start: total_items, end: total_items }),
         false -> compute(total_items, worker_count, worker_id)
@@ -775,8 +735,7 @@ public machine partition_for_worker(
     ) -> WorkerRange
         requires total_items > 0u64, worker_count > 0u64, worker_id < worker_count
         ensures result.start <= result.end
-        reaches none
-    {
+        reaches none {
         let base: u64 = total_items / worker_count;
         let rem: u64 = total_items % worker_count;
         transition worker_id < rem {
@@ -791,8 +750,7 @@ public machine partition_for_worker(
         base: u64
     ) -> WorkerRange
         ensures result.start <= result.end
-        reaches none
-    {
+        reaches none {
         let start: u64 = worker_id *% (base +% 1u64);
         clamp_span(total_items, start, base +% 1u64)
     }
@@ -804,8 +762,7 @@ public machine partition_for_worker(
         rem: u64
     ) -> WorkerRange
         ensures result.start <= result.end
-        reaches none
-    {
+        reaches none {
         let start: u64 = (worker_id *% base) +% rem;
         clamp_span(total_items, start, base)
     }
@@ -816,8 +773,7 @@ public machine partition_for_worker(
         len: u64
     ) -> WorkerRange
         ensures result.start <= result.end
-        reaches none
-    {
+        reaches none {
         transition start >= total_items {
             true -> (WorkerRange { start: total_items, end: total_items }),
             false -> bounded(total_items, start, len)
@@ -831,8 +787,7 @@ public machine partition_for_worker(
     ) -> WorkerRange
         requires start < total_items
         ensures result.start <= result.end
-        reaches none
-    {
+        reaches none {
         let rem: u64 = total_items - start;
         transition len >= rem {
             true -> (WorkerRange { start: start, end: total_items }),
@@ -849,8 +804,7 @@ public machine run_inline_range_tasks(
     task_arg: u64
 )
     reaches none
-    terminates?
-{
+    terminates? {
     step(pool, 0u64, ticket_count, task_arg);
 
     machine step(
@@ -860,8 +814,7 @@ public machine run_inline_range_tasks(
         task_arg: u64
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         transition ticket < ticket_count {
             true -> run_one(pool, ticket, ticket_count, task_arg),
             false -> done()
@@ -876,14 +829,12 @@ public machine run_inline_range_tasks(
     )
         requires ticket < ticket_count
         reaches none
-        terminates?
-    {
+        terminates? {
         execute_task_ticket(pool, 0u64, ticket, 2u64, task_arg);
         step(pool, ticket + 1u64, ticket_count, task_arg);
     }
 
     machine done()
-        reaches none
-    {
+        reaches none {
     }
 }

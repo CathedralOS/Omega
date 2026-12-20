@@ -30,8 +30,7 @@ public machine push_positional(
     next_index: u64,
     token: @[u8]
 ) -> Positionals
-    requires next_index > 0u64
-{
+    requires next_index > 0u64 {
     let root_index: u64 = next_index - 1u64;
     match previous {
         Positionals::Empty -> Positionals::Root {

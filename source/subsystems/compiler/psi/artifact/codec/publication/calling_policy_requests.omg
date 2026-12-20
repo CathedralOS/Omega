@@ -220,8 +220,7 @@ machine write_abis(
     previous: u64
 ) -> bool
     requires i <= abis.length
-    terminates by abis.length - i
-{
+    terminates by abis.length - i {
     transition {
         i == abis.length -> true,
         i >= requirement_keys.length || i >= application_keys.length -> false,
@@ -268,8 +267,7 @@ machine write_operands(
     i: u64
 ) -> bool
     requires i <= operands.length
-    terminates by operands.length - i
-{
+    terminates by operands.length - i {
     transition {
         i == operands.length -> true,
         first > operand_keys.length || i >= operand_keys.length - first -> false,
@@ -331,8 +329,7 @@ machine write_parameters(
     i: u64
 ) -> bool
     requires i <= parameters.length
-    terminates by parameters.length - i
-{
+    terminates by parameters.length - i {
     transition {
         i == parameters.length -> true,
         i > 4294967295u64 -> false,
@@ -351,14 +348,14 @@ machine write_parameters(
             }
         }
     }
+
     machine unique(
         previous: @[Parameter],
         id: u64,
         i: u64
     ) -> bool
         requires i <= previous.length
-        terminates by previous.length - i
-    {
+        terminates by previous.length - i {
         transition {
             i == previous.length -> true,
             previous[i].identity == id -> false,
@@ -382,8 +379,7 @@ machine write_requests(
     i: u64
 ) -> bool
     requires i <= requests.length
-    terminates by requests.length - i
-{
+    terminates by requests.length - i {
     transition {
         i == requests.length -> true,
         i >= declaration_keys.length -> false,
@@ -457,8 +453,7 @@ machine write_reasons(
     i: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         i >= reasons.length || !write_text(w, out, pool, reasons[i]) -> false,
@@ -478,8 +473,7 @@ machine write_instances(
     i: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         i >= all_instances.length || i >= instance_keys.length || instance_keys[i] == 0 -> false,
@@ -536,8 +530,7 @@ machine write_signatures(
         i: u64
     ) -> bool
         requires i <= ids.length
-        terminates by ids.length - i
-    {
+        terminates by ids.length - i {
         transition {
             i == ids.length -> true,
             !has_signature(abis, ids[i], 0u64, abis.length) -> false,
@@ -552,8 +545,7 @@ machine write_signatures(
         remaining_span: u64
     ) -> bool
         requires low_index <= abis.length && remaining_span <= abis.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {

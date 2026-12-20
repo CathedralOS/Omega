@@ -8,8 +8,7 @@ public trait BackendWasmLowerOpsTests {
 public data BackendWasmLowerOpsTestFn = machine() crashes? Trap;
 
 public machine run_wasm_lower_ops_test<const Test: BackendWasmLowerOpsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -17,8 +16,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -29,8 +27,7 @@ machine require_true(
 
 public machine test_opcodes_support_matrix_and_compact_bswap()
     satisfies BackendWasmLowerOpsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ops_mod|::select_integer_arithmetic_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::ARITH_OP_DIVIDE, true) == |ops_mod|::OPCODE_I32_DIV_S);
     require_true(|ops_mod|::select_integer_arithmetic_opcode(|ops_mod|::WASM_VALUE_I64, |ops_mod|::ARITH_OP_REMAINDER, false) == |ops_mod|::OPCODE_I64_REM_U);
     require_true(|ops_mod|::select_integer_shift_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::SHIFT_DIR_RIGHT, true) == |ops_mod|::OPCODE_I32_SHR_S);
@@ -78,8 +75,7 @@ public machine test_opcodes_support_matrix_and_compact_bswap()
 
 public machine test_atomics_float_classify_and_element_view_range()
     satisfies BackendWasmLowerOpsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ops_mod|::select_atomic_load_subopcode(2u64) == |ops_mod|::ATOMIC_SUBOP_I32_LOAD16_U);
     require_true(|ops_mod|::select_atomic_load_subopcode(3u64) == |ops_mod|::OPCODE_NONE);
     require_true(|ops_mod|::select_atomic_store_subopcode(1u64) == |ops_mod|::ATOMIC_SUBOP_I32_STORE8);

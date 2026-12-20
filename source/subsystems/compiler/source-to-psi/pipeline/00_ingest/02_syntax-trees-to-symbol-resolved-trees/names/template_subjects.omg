@@ -35,8 +35,7 @@ machine ts_bytes_cmp(
 ) -> i8
     requires sa <= ea && ea <= a_buf.length && sb <= eb && eb <= b_buf.length
     reaches none
-    terminates by ea - sa
-{
+    terminates by ea - sa {
     transition sa < ea && sb < eb {
         true -> {
             let ba: u8 = a_buf[sa];
@@ -72,8 +71,7 @@ machine ts_cmp_row_to_slice(
     q_start: u64,
     q_len: u64
 ) -> i8
-    reaches none
-{
+    reaches none {
     let rs: u64 = row.name_start as u64;
     let rl: u64 = row.name_len as u64;
     let r_ok: bool = rs <= pool.length && rl <= pool.length - rs;
@@ -87,8 +85,7 @@ machine ts_cmp_row_to_slice(
 public machine ts_reset(
     tbl: @mutable TemplateSubjectTable
 )
-    reaches none
-{
+    reaches none {
     tbl.len = 0u64;
 }
 
@@ -102,8 +99,7 @@ machine ts_cmp_rows(
     b: TemplateSubjectRow,
     pool: @[u8]
 ) -> i8
-    reaches none
-{
+    reaches none {
     ts_cmp_row_to_slice(a, pool, pool, b.name_start as u64, b.name_len as u64)
 }
 
@@ -120,8 +116,7 @@ machine ts_lower_bound_slice(
     requires end_bound <= rows.length && low_index <= end_bound && remaining_span <= end_bound - low_index
     ensures result <= end_bound
     reaches none
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -152,8 +147,7 @@ machine ts_shift_right_slice(
 )
     requires pos <= cur && cur < rows.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             rows[cur] = rows[cur - 1u64];
@@ -177,8 +171,7 @@ public machine ts_insert_slice(
 ) -> TemplateSubjectInsertResult
     requires len <= rows.length
     ensures result.new_len <= rows.length
-    reaches none
-{
+    reaches none {
     transition len == 0u64 {
         true ->
             match rows.length > 0u64 {
@@ -241,8 +234,7 @@ public machine ts_get_slice(
     query: @[u8]
 ) -> TemplateSubjectLookup
     requires len <= rows.length
-    reaches none
-{
+    reaches none {
     transition len > 0u64 {
         true -> {
             let pos: u64 = ts_lower_bound_slice(rows, len, pool, 0u64, len, query, 0u64, query.length);
@@ -269,8 +261,7 @@ machine ts_is_strictly_sorted_slice(
 ) -> bool
     requires len <= rows.length && i <= len
     reaches none
-    terminates by len - i
-{
+    terminates by len - i {
     match i < len {
         false -> true,
         true -> {
@@ -295,8 +286,7 @@ machine ts_copy_rows_range(
 )
     requires pos <= end && end <= src.length && end <= dst.length
     reaches none
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> {},
         true -> {
@@ -319,8 +309,7 @@ machine ts_merge_run(
     requires mid <= right && right <= src.length && right <= dst.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
     reaches none
-    terminates by right - out
-{
+    terminates by right - out {
     transition out < right {
         false -> {},
         true ->
@@ -366,8 +355,7 @@ machine ts_merge_pass(
     requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
     reaches none
-    terminates by len - pos
-{
+    terminates by len - pos {
     let remaining_after_pos: u64 = len - pos;
     transition remaining_after_pos <= width {
         true -> ts_copy_rows_range(src, dst, pos, len),
@@ -408,8 +396,7 @@ machine ts_mergesort_rounds(
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
     reaches none
-    terminates by len - width
-{
+    terminates by len - width {
     transition width >= len {
         true ->
             match in_b {
@@ -444,8 +431,7 @@ machine ts_dedup_last_wins_slice(
     requires len <= rows.length && read_idx <= len && write_idx <= read_idx
     ensures result <= len
     reaches none
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition read_idx < len {
         false -> write_idx,
         true -> {
@@ -476,8 +462,7 @@ public machine ts_finalize_slices(
 ) -> u64
     requires len <= rows.length && len <= scratch.length
     ensures result <= len
-    reaches none
-{
+    reaches none {
     transition len > 1u64 {
         true ->
             match ts_is_strictly_sorted_slice(@rows[..], pool, 0u64, len) {
@@ -500,8 +485,7 @@ public machine ts_insert(
     name_len: u32,
     subject: |dp|::SymKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = tbl.len;
     transition len <= TS_MAX_ROWS {
         true -> {
@@ -518,8 +502,7 @@ public machine ts_get(
     pool: @[u8],
     query: @[u8]
 ) -> TemplateSubjectLookup
-    reaches none
-{
+    reaches none {
     let len: u64 = tbl.len;
     transition len <= TS_MAX_ROWS {
         true -> ts_get_slice(@tbl.rows[..], len, pool, query),

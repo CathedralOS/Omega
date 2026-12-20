@@ -328,8 +328,7 @@ public machine upsert_refinement(
     new_interval: ClosedInterval
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match new_interval.min_value > new_interval.max_value {
         true -> entry_count,
         false -> {
@@ -423,8 +422,7 @@ public machine upsert_refinement(
     ) -> u64
         requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
         ensures result <= entry_count
-        terminates by span_length
-    {
+        terminates by span_length {
         transition span_length == 0u64 {
             true -> low_index,
             false -> {
@@ -457,8 +455,7 @@ public machine upsert_refinement(
         stop_index: u64
     )
         requires stop_index <= write_index && write_index < entries.length
-        terminates by write_index - stop_index
-    {
+        terminates by write_index - stop_index {
         transition write_index > stop_index {
             false -> {},
             true -> {
@@ -481,8 +478,7 @@ public machine apply_guard_refinements(
     initial_count: u64
 ) -> u64
     requires initial_count <= refined.length
-    ensures result <= refined.length
-{
+    ensures result <= refined.length {
     mutable stack: [GuardFrame; 32];
     stack[0u64] = GuardFrame {
         condition_value_id: root_cond_id,
@@ -499,8 +495,7 @@ public machine apply_guard_refinements(
         span_length: u64
     ) -> OptionalInterval
         requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
-        terminates by span_length
-    {
+        terminates by span_length {
         transition span_length == 0u64 {
             true -> OptionalInterval {
                     present: false,
@@ -547,8 +542,7 @@ public machine apply_guard_refinements(
         refined_count: u64,
         def_slots: @[OptionalInterval]
     ) -> OptionalInterval
-        requires refined_count <= refined.length
-    {
+        requires refined_count <= refined.length {
         let from_ref: OptionalInterval = lookup_refined(refined, refined_count, value_id, 0u64, refined_count);
         match from_ref.present {
             true -> from_ref,
@@ -577,8 +571,7 @@ public machine apply_guard_refinements(
         requires refined_count <= refined.length
         requires stack_len <= stack.length
         ensures result <= refined.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             false -> refined_count,
             true -> {
@@ -747,8 +740,7 @@ public machine apply_guard_refinements(
         refined_count: u64
     ) -> u64
         requires refined_count <= refined.length
-        ensures result <= refined.length
-    {
+        ensures result <= refined.length {
         match left_opt.present && right_opt.present {
             false -> refined_count,
             true -> {
@@ -786,8 +778,7 @@ public machine compute_cfg_rpo_and_loop_headers(
     requires stack_cursors.length == succ_spans.length
     requires rpo_out.length == succ_spans.length
     requires reachable_out.length == succ_spans.length
-    requires is_loop_header_out.length == succ_spans.length
-{
+    requires is_loop_header_out.length == succ_spans.length {
     init_state(visit_state, reachable_out, is_loop_header_out, 0u64);
     let entry_pos: u64 = entry_block_index as u64;
     transition entry_pos < succ_spans.length {
@@ -813,8 +804,7 @@ public machine compute_cfg_rpo_and_loop_headers(
         requires reachable_out.length == visit_state.length
         requires is_loop_header_out.length == visit_state.length
         requires block_index <= visit_state.length
-        terminates by visit_state.length - block_index
-    {
+        terminates by visit_state.length - block_index {
         transition block_index < visit_state.length {
             false -> {},
             true -> {
@@ -833,8 +823,7 @@ public machine compute_cfg_rpo_and_loop_headers(
     )
         requires reachable_out.length == visit_state.length
         requires block_index <= visit_state.length
-        terminates by visit_state.length - block_index
-    {
+        terminates by visit_state.length - block_index {
         transition block_index < visit_state.length {
             false -> {},
             true -> {
@@ -851,8 +840,7 @@ public machine compute_cfg_rpo_and_loop_headers(
     )
         requires order.length <= 1073741823u64
         requires left_index <= right_end && right_end <= order.length
-        terminates by right_end - left_index
-    {
+        terminates by right_end - left_index {
         transition right_end > left_index + 1u64 {
             false -> {},
             true -> {
@@ -887,8 +875,7 @@ public machine compute_cfg_rpo_and_loop_headers(
         requires stack_len <= stack_nodes.length
         requires post_len <= rpo_out.length
         ensures result <= rpo_out.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             false -> post_len,
             true -> {
@@ -1108,8 +1095,7 @@ public machine lookup_csr_block_refinement(
         low_index: u64,
         span_length: u64
     ) -> OptionalInterval
-        terminates by span_length
-    {
+        terminates by span_length {
         transition span_length > 0u64 {
             false -> OptionalInterval {
                     present: false,
@@ -1157,8 +1143,7 @@ machine scan_edge_binding_param_loop(
     scan_index: u64
 ) -> OptionalInterval
     requires binding_end <= binding_params.length && binding_end <= binding_ranges.length && scan_index <= binding_end
-    terminates by binding_end - scan_index
-{
+    terminates by binding_end - scan_index {
     transition scan_index >= binding_end {
         true -> OptionalInterval {
                 present: false,
@@ -1183,8 +1168,7 @@ public machine lookup_flat_edge_binding_range(
     param_position: u64,
     target_param: u32
 ) -> OptionalInterval
-    requires binding_start <= binding_end && binding_end <= binding_params.length && binding_end <= binding_ranges.length
-{
+    requires binding_start <= binding_end && binding_end <= binding_params.length && binding_end <= binding_ranges.length {
     let span_length: u64 = binding_end - binding_start;
     match param_position < span_length {
         true -> {
@@ -1224,8 +1208,7 @@ public machine replace_inline_refinement_slot(
     next_entries: @[RefinementEntry],
     next_count: u64
 ) -> InlineReplaceOutcome
-    requires next_count <= next_entries.length
-{
+    requires next_count <= next_entries.length {
     let empty_entry: RefinementEntry = RefinementEntry {
         value_id: 0u32,
         interval: ClosedInterval { min_value: 0i64, max_value: 0i64 }
@@ -1307,8 +1290,7 @@ machine min_heap_sift_up_u64(
     child_index: u64
 )
     requires child_index < heap.length
-    terminates by child_index
-{
+    terminates by child_index {
     transition child_index == 0u64 {
         true -> {},
         false -> {
@@ -1333,8 +1315,7 @@ machine min_heap_sift_down_u64(
     root_index: u64
 )
     requires heap_size <= heap.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1381,8 +1362,7 @@ public machine schedule_rpo_worklist_block(
     requires counts.current_len <= current_pass.length
     requires counts.next_len <= next_pass.length
     ensures result.current_len <= current_pass.length
-    ensures result.next_len <= next_pass.length
-{
+    ensures result.next_len <= next_pass.length {
     match block_index < rpo_position.length {
         false -> counts,
         true -> {
@@ -1449,8 +1429,7 @@ public machine schedule_slot_user_blocks_csr(
     requires counts.current_len <= current_pass.length
     requires counts.next_len <= next_pass.length
     ensures result.current_len <= current_pass.length
-    ensures result.next_len <= next_pass.length
-{
+    ensures result.next_len <= next_pass.length {
     match slot_index < slot_user_offsets.length && slot_index + 1u64 < slot_user_offsets.length {
         false -> counts,
         true -> {
@@ -1497,8 +1476,7 @@ public machine schedule_slot_user_blocks_csr(
         requires counts.next_len <= next_pass.length
         ensures result.current_len <= current_pass.length
         ensures result.next_len <= next_pass.length
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         match cursor < end_pos {
             false -> counts,
             true -> {
@@ -1548,8 +1526,7 @@ public machine advance_rpo_worklist_pass(
     requires counts.current_len <= current_pass.length
     requires counts.next_len <= next_pass.length
     ensures result.current_len <= current_pass.length
-    ensures result.next_len <= next_pass.length
-{
+    ensures result.next_len <= next_pass.length {
     drain_next(current_pass, in_current_pass, next_pass, in_next_pass, counts.next_len, 0u64, counts.current_len)
 
     machine drain_next(
@@ -1566,8 +1543,7 @@ public machine advance_rpo_worklist_pass(
         requires cur_len <= current_pass.length
         ensures result.current_len <= current_pass.length
         ensures result.next_len <= next_pass.length
-        terminates by next_len - scan_index
-    {
+        terminates by next_len - scan_index {
         match scan_index < next_len {
             false -> RpoWorklistCounts { current_len: cur_len, next_len: 0u64 },
             true -> {
@@ -1604,8 +1580,7 @@ public machine pop_min_rpo_worklist_block(
     current_len: u64
 ) -> RpoPopOutcome
     requires current_len <= current_pass.length
-    ensures result.current_len <= current_pass.length
-{
+    ensures result.current_len <= current_pass.length {
     transition current_len == 0u64 {
         true -> RpoPopOutcome { present: false, rpo_pos: 0u64, current_len: 0u64 },
         false -> {

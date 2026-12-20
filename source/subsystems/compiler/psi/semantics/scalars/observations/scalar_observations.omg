@@ -242,8 +242,7 @@ machine find_application_slice_loop(
 ) -> u64
     requires idx <= entries.length
     ensures result <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx == entries.length) {
         true -> {
             entries.length
@@ -335,8 +334,7 @@ public machine scalar_application_read_equation(
     result_has_scalar: bool,
     result_carrier: ScalarType
 ) -> ReadEquationResult
-    requires entry_count <= 8u64
-{
+    requires entry_count <= 8u64 {
     scalar_application_read_equation_slice(@entries[0u64..entry_count], is_read_op, application_id, result_value_id, result_has_scalar, result_carrier)
 }
 
@@ -388,8 +386,7 @@ public machine layout_observation_bound(
     application_id: u64,
     subject_carrier: ScalarType
 ) -> AlignmentBoundFact
-    requires entry_count <= 8u64
-{
+    requires entry_count <= 8u64 {
     layout_observation_bound_slice(@entries[0u64..entry_count], application_id, subject_carrier)
 }
 
@@ -472,8 +469,7 @@ public machine structural_observation_bound(
     path_len: u64,
     subject_carrier: ScalarType
 ) -> AlignmentBoundFact
-    requires path_len <= 8u64
-{
+    requires path_len <= 8u64 {
     structural_observation_bound_slice(@path[0u64..path_len], subject_carrier)
 }
 
@@ -498,8 +494,7 @@ machine find_producer_slice_loop(
 ) -> u64
     requires idx <= producers.length
     ensures result <= producers.length
-    terminates by producers.length - idx
-{
+    terminates by producers.length - idx {
     transition (idx == producers.length) {
         true -> {
             producers.length
@@ -559,8 +554,7 @@ machine fresh_inline_chain_slice_loop(
     path_len: u64,
     remaining_hops: u64
 ) -> InlineAlignmentResult
-    terminates by remaining_hops
-{
+    terminates by remaining_hops {
     transition (remaining_hops == 0u64) {
         true -> {
             no_inline_align()
@@ -667,8 +661,7 @@ public machine fresh_inline_alignment(
     lead_step: PathStep,
     path_len: u64
 ) -> InlineAlignmentResult
-    requires producer_count <= 8u64
-{
+    requires producer_count <= 8u64 {
     fresh_inline_alignment_slice(@producers[0u64..producer_count], place_id, lead_step, path_len, 16u64)
 }
 
@@ -681,8 +674,7 @@ machine find_unique_type_slice_loop(
 ) -> u64
     requires idx <= types.length && found_idx <= types.length && hits <= idx
     ensures result <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx == types.length) {
         true -> {
             transition (hits == 1u64) {
@@ -725,8 +717,7 @@ machine find_unique_field_slice_loop(
 ) -> u64
     requires idx <= fields.length && found_idx <= fields.length && hits <= idx
     ensures result <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition (idx == fields.length) {
         true -> {
             transition (hits == 1u64) {
@@ -766,8 +757,7 @@ machine has_case_slice_loop(
     case_id: u64
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition (idx == fields.length) {
         true -> {
             false
@@ -1372,8 +1362,7 @@ machine walk_read_path(
     st: WalkState
 ) -> WalkState
     requires pos <= path.length
-    terminates by path.length - pos
-{
+    terminates by path.length - pos {
     transition (!st.ok || st.done_early || pos == path.length) {
         true -> {
             st
@@ -1551,7 +1540,6 @@ public machine scalar_read_endpoint(
     path: [ReadProjection; 8],
     path_len: u64
 ) -> ReadEndpointResult
-    requires type_count <= 8u64 && field_count <= 8u64 && path_len <= 8u64
-{
+    requires type_count <= 8u64 && field_count <= 8u64 && path_len <= 8u64 {
     scalar_read_endpoint_slice(@types[0u64..type_count], @fields[0u64..field_count], root_type_id, @path[0u64..path_len])
 }

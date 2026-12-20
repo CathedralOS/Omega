@@ -77,8 +77,7 @@ machine scan_single_inst_loop(
     reloaded: u64
 ) -> InstScanSummary
     requires idx <= ops.length && retained <= idx && dedicated <= idx && reloaded <= idx
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx < ops.length {
         false ->
             InstScanSummary {
@@ -248,8 +247,7 @@ machine operand_idx_seen_earlier(
     scan: u64
 ) -> bool
     requires limit <= ops.length && scan <= limit
-    terminates by limit - scan
-{
+    terminates by limit - scan {
     match scan < limit {
         false -> false,
         true ->
@@ -266,8 +264,7 @@ machine ops_valid_single_inst_loop(
     idx: u64
 ) -> bool
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx < ops.length {
         false -> true,
         true -> {
@@ -310,8 +307,7 @@ machine any_in_half_open_range_loop(
     idx: u64
 ) -> bool
     requires idx <= sorted_vals.length
-    terminates by sorted_vals.length - idx
-{
+    terminates by sorted_vals.length - idx {
     match idx < sorted_vals.length {
         false -> false,
         true -> {
@@ -331,8 +327,7 @@ machine any_close_in_range_loop(
     idx: u64
 ) -> bool
     requires idx <= closes.length
-    terminates by closes.length - idx
-{
+    terminates by closes.length - idx {
     match idx < closes.length {
         false -> false,
         true -> {
@@ -350,8 +345,7 @@ machine unpinned_strictly_increasing_loop(
     idx: u64
 ) -> bool
     requires idx <= unpinned.length
-    terminates by unpinned.length - idx
-{
+    terminates by unpinned.length - idx {
     match idx < unpinned.length {
         false -> true,
         true ->
@@ -372,8 +366,7 @@ machine retain_span_tail_loop(
     remaining_reloaded: u64
 ) -> PostDefRetainResult
     requires idx <= unpinned.length
-    terminates by unpinned.length - idx
-{
+    terminates by unpinned.length - idx {
     match idx < unpinned.length {
         false -> PostDefRetainResult {
                 retained_inst_count: retained_insts,

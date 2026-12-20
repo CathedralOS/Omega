@@ -10,8 +10,7 @@ public data AccessLifecyclesTestFn = machine() crashes? Trap reaches none;
 
 public machine run_access_lifecycles_test<const Test: AccessLifecyclesTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition condition {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -40,8 +38,7 @@ machine require_true(
 public machine test_compact_primitive_plans()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable plans: [|al|::AccessLifecyclePlanRow; 16];
     plans[0].boundary_id = 30;
     plans[0].execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
@@ -69,8 +66,7 @@ public machine test_compact_primitive_plans()
 public machine test_require_image_contract()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Diamond DAG: root (1) -> left (2), right (3); both -> leaf (4).
     mutable schemas: [|al|::StructuralSchemaRow; 16];
     schemas[0].schema_type_id = 1;
@@ -168,8 +164,7 @@ public machine test_require_image_contract()
 public machine test_selected_profile_call()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable calls: [|al|::InstalledProviderCallRow; 16];
     calls[0].caller_machine_id = 3;
     calls[0].invocation_site_kind = |al|::INVOCATION_SITE_OPERATION;
@@ -200,8 +195,7 @@ public machine test_selected_profile_call()
 public machine test_profile_binding_and_traces()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable input: |al|::ProfileBindingInput;
     input.caller_machine_id = 3;
     input.call_position_id = 12;
@@ -316,8 +310,7 @@ public machine test_profile_binding_and_traces()
 public machine test_settle_native_lifecycles()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable schemas: [|al|::StructuralSchemaRow; 16];
     schemas[0].schema_type_id = 1;
     schemas[0].shape_kind = |al|::SHAPE_RECORD;
@@ -373,8 +366,7 @@ public machine test_settle_native_lifecycles()
 public machine test_settle_empty_releases()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable reached: [u64; 16];
     reached[0] = 30;
     reached[1] = 10;
@@ -427,8 +419,7 @@ public machine test_settle_empty_releases()
 public machine test_settle_native_accessors()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable accessors: [|al|::GeneratedAccessorRow; 16];
     accessors[0].boundary_id = 100;
     accessors[0].demand_valid = true;
@@ -492,8 +483,7 @@ public machine test_settle_native_accessors()
 public machine test_dense_place_id_set_inline_and_overflow()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable visited: |al|::DensePlaceIdSet = |al|::dense_place_id_set_empty();
     require_true(|al|::dense_place_id_set_insert(@mutable visited, 0u64));
     require_true(!|al|::dense_place_id_set_insert(@mutable visited, 0u64));
@@ -547,8 +537,7 @@ machine fill_unbounded_schemas_40(
     i: u64
 )
     requires i <= 40u64 && schemas.length >= 40u64
-    terminates by 40u64 - i
-{
+    terminates by 40u64 - i {
     transition i < 40u64 {
         true -> {
             mutable s: |al|::StructuralSchemaRow;
@@ -576,8 +565,7 @@ machine fill_unbounded_plans_40(
     i: u64
 )
     requires i <= 40u64 && plans.length >= 44u64
-    terminates by 40u64 - i
-{
+    terminates by 40u64 - i {
     transition i < 40u64 {
         true -> {
             // Store in reverse boundary order to exercise O(P log P) heapsort on 16-byte AlKeyIndex.
@@ -603,8 +591,7 @@ machine fill_unbounded_sites_80(
     i: u64
 )
     requires i <= 80u64 && sites.length >= 80u64
-    terminates by 80u64 - i
-{
+    terminates by 80u64 - i {
     transition i < 80u64 {
         true -> {
             let slot: u64 = i % 40u64;
@@ -624,8 +611,7 @@ machine fill_unbounded_sites_80(
 public machine test_settle_native_lifecycles_unbounded()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable schemas: [|al|::StructuralSchemaRow; 40];
     fill_unbounded_schemas_40(@mutable schemas[..], 0u64);
 
@@ -710,8 +696,7 @@ machine fill_er_boundaries_48(
     i: u64
 )
     requires i <= 48u64 && boundaries.length >= 48u64 && reached_sorted.length >= 48u64
-    terminates by 48u64 - i
-{
+    terminates by 48u64 - i {
     transition i < 48u64 {
         true -> {
             let bid: u64 = 200u64 + i;
@@ -748,8 +733,7 @@ machine fill_er_reached_96_perm(
     i: u64
 )
     requires i <= 96u64 && dst.length >= 96u64
-    terminates by 96u64 - i
-{
+    terminates by 96u64 - i {
     transition i < 96u64 {
         true -> {
             let rev: u64 = 47u64 - (i % 48u64);
@@ -765,8 +749,7 @@ machine fill_accessors_40(
     i: u64
 )
     requires i <= 40u64 && rows.length >= 40u64
-    terminates by 40u64 - i
-{
+    terminates by 40u64 - i {
     transition i < 40u64 {
         true -> {
             let rev: u64 = 39u64 - i;
@@ -792,8 +775,7 @@ machine fill_already_settled_16(
     i: u64
 )
     requires i <= 16u64 && dst.length >= 16u64
-    terminates by 16u64 - i
-{
+    terminates by 16u64 - i {
     transition i < 16u64 {
         true -> {
             // Unsorted already-settled boundaries 515..500 (leaves 516..539 = 24 unsettled).
@@ -809,8 +791,7 @@ machine fill_acc_reached_80(
     i: u64
 )
     requires i <= 80u64 && dst.length >= 80u64
-    terminates by 80u64 - i
-{
+    terminates by 80u64 - i {
     transition i < 80u64 {
         true -> {
             // First 24 entries hit all 24 unsettled accessors 516..539 -> triggers early exit!
@@ -824,8 +805,7 @@ machine fill_acc_reached_80(
 public machine test_settle_empty_releases_and_accessors_unbounded()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // --- Part 1: settle_empty_releases_unbounded (48 boundaries -> 36 settled) ---
     mutable er_bounds: [|al|::EmptyReleaseBoundaryRow; 48];
     mutable er_reached_sorted: [u64; 48];

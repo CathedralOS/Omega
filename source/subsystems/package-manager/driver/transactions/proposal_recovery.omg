@@ -141,8 +141,7 @@ machine find_byte(
 ) -> u64
     requires scan_index <= limit && limit <= proposal_bytes.length
     ensures result <= limit
-    terminates by limit - scan_index
-{
+    terminates by limit - scan_index {
     transition scan_index < limit {
         false -> limit,
         true ->
@@ -254,8 +253,7 @@ machine parse_decimal_count_loop(
     overflowed: bool
 ) -> CountOutcome
     requires byte_index <= value_bytes.length
-    terminates by value_bytes.length - byte_index
-{
+    terminates by value_bytes.length - byte_index {
     transition byte_index < value_bytes.length {
         false ->
             match overflowed {
@@ -382,8 +380,7 @@ machine digest_less_than_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= DIGEST_BYTE_COUNT
-    terminates by DIGEST_BYTE_COUNT - byte_index
-{
+    terminates by DIGEST_BYTE_COUNT - byte_index {
     transition byte_index < DIGEST_BYTE_COUNT {
         false -> false,
         true -> {
@@ -403,8 +400,7 @@ machine bytes_less_than_loop(
     shared_length: u64
 ) -> bool
     requires shared_length <= left_bytes.length && shared_length <= right_bytes.length && byte_index <= shared_length
-    terminates by shared_length - byte_index
-{
+    terminates by shared_length - byte_index {
     transition byte_index < shared_length {
         false -> left_bytes.length < right_bytes.length,
         true -> {
@@ -434,8 +430,7 @@ machine bytes_start_with_loop(
     byte_index: u64
 ) -> bool
     requires prefix_bytes.length <= text_bytes.length && byte_index <= prefix_bytes.length
-    terminates by prefix_bytes.length - byte_index
-{
+    terminates by prefix_bytes.length - byte_index {
     transition byte_index < prefix_bytes.length {
         false -> true,
         true ->
@@ -479,8 +474,7 @@ machine read_targets_loop(
     first_target_id: u64,
     previous_target_id: u64
 ) -> TargetsOutcome
-    terminates by remaining_targets
-{
+    terminates by remaining_targets {
     transition remaining_targets == 0u64 {
         true -> TargetsOutcome { error: ProposalError::None, first_target_id: first_target_id },
         false -> {
@@ -522,8 +516,7 @@ machine read_refresh_keys_loop(
     has_previous: bool,
     previous_key: [u8; 32]
 ) -> ProposalError
-    terminates by remaining_keys
-{
+    terminates by remaining_keys {
     transition remaining_keys == 0u64 {
         true -> ProposalError::None,
         false -> {
@@ -614,8 +607,7 @@ machine unwind_prefix_stack_loop(
     current_path: @[u8]
 ) -> PrefixCheckOutcome
     requires stack_depth <= PREFIX_STACK_CAPACITY
-    terminates by stack_depth
-{
+    terminates by stack_depth {
     transition stack_depth == 0u64 {
         true -> PrefixCheckOutcome { nested: false, next_depth: 0u64 },
         false -> {
@@ -654,8 +646,7 @@ machine read_build_inputs_loop(
     stack_depth: u64
 ) -> ProposalError
     requires stack_depth <= PREFIX_STACK_CAPACITY
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     transition remaining_entries == 0u64 {
         true -> ProposalError::None,
         false -> {
@@ -814,8 +805,7 @@ machine read_build_requests_loop(
     has_previous: bool,
     previous_key: [u8; 32]
 ) -> ProposalError
-    terminates by remaining_requests
-{
+    terminates by remaining_requests {
     transition remaining_requests == 0u64 {
         true -> ProposalError::None,
         false -> {

@@ -53,8 +53,7 @@ public machine identity_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -91,8 +90,7 @@ machine contains_machine_id(
         machine_index: u64
     ) -> bool
         requires machine_index <= machine_ids.length
-        terminates by machine_ids.length - machine_index
-    {
+        terminates by machine_ids.length - machine_index {
         transition machine_index < machine_ids.length {
             true ->
                 match machine_ids[machine_index] == target {

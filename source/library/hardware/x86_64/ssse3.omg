@@ -8,8 +8,7 @@ public machine mm_shuffle_epi8(
     table: @|reg|::M128i,
     indices: @|reg|::M128i
 ) -> |reg|::M128i
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     mutable output: [u8; 16];
     vpshufb(@write output, table, indices);
     |reg|::M128i { bytes: output }
@@ -20,8 +19,7 @@ asm machine vpshufb(
     left: @|reg|::M128i,
     right: @|reg|::M128i
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     vpshufb $destination, left.bytes, right.bytes;
     ret;
 }
@@ -29,8 +27,7 @@ asm machine vpshufb(
 public machine mm_abs_epi8(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     mutable output: [u8; 16];
     vpabsb(@write output, source);
     |reg|::M128i { bytes: output }
@@ -40,8 +37,7 @@ asm machine vpabsb(
     destination: @write [u8; 16],
     source: @|reg|::M128i
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     vpabsb $destination, source.bytes;
     ret;
 }
@@ -49,8 +45,7 @@ asm machine vpabsb(
 public machine mm_abs_epi16(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     let lanes: [i16; 8] = |reg|::m128i_to_i16x8(source);
     mutable output: [i16; 8];
     vpabsw(@write output, @lanes);
@@ -61,8 +56,7 @@ asm machine vpabsw(
     destination: @write [i16; 8],
     source: @[i16; 8]
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     vpabsw $destination, source;
     ret;
 }
@@ -70,8 +64,7 @@ asm machine vpabsw(
 public machine mm_abs_epi32(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     let lanes: [i32; 4] = |reg|::m128i_to_i32x4(source);
     mutable output: [i32; 4];
     vpabsd(@write output, @lanes);
@@ -82,8 +75,7 @@ asm machine vpabsd(
     destination: @write [i32; 4],
     source: @[i32; 4]
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     vpabsd $destination, source;
     ret;
 }
@@ -92,8 +84,7 @@ public machine mm_alignr_epi8<const Count: u64>(
     high: @|reg|::M128i,
     low: @|reg|::M128i
 ) -> |reg|::M128i
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) && Count < 16u64
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) && Count < 16u64 {
     mutable output: [u8; 16];
     vpalignr::<Count>(@write output, high, low);
     |reg|::M128i { bytes: output }
@@ -104,8 +95,7 @@ asm machine vpalignr<const Count: u64>(
     left: @|reg|::M128i,
     right: @|reg|::M128i
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) && Count < 16u64
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) && Count < 16u64 {
     vpalignr $destination, left.bytes, right.bytes, Count;
     ret;
 }
@@ -114,8 +104,7 @@ public machine mm_mulhrs_epi16(
     left: @|reg|::M128i,
     right: @|reg|::M128i
 ) -> |reg|::M128i
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
     let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
@@ -128,8 +117,7 @@ asm machine vpmulhrsw(
     left: @[i16; 8],
     right: @[i16; 8]
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     vpmulhrsw $destination, left, right;
     ret;
 }
@@ -138,8 +126,7 @@ public machine mm_maddubs_epi16(
     unsigned_bytes: @|reg|::M128i,
     signed_bytes: @|reg|::M128i
 ) -> |reg|::M128i
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     let signed_lanes: [i8; 16] = |reg|::m128i_to_i8x16(signed_bytes);
     mutable output: [i16; 8];
     vpmaddubsw(@write output, unsigned_bytes, @signed_lanes);
@@ -151,8 +138,7 @@ asm machine vpmaddubsw(
     left: @|reg|::M128i,
     right: @[i8; 16]
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) {
     vpmaddubsw $destination, left.bytes, right;
     ret;
 }

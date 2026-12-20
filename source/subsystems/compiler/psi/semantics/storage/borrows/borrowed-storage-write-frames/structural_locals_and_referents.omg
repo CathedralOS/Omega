@@ -60,8 +60,7 @@ machine find_unique_type_loop(
     count: u64
 ) -> TypeLookup
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     transition (idx >= decls.length) {
         true -> TypeLookup { count: count, idx: found_idx },
         false -> {
@@ -83,8 +82,7 @@ machine all_referent_projected_loop(
     idx: u64
 ) -> bool
     requires idx <= proj.length
-    terminates by proj.length - idx
-{
+    terminates by proj.length - idx {
     transition (idx >= proj.length) {
         true -> true,
         false -> {
@@ -101,8 +99,7 @@ machine all_element_projected_loop(
     idx: u64
 ) -> bool
     requires idx <= proj.length
-    terminates by proj.length - idx
-{
+    terminates by proj.length - idx {
     transition (idx >= proj.length) {
         true -> true,
         false -> {
@@ -161,8 +158,7 @@ machine find_type_idx_loop(
     idx: u64
 ) -> TypeLookup
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     transition (idx >= decls.length) {
         true -> TypeLookup { count: 0u64, idx: 0u64 },
         false -> {
@@ -196,8 +192,7 @@ machine sum_word_index(
     remaining: u64
 ) -> u64
     requires index < 64u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0u64 -> 64u64,
         work.words[index].seen == 0u64 || work.words[index].base_slot == base_slot -> index,
@@ -214,8 +209,7 @@ machine resolve_sum_type(
     position: u64
 ) -> TypeLookup
     requires position <= declarations.length
-    terminates by declarations.length - position
-{
+    terminates by declarations.length - position {
     transition {
         identity == 0u64 -> TypeLookup { .. },
         identity <= position -> TypeLookup { count: 1u64, idx: identity - 1u64 },
@@ -296,8 +290,7 @@ machine type_may_reach_sum_loop(
     work: @mutable SumWork,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let active: u64 = work.active_words;
     transition {
         active == 0u64 -> false,
@@ -351,8 +344,7 @@ machine clear_seen_slice_loop(
     len: u64
 )
     requires len <= seen.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> {},
         false -> {
@@ -369,8 +361,7 @@ machine resolve_sum_type_slice(
     position: u64
 ) -> TypeLookup
     requires position <= declarations.length
-    terminates by declarations.length - position
-{
+    terminates by declarations.length - position {
     transition {
         identity == 0u64 -> TypeLookup { .. },
         identity <= position -> TypeLookup { count: 1u64, idx: identity - 1u64 },
@@ -393,8 +384,7 @@ machine schedule_sum_type_slice(
 ) -> SumScheduleResult
     requires declarations.length <= seen.length && declarations.length <= worklist.length
     requires stack_top <= worklist.length
-    ensures result.next_top <= worklist.length
-{
+    ensures result.next_top <= worklist.length {
     let prefix: u64 = $dense_prefix;
     let found: TypeLookup = match prefix <= declarations.length {
         true -> resolve_sum_type_slice(declarations, identity, dense_prefix, prefix),
@@ -430,8 +420,7 @@ machine schedule_sum_children_slice(
 ) -> SumScheduleResult
     requires declarations.length <= seen.length && declarations.length <= worklist.length
     requires stack_top <= worklist.length
-    ensures result.next_top <= worklist.length
-{
+    ensures result.next_top <= worklist.length {
     transition {
         row.shape_kind == 0u64 -> {
             let r1: SumScheduleResult = match row.child_a == 0u64 {
@@ -461,8 +450,7 @@ machine type_may_reach_sum_slice_loop(
 ) -> bool
     requires declarations.length <= seen.length && declarations.length <= worklist.length
     requires stack_top <= worklist.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         stack_top == 0u64 -> false,
         remaining == 0u64 -> true,
@@ -556,8 +544,7 @@ machine on_writable_branch_slice(
     depth: u64
 ) -> bool
     requires depth <= frames.length
-    terminates by depth
-{
+    terminates by depth {
     transition {
         depth == 0u64 -> false,
         frames[depth - 1u64].type_id == identity -> true,
@@ -578,8 +565,7 @@ machine carried_walk_slice_loop(
     remaining: u64
 ) -> bool
     requires depth <= frames.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         identity == 0u64 && depth == 0u64 -> true,
         remaining == 0u64 -> false,

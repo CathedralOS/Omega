@@ -11,8 +11,7 @@ public Wasm32WasiWaitWake satisfies |core_wait|::WaitWake {
         reaches |core_wait|::WaitWake
         blocks?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let rc: i32 = blocks? |wasm_prim|::WasmThreads::wait64(word, expected, -1i64);
         transition rc == 1i32 {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -25,8 +24,7 @@ public Wasm32WasiWaitWake satisfies |core_wait|::WaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let woken: i32 = |wasm_prim|::WasmThreads::notify(word, 1u32);
         transition woken > 0i32 {
             true -> (woken as u64),
@@ -40,8 +38,7 @@ public Wasm32WasiWaitWake satisfies |core_wait|::WaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let count: u32 = match limit > 4294967295u64 {
             true -> 4294967295u32,
             false -> (limit as u32)
@@ -62,8 +59,7 @@ public Wasm32WasiAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         reaches |core_wait|::WaitWake
         blocks?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let rc: i32 = blocks? |wasm_prim|::WasmThreads::atomic_wait64(word, expected, -1i64);
         transition rc == 1i32 {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -76,8 +72,7 @@ public Wasm32WasiAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let woken: i32 = |wasm_prim|::WasmThreads::atomic_notify(word, 1u32);
         transition woken > 0i32 {
             true -> (woken as u64),
@@ -91,8 +86,7 @@ public Wasm32WasiAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let count: u32 = match limit > 4294967295u64 {
             true -> 4294967295u32,
             false -> (limit as u32)

@@ -225,8 +225,7 @@ machine retain_formals(
     ordinal: u64
 ) -> bool
     requires ordinal <= MAX_ENTRY_PARAMETERS
-    terminates by MAX_ENTRY_PARAMETERS - ordinal
-{
+    terminates by MAX_ENTRY_PARAMETERS - ordinal {
     let start: u64 = signature.parameters.start.arena_index as u64;
     transition {
         ordinal == method.parameter_count -> true,
@@ -268,8 +267,7 @@ machine parameters(
     count: u64
 ) -> bool
     requires index <= count && count <= MAX_ENTRY_PARAMETERS && count <= spans.length
-    terminates by count - index
-{
+    terminates by count - index {
     let position: u64 = start +| index;
     let argument_index: u64 = argument +| index;
     transition {
@@ -314,8 +312,7 @@ machine normalize(
     depth: u64
 ) -> bool
     requires depth <= 2
-    terminates by 2 - depth
-{
+    terminates by 2 - depth {
     let index: u64 = reference.arena_index as u64;
     transition reference.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
@@ -384,8 +381,7 @@ machine close_slices(
     declared: @mutable |text|::Text,
     depth: u64
 )
-    terminates by depth
-{
+    terminates by depth {
     match depth > 0 {
         true -> {
             |text|::append(operand, "))");
@@ -495,8 +491,7 @@ machine closed_entry(
         remaining: u64,
         reaches_none: bool
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> reaches_none,
             at >= clauses.used as u64 || at >= clauses.items.length -> false,

@@ -14,16 +14,14 @@ public machine fits_byte_carrier_layout_at(
     layout_size: u64,
     byte_extent: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |bcmp|::fits_byte_carrier_layout_at(byte_offset, layout_size, byte_extent)
 }
 
 public machine leaf_scalar_carrier_byte_size(
     field_spec: |bcmp|::ByteCarrierFieldSpec
 ) -> u64
-    reaches none
-{
+    reaches none {
     |bcmp|::leaf_scalar_carrier_byte_size(field_spec)
 }
 
@@ -32,8 +30,7 @@ public machine validate_byte_carrier_fields(
     field_count: u64,
     layout_size: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |bcmp|::validate_byte_carrier_fields(fields, field_count, layout_size)
 }
 
@@ -56,8 +53,7 @@ public machine relocate_place(
 ) -> |cs|::RelocateResult
     requires source.len <= 8u64
     requires destination.len <= 8u64
-    requires home.len <= 8u64
-{
+    requires home.len <= 8u64 {
     |cs|::relocate_place(source, destination, home)
 }
 
@@ -71,8 +67,7 @@ public machine packed_scalars_slice_step(
     requires total_count <= 65536u64
     requires axis_length <= 65536u64
     ensures result.start <= 65536u64
-    ensures result.count <= 65536u64
-{
+    ensures result.count <= 65536u64 {
     |cs|::packed_scalars_slice_step(start, total_count, axis_length, axis_index)
 }
 
@@ -115,8 +110,7 @@ public machine resident_field_has_bindings_check_csr(
     target_segments: @[u64]
 ) -> bool
     requires binding_identities.length == binding_offsets.length
-    requires binding_identities.length == binding_lengths.length
-{
+    requires binding_identities.length == binding_lengths.length {
     |cs|::resident_field_has_bindings_check_csr(
         owner_writes_count,
         binding_identities,
@@ -135,7 +129,6 @@ public machine resident_field_has_bindings_check_slice(
     target_identity: u64,
     target_segments: @[u64]
 ) -> bool
-    requires binding_count <= bindings.length
-{
+    requires binding_count <= bindings.length {
     |cs|::resident_field_has_bindings_check_slice(owner_writes_count, bindings, binding_count, target_identity, target_segments)
 }

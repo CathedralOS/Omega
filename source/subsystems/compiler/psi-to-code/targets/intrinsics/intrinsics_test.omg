@@ -21,8 +21,7 @@ public trait NativeIntrinsicsTests {
 public data IntrinsicsTestFn = machine(bufs: @mutable IntrinsicsTestBufs) crashes? Trap;
 
 public machine with_intrinsics_bufs<const Test: IntrinsicsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: IntrinsicsTestBufs;
     Test(@mutable bufs);
 }
@@ -30,8 +29,7 @@ public machine with_intrinsics_bufs<const Test: IntrinsicsTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         _ -> {
@@ -52,8 +50,7 @@ machine digest_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -69,8 +66,7 @@ public machine test_retired_tag_and_identity_encodings(
     bufs: @mutable IntrinsicsTestBufs
 )
     satisfies NativeIntrinsicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable out: [u8; 80];
     // Tags 6 and 16 are retired; StaticInterrupt uses 17 and EmptyRunRelease uses 18.
     require_true(!|ti|::encode_simple_identity(|ti|::TAG_RETIRED_6, 0u8, @mutable out[..]).ok);
@@ -146,8 +142,7 @@ public machine test_checked_register_identity_and_encoding(
     _bufs: @mutable IntrinsicsTestBufs
 )
     satisfies NativeIntrinsicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CPU hint operations map directly to the new cpu# builtin ordinals; CpuFeatureProbe returns not found.
     let r_pause: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ti|::REGOP_CPU_PAUSE, 0u8);
     let r_t0: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ti|::REGOP_PREFETCH_READ, 0u8);
@@ -199,8 +194,7 @@ public machine test_checked_register_identity_and_encoding(
     )
         requires register_index <= |ro|::SYSREG_COUNT
         crashes? Trap
-        terminates by |ro|::SYSREG_COUNT - register_index
-    {
+        terminates by |ro|::SYSREG_COUNT - register_index {
         transition register_index < |ro|::SYSREG_COUNT {
             true -> {
                 let id8: u8 = register_index as u8;

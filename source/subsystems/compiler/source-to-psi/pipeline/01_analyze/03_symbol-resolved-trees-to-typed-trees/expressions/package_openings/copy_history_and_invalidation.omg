@@ -52,8 +52,7 @@ machine join_already_visited(
     scan_index: u64
 ) -> bool
     requires scan_index <= visited.length
-    terminates by visited.length - scan_index
-{
+    terminates by visited.length - scan_index {
     transition scan_index >= visited_count || scan_index >= visited.length {
         true -> false,
         false -> {
@@ -106,8 +105,7 @@ public machine copy_history_places_related(
         visited_count: u64,
         remaining_steps: u32
     ) -> bool
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_depth == 0u64 {
             true -> true,
             false -> {
@@ -256,8 +254,7 @@ public machine has_conflicting_named_openings(
         row_index: u64
     ) -> bool
         requires row_index >= 1u64 && row_index <= sorted_rows.length
-        terminates by sorted_rows.length - row_index
-    {
+        terminates by sorted_rows.length - row_index {
         transition row_index >= sorted_rows.length {
             true -> false,
             false -> {

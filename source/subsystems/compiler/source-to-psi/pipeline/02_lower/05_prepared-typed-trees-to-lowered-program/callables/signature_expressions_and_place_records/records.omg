@@ -98,8 +98,7 @@ public machine merge_children_owners_loop(
     owner: u64
 ) -> OwnerMergeResult
     requires index <= children.length
-    terminates by children.length - index
-{
+    terminates by children.length - index {
     match index >= count || index >= children.length {
         true -> OwnerMergeResult { status: rec_ok(), has_owner: has_owner, owner: owner },
         false -> {
@@ -135,8 +134,7 @@ public machine mint_fields_in_authored_order_loop(
     minted_erased: @mutable u64
 ) -> u64
     requires position <= out_rows.length
-    terminates by out_rows.length - position
-{
+    terminates by out_rows.length - position {
     match position >= out_rows.length {
         true -> rec_foreign(),
         false -> {
@@ -283,8 +281,7 @@ public machine slice_contains_u64_loop(
     needle: u64
 ) -> bool
     requires index <= items.length
-    terminates by items.length - index
-{
+    terminates by items.length - index {
     match index >= count || index >= items.length {
         true -> false,
         false ->
@@ -303,8 +300,7 @@ public machine has_erased_lifetimes_loop(
     used_count: u64
 ) -> bool
     requires index <= own_regions.length
-    terminates by own_regions.length - index
-{
+    terminates by own_regions.length - index {
     match index >= own_count || index >= own_regions.length {
         true -> false,
         false ->

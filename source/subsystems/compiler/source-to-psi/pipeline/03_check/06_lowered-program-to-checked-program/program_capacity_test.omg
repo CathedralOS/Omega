@@ -11,8 +11,7 @@ public trait ProgramCapacityTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine check(
 // A failed field predicate in the final row must still be reported.
 public machine test_field_obligations_after_the_first_2048_instructions()
     satisfies ProgramCapacityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 2, 0, 0);
@@ -72,8 +70,7 @@ machine append_records(
     block: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> program.inst_count,
         false -> {
@@ -89,8 +86,7 @@ machine append_records(
 
 public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     satisfies ProgramCapacityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable program: |ir|::LoweredProgram;
     |ir|::init_lowered_program(@mutable program);
     program.inst_count = (|ir|::MAX_LOWERED_INSTS - 1) as u32;

@@ -40,8 +40,7 @@ public machine closed(
         start: u32,
         remaining: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             start == 0 -> false,
             remaining == 0 -> true,
@@ -131,8 +130,7 @@ public machine substitution(
         applied: u32,
         remaining: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -166,8 +164,7 @@ public machine append_arguments(
         count: u64
     ) -> bool
         requires index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index == count {
             true -> true,
             false ->
@@ -220,8 +217,7 @@ machine format_integer_argument(
     ) -> u64
         requires cursor <= digits.length && cursor > 0
         ensures result < digits.length
-        terminates by cursor
-    {
+        terminates by cursor {
         let next_cursor: u64 = cursor - 1;
         digits[next_cursor] = ((remaining_value % 10) as u8) + 48u8;
         let quotient: u64 = remaining_value / 10;
@@ -238,8 +234,7 @@ machine format_integer_argument(
         dest_offset: u64,
         remaining: u64
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && source_offset < 20 && source_offset < digits.length && dest_offset < 32 && dest_offset < output.length {
             true -> {
                 output[dest_offset] = digits[source_offset];

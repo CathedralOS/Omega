@@ -72,8 +72,7 @@ machine forwarded_pair_loop(
 ) -> bool
     requires idx <= req_vals.length
     requires idx <= sup_vals.length
-    terminates by req_vals.length - idx
-{
+    terminates by req_vals.length - idx {
     match idx < req_vals.length && idx < sup_vals.length {
         false -> false,
         true -> {
@@ -123,8 +122,7 @@ machine match_record_fields_loop(
     requires count <= fields.length - e_start
     requires idx <= count
     requires depth <= 16u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> matched_descendant,
         true -> {
@@ -191,8 +189,7 @@ machine match_array_dimensions_loop(
     step: u64
 ) -> bool
     requires step <= records.length
-    terminates by records.length - step
-{
+    terminates by records.length - step {
     match actual == expected {
         true -> true,
         false ->
@@ -288,8 +285,7 @@ machine has_differing_record_pair_loop(
 ) -> bool
     requires idx <= required.length
     requires idx <= supplied.length
-    terminates by required.length - idx
-{
+    terminates by required.length - idx {
     match idx < required.length && idx < supplied.length {
         false -> false,
         true -> {
@@ -318,8 +314,7 @@ machine apply_forwarded_loop(
     requires idx <= required.length
     requires idx <= supplied.length
     requires updated <= idx
-    terminates by required.length - idx
-{
+    terminates by required.length - idx {
     match idx < required.length && idx < supplied.length {
         false -> updated,
         true -> {

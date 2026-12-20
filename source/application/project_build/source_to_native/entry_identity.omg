@@ -202,8 +202,7 @@ machine revision(
     relative: @[u8],
     source: @[u8]
 ) -> |provenance|::DigestResult
-    requires relative.length <= 1048576
-{
+    requires relative.length <= 1048576 {
     mutable starts: [u64; 16];
     mutable lengths: [u64; 16];
     mutable entry: [u8; 512];

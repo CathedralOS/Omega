@@ -30,8 +30,7 @@ machine fsp_span_eq(
     a: |st|::SourceSpan,
     b: |st|::SourceSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
 }
 
@@ -39,16 +38,14 @@ machine fsp_valid_bucket_count_for(
     n: u64,
     cap: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     n >= 16u64 && n <= cap && (n & (n - 1u64)) == 0u64
 }
 
 public machine fsp_hash_span(
     span: |st|::SourceSpan
 ) -> u64
-    reaches none
-{
+    reaches none {
     let h0: u64 = span.source_id.index ^ 11400714819323198485u64;
     let h1: u64 = (h0 ^ (h0 >> 30u64)) ^ span.span.start;
     let h2: u64 = (h1 ^ (h1 >> 27u64)) ^ span.span.end;
@@ -58,8 +55,7 @@ public machine fsp_hash_span(
 public machine fsp_reset(
     map: @mutable FlatSpanPositions
 )
-    reaches none
-{
+    reaches none {
     map.len = 0u64;
     map.overflow_len = 0u64;
     map.bucket_count = 0u64;
@@ -68,8 +64,7 @@ public machine fsp_reset(
 public machine fsp_is_hashed(
     map: @FlatSpanPositions
 ) -> bool
-    reaches none
-{
+    reaches none {
     map.bucket_count > 0u64
 }
 
@@ -80,8 +75,7 @@ machine fsp_clear_buckets_slice(
 )
     requires count <= buckets.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buckets[idx] = FSP_BUCKET_EMPTY;
@@ -100,8 +94,7 @@ machine fsp_place_bucket_slice(
 ) -> bool
     requires bucket_count > 0u64 && bucket_count <= buckets.length && slot < bucket_count
     reaches none
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             transition buckets[slot] == FSP_BUCKET_EMPTY {
@@ -131,8 +124,7 @@ machine fsp_reinsert_entries_slice(
 ) -> bool
     requires len <= entries.length && len <= 4294967295u64 && idx <= len && bucket_count > 0u64 && bucket_count <= buckets.length
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let slot: u64 = fsp_hash_span(entries[idx].span) % bucket_count;
@@ -152,8 +144,7 @@ machine fsp_rebuild_buckets_slice(
     new_bucket_count: u64
 ) -> bool
     requires len <= entries.length && len <= 4294967295u64 && new_bucket_count > 0u64 && new_bucket_count <= buckets.length
-    reaches none
-{
+    reaches none {
     fsp_clear_buckets_slice(buckets, 0u64, new_bucket_count);
     fsp_reinsert_entries_slice(entries, buckets, 0u64, len, new_bucket_count)
 }
@@ -167,8 +158,7 @@ machine fsp_linear_find_slice(
     requires len <= entries.length && idx <= len
     ensures result <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             transition fsp_span_eq(entries[idx].span, span) {
@@ -193,8 +183,7 @@ machine fsp_probe_find_slice(
     requires len <= entries.length && bucket_count > 0u64 && bucket_count <= buckets.length && slot < bucket_count
     ensures result <= len
     reaches none
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let bucket_val: u32 = buckets[slot];
@@ -233,8 +222,7 @@ machine fsp_find_entry_slice(
 ) -> u64
     requires len <= entries.length
     ensures result <= len
-    reaches none
-{
+    reaches none {
     transition bucket_count == 0u64 {
         true -> fsp_linear_find_slice(entries, span, 0u64, len),
         _ -> {
@@ -257,8 +245,7 @@ machine fsp_append_overflow_slice(
     position: u32
 ) -> bool
     requires entry_idx < entries.length && entry_idx < 4294967295u64
-    reaches none
-{
+    reaches none {
     let olen: u64 = $overflow_len;
     let ec: u32 = entries[entry_idx].extra_count;
     transition olen < overflow.length && ec < 4294967295u32 {
@@ -282,8 +269,7 @@ machine fsp_insert_new_entry_slice(
     len: u64
 ) -> bool
     requires len < entries.length && len < 4294967295u64
-    reaches none
-{
+    reaches none {
     let next_len: u64 = len + 1u64;
     let bc: u64 = $bucket_count_out;
     transition bc == 0u64 {
@@ -367,8 +353,7 @@ public machine fsp_push_position_slices(
     span: |st|::SourceSpan,
     position: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     let n: u64 = $len;
     let bc: u64 = $bucket_count;
     transition n <= entries.length && n <= 4294967295u64 {
@@ -394,8 +379,7 @@ public machine fsp_push_position(
     span: |st|::SourceSpan,
     position: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     mutable len: u64 = map.len;
     mutable olen: u64 = map.overflow_len;
     mutable bc: u64 = map.bucket_count;
@@ -424,8 +408,7 @@ public machine fsp_insert_unique_slices(
     span: |st|::SourceSpan,
     first_pos: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     let n: u64 = $len;
     let bc: u64 = $bucket_count;
     transition n <= entries.length && n <= 4294967295u64 {
@@ -455,8 +438,7 @@ public machine fsp_insert_unique(
     span: |st|::SourceSpan,
     first_pos: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     mutable len: u64 = map.len;
     mutable bc: u64 = map.bucket_count;
     let st: u8 = fsp_insert_unique_slices(@mutable map.entries[..], @mutable len, @mutable map.buckets[..], @mutable bc, span, first_pos);
@@ -473,8 +455,7 @@ machine fsp_find_first_overflow_slice(
 ) -> u32
     requires n <= overflow.length && i <= n
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             transition overflow[i].span_slot == slot {
@@ -495,8 +476,7 @@ public machine fsp_lookup_slices(
     bucket_count: u64,
     span: |st|::SourceSpan
 ) -> |si|::SpanPositionHit
-    reaches none
-{
+    reaches none {
     transition len > 0u64 && len <= entries.length && len <= 4294967295u64 && overflow_len <= overflow.length {
         true -> {
             let found: u64 = fsp_find_entry_slice(entries, len, buckets, bucket_count, span);
@@ -524,7 +504,6 @@ public machine fsp_lookup(
     map: @FlatSpanPositions,
     span: |st|::SourceSpan
 ) -> |si|::SpanPositionHit
-    reaches none
-{
+    reaches none {
     fsp_lookup_slices(@map.entries[..], map.len, @map.overflow[..], map.overflow_len, @map.buckets[..], map.bucket_count, span)
 }

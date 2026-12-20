@@ -8,8 +8,7 @@ public trait ReviewComparePathsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -31,8 +30,7 @@ machine empty_edge(
 
 public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
     satisfies ReviewComparePathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let e0: |bpr|::EdgeRow = empty_edge();
     let pkgs: [u64; 16] = [
         10u64,
@@ -174,8 +172,7 @@ public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
 
 public machine test_path_limits_unreachable_and_step_reversal()
     satisfies ReviewComparePathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let e0: |bpr|::EdgeRow = empty_edge();
     let pkgs: [u64; 16] = [
         10u64,
@@ -360,8 +357,7 @@ public machine test_path_limits_unreachable_and_step_reversal()
 
 public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
     satisfies ReviewComparePathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Same fingerprint -> O(1) fast path skips deep same_source_graph check!
     let same: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
         true,
@@ -485,8 +481,7 @@ machine fill_large_keys(
     requires count <= keys.length
     requires count <= 1000u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             keys[idx] = (idx + 1u64) * 10u64;
@@ -506,8 +501,7 @@ machine fill_large_chain_edges(
     requires chain_len <= edges.length
     requires chain_len <= 1000u64
     requires idx <= chain_len
-    terminates by chain_len - idx
-{
+    terminates by chain_len - idx {
     transition idx < chain_len {
         true -> {
             let req_k: u64 = (idx + 1u64) * 10u64;
@@ -535,8 +529,7 @@ machine verify_chain_steps(
     requires count <= pre_steps.length
     requires count <= 1000u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let a: |bpr|::PathStep = steps[idx];
@@ -564,8 +557,7 @@ machine fill_cycle_parents(
 )
     requires count <= parents.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let next_req: u64 = match idx <= 1u64 {
@@ -585,8 +577,7 @@ machine fill_cycle_parents(
 
 public machine test_unbounded_slice_bfs_beyond_16_pkgs_and_32_edges()
     satisfies ReviewComparePathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 packages (keys 10..400), 39 edges forming a 38-hop chain 10->20->...->390
     // (package 400 is unreachable). Exceeds both legacy 16-package and 32-edge limits.
     mutable pkg_keys: [u64; 40];

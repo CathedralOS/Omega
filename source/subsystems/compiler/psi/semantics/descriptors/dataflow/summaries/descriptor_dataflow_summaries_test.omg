@@ -10,8 +10,7 @@ public trait DescriptorDataflowSummariesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_machine_rank_fast_path_and_sparse_lookup()
     satisfies DescriptorDataflowSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dense: |ms|::MachineRoster = |ms|::MachineRoster {
         len: 4u64,
         ids: [10u64, 11u64, 12u64, 13u64, 0u64, 0u64, 0u64, 0u64]
@@ -39,8 +37,7 @@ public machine test_machine_rank_fast_path_and_sparse_lookup()
 
 public machine test_reusable_summary_transitive_invalidation()
     satisfies DescriptorDataflowSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machines 0..4: 0 calls 1 (bit 1 -> 2), 1 calls 2 (bit 2 -> 4), 2 leaf, 3 independent leaf.
     let graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
         len: 4u64,
@@ -88,8 +85,7 @@ public machine test_reusable_summary_transitive_invalidation()
 
 public machine test_input_debts_symbolic_array_and_provider_chain()
     satisfies DescriptorDataflowSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_rec: |idp|::InputDebtFlags = |idp|::retained_input_debt_flags(|idp|::ACCESS_SHARED, false);
     let owned_rec: |idp|::InputDebtFlags = |idp|::retained_input_debt_flags(|idp|::ACCESS_OWNED, false);
     let write_only: |idp|::InputDebtFlags = |idp|::retained_input_debt_flags(|idp|::ACCESS_WRITE_ONLY, false);
@@ -124,8 +120,7 @@ public machine test_input_debts_symbolic_array_and_provider_chain()
 
 public machine test_written_effect_ordinal_index()
     satisfies DescriptorDataflowSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_row: |ms|::WrittenEffectRow = |ms|::WrittenEffectRow { parameter: 0u64, path_tag: 0u64, origins_mask: 0u64 };
     mutable written: [|ms|::WrittenEffectRow; 3] = [empty_row, empty_row, empty_row];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
@@ -155,8 +150,7 @@ public machine test_written_effect_ordinal_index()
 
 public machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
     satisfies DescriptorDataflowSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0 -> 1 -> 2 <-> 3 (all published); 4 -> 5 (clean island, published);
     // 6 (published) -> 7 (unpublished!) -> 3 (mutated): 6 must survive because 7 is unpublished.
     let graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
@@ -171,8 +165,7 @@ public machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
 
 public machine test_fail_closed_rosters_masks_orders_and_tags()
     satisfies DescriptorDataflowSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted or duplicate roster fails closed to 8.
     let unsorted_roster: |ms|::MachineRoster = |ms|::MachineRoster {
         len: 3u64,
@@ -228,8 +221,7 @@ public machine test_fail_closed_rosters_masks_orders_and_tags()
 
 public machine test_wired_all_descriptor_dataflow_summaries_entrypoints()
     satisfies DescriptorDataflowSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // input_debts_and_provider.omg through facade
     let debt_unk: |idp|::InputDebtFlags = |ep|::retained_input_debt_flags(99u64, true);
     assert_true(debt_unk.add_direct_parameter_debt && debt_unk.collect_borrowed_contents);
@@ -253,8 +245,7 @@ public machine test_wired_all_descriptor_dataflow_summaries_entrypoints()
 
 public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
     satisfies DescriptorDataflowSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Provider chain substitution past legacy 8-site cap (12-site callee -> 13-site output)
     //    and multi-word dependency mask union past 64 dependencies (4 words = 256 bits).
     mutable callee12: [u64; 12];
@@ -362,8 +353,7 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
         idx: u64
     )
         requires start <= 100000u64 && stride <= 100u64 && buf.length <= 1000u64 && idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition (idx == buf.length) {
             true -> {},
             false -> {
@@ -379,8 +369,7 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
         offsets: @mutable [u64],
         edges: @mutable [u64]
     )
-        requires published.length == 80u64 && mutated.length == 80u64 && offsets.length == 81u64 && edges.length == 78u64
-    {
+        requires published.length == 80u64 && mutated.length == 80u64 && offsets.length == 81u64 && edges.length == 78u64 {
         init_nodes(published, mutated, 0u64);
         mutated[69u64] = true;
         published[71u64] = false;
@@ -407,8 +396,7 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
             idx: u64
         )
             requires pub_buf.length == 80u64 && mut_buf.length == 80u64 && idx <= 80u64
-            terminates by 80u64 - idx
-        {
+            terminates by 80u64 - idx {
             transition (idx == 80u64) {
                 true -> {},
                 false -> {
@@ -425,8 +413,7 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
             idx: u64
         )
             requires offs.length == 81u64 && edgs.length == 78u64 && idx <= 69u64
-            terminates by 69u64 - idx
-        {
+            terminates by 69u64 - idx {
             transition (idx == 69u64) {
                 true -> {},
                 false -> {
@@ -443,8 +430,7 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
             step: u64
         )
             requires offs.length == 81u64 && edgs.length == 78u64 && step <= 7u64
-            terminates by 7u64 - step
-        {
+            terminates by 7u64 - step {
             transition (step == 7u64) {
                 true -> {},
                 false -> {

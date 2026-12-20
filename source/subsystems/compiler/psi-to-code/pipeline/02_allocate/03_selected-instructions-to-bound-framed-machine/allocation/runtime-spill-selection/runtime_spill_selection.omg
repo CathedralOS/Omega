@@ -61,8 +61,7 @@ public data RosterSummary [copy] {
 public machine clamp_relief_span(
     live_points: u64
 ) -> u64
-    ensures result >= 1u64 && result <= MAX_RELIEF_SPAN
-{
+    ensures result >= 1u64 && result <= MAX_RELIEF_SPAN {
     match live_points == 0u64 {
         true -> 1u64,
         false -> {
@@ -83,8 +82,7 @@ machine compare_capped_density(
     b_uses: u64,
     b_span: u64
 ) -> u8
-    requires a_span >= 1u64 && a_span <= MAX_RELIEF_SPAN && b_span >= 1u64 && b_span <= MAX_RELIEF_SPAN
-{
+    requires a_span >= 1u64 && a_span <= MAX_RELIEF_SPAN && b_span >= 1u64 && b_span <= MAX_RELIEF_SPAN {
     let a_quot: u64 = a_uses / a_span;
     let b_quot: u64 = b_uses / b_span;
     match a_quot != b_quot {
@@ -167,8 +165,7 @@ machine select_best_spill_loop(
 ) -> u64
     requires idx <= candidates.length && best_idx <= candidates.length
     ensures result <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     match idx < candidates.length {
         false -> {
             match has_best {
@@ -204,8 +201,7 @@ public machine select_best_spill_candidate(
     candidates: @[SpillCandidate],
     active_pos: @[u32]
 ) -> u64
-    ensures result <= candidates.length
-{
+    ensures result <= candidates.length {
     select_best_spill_loop(candidates, active_pos, 0u64, false, candidates.length)
 }
 
@@ -238,8 +234,7 @@ machine insert_cold_headroom_shift(
 ) -> u64
     requires pos < out_indices.length
     ensures result <= pos
-    terminates by pos
-{
+    terminates by pos {
     match pos == 0u64 {
         true -> pos,
         false -> {
@@ -266,8 +261,7 @@ machine select_cold_headroom_loop(
 ) -> u64
     requires limit <= out_indices.length && idx <= candidates.length && written <= limit
     ensures result <= limit
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     match idx < candidates.length {
         false -> written,
         true -> {
@@ -315,8 +309,7 @@ public machine select_cold_headroom_candidates(
     limit: u64
 ) -> u64
     requires limit <= out_indices.length
-    ensures result <= limit
-{
+    ensures result <= limit {
     select_cold_headroom_loop(candidates, active_pos, out_indices, limit, 0u64, 0u64)
 }
 

@@ -17,8 +17,7 @@ public trait OperationEvidenceTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -75,8 +74,7 @@ machine seal_parts(
     obligation: u64
 )
     requires start <= 140
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|bytes|::write_u64(data, start, 1).ok);
     require_true(|bytes|::write_u64(data, start + 8, obligation).ok);
     require_true(|bytes|::write_bytes(data, start + 16, "\x01\0\0\0\x01").ok);
@@ -92,8 +90,7 @@ machine seal_parts(
 machine companion(
     data: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|bytes|::write_bytes(data, 0, "PSIOEVD\0\x01\0\x8f\0").ok);
     require_true(|bytes|::write_u32(data, 44, 2).ok);
     seal_parts(data, 48, 2);
@@ -112,8 +109,7 @@ machine companion(
 
 public machine test_seal_framing_and_module()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 233];
     companion(@mutable data [..]);
     require_true(intact(@data [0..232], 2));
@@ -131,8 +127,7 @@ public machine test_seal_framing_and_module()
 
 public machine test_seal_keys_are_unique_across_the_companion()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 324];
@@ -164,8 +159,7 @@ public machine test_seal_keys_are_unique_across_the_companion()
 
 public machine test_seal_index_capacity_and_work()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     mutable slots: [|prefix|::IdentitySlot; 2];
@@ -193,8 +187,7 @@ public machine test_seal_index_capacity_and_work()
 
 public machine test_reused_seal_index_forgets_unoccupied_goals()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     mutable slots: [|prefix|::IdentitySlot; 4];
@@ -221,8 +214,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
     )
         requires keys.length == links.length && i <= keys.length
         crashes? Trap
-        terminates by keys.length - i
-    {
+        terminates by keys.length - i {
         transition i < keys.length {
             false -> {},
             true -> {
@@ -245,8 +237,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
 
 public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     mutable keys: [|prefix|::IdentitySlot; 2];
@@ -306,8 +297,7 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
 
 public machine test_every_seal_binds_parts_and_all_digest_bytes()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     require_true(intact(@data [..], 2));
@@ -333,8 +323,7 @@ machine envelope_consumed(
 
 public machine test_proof_rule_count_excludes_fixed_premises()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 43];
     // Two rows. Transport with no equalities still takes its premise.
     require_true(|bytes|::write_bytes(@mutable data [..], 0, "\x01\0\0\0\0\0\0\0\x0b\0\x02\0\0\0").ok);
@@ -362,8 +351,7 @@ public machine test_proof_rule_count_excludes_fixed_premises()
 
 public machine test_operation_citations_use_their_own_sealed_list()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 147];
@@ -401,8 +389,7 @@ public machine test_operation_citations_use_their_own_sealed_list()
 // Exercise scope accounting separately from the logical rule judgments.
 public machine test_proof_scope_is_local_to_each_branch()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 70];
     require_true(|bytes|::write_bytes(@mutable data [..], 0, "\x01\0\0\0\0\0\0\0\x0b\0\x04\0\0\0").ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x04\x02\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
@@ -423,8 +410,7 @@ public machine test_proof_scope_is_local_to_each_branch()
         assumptions: u64,
         axioms: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
         let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
         require_true(proof.status == |codec|::CODEC_OK && reader.offset == data.length);
@@ -442,8 +428,7 @@ machine write_relation(
     right: u64
 )
     requires 39 <= data.length
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|bytes|::write_u32(data, 0, 1).ok);
     data [4] = tag;
     write_value(@mutable data [5..22], left, carrier);
@@ -455,8 +440,7 @@ machine write_relation(
         carrier: u8
     )
         requires 17 <= data.length
-        crashes? Trap
-    {
+        crashes? Trap {
         require_true(|bytes|::write_bytes(data, 0, "\x01\0\0\0\x01").ok);
         require_true(|bytes|::write_u64(data, 5, id).ok);
         data [13] = |places|::SCALAR_INTEGER;
@@ -468,8 +452,7 @@ machine write_relation(
 machine rules_match(
     data: @[u8]
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
     let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
     require_true(proof.status == |codec|::CODEC_OK && reader.offset == data.length);
@@ -480,8 +463,7 @@ machine rules_match(
 
 public machine test_relation_proofs_preserve_entire_value_id()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 106];
     data [0] = 1;
     data [8] = 11;
@@ -507,8 +489,7 @@ public machine test_relation_proofs_preserve_entire_value_id()
 
 public machine test_order_rules_check_middle_strictness_and_carrier()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 158];
     data [0] = 1;
     data [8] = 11;
@@ -542,8 +523,7 @@ public machine test_order_rules_check_middle_strictness_and_carrier()
 
 public machine test_weakening_and_transitivity_lift_order_endpoints()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 156];
     data [0] = 1;
     data [8] = 11;
@@ -578,8 +558,7 @@ public machine test_weakening_and_transitivity_lift_order_endpoints()
         left: u64,
         right: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_true(|bytes|::write_bytes(data, 0, "\x01\0\0\0\x10\x01\0\0\0\x02\x02\x20\0").ok);
         require_true(|bytes|::write_u64(data, 13, left).ok);
         require_true(|bytes|::write_bytes(data, 21, "\x01\0\0\0\x02\x02\x20\0").ok);
@@ -589,8 +568,7 @@ public machine test_weakening_and_transitivity_lift_order_endpoints()
 
 public machine test_math_literal_weakening_preserves_both_words()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Weaken mathematical -2^64 < 0 into the equivalent i128 order.
     // Neither math literal alone names its carrier.
     mutable data: [u8; 132];
@@ -621,8 +599,7 @@ public machine test_math_literal_weakening_preserves_both_words()
 // its local handles (0,1) become (1,2) inside the conjunction.
 public machine test_nested_proposition_premises_survive_row_rebasing()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 326];
@@ -688,8 +665,7 @@ public machine test_nested_proposition_premises_survive_row_rebasing()
 // statement. An implication introduction cannot stop at that prefix.
 public machine test_implication_body_requires_the_complete_child()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 180];
@@ -707,8 +683,7 @@ public machine test_implication_body_requires_the_complete_child()
 
 public machine test_sealed_goal_must_equal_the_root_conclusion()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     // The first leaf proves Truth. The final row introduces And([Truth]).
@@ -741,8 +716,7 @@ machine reseal_first(
     data: @mutable [u8]
 )
     requires data.length >= 80
-    crashes? Trap
-{
+    crashes? Trap {
     let end: u64 = data.length - 32;
     mutable enc: |digest|::DomainDigestEncoder;
     |digest|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
@@ -760,8 +734,7 @@ machine wide_assumption(
     duplicate: bool
 )
     requires width > 0 && width <= 257 && data.length == 144 + width * 5
-    crashes? Trap
-{
+    crashes? Trap {
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     require_true(|bytes|::write_bytes(data, 0, @seed[0..73]).ok);
@@ -787,8 +760,7 @@ machine wide_assumption(
     )
         requires i <= width && width <= 257
         terminates by width - i
-        crashes? Trap
-    {
+        crashes? Trap {
         match i == width {
             true -> {},
             false -> {
@@ -802,8 +774,7 @@ machine wide_assumption(
 
 public machine test_wide_assumption_still_requires_ordered_children()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 589];
     wide_assumption(@mutable data [..], 89, false);
     require_true(intact(@data [..], 1));
@@ -822,8 +793,7 @@ public machine test_wide_assumption_still_requires_ordered_children()
 // The result type does not determine the shift count or cast source.
 public machine test_integer_sites_retain_distinct_input_types()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sites: |evidence|::SiteMatches;
     sites.owner = 7;
     sites.work.limit = 64;
@@ -872,8 +842,7 @@ public machine test_integer_sites_retain_distinct_input_types()
 
 public machine test_finish_site_matches_unowned_seal_and_publication_error()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 232];
     companion(@mutable data [..]);
     mutable slots: [|prefix|::IdentitySlot; 4];
@@ -928,8 +897,7 @@ public machine test_finish_site_matches_unowned_seal_and_publication_error()
 
 public machine test_callee_declaration_can_follow_its_uses()
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sites: |evidence|::SiteMatches;
     sites.owner = 1;
     sites.work.limit = 128;

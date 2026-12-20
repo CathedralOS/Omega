@@ -8,8 +8,7 @@ public trait BackendWasmIdTableAndImportsExportsTests {
 public data BackendWasmIdTableAndImportsExportsTestFn = machine() crashes? Trap;
 
 public machine run_wasm_id_table_and_imports_exports_test<const Test: BackendWasmIdTableAndImportsExportsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -17,8 +16,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -29,8 +27,7 @@ machine require_true(
 
 public machine test_sorted_ids_preserve_slots_and_replace_in_a_full_prefix()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|wasm_mod|::FlatIdEntry; 3];
     require_true(|wasm_mod|::insert_id(@mutable rows[..], 0, 700, 0) in |wasm_mod|::IdInsertion::Inserted);
     require_true(|wasm_mod|::insert_id(@mutable rows[..], 1, 2, 1) in |wasm_mod|::IdInsertion::Inserted);
@@ -50,8 +47,7 @@ public machine test_sorted_ids_preserve_slots_and_replace_in_a_full_prefix()
 
 public machine test_flat_id_map_and_flat_set_operations()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable map: |wasm_mod|::FlatIdMapTable;
     |wasm_mod|::flat_id_map_reset(@mutable map);
 
@@ -85,8 +81,7 @@ public machine test_flat_id_map_and_flat_set_operations()
 
 public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable plan: |wasm_mod|::WasmImportPlanTable;
     |wasm_mod|::import_plan_reset(@mutable plan);
 
@@ -172,8 +167,7 @@ public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
 
 public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. FlatSet slice beyond MAX_FLAT_ENTRIES = 32 (48 reverse-inserted items + dedup + full fail-closed).
     mutable set_items: [u64; 48];
     mutable set_count: u64 = 0u64;
@@ -320,8 +314,7 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     )
         crashes? Trap
         requires remaining <= 48u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -338,8 +331,7 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     )
         crashes? Trap
         requires idx <= items.length && items.length <= 48u64
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         match idx == items.length {
             true -> {},
             false -> {
@@ -360,8 +352,7 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     )
         crashes? Trap
         requires remaining <= 23u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -388,8 +379,7 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     )
         reaches none
         requires idx <= params.length
-        terminates by params.length - idx
-    {
+        terminates by params.length - idx {
         match idx == params.length {
             true -> {},
             false -> {

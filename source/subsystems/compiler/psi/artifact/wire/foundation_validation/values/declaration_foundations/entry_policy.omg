@@ -60,8 +60,7 @@ machine select(
     i: u64
 ) -> bool
     requires i <= requests.length
-    terminates by requests.length - i
-{
+    terminates by requests.length - i {
     transition i == requests.length {
         true -> selected.application == application,
         false -> {
@@ -88,8 +87,7 @@ machine instances(
     selected: @mutable |calls|::PolicyInstance,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> reader.offset == bytes.length,
         false -> {
@@ -126,8 +124,7 @@ machine resolve(
     index: u64
 ) -> Arrivals
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index >= rows.length -> Arrivals { .. },
         rows[index].declaration == declaration && rows[index].application == application ->
@@ -165,8 +162,7 @@ machine signatures_present(
     second_found: bool,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> first_found && second_found,
         false -> {
@@ -211,8 +207,7 @@ machine signatures_present(
         i: u64
     ) -> u64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition {
             i == rows.length || rows[i].signature_id == id -> i,
             _ -> signature_index(rows, id, i + 1)

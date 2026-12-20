@@ -55,8 +55,7 @@ public machine ae_entry_range_incoming(
     param_count: u64,
     register: |er|::VirtualRegisterSummary
 ) -> |eg|::ValueRange
-    requires param_count <= checked_params.length
-{
+    requires param_count <= checked_params.length {
     |er|::entry_range_incoming(normalize, checked_params, param_count, register)
 }
 
@@ -83,7 +82,6 @@ public machine ae_is_pure_aegraph_inst(
     requires n_ops <= operands.length
         && def_count.length <= is_gpr64.length
         && def_count.length <= is_vec128.length
-        && def_count.length <= is_edge_transfer_arg.length
-{
+        && def_count.length <= is_edge_transfer_arg.length {
     |adm|::adm_is_pure_aegraph_inst(inst, operands, n_ops, def_count, is_gpr64, is_vec128, is_edge_transfer_arg, mem_inst_ids, protected_foreign_ops, caps)
 }

@@ -201,8 +201,7 @@ machine encode_params(
     cursor: |leb|::EncodeResult
 ) -> |leb|::EncodeResult
     requires i <= signature.params.length
-    terminates by signature.params.length - i
-{
+    terminates by signature.params.length - i {
     let invalid: |leb|::EncodeResult = |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. };
     transition {
         cursor.status != |leb|::CODEC_OK -> cursor,

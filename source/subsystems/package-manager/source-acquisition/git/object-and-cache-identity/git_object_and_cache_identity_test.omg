@@ -8,8 +8,7 @@ public trait GitObjectAndCacheIdentityTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -160,8 +159,7 @@ machine sample_sha256_oid(
 
 public machine test_stack_decimal_header_and_zero_alloc_verification()
     satisfies GitObjectAndCacheIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let d0: |gi|::Decimal20 = |gi|::format_decimal_u64(0u64);
     assert_true(d0.len == 1u64);
     assert_true(d0.bytes[19u64] == 48u8);
@@ -190,8 +188,7 @@ public machine test_stack_decimal_header_and_zero_alloc_verification()
 
 public machine test_single_pass_oid_decode_and_error_precedence()
     satisfies GitObjectAndCacheIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let oid1: [u8; 64] = sample_sha1_oid();
     let oid256: [u8; 64] = sample_sha256_oid();
 
@@ -224,8 +221,7 @@ public machine test_single_pass_oid_decode_and_error_precedence()
 
 public machine test_git_cache_metadata_exact_capacity()
     satisfies GitObjectAndCacheIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let layout: |gi|::CacheMetaResult = |gi|::compute_git_cache_metadata_layout(40u64, 40u64, 5u64);
     // 4 policy + 24 length headers + 40 + 40 + 5 = 113 bytes, 0 reallocations
     assert_true(layout.exact_bytes == 113u64);
@@ -239,8 +235,7 @@ machine fill_hex_bytes_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition (idx >= buf.length) {
         true -> {},
         false -> {
@@ -252,8 +247,7 @@ machine fill_hex_bytes_loop(
 
 public machine test_unbounded_slice_oid_algorithm_decode_and_verify()
     satisfies GitObjectAndCacheIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sha1_buf: [u8; 40];
     fill_hex_bytes_loop(@mutable sha1_buf[..], 97u8, 0u64); // 'a' * 40 -> 0xaa * 20
     let alg1: |gi|::AlgResult = |gi|::git_object_algorithm_slice(@sha1_buf[..]);

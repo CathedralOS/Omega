@@ -27,8 +27,7 @@ public machine ieee_float_pack_intra_block_with_order(
     requires intervals.length <= order_scratch.length
     requires block_inst_count <= 4294967295u64 && block_inst_count <= pressure_scratch.length
     requires intervals.length <= selected_out.length
-    ensures result <= selected_out.length
-{
+    ensures result <= selected_out.length {
     |ifa|::pack_intra_block_float_candidates_with_order(intervals, block_inst_count, pressure_cap, order_scratch, pressure_scratch, selected_out)
 }
 
@@ -47,8 +46,7 @@ public machine ieee_float_propagate_barrier_to_block_entries_with_scratch(
     requires
     blocks.length <= queued.length
     requires
-    blocks.length <= worklist.length
-{
+    blocks.length <= worklist.length {
     |ifa|::propagate_barrier_to_block_entries_with_scratch(blocks, succ_pool, block_has_barrier, after_barrier_at_entry, queued, worklist)
 }
 
@@ -62,8 +60,7 @@ public machine ieee_float_pack_intra_block_with_scratch(
 ) -> u64
     requires intervals.length <= visited.length
     requires block_inst_count <= 4294967295u64 && block_inst_count <= pressure_scratch.length
-    requires intervals.length <= selected_out.length
-{
+    requires intervals.length <= selected_out.length {
     |ifa|::pack_intra_block_float_candidates_with_scratch(intervals, block_inst_count, pressure_cap, visited, pressure_scratch, selected_out)
 }
 
@@ -78,7 +75,6 @@ public machine ieee_float_propagate_float64_fp_uses_with_scratch(
     requires candidates.length < 18446744073709551615u64
     requires candidates.length <= worklist.length
     requires candidates.length < reverse_offsets.length
-    requires candidates.length <= reverse_cursors.length
-{
+    requires candidates.length <= reverse_cursors.length {
     |ifa|::propagate_float64_fp_uses_with_scratch(binding_edges, candidates, worklist, reverse_offsets, reverse_cursors, reverse_args)
 }

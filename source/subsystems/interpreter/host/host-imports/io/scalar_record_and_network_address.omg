@@ -116,8 +116,7 @@ machine validate_c_word_fields_loop(
     field_index: u64
 ) -> bool
     requires field_index <= field_geometries.length
-    terminates by field_geometries.length - field_index
-{
+    terminates by field_geometries.length - field_index {
     match field_index < field_geometries.length {
         true -> {
             let entry: NativeWordFieldGeometry = field_geometries[field_index];
@@ -181,8 +180,7 @@ public machine mint_opaque_address_occurrence(
     host_number: u32
 ) -> MintOccurrenceResult
     requires active_length <= slots.length
-    ensures result.next_length <= slots.length
-{
+    ensures result.next_length <= slots.length {
     let valid_multiplicity: bool = multiplicity == MULTIPLICITY_UNRESTRICTED || multiplicity == MULTIPLICITY_AFFINE || multiplicity == MULTIPLICITY_LINEAR;
     match valid_multiplicity && active_length < slots.length && active_length < MAX_U64_VALUE {
         true -> {
@@ -223,8 +221,7 @@ public machine resolve_opaque_address_occurrence(
     expected_application_commitment: u64,
     expected_multiplicity: u8
 ) -> AddressLookupResult
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     let decoded: OrdinalDecodeResult = decode_opaque_address_ordinal(opaque_identity);
     match decoded.is_valid && decoded.ordinal < active_length {
         true -> {

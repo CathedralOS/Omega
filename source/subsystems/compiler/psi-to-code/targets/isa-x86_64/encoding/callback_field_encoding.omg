@@ -13,8 +13,7 @@ machine append_byte(
     value: u8
 ) -> |selected_form|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match position < output.length {
         true -> {
             output[position] = value;
@@ -30,8 +29,7 @@ machine append_u32_le(
     value: u32
 ) -> |selected_form|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match output.length >= 4u64 && position <= output.length - 4u64 {
         true -> {
             let encoded: [u8; 4] = |codec|::u32_to_le_bytes(value);
@@ -53,8 +51,7 @@ machine append_shift(
     amount: u8
 ) -> |selected_form|::AppendResult
     requires position <= output.length && register_code < 16u8 && operation < 8u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match amount == 0u8 {
         true -> |selected_form|::AppendResult { ok: true, next_len: position },
         _ -> {
@@ -84,8 +81,7 @@ machine append_register_binary(
     destination_code: u8
 ) -> |selected_form|::AppendResult
     requires position <= output.length && source_code < 16u8 && destination_code < 16u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match output.length >= 3u64 && position <= output.length - 3u64 {
         true -> {
             let source_ext: u8 = match source_code >= 8u8 {
@@ -117,8 +113,7 @@ machine append_memory_op(
     byte_offset: u32
 ) -> |selected_form|::AppendResult
     requires position <= output.length && register_code < 16u8 && root_code < 16u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let wide_bit: u8 = match is_wide {
         true -> 8u8,
         _ -> 0u8
@@ -181,8 +176,7 @@ machine load_container_bytes_reverse(
     requires position <= output.length && result_code < 16u8 && temporary_code < 16u8 && root_code < 16u8
     requires remaining_count <= 8u8
     ensures result.next_len <= output.length
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     transition remaining_count > 0u8 {
         true -> {
             let byte_index: u32 = (remaining_count - 1u8) as u32;
@@ -249,8 +243,7 @@ machine load_container(
 ) -> |selected_form|::AppendResult
     requires position <= output.length && result_code < 16u8 && temporary_code < 16u8 && root_code < 16u8
     requires byte_count >= 1u8 && byte_count <= 8u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match byte_count {
         1u8 -> append_memory_op(output, position, true, 0x0fu8, 0xb6u8, true, result_code, root_code, base_offset),
         2u8 -> append_memory_op(output, position, true, 0x0fu8, 0xb7u8, true, result_code, root_code, base_offset),
@@ -278,8 +271,7 @@ machine store_container_bytes_forward(
     requires position <= output.length && source_code < 16u8 && root_code < 16u8
     requires byte_count <= 8u8 && byte_index <= byte_count
     ensures result.next_len <= output.length
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     transition byte_index < byte_count {
         true -> {
             let offset_delta: u32 = byte_index as u32;
@@ -336,8 +328,7 @@ machine store_container(
 ) -> |selected_form|::AppendResult
     requires position <= output.length && source_code < 16u8 && root_code < 16u8
     requires byte_count >= 1u8 && byte_count <= 8u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match byte_count {
         1u8 -> append_memory_op(output, position, false, 0x88u8, 0u8, false, source_code, root_code, base_offset),
         2u8 -> {
@@ -366,8 +357,7 @@ machine emit_load_and_clear_window(
 ) -> |selected_form|::AppendResult
     requires position <= output.length && container_code < 16u8 && fragment_code < 16u8 && root_code < 16u8
     requires container_bytes >= 1u8 && container_bytes <= 8u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let step_load: |selected_form|::AppendResult = load_container(output, position, container_code, fragment_code, root_code, byte_offset, container_bytes);
     transition !step_load.ok {
         true -> step_load,
@@ -409,8 +399,7 @@ machine emit_extract_and_store_fragment(
 ) -> |selected_form|::AppendResult
     requires position <= output.length && source_code < 16u8 && root_code < 16u8 && fragment_code < 16u8 && container_code < 16u8
     requires container_bytes >= 1u8 && container_bytes <= 8u8 && bit_width >= 1u8 && bit_width <= 64u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let step_copy: |selected_form|::AppendResult = append_register_binary(output, position, 0x89u8, source_code, fragment_code);
     transition !step_copy.ok {
         true -> step_copy,
@@ -473,8 +462,7 @@ public machine append_x86_64_callback_field_fragment(
     placement: |scalar_fragments|::LayoutPlacementReport
 ) -> |selected_form|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let source_gpr: |calling_vocabulary|::OptU8 = |calling_vocabulary|::gpr_code(source);
     let root_gpr: |calling_vocabulary|::OptU8 = |calling_vocabulary|::gpr_code(root);
     let fragment_gpr: |calling_vocabulary|::OptU8 = |calling_vocabulary|::gpr_code(fragment);

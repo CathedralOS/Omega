@@ -33,8 +33,7 @@ machine probe(
     index: u64,
     left: u64
 ) -> u64
-    terminates by left
-{
+    terminates by left {
     transition {
         index >= rows.length || left == 0 -> rows.length,
         rows[index].wire == 0 || rows[index].wire == id -> index,
@@ -123,8 +122,7 @@ public machine arity(
         remaining: u64,
         total: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> total,
             slot >= records.count || slot >= records.rows.length -> 18446744073709551615u64,
@@ -142,8 +140,7 @@ machine record_parameters(
     remaining: u64,
     first: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> first == map.count,
         slot >= rows.count || slot >= rows.rows.length -> false,
@@ -193,8 +190,7 @@ machine mark_writes(
     i: u64
 )
     requires i <= ops.length
-    terminates by ops.length - i
-{
+    terminates by ops.length - i {
     transition i < ops.length {
         false -> {},
         true -> {
@@ -223,8 +219,7 @@ machine invalidate_inputs(
     slot: u64,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining != 0 && slot < records.count && slot < records.rows.length {
         false -> {},
         true -> {
@@ -258,8 +253,7 @@ machine parameters(
     i: u64
 ) -> bool
     requires i <= values.length
-    terminates by values.length - i
-{
+    terminates by values.length - i {
     transition i < values.length {
         false -> true,
         true -> {
@@ -279,8 +273,7 @@ machine block_parameters(
     i: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         i >= blocks.rows.length -> false,
@@ -306,8 +299,7 @@ machine prior_integer(
     index: u64
 ) -> u64
     requires index <= earlier.length
-    terminates by earlier.length - index
-{
+    terminates by earlier.length - index {
     transition {
         index == earlier.length -> 0,
         _ -> {
@@ -330,8 +322,7 @@ machine block_results(
     kept: u64
 ) -> u64
     requires kept <= index, index <= ops.length
-    terminates by ops.length - index
-{
+    terminates by ops.length - index {
     transition {
         index >= ops.length -> kept,
         // All uses were resolved to checked calls during inspection.
@@ -394,8 +385,7 @@ machine results(
     requires index <=
     blocks.length, first <= ops.length
     terminates by
-    blocks.length - index
-{
+    blocks.length - index {
     transition index < blocks.length {
         false -> first == ops.length,
         true -> {
@@ -433,8 +423,7 @@ machine operands(
     i: u64
 ) -> bool
     requires i <= ops.length
-    terminates by ops.length - i
-{
+    terminates by ops.length - i {
     transition i < ops.length {
         false -> arguments(map, args, 0),
         true -> {
@@ -482,13 +471,13 @@ machine operands(
             }
         }
     }
+
     machine shift(
         values: @mutable [u64],
         pos: u64
     )
         requires pos <= values.length
-        terminates by values.length - pos
-    {
+        terminates by values.length - pos {
         transition {
             pos == 0 -> {},
             pos == values.length -> {
@@ -524,8 +513,7 @@ machine runtime_parameters(
         index: u64
     )
         requires index <= params.length
-        terminates by params.length - index
-    {
+        terminates by params.length - index {
         transition index > 0 && index < params.length {
             false -> {},
             true -> {
@@ -544,8 +532,7 @@ machine arguments(
     i: u64
 ) -> bool
     requires i <= values.length
-    terminates by values.length - i
-{
+    terminates by values.length - i {
     transition i < values.length {
         false -> true,
         true -> {
@@ -565,8 +552,7 @@ machine exits(
     i: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         i >= blocks.rows.length -> false,

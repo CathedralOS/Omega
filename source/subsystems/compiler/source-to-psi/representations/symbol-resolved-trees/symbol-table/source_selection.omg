@@ -170,8 +170,7 @@ public machine source_map_retains_prefix_slices(
         lim: u64
     ) -> bool
         requires i <= lim && lim <= b.length && lim <= c.length
-        terminates by lim - i
-    {
+        terminates by lim - i {
         transition i < lim {
             true -> {
                 let bf: SourceFileRow = b[i];
@@ -197,8 +196,7 @@ public machine build_selected_toolchain_identities_slices(
     flag_len: u64,
     out_entries: @mutable [SelectedToolchainEntry]
 ) -> ToolchainBuildSliceResult
-    ensures result.len <= out_entries.length
-{
+    ensures result.len <= out_entries.length {
     match file_len <= files.length && (selection_kind != SEL_EXPLICIT || flag_len <= flags.length) {
         false -> ToolchainBuildSliceResult { ok: false, len: 0u64 },
         true -> scan(files, file_len, selection_kind, flags, flag_len, 0u64, 0u64, out_entries)
@@ -216,8 +214,7 @@ public machine build_selected_toolchain_identities_slices(
     ) -> ToolchainBuildSliceResult
         requires i <= n && n <= files.length && written <= dst.length
         ensures result.len <= dst.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> ToolchainBuildSliceResult { ok: true, len: written },
             true -> {

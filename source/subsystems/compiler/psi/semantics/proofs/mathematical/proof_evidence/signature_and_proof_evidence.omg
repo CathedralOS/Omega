@@ -95,8 +95,7 @@ public machine check_signature_from_slice(
     scratch_ctx: @mutable [u32],
     scratch_frames: @mutable [|tc|::JudgmentFrame]
 ) -> SignatureCheckResult
-    requires start_pos <= decls.length
-{
+    requires start_pos <= decls.length {
     walk(terms, term_len, levels, level_len, decls, start_pos, budget, scratch_ctx, scratch_frames)
 
     machine walk(
@@ -111,8 +110,7 @@ public machine check_signature_from_slice(
         scratch_frames: @mutable [|tc|::JudgmentFrame]
     ) -> SignatureCheckResult
         requires pos <= decls.length
-        terminates by decls.length - pos
-    {
+        terminates by decls.length - pos {
         transition pos < decls.length {
             true -> {
                 let d: |tw|::Declaration = decls[pos];
@@ -244,8 +242,7 @@ public machine check_signature_from(
     start_pos: u64,
     budget: |tw|::Budget
 ) -> SignatureCheckResult
-    requires start_pos <= decls.length
-{
+    requires start_pos <= decls.length {
     mutable scratch_ctx: [u32; 32];
     mutable scratch_frames: [|tc|::JudgmentFrame; 64];
     check_signature_from_slice(terms, term_len, levels, level_len, decls, start_pos, budget, @mutable scratch_ctx[..], @mutable scratch_frames[..])
@@ -298,8 +295,7 @@ public machine verify_mathematical_proof_evidence_from_prefix_slice(
     scratch_ctx: @mutable [u32],
     scratch_frames: @mutable [|tc|::JudgmentFrame]
 ) -> ProofEvidenceVerificationResult
-    requires checked_prefix_len <= decls.length
-{
+    requires checked_prefix_len <= decls.length {
     let sig: SignatureCheckResult = check_signature_from_slice(
         terms,
         term_len,
@@ -355,8 +351,7 @@ public machine verify_mathematical_proof_evidence_from_prefix_slice(
         scratch_frames: @mutable [|tc|::JudgmentFrame]
     ) -> ProofEvidenceVerificationResult
         requires ctx_index <= ctx.length
-        terminates by ctx.length - ctx_index
-    {
+        terminates by ctx.length - ctx_index {
         transition ctx_index < ctx.length {
             true -> {
                 let inf: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
@@ -509,8 +504,7 @@ public machine verify_mathematical_proof_evidence_from_prefix(
     expected: u32,
     budget: |tw|::Budget
 ) -> ProofEvidenceVerificationResult
-    requires checked_prefix_len <= decls.length && ctx.length <= 32u64
-{
+    requires checked_prefix_len <= decls.length && ctx.length <= 32u64 {
     mutable scratch_ctx: [u32; 32];
     mutable scratch_frames: [|tc|::JudgmentFrame; 64];
     verify_mathematical_proof_evidence_from_prefix_slice(
@@ -579,8 +573,7 @@ public machine verify_mathematical_proof_evidence(
     expected: u32,
     budget: |tw|::Budget
 ) -> ProofEvidenceVerificationResult
-    requires ctx.length <= 32u64
-{
+    requires ctx.length <= 32u64 {
     verify_mathematical_proof_evidence_from_prefix(terms, term_len, levels, level_len, decls, 0u64, level_arity, ctx, term, expected, budget)
 }
 
@@ -601,8 +594,7 @@ public machine proof_evidence_type_signature_prefix_slice(
     pending: @mutable [u32],
     visited: @mutable [u64]
 ) -> PrefixTrimResult
-    requires ind_meta.length == decls.length
-{
+    requires ind_meta.length == decls.length {
     let eff: u64 = match (term_len as u64) <= terms.length {
         true -> term_len as u64,
         _ -> terms.length
@@ -630,8 +622,7 @@ public machine proof_evidence_type_signature_prefix_slice(
         slot_index: u64
     )
         requires count <= buf.length && slot_index <= count
-        terminates by count - slot_index
-    {
+        terminates by count - slot_index {
         transition slot_index < count {
             true -> {
                 buf[slot_index] = 0u64;
@@ -649,8 +640,7 @@ public machine proof_evidence_type_signature_prefix_slice(
     ) -> u64
         requires dst_cap == dst.length && src.length < dst_cap && root_index <= src.length
         ensures result <= src.length
-        terminates by src.length - root_index
-    {
+        terminates by src.length - root_index {
         transition root_index < src.length {
             true -> {
                 dst[root_index] = src[root_index];
@@ -680,8 +670,7 @@ public machine proof_evidence_type_signature_prefix_slice(
     ) -> u64
         requires child_index <= cc && cc <= 4u64 && pending_cap == pending.length && top <= pending_cap
         ensures result <= pending_cap
-        terminates by cc - child_index
-    {
+        terminates by cc - child_index {
         transition child_index < cc {
             true ->
                 match top < pending_cap {
@@ -713,8 +702,7 @@ public machine proof_evidence_type_signature_prefix_slice(
             && pending_cap <= 4294967294u64
             && top <= pending_cap
             && rem_unvisited <= 4294967294u64
-        terminates by (((pending_cap + 1u64) * rem_unvisited) + top)
-    {
+        terminates by (((pending_cap + 1u64) * rem_unvisited) + top) {
         match top == 0u64 {
             true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
             _ -> {
@@ -891,8 +879,7 @@ public machine proof_evidence_type_signature_prefix(
     ctx: @[u32],
     expected: u32
 ) -> PrefixTrimResult
-    requires ind_meta.length == decls.length && ctx.length <= 63u64
-{
+    requires ind_meta.length == decls.length && ctx.length <= 63u64 {
     mutable pending: [u32; 128];
     mutable visited: [u64; 4];
     proof_evidence_type_signature_prefix_slice(terms, term_len, decls, ind_meta, ctx, expected, @mutable pending[..], @mutable visited[..])
@@ -967,8 +954,7 @@ public machine quotient_family_law(
         arg_index: u64
     ) -> |tw|::TermOpResult
         requires arg_index <= args.length
-        terminates by args.length - arg_index
-    {
+        terminates by args.length - arg_index {
         transition arg_index < args.length {
             true -> {
                 let nxt: |tw|::TermOpResult = |tw|::term_push(

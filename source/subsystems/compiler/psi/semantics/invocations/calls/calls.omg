@@ -107,8 +107,7 @@ machine clear_bools(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         false -> {},
         true -> {
@@ -124,8 +123,7 @@ machine clear_u64s(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -173,8 +171,7 @@ public machine folded_nominal_types_match_with_scratch(
     ) -> FoldedScanResult
         requires sp <= stack.length && idx <= edges.length
         ensures result.sp <= stack.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> FoldedScanResult { found: false, overflow: false, sp: sp },
             true -> {
@@ -213,8 +210,7 @@ public machine folded_nominal_types_match_with_scratch(
         rem_pops: u64
     ) -> bool
         requires sp <= stack.length
-        terminates by rem_pops
-    {
+        terminates by rem_pops {
         transition sp > 0u64 {
             false -> false,
             true ->
@@ -276,8 +272,7 @@ machine find_type(
     types: @[CallTypeDesc],
     id: u64
 ) -> u64
-    ensures result <= types.length
-{
+    ensures result <= types.length {
     scan(types, id, 0u64)
 
     machine scan(
@@ -287,8 +282,7 @@ machine find_type(
     ) -> u64
         requires idx <= types.length
         ensures result <= types.length
-        terminates by types.length - idx
-    {
+        terminates by types.length - idx {
         transition idx < types.length {
             true ->
                 match types[idx].id == id {
@@ -304,8 +298,7 @@ machine find_binding(
     bindings: @[ParamBinding],
     callee_param_id: u64
 ) -> u64
-    ensures result <= bindings.length
-{
+    ensures result <= bindings.length {
     scan(bindings, callee_param_id, 0u64)
 
     machine scan(
@@ -315,8 +308,7 @@ machine find_binding(
     ) -> u64
         requires idx <= bindings.length
         ensures result <= bindings.length
-        terminates by bindings.length - idx
-    {
+        terminates by bindings.length - idx {
         transition idx < bindings.length {
             true ->
                 match bindings[idx].callee_param_id == callee_param_id {
@@ -421,8 +413,7 @@ public machine dependent_argument_matches_with_scratch(
             && words_per_row <= 67108864u64
             && sp <= stack_a.length
             && sp <= stack_e.length
-        ensures result.sp <= stack_a.length && result.sp <= stack_e.length
-    {
+        ensures result.sp <= stack_a.length && result.sp <= stack_e.length {
         let apos: u64 = find_type(types, a);
         let epos: u64 = find_type(types, e);
         match apos < types.length && epos < types.length {
@@ -474,8 +465,7 @@ public machine dependent_argument_matches_with_scratch(
             && sp <= stack_e.length
             && offset <= len
         ensures result.sp <= stack_a.length && result.sp <= stack_e.length
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             false -> PushPairResult { ok: true, sp: sp },
             true ->
@@ -513,8 +503,7 @@ public machine dependent_argument_matches_with_scratch(
         offset: u64
     ) -> bool
         requires offset <= len
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             false -> true,
             true ->
@@ -553,8 +542,7 @@ public machine dependent_argument_matches_with_scratch(
             && sp <= stack_e.length
             && offset <= len
         ensures result.sp <= stack_a.length && result.sp <= stack_e.length
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             false -> PushPairResult { ok: true, sp: sp },
             true ->
@@ -648,8 +636,7 @@ public machine dependent_argument_matches_with_scratch(
             && words_per_row <= 67108864u64
             && sp <= stack_a.length
             && sp <= stack_e.length
-        terminates by rem_pops
-    {
+        terminates by rem_pops {
         transition sp > 0u64 {
             false -> true,
             true ->

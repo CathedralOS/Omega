@@ -104,8 +104,7 @@ machine write_sites(
     offset: u64
 ) -> |bytes|::WriteResult
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     let index: u64 = (member.first as u64) +| offset;
     transition {
         !cursor.ok || offset == count -> cursor,
@@ -136,8 +135,7 @@ machine write_members(
     sites: bool
 ) -> |bytes|::WriteResult
     requires slot <= machines && machines <= MACHINE_LIMIT
-    terminates by machines - slot
-{
+    terminates by machines - slot {
     transition !cursor.ok || slot == machines {
         true -> cursor,
         false -> {
@@ -161,8 +159,7 @@ machine write_components(
     remaining: u64
 ) -> |bytes|::WriteResult
     requires slot <= machines && machines <= MACHINE_LIMIT
-    terminates by machines - slot
-{
+    terminates by machines - slot {
     transition {
         !cursor.ok || remaining == 0 -> cursor,
         slot == machines -> |bytes|::WriteResult { .. },

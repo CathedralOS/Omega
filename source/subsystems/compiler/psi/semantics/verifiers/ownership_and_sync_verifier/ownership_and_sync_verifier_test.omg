@@ -39,8 +39,7 @@ use pillars/sync_and_borrows_verifier.omg;
 public data VerifierTestFn = machine(bundle: @mutable |verifier|::OwnershipAndSyncBundle) crashes? Trap;
 
 public machine with_verifier_test_bundle<const Test: VerifierTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bundle: |verifier|::OwnershipAndSyncBundle;
     Test(@mutable bundle);
 }
@@ -56,8 +55,7 @@ machine require_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -850,8 +848,7 @@ public machine test_positive_full_ownership_lock_order_and_sync_gate(
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     init_valid_bundle(bundle);
     let outcome: |refusals|::SemanticVerifyOutcome = |verifier|::verify_ownership_lock_order_and_sync(bundle);
     require_true(
@@ -870,8 +867,7 @@ public machine test_negative_affine_ownership_and_cleanup_twins(
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Fence violation (callback/suspension fence not admitted).
     init_valid_bundle(bundle);
     bundle.affine.boundary_contract.may_suspend = true;
@@ -938,8 +934,7 @@ public machine test_negative_lock_order_deadlock_twins(
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Conflicting lock resources (identical formal field path).
     init_valid_bundle(bundle);
     bundle.lock_order.second_resource.path_start = 0u64;
@@ -1004,8 +999,7 @@ public machine test_negative_sync_suspension_borrows_and_escape_twins(
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Synchronization kernel cycle (lock 0 -> 1 and 1 -> 0).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.kernel_edge_count = 2u64;
@@ -1073,8 +1067,7 @@ public machine test_ownership_and_sync_verifier_entrypoints_wiring(
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     init_valid_bundle(bundle);
     require_true(|verifier|::verifier_semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == 0u8);
     require_true(|verifier|::verifier_pillar_refusal_code(|verifier|::verifier_verify_affine_ownership_and_cleanup(@bundle.affine)) == 0u8);
@@ -1154,8 +1147,7 @@ machine init_linear_csr_graph(
     requires node_count <= masked_reachable.length
     requires node_count - 1u64 <= masked_edges.length
     requires idx <= node_count
-    terminates by node_count - idx
-{
+    terminates by node_count - idx {
     transition idx == node_count {
         true -> {
             conflict_offsets[idx] = node_count;
@@ -1182,8 +1174,7 @@ machine init_linear_csr_graph(
 }
 
 machine test_stage1_kernel_slices()
-    crashes? Trap
-{
+    crashes? Trap {
     // 70 nodes (> 64 bitmask cap and > 8 legacy cap), 6 participants (> 4), 10 protocol steps (> 8).
     mutable conflict_offsets: [u64; 71];
     mutable conflict_nodes: [u64; 70];
@@ -1371,8 +1362,7 @@ machine test_stage1_kernel_slices()
 }
 
 machine test_stage2_3_wait_boundary_slices()
-    crashes? Trap
-{
+    crashes? Trap {
     // 6 wait participants (> 4 legacy cap) in a 5-step monotone discharge chain,
     // plus a 5-parameter external boundary (> 3 legacy BoundaryDecl cap).
     let initial_writes: [|sync_model|::MustWriteRow; 0] = [];
@@ -1584,8 +1574,7 @@ machine init_async_block_chain(
     requires count <=
     blocks.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -1608,8 +1597,7 @@ machine init_async_block_chain(
 }
 
 machine test_stage4_5_async_forwarding_slices()
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 async blocks (> 32 bitmask cap and > 4 legacy struct cap), targeting block 39.
     let path_segs: [|async_mutations|::PathSeg; 1] = [|async_mutations|::PathSeg { kind: |async_mutations|::SEG_FIELD, id: 2u64 }];
     mutable blocks: [|async_mutations|::BlockDesc; 40];
@@ -1701,8 +1689,7 @@ machine init_suspension_births_and_surviving(
     requires count <= births.length
     requires count <= surviving.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -1721,8 +1708,7 @@ machine init_suspension_births_and_surviving(
 }
 
 machine test_stage6_7_suspension_slices()
-    crashes? Trap
-{
+    crashes? Trap {
     // 18 suspension births & surviving entries (> 16 MAX_BIRTHS, > 8 materialized_loans, > 4 legacy cap)
     // and 10 frontier ops (> 4 legacy cap) with call at pos 6.
     let arg_path: [|suspension_loans|::ArgPathSeg; 0] = [];
@@ -1809,8 +1795,7 @@ machine test_stage6_7_suspension_slices()
 machine test_stage8_10_borrows_shared_mut_slices(
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
 )
-    crashes? Trap
-{
+    crashes? Trap {
     init_valid_bundle(bundle);
     // 6 native homes (> 4 legacy cap), 6 shared-mutation types in a 5-deep record chain,
     // and 6 inline-carrier types/fields (> 4 legacy cap).
@@ -2132,8 +2117,7 @@ public machine test_unbounded_sync_and_borrows_verifier_slices_and_fail_closed_b
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_stage1_kernel_slices();
     test_stage2_3_wait_boundary_slices();
     test_stage4_5_async_forwarding_slices();
@@ -2151,8 +2135,7 @@ machine init_lock_protocol_chain(
     requires edge_count <= initial_stores.length
     requires edge_count + edge_count <= events.length
     requires idx <= edge_count
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     transition idx == edge_count {
         true -> {},
         false -> {
@@ -2194,8 +2177,7 @@ machine init_owned_type_chain(
     requires count <= types.length
     requires count - 1u64 <= fields.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2239,8 +2221,7 @@ machine init_order_edge_chain(
     requires count <= 64u64
     requires count <= edges.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2264,8 +2245,7 @@ machine init_order_edge_chain(
 }
 
 machine test_lock_stage1_resources_slices()
-    crashes? Trap
-{
+    crashes? Trap {
     // 6 base segments + 6 suffix segments = 12 extended segments (> 8 legacy cap).
     let base_path: [|lock_order_types|::PathSeg; 6] = [
         |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 1u64 },
@@ -2332,8 +2312,7 @@ machine test_lock_stage1_resources_slices()
 }
 
 machine test_lock_stage2_3_acquisition_transfer_slices()
-    crashes? Trap
-{
+    crashes? Trap {
     // 10 workers (> 8 legacy cap) & 18 protocol events (> 8 legacy cap),
     // 36 owned types (> 32 legacy bitmask cap), and 12 merged held locks (> 8 legacy cap).
     mutable events: [|lock_order_checks|::ProtocolEventRow; 18];
@@ -2488,8 +2467,7 @@ machine test_lock_stage2_3_acquisition_transfer_slices()
 machine test_lock_stage8_orchestration_slices(
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
 )
-    crashes? Trap
-{
+    crashes? Trap {
     init_valid_bundle(bundle);
     // 16 acyclic order edges (> 8 legacy cap): 1 -> 2 -> ... -> 17.
     mutable edges: [|lock_orchestration|::OrderEdge; 17];
@@ -2548,8 +2526,7 @@ public machine test_unbounded_lock_order_verifier_slices_and_fail_closed_bounds(
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_lock_stage1_resources_slices();
     test_lock_stage2_3_acquisition_transfer_slices();
     test_lock_stage8_orchestration_slices(bundle);
@@ -2566,8 +2543,7 @@ machine init_perm_type_chain(
     requires count <= types.length
     requires count - 1u64 <= children.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2626,8 +2602,7 @@ machine init_shape_type_chain(
     requires count <= types.length
     requires count - 1u64 <= fields.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2676,8 +2651,7 @@ machine init_domain_chain(
     requires count <= domains.length
     requires count - 1u64 <= edges.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2707,8 +2681,7 @@ machine init_partial_missing_fields(
     requires count <= segs.length
     requires count <= slices.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2729,8 +2702,7 @@ machine init_schedule_actions(
     requires count <= actions.length
     requires count <= expected.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2751,8 +2723,7 @@ machine init_schedule_actions(
 machine test_affine_stage1_2_fences_perms_slices(
     bundle: @|verifier|::OwnershipAndSyncBundle
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 70 TypePermDesc types (> 64 MAX_TYPES cap and > 4 legacy struct cap).
     mutable perm_types: [|affine_permissions|::TypePermDesc; 70];
     mutable perm_children: [u64; 69];
@@ -2794,8 +2765,7 @@ machine test_affine_stage1_2_fences_perms_slices(
 machine test_affine_stage3_5_moves_access_slices(
     bundle: @|verifier|::OwnershipAndSyncBundle
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 6x6 dominator matrix (36 > 16 legacy cap) with 6 disjoint moves (> 4 legacy cap).
     mutable dom: [bool; 36];
     dom[0u64] = true;
@@ -2902,8 +2872,7 @@ machine test_affine_stage3_5_moves_access_slices(
 }
 
 machine test_affine_stage6_7_partial_shapes_slices()
-    crashes? Trap
-{
+    crashes? Trap {
     // 10 partial missing paths (> 4 legacy cap), 36 owned shape types (> 32/16 cap),
     // and 20 domains (> 16/4 cap) in a prerequisite chain.
     mutable partial_segs: [|partial_core|::PathSeg; 11];
@@ -3018,8 +2987,7 @@ machine test_affine_stage6_7_partial_shapes_slices()
 machine test_affine_stage8_10_claims_and_schedule_slices(
     bundle: @|verifier|::OwnershipAndSyncBundle
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Stage 8: 6 CSR claim paths of length 6 (> 4 legacy claim cap AND > 4 ClaimPath4 segment cap).
     let pool: [u64; 36] = [
         1u64,
@@ -3134,8 +3102,7 @@ public machine test_unbounded_affine_verifier_slices_and_fail_closed_bounds(
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     init_valid_bundle(bundle);
     test_affine_stage1_2_fences_perms_slices(@$bundle);
     test_affine_stage3_5_moves_access_slices(@$bundle);

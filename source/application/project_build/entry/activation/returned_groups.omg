@@ -73,8 +73,7 @@ machine collect(
     cursor: u64
 ) -> bool
     requires cursor <= executed.length
-    terminates by executed.length - cursor
-{
+    terminates by executed.length - cursor {
     transition {
         cursor == executed.length -> true,
         cursor >= output.rows.length -> false,

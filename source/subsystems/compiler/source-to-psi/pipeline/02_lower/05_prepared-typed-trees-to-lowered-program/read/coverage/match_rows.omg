@@ -80,8 +80,7 @@ machine valid_fields(
     remaining: u32,
     tested: bool
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         false -> true,
         true -> {
@@ -242,8 +241,7 @@ machine components(
     row: @mutable Row
 )
     requires offset <= patterns.count
-    terminates by patterns.count - offset
-{
+    terminates by patterns.count - offset {
     let generation: u32 = dispatch.subjects.start.generation;
     let id: u64 = slot(patterns.start, offset);
     let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, dispatch.terminal, id);
@@ -301,8 +299,7 @@ machine established(
     row: @Row,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let symbol: u32 = head_symbol(resolved, condition);
     let id: u64 = condition.arena_index as u64;
     transition {
@@ -540,8 +537,7 @@ machine collect(
     row: @mutable Row,
     matrix: @mutable |coverage|::Matrix
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> |coverage|::complete(matrix, typed, resolved.symbol_count as u64),
         false -> {
@@ -578,8 +574,7 @@ machine bind_guard(
     axis: u64
 ) -> bool
     requires axis <= |exprs|::SUBJECT_CAPTURE_CAPACITY
-    terminates by |exprs|::SUBJECT_CAPTURE_CAPACITY - axis
-{
+    terminates by |exprs|::SUBJECT_CAPTURE_CAPACITY - axis {
     transition {
         axis >= |exprs|::SUBJECT_CAPTURE_CAPACITY -> false,
         axis < matrix.axes && !|guards|::same(table, resolved, typed, test, matrix.guards[axis]) -> bind_guard(table, resolved, typed, test, matrix, axis + 1),
@@ -602,8 +597,7 @@ machine bind(
     remaining: u64,
     matrix: @mutable |coverage|::Matrix
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> {
             |coverage|::end_row(matrix);

@@ -8,16 +8,14 @@ public trait HostImportPoliciesTests {
 public data HostImportPoliciesTestFn = machine() crashes? Trap;
 
 public machine run_host_import_policies_test<const Test: HostImportPoliciesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_linux_syscall_and_windows_import_policies()
     satisfies HostImportPoliciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exit_x64: |hip|::AuthorityLookup = |hip|::classify_linux_direct_syscall(false, 231u32);
     assert_true(exit_x64.known && exit_x64.classes == |hip|::CLASS_PROCESS_TERMINATION);
     let futex_arm: |hip|::AuthorityLookup = |hip|::classify_linux_direct_syscall(true, 98u32);
@@ -52,8 +49,7 @@ public machine test_linux_syscall_and_windows_import_policies()
 
 public machine test_posix_checked_contract_arguments()
     satisfies HostImportPoliciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let args: [u64; 3] = [1u64, 2u64, 3u64];
     let swapped: [u64; 3] = [2u64, 1u64, 3u64];
     let zero_u: |hip|::ArgConstant = |hip|::ArgConstant {
@@ -119,8 +115,7 @@ public machine test_posix_checked_contract_arguments()
 
 public machine test_linux_all_24_fs_and_private_syscalls()
     satisfies HostImportPoliciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Syscall 93 means fchown (SET_META) on x86_64 and exit (PROCESS_TERMINATION) on arm64.
     let x64_93: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(false, 93u32, true);
     assert_true(x64_93.known && x64_93.classes == |hip|::CLASS_FS_META_MUTATE);
@@ -199,8 +194,7 @@ public machine test_linux_all_24_fs_and_private_syscalls()
 
 public machine test_reviewed_import_table_prepare_and_lookup_48()
     satisfies HostImportPoliciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable unsorted: [|hip|::ReviewedImportRow; 48];
     mutable prepared: [|hip|::ReviewedImportRow; 48];
     fill_imports_48(@mutable unsorted[..], 0u64);
@@ -243,8 +237,7 @@ public machine test_reviewed_import_table_prepare_and_lookup_48()
         idx: u64
     )
         requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         transition idx < 48u64 {
             false -> done(),
             true -> {

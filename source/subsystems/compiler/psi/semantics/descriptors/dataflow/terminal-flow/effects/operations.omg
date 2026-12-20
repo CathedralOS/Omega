@@ -58,8 +58,7 @@ public data StructuralArrayConstructorDecision [copy] {
 public machine operation_copies_authority_derivations(
     operation_kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     operation_kind != FLOW_OPERATION_ESTABLISH_REFERENCE && operation_kind != FLOW_OPERATION_BORROW_AT && operation_kind != FLOW_OPERATION_UPGRADE_MUTABILITY
         && operation_kind != FLOW_OPERATION_ESTABLISH_ACCESS_REFERENCE && operation_kind != FLOW_OPERATION_ESTABLISH_ELEMENT_VIEW && operation_kind != FLOW_OPERATION_ESTABLISH_MUTABLE_ELEMENT_VIEW
 }
@@ -73,8 +72,7 @@ public machine originates_erased_lifetime_retainer(
     has_erased_lifetimes: bool,
     is_borrowed_descriptor: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     let is_local_constructor: bool = operation_kind == FLOW_OPERATION_ESTABLISH_RECORD || operation_kind == FLOW_OPERATION_ESTABLISH_SCALAR_CASE
         || operation_kind == FLOW_OPERATION_ESTABLISH_STRUCTURAL_CASE;
     is_local_constructor && slot_kind == |flow_core|::SLOT_KIND_BORROWED_STORAGE && has_erased_lifetimes && !is_borrowed_descriptor
@@ -82,8 +80,7 @@ public machine originates_erased_lifetime_retainer(
 
 machine no_conversion(
 ) -> ViewConversion
-    reaches none
-{
+    reaches none {
     ViewConversion { source_element: 0u64, target_element: 0u64 }
 }
 
@@ -95,8 +92,7 @@ public machine compose_view_conversion(
     same_descriptor: bool,
     suffix_preserves_elements: bool
 ) -> ViewConversion
-    reaches none
-{
+    reaches none {
     match {
         !same_descriptor -> no_conversion(),
         suffix.source_element == 0u64 && suffix.target_element == 0u64 && suffix_preserves_elements -> prefix,
@@ -123,8 +119,7 @@ public machine classify_reference_capture_storage(
     source_view_element: u64,
     target_element: u64
 ) -> ReferenceCaptureFlowDecision
-    reaches none
-{
+    reaches none {
     match !is_element_view {
         true ->
             ReferenceCaptureFlowDecision {
@@ -169,8 +164,7 @@ public machine classify_structural_array_constructor(
     literal_length: u64,
     element_count: u64
 ) -> StructuralArrayConstructorDecision
-    reaches none
-{
+    reaches none {
     match shape_kind == ARRAY_SHAPE_SHARED_OR_PLAIN_VIEW || shape_kind == ARRAY_SHAPE_FIXED_APPLICATION {
         true -> StructuralArrayConstructorDecision { valid: true, uses_stored_origination: true },
         _ -> {

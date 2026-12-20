@@ -16,8 +16,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -28,8 +27,7 @@ machine require_true(
 
 public machine test_gs_regime_syscall_swapgs_diamond_and_violations()
     satisfies Stage06EffectsCheckTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // SYSCALL hardware entry (enters_with_user_gs = true):
     //   block 0: swapgs (User -> Kernel), ordinary call (ok!), branch -> {1, 2}
     //   block 1: swapgs (Kernel -> User), sysretq (ok!)
@@ -173,8 +171,7 @@ public machine test_gs_regime_syscall_swapgs_diamond_and_violations()
 
 public machine test_fx_control_save_restore_invalidation_and_join()
     satisfies Stage06EffectsCheckTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Scenario 1 (valid):
     //   op 0: fxsave64 to exclusive slot 2 (root mask 4) while Canonical -> marks bit 2
     //   op 1: fxrstor64 from arbitrary untrusted slot 5 -> control becomes Arbitrary(op 101)
@@ -280,8 +277,7 @@ public machine test_fx_control_save_restore_invalidation_and_join()
 
 public machine test_operational_reachable_return_and_must_effect_dataflow()
     satisfies Stage06EffectsCheckTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond CFG (4 blocks):
     //   0: body_must = MUST_SUSPEND (1), branches to {1, 2}
     //   1: body_must = MUST_BLOCK (2), jumps to 3
@@ -403,8 +399,7 @@ public machine test_operational_reachable_return_and_must_effect_dataflow()
 
 public machine test_inferred_operational_worklist_chains_cycles_and_ceilings()
     satisfies Stage06EffectsCheckTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Call graph (7 machines, matching Rust unit test):
     //   0 -> 1 -> 2 -> 3 (base suspends = 1)
     //   1 <-> 4 (cycle, 4 base blocks = 2)
@@ -482,8 +477,7 @@ public machine test_inferred_operational_worklist_chains_cycles_and_ceilings()
 
 public machine test_service_reach_well_formedness_and_parent_closure()
     satisfies Stage06EffectsCheckTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Services: 10 (no parents), 20 (parent 10), 30 (parents 10, 20)
     let decls: [|op|::ServiceDeclRow; 3] = [
         |op|::ServiceDeclRow { service_id: 10u64, parent_start: 0u32, parent_end: 0u32 },
@@ -511,8 +505,7 @@ public machine test_service_reach_well_formedness_and_parent_closure()
 
 public machine test_effects_check_fail_closed_on_overflow_and_invalid_spans()
     satisfies Stage06EffectsCheckTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. GS regime: 1-slot worklist overflowing on a 2-successor branch must refuse with GS_ERR_ANALYSIS_INCOMPLETE (7).
     let gs_ops: [|gs|::GsOp; 1] = [|gs|::GsOp { kind: |gs|::GS_OP_SWAPGS, op_id: 1u32 }];
     let gs_succs: [u32; 2] = [1u32, 2u32];
@@ -773,8 +766,7 @@ public machine test_effects_check_fail_closed_on_overflow_and_invalid_spans()
 
 public machine test_wired_all_effects_check_entrypoints()
     satisfies Stage06EffectsCheckTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ceilings_and_crashes.omg
     let ok_ref: |cc|::CeilingRefusal = |ece|::ec_make_ok_refusal();
     require_true(ok_ref.reason == 0u8);
@@ -802,8 +794,7 @@ public machine test_wired_all_effects_check_entrypoints()
 
 public machine test_fx_state_pool_reuse_and_worklist_dedup_twins()
     satisfies Stage06EffectsCheckTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Shared reusable pool buffers across two machines (zero reallocation).
     mutable slab: [|fx|::FxState; 4] = [
         |fx|::empty_fx_state(),

@@ -85,8 +85,7 @@ machine copy_bytes(
 )
     requires src.length <= dst.length
     requires i <= src.length
-    terminates by src.length - i
-{
+    terminates by src.length - i {
     transition i < src.length {
         true -> {
             dst[i] = src[i];
@@ -94,6 +93,7 @@ machine copy_bytes(
         },
         _ -> done()
     }
+
     machine done() {
     }
 }
@@ -194,8 +194,7 @@ public machine bytes_eq(
     ) -> bool
         requires a.length == b.length
         requires i <= a.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match a[i] == b[i] {

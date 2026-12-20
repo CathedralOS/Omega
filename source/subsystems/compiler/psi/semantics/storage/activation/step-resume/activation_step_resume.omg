@@ -99,8 +99,7 @@ machine slice_contains_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= haystack.length
-    terminates by haystack.length - idx
-{
+    terminates by haystack.length - idx {
     match idx < haystack.length {
         false -> false,
         true ->
@@ -118,8 +117,7 @@ machine services_covered_loop(
     idx: u64
 ) -> bool
     requires idx <= worker_ceiling.length
-    terminates by worker_ceiling.length - idx
-{
+    terminates by worker_ceiling.length - idx {
     match idx < worker_ceiling.length {
         false -> true,
         true -> {
@@ -138,8 +136,7 @@ machine sync_entries_covered_loop(
     idx: u64
 ) -> bool
     requires idx <= worker_entries.length
-    terminates by worker_entries.length - idx
-{
+    terminates by worker_entries.length - idx {
     match idx < worker_entries.length {
         false -> true,
         true ->
@@ -156,8 +153,7 @@ machine boundary_covers_cause_loop(
     idx: u64
 ) -> bool
     requires idx <= boundary_routes.length
-    terminates by boundary_routes.length - idx
-{
+    terminates by boundary_routes.length - idx {
     match idx < boundary_routes.length {
         false -> false,
         true -> {
@@ -176,8 +172,7 @@ machine crash_routes_covered_loop(
     idx: u64
 ) -> bool
     requires idx <= worker_routes.length
-    terminates by worker_routes.length - idx
-{
+    terminates by worker_routes.length - idx {
     match idx < worker_routes.length {
         false -> true,
         true ->
@@ -230,8 +225,7 @@ machine scan_step_cases_loop(
     out_indices: @mutable [u64]
 ) -> u64
     requires idx <= cases.length
-    terminates by cases.length - idx
-{
+    terminates by cases.length - idx {
     match idx < cases.length {
         false -> {
             match out_indices.length >= 3u64 {
@@ -421,8 +415,7 @@ machine scan_mismatch_fields_loop(
     out_indices: @mutable [u64]
 ) -> u64
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> {
             match out_indices.length >= 3u64 {

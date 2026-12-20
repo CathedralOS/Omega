@@ -69,8 +69,7 @@ machine has_eligible_domain_loop(
     idx: u64
 ) -> bool
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition idx < domains.length {
         true -> {
             let d: EntryDomainRow = domains[idx];
@@ -96,8 +95,7 @@ machine sift_down_u64(
 )
     requires heap_length <= values.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -134,8 +132,7 @@ machine build_u64_heap(
 )
     requires heap_length <= values.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -151,8 +148,7 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= values.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -170,8 +166,7 @@ machine sort_u64_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -191,8 +186,7 @@ machine dedup_sorted_u64_loop(
     requires read_idx <= count
     requires write_idx <= read_idx
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         true -> {
             let v: u64 = values[read_idx];
@@ -221,8 +215,7 @@ machine sort_dedup_if_many(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count
-{
+    ensures result <= count {
     transition count > 1u64 {
         true -> {
             sort_u64_heapsort(values, count);
@@ -252,8 +245,7 @@ machine record_matching_domains_loop(
     requires proj_len <= proj_quals.length
     ensures result.root_len <= root_quals.length
     ensures result.proj_len <= proj_quals.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition idx < domains.length {
         true -> {
             let d: EntryDomainRow = domains[idx];
@@ -302,8 +294,7 @@ machine push_record_children_loop(
     requires end <= fields.length
     requires pending_len <= pending.length
     ensures result <= pending.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor < end {
         true -> {
             let f: EntryFieldRow = fields[cursor];
@@ -361,8 +352,7 @@ machine push_array_children_loop(
     requires idx <= array_len
     requires pending_len <= pending.length
     ensures result <= pending.length
-    terminates by array_len - idx
-{
+    terminates by array_len - idx {
     transition idx < array_len {
         true -> {
             transition pending_len < remaining {
@@ -395,8 +385,7 @@ machine push_children_for_item(
     pending_len: u64
 ) -> u64
     requires pending_len <= pending.length
-    ensures result <= pending.length
-{
+    ensures result <= pending.length {
     transition item.depth >= 64u64 {
         true -> pending_len,
         false -> {
@@ -473,8 +462,7 @@ machine entry_close_dfs_loop(
     requires proj_len <= proj_quals.length
     ensures result.root_len <= root_quals.length
     ensures result.proj_len <= proj_quals.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition pending_len == 0u64 {
         true -> QualPair { root_len: root_len, proj_len: proj_len },
         false -> {
@@ -509,8 +497,7 @@ public machine close_entry_contract(
     budget: u64
 ) -> EntryClosureResult
     requires init_root_len <= root_quals.length
-    requires init_proj_len <= proj_quals.length
-{
+    requires init_proj_len <= proj_quals.length {
     transition !has_entry_predicates {
         true -> EntryClosureResult {
                 skipped_dfs: true,
@@ -578,8 +565,7 @@ machine premise_proves_goal(
     depth: u64
 ) -> u8
     requires premise_idx < nodes.length
-    requires goal_idx < nodes.length
-{
+    requires goal_idx < nodes.length {
     let p: PropNode = nodes[premise_idx];
     let g: PropNode = nodes[goal_idx];
     transition prop_eq_shallow(p, g) {
@@ -614,8 +600,7 @@ machine search_assumptions_loop(
 ) -> u8
     requires idx <= req_indices.length
     requires goal_idx < nodes.length
-    terminates by req_indices.length - idx
-{
+    terminates by req_indices.length - idx {
     transition idx < req_indices.length {
         true -> {
             let ridx: u64 = req_indices[idx];
@@ -639,8 +624,7 @@ machine prove_leaf_or_assumption(
     req_indices: @[u64],
     goal_idx: u64
 ) -> u8
-    requires goal_idx < nodes.length
-{
+    requires goal_idx < nodes.length {
     let g: PropNode = nodes[goal_idx];
     transition g.kind == PROP_TRUTH || g.kind == PROP_REFL_EQ {
         true -> RULE_PRIMITIVE,
@@ -655,8 +639,7 @@ public machine prove_propositional_goal(
     req_indices: @[u64],
     goal_idx: u64
 ) -> u8
-    requires goal_idx < nodes.length
-{
+    requires goal_idx < nodes.length {
     let direct: u8 = prove_leaf_or_assumption(nodes, req_indices, goal_idx);
     transition direct != RULE_UNPROVED {
         true -> direct,

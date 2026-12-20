@@ -212,8 +212,7 @@ machine resolve_baseline_key_loop(
     chosen_key: AlternativeKey
 ) -> BaselineKeyResult
     requires alternative_index <= alternatives.length
-    terminates by alternatives.length - alternative_index
-{
+    terminates by alternatives.length - alternative_index {
     let none_res: BaselineKeyResult = BaselineKeyResult {
         found: false,
         key: AlternativeKey { family: 0u16, variant: 0u16 }
@@ -257,8 +256,7 @@ machine check_inputs_loop(
     input_index: u64
 ) -> bool
     requires input_count <= operands.length && input_index <= input_count
-    terminates by input_count - input_index
-{
+    terminates by input_count - input_index {
     transition input_index < input_count {
         true -> {
             let inp: OperandBindingSpec = operands[input_index];
@@ -279,8 +277,7 @@ machine find_earlier_vreg_slot_loop(
 ) -> u64
     requires limit <= operands.length && earlier_index <= limit
     ensures result <= limit
-    terminates by limit - earlier_index
-{
+    terminates by limit - earlier_index {
     transition earlier_index < limit {
         true ->
             match operands[earlier_index].virtual_register == target_vreg {
@@ -300,8 +297,7 @@ machine bind_operands_loop(
 ) -> bool
     requires operands.length <= 4u64 && out_views.length == 4u64 && scalar_views.length >= 4u64 && vector_views.length >= 4u64
     requires operand_index <= operands.length
-    terminates by operands.length - operand_index
-{
+    terminates by operands.length - operand_index {
     transition operand_index < operands.length {
         true -> {
             let op: OperandBindingSpec = operands[operand_index];
@@ -380,8 +376,7 @@ public machine x86_mov_imm64_bytes(
 machine arm64_nonzero_chunks(
     bits: u64
 ) -> u32
-    ensures result <= 4u32
-{
+    ensures result <= 4u32 {
     let c0: u32 = match (bits & 65535u64) != 0u64 {
         true -> 1u32,
         _ -> 0u32
@@ -425,8 +420,7 @@ machine sum_sequence_bytes_loop(
     acc: u64
 ) -> SequenceBytesResult
     requires row_bytes.length == row_valid.length && row_index <= row_bytes.length
-    terminates by row_bytes.length - row_index
-{
+    terminates by row_bytes.length - row_index {
     transition row_index < row_bytes.length {
         true ->
             match !row_valid[row_index] {

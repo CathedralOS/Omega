@@ -36,8 +36,7 @@ public trait StructuralAndProgressTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -45,8 +44,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -59,8 +57,7 @@ public machine test_structural_references_resolve(
     bufs: @mutable TestBufs
 )
     satisfies StructuralAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.inst_refs[0u64] = |sv|::InstRefInfo { id: 0u32, operands_start: 0u32, operands_len: 1u32 };
     bufs.inst_refs[1u64] = |sv|::InstRefInfo { id: 1u32, operands_start: 1u32, operands_len: 2u32 };
     bufs.inst_refs[2u64] = |sv|::InstRefInfo { id: 2u32, operands_start: 3u32, operands_len: 1u32 };
@@ -220,8 +217,7 @@ public machine test_call_reachability_and_promotion_invariants(
     bufs: @mutable TestBufs
 )
     satisfies StructuralAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Call graph: 0 -> [1], 1 -> [2], 2 -> [], 3 -> []
     bufs.target_starts[0u64] = 0u32;
     bufs.target_lens[0u64] = 1u32;
@@ -476,8 +472,7 @@ public machine test_progress_measure_ranks_and_block_resets(
     bufs: @mutable TestBufs
 )
     satisfies StructuralAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact mirror of `ranks_reset_at_block_entry_and_follow_each_function_revision` in progress_measure.rs:
     // Block 0: 3 calls each reading & defining v0 -> ranks 0 + 1 + 2 = 3
     // Block 1: 2 calls each reading & defining v0 -> ranks reset at block entry -> 0 + 1 = 1
@@ -564,8 +559,7 @@ public machine test_retained_selected_value_ranges_across_rewrites(
     bufs: @mutable TestBufs
 )
     satisfies StructuralAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two-function plan: machine 10 rewritten, machine 20 unchanged (mirrors #18103).
     let before_two: [|sv|::SelectedFunctionBodyIdentity; 2] = [
         |sv|::SelectedFunctionBodyIdentity { machine_id: 10u32, body_digest: 1001u64 },
@@ -659,8 +653,7 @@ public machine test_inlined_callees_validation_and_forged_evidence_rejection(
     bufs: @mutable TestBufs
 )
     satisfies StructuralAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let input_machines: [u32; 3] = [10u32, 20u32, 30u32];
     let call_sites: [|sv|::AuthoredCallSiteInput; 5] = [
         // Direct authored call 10 -> 20 at op 100.
@@ -874,8 +867,7 @@ public machine test_pre_allocation_catalog_and_frontier(
     bufs: @mutable TestBufs
 )
     satisfies StructuralAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Verify all 10 catalog rows and surface predicates.
     let row_branch: |pad|::RuleCatalogRow = |pad|::rule_catalog_row(|pad|::PAD_FAMILY_CONSTANT_BRANCH);
     require_true(row_branch.surface == |pad|::PAD_SURFACE_TERMINATOR);
@@ -1116,8 +1108,7 @@ public machine test_pre_allocation_custody_and_call_producers(
     bufs: @mutable TestBufs
 )
     satisfies StructuralAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Extent & work-usage arithmetic + retryable classification.
     let blks: [|pad|::PlanBlock; 2] = [
         |pad|::PlanBlock {
@@ -1271,8 +1262,7 @@ public machine test_wired_all_structural_and_progress_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies StructuralAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. structural_validation via sp_calls_and_entry_unchanged
     let calls: [u32; 2] = [10u32, 20u32];
     let reordered: [u32; 2] = [20u32, 10u32];
@@ -1337,8 +1327,7 @@ machine fill_descending_u32(
     slot_index: u64
 )
     requires slot_index <= values.length
-    terminates by values.length - slot_index
-{
+    terminates by values.length - slot_index {
     transition slot_index < values.length {
         false -> {},
         true -> {
@@ -1353,8 +1342,7 @@ machine fill_rotated_u32(
     slot_index: u64
 )
     requires values.length <= 1000u64 && slot_index <= values.length
-    terminates by values.length - slot_index
-{
+    terminates by values.length - slot_index {
     transition slot_index < values.length {
         false -> {},
         true -> {
@@ -1369,8 +1357,7 @@ machine fill_ascending_machines(
     slot_index: u64
 )
     requires machines.length <= 1000u64 && slot_index <= machines.length
-    terminates by machines.length - slot_index
-{
+    terminates by machines.length - slot_index {
     transition slot_index < machines.length {
         false -> {},
         true -> {
@@ -1386,8 +1373,7 @@ machine fill_descending_call_sites(
     slot_index: u64
 )
     requires sites.length <= 1000u64 && slot_index <= sites.length && sites.length == expected_records.length
-    terminates by sites.length - slot_index
-{
+    terminates by sites.length - slot_index {
     transition slot_index < sites.length {
         false -> {},
         true -> {
@@ -1424,8 +1410,7 @@ public machine test_heapsort_large_calls_and_inlined_records(
     bufs: @mutable TestBufs
 )
     satisfies StructuralAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable before_calls: [u32; 80];
     mutable after_calls: [u32; 80];
     mutable before_scratch: [u32; 80];

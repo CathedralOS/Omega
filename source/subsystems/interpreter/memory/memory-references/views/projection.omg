@@ -134,8 +134,7 @@ machine lookup_byte_owner_slice_loop(
     target_segment_3: u64
 ) -> ByteOwnerLookupResult
     requires row_count <= rows.length && row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition (row_index == row_count) {
         true -> ByteOwnerLookupResult { found: false, byte_owner_binding_id: 0u64 },
         false -> {
@@ -177,8 +176,7 @@ public machine captured_byte_owner_binding_at_slice(
     target_segment_2: u64,
     target_segment_3: u64
 ) -> ByteOwnerLookupResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     lookup_byte_owner_slice_loop(
         rows,
         row_count,
@@ -204,8 +202,7 @@ public machine captured_byte_owner_binding_at(
     target_segment_2: u64,
     target_segment_3: u64
 ) -> ByteOwnerLookupResult
-    requires row_count <= PROJECTION_MAX_REFERENTS
-{
+    requires row_count <= PROJECTION_MAX_REFERENTS {
     captured_byte_owner_binding_at_slice(
         @rows[..],
         row_count,
@@ -225,8 +222,7 @@ machine owned_prefix_length_slice_loop(
     segment_index: u64
 ) -> u64
     requires path_length <= path.length && segment_index <= path_length
-    terminates by path_length - segment_index
-{
+    terminates by path_length - segment_index {
     transition (segment_index == path_length) {
         true -> path_length,
         false -> {
@@ -261,8 +257,7 @@ public machine present_structural_argument_slice(
     expected_is_element_view: bool,
     borrowed_referent_matches: bool
 ) -> StructuralArgumentPresentation
-    requires path_length <= path.length
-{
+    requires path_length <= path.length {
     let owned_prefix: u64 = owned_prefix_length_slice_loop(path, path_length, 0u64);
     let caller_owned_borrow: bool = argument_access != |origin_backings|::ACCESS_OWNED && arrival_param_is_borrow;
     let must_validate_claims: bool = !caller_owned_borrow;
@@ -344,8 +339,7 @@ public machine present_structural_argument(
     expected_is_element_view: bool,
     borrowed_referent_matches: bool
 ) -> StructuralArgumentPresentation
-    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS
-{
+    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS {
     present_structural_argument_slice(
         @path[..],
         path_length,
@@ -428,8 +422,7 @@ machine path_contains_referent_slice_loop(
     segment_index: u64
 ) -> bool
     requires path_length <= path.length && segment_index <= path_length
-    terminates by path_length - segment_index
-{
+    terminates by path_length - segment_index {
     transition (segment_index == path_length) {
         true -> false,
         false -> {
@@ -448,8 +441,7 @@ public machine check_storage_projection_authority_slice(
     carrier_authority: u8,
     requested_access: u8
 ) -> u8
-    requires path_length <= path.length
-{
+    requires path_length <= path.length {
     transition (path_contains_referent_slice_loop(path, path_length, 0u64)) {
         true -> {
             transition (|origin_backings|::access_covers(carrier_authority, requested_access)) {
@@ -467,8 +459,7 @@ public machine check_storage_projection_authority(
     carrier_authority: u8,
     requested_access: u8
 ) -> u8
-    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS
-{
+    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS {
     check_storage_projection_authority_slice(@path[..], path_length, carrier_authority, requested_access)
 }
 
@@ -493,8 +484,7 @@ machine find_projection_boundary_slice_loop(
     segment_index: u64
 ) -> BoundaryScanResult
     requires path_length <= path.length && path_length <= prefix_is_element_view.length && segment_index <= path_length
-    terminates by path_length - segment_index
-{
+    terminates by path_length - segment_index {
     transition (segment_index == path_length) {
         true -> BoundaryScanResult { boundary_kind: BOUNDARY_NONE, boundary_index: path_length },
         false -> {
@@ -524,8 +514,7 @@ public machine find_projection_boundary_slice(
     prefix_is_element_view: @[bool],
     path_length: u64
 ) -> BoundaryScanResult
-    requires path_length <= path.length && path_length <= prefix_is_element_view.length
-{
+    requires path_length <= path.length && path_length <= prefix_is_element_view.length {
     find_projection_boundary_slice_loop(path, prefix_is_element_view, path_length, 0u64)
 }
 
@@ -534,8 +523,7 @@ public machine find_projection_boundary(
     prefix_is_element_view: @[bool; 4],
     path_length: u64
 ) -> BoundaryScanResult
-    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS
-{
+    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS {
     find_projection_boundary_slice(@path[..], @prefix_is_element_view[..], path_length)
 }
 
@@ -545,8 +533,7 @@ machine prefix_has_representation_view_slice_loop(
     segment_index: u64
 ) -> bool
     requires prefix_length <= path.length && segment_index <= prefix_length
-    terminates by prefix_length - segment_index
-{
+    terminates by prefix_length - segment_index {
     transition (segment_index == prefix_length) {
         true -> false,
         false -> {
@@ -564,8 +551,7 @@ public machine activates_representation_aggregate_view_slice(
     path: @[|capture|::PathSegmentEntry],
     prefix_length: u64
 ) -> bool
-    requires prefix_length <= path.length
-{
+    requires prefix_length <= path.length {
     has_existing_aggregate_view || prefix_has_representation_view_slice_loop(path, prefix_length, 0u64)
 }
 
@@ -574,8 +560,7 @@ public machine activates_representation_aggregate_view(
     path: @[|capture|::PathSegmentEntry; 4],
     prefix_length: u64
 ) -> bool
-    requires prefix_length <= PROJECTION_MAX_PATH_SEGMENTS
-{
+    requires prefix_length <= PROJECTION_MAX_PATH_SEGMENTS {
     activates_representation_aggregate_view_slice(has_existing_aggregate_view, @path[..], prefix_length)
 }
 

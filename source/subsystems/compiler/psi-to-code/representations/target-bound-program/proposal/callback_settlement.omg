@@ -190,8 +190,7 @@ machine find_requested_key_bsearch(
     span: u64
 ) -> u64
     requires len <= entries.length && low <= len && span <= len - low
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> len,
         false -> {
@@ -229,8 +228,7 @@ machine find_requested_key(
     len: u64,
     key: CallbackOpKey
 ) -> u64
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     find_requested_key_bsearch(entries, len, key, 0u64, len)
 }
 
@@ -239,8 +237,7 @@ machine insert_key_step(
     pos: u64
 )
     requires pos < entries.length
-    terminates by pos
-{
+    terminates by pos {
     transition (pos == 0u64) {
         true -> {},
         false -> {
@@ -266,8 +263,7 @@ machine build_requested_keys_loop(
     entries: @mutable [RequestedCallbackOp]
 ) -> u64
     requires key_count <= keys.length && idx <= key_count && cur_len <= entries.length
-    terminates by key_count - idx
-{
+    terminates by key_count - idx {
     transition (idx >= key_count) {
         true -> cur_len,
         false -> {
@@ -301,8 +297,7 @@ machine record_op_match(
     pos: u64,
     op_index: u64
 )
-    requires table_len <= entries.length
-{
+    requires table_len <= entries.length {
     transition (pos < table_len) {
         true -> {
             let prev: RequestedCallbackOp = entries[pos];
@@ -333,8 +328,7 @@ machine scan_terminal_ops_loop(
     entries: @mutable [RequestedCallbackOp]
 )
     requires op_count <= ops.length && idx <= op_count && table_len <= entries.length
-    terminates by op_count - idx
-{
+    terminates by op_count - idx {
     transition (idx >= op_count) {
         true -> {},
         false -> {
@@ -354,8 +348,7 @@ machine copy_requested_keys_loop(
     entries: @mutable [RequestedCallbackOp]
 )
     requires key_count <= keys.length && key_count <= entries.length && idx <= key_count
-    terminates by key_count - idx
-{
+    terminates by key_count - idx {
     match idx < key_count {
         false -> {},
         true -> {
@@ -376,8 +369,7 @@ machine requested_keys_nondecreasing(
     idx: u64
 ) -> bool
     requires count <= entries.length && idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -394,8 +386,7 @@ machine requested_keys_sift_down(
     root_index: u64
 )
     requires heap_size <= entries.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -431,8 +422,7 @@ machine requested_keys_heapify_loop(
     next_root: u64
 )
     requires heap_size <= entries.length && next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -448,8 +438,7 @@ machine requested_keys_extract_loop(
     heap_size: u64
 )
     requires heap_size <= entries.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -471,8 +460,7 @@ machine dedup_sorted_requested_keys_loop(
 ) -> u64
     requires count <= entries.length && read_idx <= count && write_idx <= read_idx && write_idx > 0u64
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx < count {
         false -> write_idx,
         true -> {
@@ -495,8 +483,7 @@ machine build_requested_keys_heapsort(
     entries: @mutable [RequestedCallbackOp]
 ) -> u64
     requires key_count <= keys.length && key_count <= entries.length
-    ensures result <= key_count
-{
+    ensures result <= key_count {
     match key_count == 0u64 {
         true -> 0u64,
         false -> {
@@ -525,8 +512,7 @@ public machine build_callback_terminal_operations(
     op_count: u64,
     out_entries: @mutable [RequestedCallbackOp]
 ) -> u64
-    requires key_count <= keys.length && op_count <= ops.length
-{
+    requires key_count <= keys.length && op_count <= ops.length {
     transition (out_entries.length >= CALLBACK_TABLE_OVERFLOW) {
         true -> CALLBACK_TABLE_OVERFLOW,
         false -> {
@@ -551,8 +537,7 @@ machine requested_keys_strictly_sorted(
     i: u64
 ) -> bool
     requires table_len <= entries.length && i >= 1u64 && i <= table_len
-    terminates by table_len - i
-{
+    terminates by table_len - i {
     transition (i >= table_len) {
         true -> true,
         false -> {
@@ -570,8 +555,7 @@ public machine find_callback_operation(
     machine_id: u64,
     operation_id: u64
 ) -> CallbackOpLookupResult
-    requires table_len <= entries.length
-{
+    requires table_len <= entries.length {
     let ordered: bool = match table_len <= 1u64 {
         true -> true,
         false -> requested_keys_strictly_sorted(entries, table_len, 1u64)
@@ -604,8 +588,7 @@ machine find_selection_for_boundary_loop(
     found_idx: u64
 ) -> u64
     requires sel_count <= selections.length && idx <= sel_count && found_count <= idx && found_idx <= sel_count
-    terminates by sel_count - idx
-{
+    terminates by sel_count - idx {
     transition (idx >= sel_count) {
         true -> {
             transition (found_count == 1u64) {
@@ -628,8 +611,7 @@ machine find_selection_for_boundary(
     boundary_id: u64,
     idx: u64
 ) -> u64
-    requires sel_count <= selections.length && idx <= sel_count
-{
+    requires sel_count <= selections.length && idx <= sel_count {
     find_selection_for_boundary_loop(selections, sel_count, boundary_id, idx, 0u64, sel_count)
 }
 
@@ -667,8 +649,7 @@ machine find_unique_calling_app_loop(
     found_idx: u64
 ) -> u64
     requires calling_count <= calling.length && idx <= calling_count && found_idx <= calling_count
-    terminates by calling_count - idx
-{
+    terminates by calling_count - idx {
     transition (idx >= calling_count) {
         true -> {
             transition (found_count == 1u64 && found_idx < calling_count) {
@@ -789,8 +770,7 @@ machine collect_app_keys_loop(
     keys: @mutable [CallbackOpKey]
 )
     requires app_count <= apps.length && app_count <= keys.length && idx <= app_count
-    terminates by app_count - idx
-{
+    terminates by app_count - idx {
     transition (idx >= app_count) {
         true -> {},
         false -> {
@@ -811,8 +791,7 @@ machine settle_one_native_callback(
     out_len: u64,
     out: @mutable [NativeCallbackPlacement]
 ) -> CallbackPlacementOutcome
-    requires calling_count <= calling.length && out_len <= out.length
-{
+    requires calling_count <= calling.length && out_len <= out.length {
     transition (!app.entry_admitted) {
         true -> CallbackPlacementOutcome { status: CB_ERR_ENTRY_NOT_ADMITTED, len: out_len },
         false -> {
@@ -913,8 +892,7 @@ machine settle_native_callbacks_loop(
         && calling_count <= calling.length
         && idx <= app_count
         && out_len <= out.length
-    terminates by app_count - idx
-{
+    terminates by app_count - idx {
     transition (idx >= app_count) {
         true -> CallbackPlacementOutcome { status: CB_OK, len: out_len },
         false -> {
@@ -1012,8 +990,7 @@ public machine settle_native_callback_placements_with_scratch(
     table_scratch: @mutable [RequestedCallbackOp],
     out: @mutable [NativeCallbackPlacement]
 ) -> CallbackPlacementOutcome
-    requires app_count <= apps.length && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length
-{
+    requires app_count <= apps.length && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length {
     transition (app_count == 0u64) {
         true -> CallbackPlacementOutcome { status: CB_OK, len: 0u64 },
         false -> {
@@ -1058,8 +1035,7 @@ public machine settle_native_callback_placements(
     calling_count: u64,
     out: @mutable [NativeCallbackPlacement]
 ) -> CallbackPlacementOutcome
-    requires app_count <= apps.length && app_count <= 16u64 && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length
-{
+    requires app_count <= apps.length && app_count <= 16u64 && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length {
     mutable keys: [CallbackOpKey; 16];
     mutable table: [RequestedCallbackOp; 16];
     settle_native_callback_placements_with_scratch(
@@ -1097,8 +1073,7 @@ machine settle_installed_reg_callbacks_loop(
         && reg.callback_count <= app_count - reg.first_callback
         && cb_offset <= reg.callback_count
         && out_len <= out.length
-    terminates by reg.callback_count - cb_offset
-{
+    terminates by reg.callback_count - cb_offset {
     transition (cb_offset >= reg.callback_count) {
         true -> {
             transition (timer_count != 1u64) {
@@ -1217,8 +1192,7 @@ public machine settle_installed_callback_placements(
     requires app_count <= apps.length
         && calling_count <= calling.length
         && reg.first_callback <= app_count
-        && reg.callback_count <= app_count - reg.first_callback
-{
+        && reg.callback_count <= app_count - reg.first_callback {
     let reg_idx: u64 = find_unique_calling_app_loop(
         calling,
         calling_count,
@@ -1252,8 +1226,7 @@ machine count_closed_realizations_loop(
     acc: u64
 ) -> u64
     requires calling_count <= calling.length && idx <= calling_count && acc <= idx
-    terminates by calling_count - idx
-{
+    terminates by calling_count - idx {
     transition (idx >= calling_count) {
         true -> acc,
         false -> {
@@ -1277,8 +1250,7 @@ machine find_matching_import_row_loop(
     found_idx: u64
 ) -> CallbackOpLookupResult
     requires row_count <= rows.length && idx <= row_count && found_count <= idx && found_idx <= row_count
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     transition (idx >= row_count) {
         true -> CallbackOpLookupResult {
                 found: found_count == 1u64,
@@ -1303,8 +1275,7 @@ machine collect_occ_keys_loop(
     keys: @mutable [CallbackOpKey]
 )
     requires occ_count <= occs.length && occ_count <= keys.length && idx <= occ_count
-    terminates by occ_count - idx
-{
+    terminates by occ_count - idx {
     transition (idx >= occ_count) {
         true -> {},
         false -> {
@@ -1342,8 +1313,7 @@ machine settle_registrar_imports_loop(
         && calling_count <= calling.length
         && idx <= occ_count
         && row_count <= rows.length
-    terminates by occ_count - idx
-{
+    terminates by occ_count - idx {
     transition (idx >= occ_count) {
         true -> CB_OK,
         false -> {
@@ -1484,8 +1454,7 @@ public machine settle_callback_registrar_imports_with_scratch(
         && op_count <= ops.length
         && sel_count <= selections.length
         && calling_count <= calling.length
-        && row_count <= rows.length
-{
+        && row_count <= rows.length {
     transition (occ_count == 0u64) {
         true -> CB_OK,
         false -> {
@@ -1541,8 +1510,7 @@ public machine settle_callback_registrar_imports(
         && op_count <= ops.length
         && sel_count <= selections.length
         && calling_count <= calling.length
-        && row_count <= rows.length
-{
+        && row_count <= rows.length {
     mutable keys: [CallbackOpKey; 16];
     mutable table: [RequestedCallbackOp; 16];
     settle_callback_registrar_imports_with_scratch(

@@ -54,8 +54,7 @@ public const FREL_NE: u8 = 5u8;
 machine i32_le(
     v: i64
 ) -> [u8; 4]
-    requires v >= -2147483648i64 && v <= 2147483647i64
-{
+    requires v >= -2147483648i64 && v <= 2147483647i64 {
     let raw: u32 = match v >= 0i64 {
         true -> v as u32,
         _ -> (4294967296i64 + v) as u32
@@ -66,8 +65,7 @@ machine i32_le(
 machine i8_byte(
     v: i64
 ) -> u8
-    requires v >= -128i64 && v <= 127i64
-{
+    requires v >= -128i64 && v <= 127i64 {
     match v >= 0i64 {
         true -> v as u8,
         _ -> (256i64 + v) as u8
@@ -80,8 +78,7 @@ machine p1(
     b0: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match pos < out.length {
         true -> {
             out[pos] = b0;
@@ -98,8 +95,7 @@ machine p2(
     b1: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 2u64 && pos <= out.length - 2u64 {
         true -> {
             out[pos] = b0;
@@ -118,8 +114,7 @@ machine p3(
     b2: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 3u64 && pos <= out.length - 3u64 {
         true -> {
             out[pos] = b0;
@@ -140,8 +135,7 @@ machine p4(
     b3: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 4u64 && pos <= out.length - 4u64 {
         true -> {
             out[pos] = b0;
@@ -164,8 +158,7 @@ machine p5(
     b4: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 5u64 && pos <= out.length - 5u64 {
         true -> {
             out[pos] = b0;
@@ -185,8 +178,7 @@ machine p_u32(
     v: u32
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
     p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
 }
@@ -197,8 +189,7 @@ machine p_i32(
     v: i64
 ) -> |sfe|::AppendResult
     requires pos <= out.length && v >= -2147483648i64 && v <= 2147483647i64
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let b: [u8; 4] = i32_le(v);
     p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
 }
@@ -210,8 +201,7 @@ machine append_imul(
     dst: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     p4(out, pos, |sfe|::rex64(dst, 0u8, src), 15u8, 175u8, |sfe|::modrm(3u8, dst, src))
 }
 
@@ -221,8 +211,7 @@ machine append_idiv(
     divisor: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && divisor < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     p5(out, pos, 72u8, 153u8, |sfe|::rex64(0u8, 0u8, divisor), 247u8, |sfe|::modrm(3u8, 7u8, divisor))
 }
 
@@ -235,8 +224,7 @@ public machine encode_materialize_i64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition self_clear_zero {
         true -> {
             transition bits == 0u64 {
@@ -293,8 +281,7 @@ public machine encode_extend_scalar(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition kind <= EXT_ZEXT_U32 {
         true -> {
             let wide: bool = kind == EXT_SEXT_I8 || kind == EXT_SEXT_I16 || kind == EXT_SEXT_I32;
@@ -361,8 +348,7 @@ machine append_immediate_shift(
     count: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && register < 16u8 && operation < 8u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let prefix: u8 = |sfe|::rex(wide, 0u8, 0u8, register);
     let operand: u8 = |sfe|::modrm(3u8, operation, register);
     transition count == 1u8 {
@@ -387,8 +373,7 @@ public machine encode_extend_integer_word(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition bits >= 1u8 && bits < 64u8 {
         true -> {
             let count: u8 = 64u8 - bits;
@@ -425,8 +410,7 @@ public machine encode_saturating_form(
     regs: @[u8],
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let refused: |sfe|::AppendResult = |sfe|::AppendResult { ok: false, next_len: 0 };
     transition operation > |effects|::SAT_OP_MULTIPLY || carrier > |sizes|::INT_CARRIER_U64 || regs.length < 3 {
         true -> refused,
@@ -462,8 +446,7 @@ machine append_cmov64(
     dst: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && src < 16 && dst < 16
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     p4(out, pos, |sfe|::rex64(dst, 0, src), 15, cc, |sfe|::modrm(3, dst, src))
 }
 
@@ -476,8 +459,7 @@ machine append_clamp(
     cc: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && val < 16 && scratch < 16
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let b: [u8; 8] = |cb|::u64_to_le_bytes(bound);
     let load: |sfe|::AppendResult = p2(out, pos, 72u8 | (scratch >> 3u8), 184u8 | (scratch & 7u8));
     let lo: |sfe|::AppendResult = p4(out, load.next_len, b[0], b[1], b[2], b[3]);
@@ -497,8 +479,7 @@ machine append_saturating(
     scratch: u8
 ) -> |sfe|::AppendResult
     requires l < 16 && r < 16 && dst < 16 && scratch < 16
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let alu: u8 = match operation == |effects|::SAT_OP_ADD {
         true -> 1,
         false -> 41
@@ -607,8 +588,7 @@ public machine encode_trapping_binary(
     scratch: u8,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let carrier: u8 = match bits {
         8 ->
             match signed {
@@ -647,8 +627,7 @@ public machine encode_trapping_integer_form(
     regs: @[u8],
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let refused: |sfe|::AppendResult = |sfe|::AppendResult { ok: false, next_len: 0 };
     transition primitive > |effects|::TRAP_OP_SHIFT_RIGHT || carrier > |sizes|::INT_CARRIER_U64 {
         true -> refused,
@@ -674,8 +653,7 @@ machine append_trapping(
     shape: |effects|::TrappingShape,
     regs: @[u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let refused: |sfe|::AppendResult = |sfe|::AppendResult { ok: false, next_len: 0 };
     transition {
         regs.length == 3 -> {
@@ -723,8 +701,7 @@ machine append_trapping_division(
     divisor: u8
 ) -> |sfe|::AppendResult
     requires divisor < 16
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     // TEST divisor,divisor / JNE +2 / UD2. Reject zero before DIV or IDIV.
     let test: |sfe|::AppendResult = |sfe|::append_rr64(out, 0, 133, divisor, divisor);
     let nonzero: |sfe|::AppendResult = p4(out, test.next_len, 117, 2, 15, 11);
@@ -775,8 +752,7 @@ machine append_trapping_arithmetic(
     scratch: u8
 ) -> |sfe|::AppendResult
     requires lhs < 16 && rhs < 16 && dst < 16 && scratch < 16
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let copied: |sfe|::AppendResult = |sfe|::append_rr64(out, 0, 137, lhs, dst);
     let result_op: |sfe|::AppendResult = match shape.arith {
         0 -> |sfe|::append_rr64(out, copied.next_len, 1, rhs, dst),
@@ -799,8 +775,7 @@ machine append_trapping_shift(
     scratch: u8
 ) -> |sfe|::AppendResult
     requires value < 16 && count < 16 && dst < 16 && scratch < 16
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     // CMP count,width / JB +2 / UD2. The unsigned comparison also
     // rejects negative counts after sign extension.
     let cmp: |sfe|::AppendResult = p4(out, 0, |sfe|::rex64(0, 0, count), 131, |sfe|::modrm(3, 7, count), shape.width);
@@ -835,8 +810,7 @@ machine append_range_check(
     scratch: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && dst < 16 && scratch < 16
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let checked: |sfe|::AppendResult = match shape.range_kind {
         |effects|::RANGE_HIGH_BITS -> {
             match shape.range_param < 64 {
@@ -871,8 +845,7 @@ public machine encode_copy_i64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match src == dst {
         true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
         _ -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst)
@@ -885,8 +858,7 @@ public machine encode_compare_i64_imm(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let v: i64 = imm as i64;
     transition v >= -128i64 && v <= 127i64 {
         true -> p4(out, 0u64, |sfe|::rex64(0u8, 0u8, reg), 131u8, |sfe|::modrm(3u8, 7u8, reg), i8_byte(v)),
@@ -908,8 +880,7 @@ public machine encode_select_i64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires cc < 16u8 && true_val < 16u8 && false_val < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition {
         dst == false_val -> p4(out, 0u64, |sfe|::rex64(dst, 0u8, true_val), 15u8, 64u8 | cc, |sfe|::modrm(3u8, dst, true_val)),
         dst == true_val -> p4(out, 0u64, |sfe|::rex64(dst, 0u8, false_val), 15u8, 64u8 | (cc ^ 1u8), |sfe|::modrm(3u8, dst, false_val)),
@@ -930,8 +901,7 @@ public machine encode_lea_reg(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires left < 16u8 && right < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let swap: bool = (left & 7u8) == 5u8 && (right & 7u8) != 5u8;
     let base: u8 = match swap {
         true -> right,
@@ -961,8 +931,7 @@ public machine encode_lea_scaled(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8 && index < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition shift >= 1u8 && shift <= 3u8 && index != 4u8 {
         true -> {
             let disp0: bool = (base & 7u8) == 5u8;
@@ -987,8 +956,7 @@ public machine encode_lea_imm(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let v: i64 = disp as i64;
     let d8: bool = v >= -128i64 && v <= 127i64;
     let sib: bool = (base & 7u8) == 4u8;
@@ -1023,8 +991,7 @@ public machine encode_subtract_i64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires lhs < 16u8 && rhs < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition {
         variant == 0u8 -> |sfe|::append_self_clear(out, 0u64, dst),
         variant == 1u8 -> |sfe|::append_rr64(out, 0u64, 41u8, rhs, dst),
@@ -1055,8 +1022,7 @@ public machine encode_multiply_i64_immediate(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires source < 16u8 && destination < 16u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let prefix: u8 = |sfe|::rex64(destination, 0u8, source);
     let operands: u8 = |sfe|::modrm(3u8, destination, source);
     transition {
@@ -1080,8 +1046,7 @@ public machine encode_multiply_i64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires lhs < 16u8 && rhs < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition {
         variant == 0u8 -> append_imul(out, 0u64, dst, dst),
         variant == 1u8 -> append_imul(out, 0u64, rhs, dst),
@@ -1105,8 +1070,7 @@ public machine encode_bitwise_reg(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires lhs < 16u8 && rhs < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition op <= BIT_XOR {
         true -> {
             let opc: u8 = match op == BIT_XOR {
@@ -1140,8 +1104,7 @@ public machine encode_bitwise_not(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |sfe|::AppendResult = match dst != src {
         true -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst),
         _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
@@ -1159,8 +1122,7 @@ machine append_input_copy(
     dst: u8
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition src == dst {
         true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
         _ -> {
@@ -1181,8 +1143,7 @@ public machine encode_bitwise_imm(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition op <= BIT_XOR {
         true -> {
             let ext: u8 = match op == BIT_AND {
@@ -1235,8 +1196,7 @@ public machine encode_shift_rotate_imm64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition op <= SH_ROR && shift >= 1u8 && shift <= 63u8 {
         true -> {
             let ext: u8 = match op == SH_LEFT {
@@ -1273,8 +1233,7 @@ public machine encode_rotate_right_i32_imm(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition shift >= 1u8 && shift <= 31u8 {
         true -> {
             let r0: |sfe|::AppendResult = append_input_copy(out, false, src, dst);
@@ -1295,8 +1254,7 @@ public machine encode_bmi2_shift64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && count < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition op <= SH_RIGHT_I {
         true -> {
             let pp: u8 = match op == SH_LEFT {
@@ -1332,8 +1290,7 @@ public machine encode_trailing_zeros(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |sfe|::AppendResult = match is_64 {
         true -> p4(out, 0u64, |sfe|::rex64(dst, 0u8, src), 15u8, 188u8, |sfe|::modrm(3u8, dst, src)),
         _ -> {
@@ -1376,8 +1333,7 @@ public machine encode_leading_zeros(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |sfe|::AppendResult = match is_64 {
         true -> p4(out, 0u64, |sfe|::rex64(dst, 0u8, src), 15u8, 189u8, |sfe|::modrm(3u8, dst, src)),
         _ -> {
@@ -1433,8 +1389,7 @@ public machine encode_swap_bytes(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition is_64 {
         true -> {
             let r0: |sfe|::AppendResult = match dst != src {
@@ -1470,8 +1425,7 @@ public machine encode_div_rem_mulhi(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires dividend < 16u8 && divisor < 16u8 && out_reg < 16u8 && rem_reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition dividend == 0u8 && out_reg == 0u8 && rem_reg == 2u8 && divisor != 2u8 {
         true -> {
             transition {
@@ -1577,8 +1531,7 @@ public machine emit_vex_0f_xmm_xmm(
     wide: bool
 ) -> |sfe|::AppendResult
     requires pos <= out.length && reg < 16u8 && vvvv < 16u8 && rm < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r_bar: u8 = match reg < 8u8 {
         true -> 128u8,
         _ -> 0u8
@@ -1605,8 +1558,7 @@ public machine encode_copy_float64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match dst == src {
         true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
         _ -> emit_vex_0f_xmm_xmm(out, 0u64, 0u8, 40u8, dst, 0u8, src, false)
@@ -1622,8 +1574,7 @@ public machine encode_scalar_float_binary(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires lhs < 16u8 && rhs < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition op <= FOP_MAX {
         true -> {
             let opc: u8 = match op == FOP_ADD {
@@ -1668,8 +1619,7 @@ public machine encode_scalar_float_unary(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let pp: u8 = match is_convert {
         true -> {
             match is_f32 {
@@ -1698,8 +1648,7 @@ machine emit_setcc_gpr8(
     dst: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match dst >= 8u8 {
         true -> p4(out, pos, 65u8, 15u8, cc_opcode, 192u8 | (dst & 7u8)),
         _ -> {
@@ -1720,8 +1669,7 @@ public machine encode_scalar_float_compare(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires lhs < 16u8 && rhs < 16u8 && dst_gpr < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition rel <= FREL_NE {
         true -> {
             let ucomi_pp: u8 = match is_f32 {
@@ -1801,8 +1749,7 @@ public machine encode_materialize_float_zero(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     emit_vex_0f_xmm_xmm(out, 0u64, 1u8, 239u8, dst, dst, dst, false)
 }
 
@@ -1813,8 +1760,7 @@ public machine encode_scalar_float_compare_flags(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires lhs < 16u8 && rhs < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let pp: u8 = match is_f32 {
         true -> 0u8,
         _ -> 1u8

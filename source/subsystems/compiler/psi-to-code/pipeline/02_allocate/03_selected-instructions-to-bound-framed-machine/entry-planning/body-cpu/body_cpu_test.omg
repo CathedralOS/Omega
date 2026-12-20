@@ -9,8 +9,7 @@ public trait BodyCpuTests {
 public data BodyCpuTestFn = machine() crashes? Trap;
 
 public machine run_body_cpu_test<const Test: BodyCpuTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -18,8 +17,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -31,8 +29,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -43,8 +40,7 @@ machine assert_true(
 
 public machine test_body_cpu_worklist_calls_and_alternative_families()
     satisfies BodyCpuTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine 1 directly calls Machine 2 (cycle back to 1) and Machine 2 executes FxStateRestore.
     let positions: [|cpu|::FunctionPosRow; 2] = [
         |cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 },
@@ -141,8 +137,7 @@ public machine test_body_cpu_worklist_calls_and_alternative_families()
 
 public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
     satisfies BodyCpuTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let positions: [|cpu|::FunctionPosRow; 1] = [|cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 }];
     let functions: [|cpu|::FunctionCpuRow; 1] = [|cpu|::FunctionCpuRow { machine_id: 1u64, frame_floating_control: false, forbids_masked_op: false, frame_effects: |cpu|::empty_effects(), instr_start: 0u64, instr_count: 1u64 }];
     let roots: [u64; 0] = [];
@@ -353,8 +348,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
 
 public machine test_callable_entry_transport_selection_and_domain_guards()
     satisfies BodyCpuTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let positions: [|cpu|::FunctionPosRow; 1] = [|cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 }];
     let functions: [|cpu|::FunctionCpuRow; 1] = [|cpu|::FunctionCpuRow { machine_id: 1u64, frame_floating_control: false, forbids_masked_op: false, frame_effects: |cpu|::empty_effects(), instr_start: 0u64, instr_count: 0u64 }];
     let instrs: [|cpu|::PhysicalInstrRow; 0] = [];
@@ -457,8 +451,7 @@ public machine test_callable_entry_transport_selection_and_domain_guards()
 
 public machine test_fixed_worker_ordinals_and_callable_targets()
     satisfies BodyCpuTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ordinals: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let filled: |entry|::FillOrdinalsResult = |entry|::fill_fixed_worker_ordinals(3u64, @mutable ordinals[..]);
     assert_eq_u64(filled.status, |entry|::ENTRY_STATUS_OK);
@@ -545,8 +538,7 @@ public machine test_fixed_worker_ordinals_and_callable_targets()
 
 public machine test_body_cpu_entrypoints_wiring()
     satisfies BodyCpuTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x64_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|cpu|::ARCH_X86_64);
     let a64_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|cpu|::ARCH_AARCH64);
     let rv64_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|cpu|::ARCH_RISCV64);

@@ -165,8 +165,7 @@ machine append_bytes(
     src: @[u8]
 ) -> AppendRange
     requires pos <= pool.length
-    ensures result.next_len <= pool.length
-{
+    ensures result.next_len <= pool.length {
     transition src.length > pool.length - pos {
         true -> AppendRange {
                 ok: false,
@@ -190,8 +189,7 @@ machine append_bytes(
         byte_index: u64
     )
         requires pos <= pool.length && src.length <= pool.length - pos && byte_index <= src.length
-        terminates by src.length - byte_index
-    {
+        terminates by src.length - byte_index {
         transition byte_index < src.length {
             true -> {
                 pool[pos + byte_index] = src[byte_index];
@@ -208,8 +206,7 @@ machine append_u16s(
     src: @[u16]
 ) -> AppendRange
     requires pos <= pool.length
-    ensures result.next_len <= pool.length
-{
+    ensures result.next_len <= pool.length {
     transition src.length > pool.length - pos {
         true -> AppendRange {
                 ok: false,
@@ -233,8 +230,7 @@ machine append_u16s(
         unit_index: u64
     )
         requires pos <= pool.length && src.length <= pool.length - pos && unit_index <= src.length
-        terminates by src.length - unit_index
-    {
+        terminates by src.length - unit_index {
         transition unit_index < src.length {
             true -> {
                 pool[pos + unit_index] = src[unit_index];
@@ -252,8 +248,7 @@ machine append_bytes2(
     b: @[u8]
 ) -> AppendRange
     requires pos <= pool.length
-    ensures result.next_len <= pool.length
-{
+    ensures result.next_len <= pool.length {
     let r1: AppendRange = append_bytes(pool, pos, a);
     transition !r1.ok {
         true -> r1,
@@ -279,8 +274,7 @@ machine append_indexed_name(
     suffix: @[u8]
 ) -> AppendRange
     requires pos <= pool.length && reg_index <= 31u8
-    ensures result.next_len <= pool.length
-{
+    ensures result.next_len <= pool.length {
     let r1: AppendRange = append_bytes(pool, pos, prefix);
     transition !r1.ok {
         true -> r1,
@@ -309,8 +303,7 @@ machine append_indexed_name(
         reg_number: u8
     ) -> AppendRange
         requires p <= pool.length && reg_number <= 31u8
-        ensures result.next_len <= pool.length
-    {
+        ensures result.next_len <= pool.length {
         transition reg_number < 10u8 {
             true -> {
                 let d: [u8; 1] = [48u8 + reg_number];
@@ -354,8 +347,7 @@ machine push_unit(
         && result.units <= 65535u64
         && result.views == cur.views
         && result.unit_pool == cur.unit_pool
-        && result.view_pool == cur.view_pool
-{
+        && result.view_pool == cur.view_pool {
     transition !cur.ok || cur.units >= units_out.length || cur.units >= 65535u64 {
         true -> PoolCursor {
                 ok: false,
@@ -407,8 +399,7 @@ machine push_unit_prefixed(
         && result.units <= 65535u64
         && result.views == cur.views
         && result.unit_pool == cur.unit_pool
-        && result.view_pool == cur.view_pool
-{
+        && result.view_pool == cur.view_pool {
     transition !cur.ok || cur.units >= units_out.length || cur.units >= 65535u64 {
         true -> PoolCursor {
                 ok: false,
@@ -464,8 +455,7 @@ machine push_view(
         && result.unit_pool <= unit_pool.length
         && result.views <= 65535u64
         && result.units == cur.units
-        && result.view_pool == cur.view_pool
-{
+        && result.view_pool == cur.view_pool {
     transition !cur.ok || cur.views >= views_out.length || cur.views >= 65535u64 {
         true -> PoolCursor {
                 ok: false,
@@ -565,8 +555,7 @@ machine emit_gpr(
         && result.unit_pool <= unit_pool.length
         && result.units <= 65535u64
         && result.views <= 65535u64
-        && result.view_pool == cur.view_pool
-{
+        && result.view_pool == cur.view_pool {
     let base_u: u16 = cur.units as u16;
     let kind: u8 = match is_rsp {
         true -> |rv|::UNIT_KIND_STACK_POINTER,
@@ -651,8 +640,7 @@ machine emit_all_gprs(
         && result.unit_pool <= unit_pool.length
         && result.units <= 65535u64
         && result.views <= 65535u64
-        && result.view_pool == cur.view_pool
-{
+        && result.view_pool == cur.view_pool {
     let c0: PoolCursor = emit_gpr(units_out, views_out, name_pool, unit_pool, cur, "rax", "eax", "ax", "al", true, "ah", false);
     transition !c0.ok || c0.units > 65500u64 || c0.views > 65500u64 {
         true -> PoolCursor {
@@ -708,8 +696,7 @@ machine emit_all_gprs(
             && result.unit_pool <= unit_pool.length
             && result.units <= 65535u64
             && result.views <= 65535u64
-            && result.view_pool == cur.view_pool
-    {
+            && result.view_pool == cur.view_pool {
         transition !cur.ok || cur.units > 65531u64 || cur.views > 65530u64 {
             true -> PoolCursor {
                     ok: false,
@@ -747,8 +734,7 @@ machine emit_xmm_loop(
         && result.units <= 65535u64
         && result.views <= 65535u64
         && result.view_pool == 0u64
-    terminates by 16u8 - reg_index
-{
+    terminates by 16u8 - reg_index {
     transition !cur.ok || reg_index >= 16u8 {
         true -> cur,
         _ -> {
@@ -889,8 +875,7 @@ machine emit_ymm_loop(
         && result.unit_pool <= unit_pool.length
         && result.views <= 65535u64
         && result.view_pool == 0u64
-    terminates by 16u8 - reg_index
-{
+    terminates by 16u8 - reg_index {
     transition !cur.ok || reg_index >= 16u8 {
         true -> cur,
         _ -> {
@@ -999,8 +984,7 @@ machine emit_zmm_loop(
         && result.units <= 65535u64
         && result.views <= 65535u64
         && result.view_pool == 0u64
-    terminates by 32u8 - reg_index
-{
+    terminates by 32u8 - reg_index {
     transition !cur.ok || reg_index >= 32u8 {
         true -> cur,
         _ -> {
@@ -1110,8 +1094,7 @@ machine emit_classes(
     cur: PoolCursor
 ) -> PoolCursor
     requires classes_out.length >= X86_CLASS_COUNT && cur.names <= name_pool.length && cur.view_pool <= view_pool.length
-    ensures result.names <= name_pool.length && result.view_pool <= view_pool.length && result.unit_pool == cur.unit_pool
-{
+    ensures result.names <= name_pool.length && result.view_pool <= view_pool.length && result.unit_pool == cur.unit_pool {
     let c0: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, cur, 0u16, "x86.gpr64");
     let c1: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c0, 1u16, "x86.gpr32");
     let c2: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c1, 2u16, "x86.gpr16");
@@ -1134,8 +1117,7 @@ machine emit_classes(
         cname: @[u8]
     ) -> PoolCursor
         requires (cid as u64) < classes_out.length && cur.names <= name_pool.length && cur.view_pool <= view_pool.length
-        ensures result.names <= name_pool.length && result.view_pool <= view_pool.length && result.unit_pool == cur.unit_pool
-    {
+        ensures result.names <= name_pool.length && result.view_pool <= view_pool.length && result.unit_pool == cur.unit_pool {
         transition !cur.ok {
             true -> cur,
             _ -> {
@@ -1193,8 +1175,7 @@ machine emit_classes(
     ) -> StepOut
         requires pos <= view_pool.length && view_index <= views.length
         ensures result.pos <= view_pool.length
-        terminates by views.length - view_index
-    {
+        terminates by views.length - view_index {
         transition view_index < views.length {
             true -> {
                 transition views[view_index].class_id == cid {
@@ -1221,8 +1202,7 @@ machine u16_in_slice(
     element_index: u64
 ) -> bool
     requires element_index <= vals.length
-    terminates by vals.length - element_index
-{
+    terminates by vals.length - element_index {
     transition element_index < vals.length {
         true -> {
             transition vals[element_index] == target {
@@ -1241,8 +1221,7 @@ machine append_complement(
     callee: @[u16]
 ) -> AppendRange
     requires pos <= unit_pool.length
-    ensures result.next_len <= unit_pool.length
-{
+    ensures result.next_len <= unit_pool.length {
     let walked: StepOut = walk(unit_pool, pos, fixed, callee, 0u16);
     transition !walked.ok {
         true -> AppendRange {
@@ -1266,8 +1245,7 @@ machine append_complement(
     ) -> StepOut
         requires pos <= unit_pool.length && unit_id <= 116u16
         ensures result.pos <= unit_pool.length
-        terminates by 116u16 - unit_id
-    {
+        terminates by 116u16 - unit_id {
         transition unit_id < 116u16 {
             true -> {
                 transition u16_in_slice(fixed, unit_id, 0u64) || u16_in_slice(callee, unit_id, 0u64) {
@@ -1301,8 +1279,7 @@ machine emit_conventions_and_reservations(
         && cur.names <= name_pool.length
         && cur.unit_pool <= unit_pool.length
         && cur.view_pool <= view_pool.length
-    ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool <= view_pool.length
-{
+    ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool <= view_pool.length {
     transition !cur.ok {
         true -> cur,
         _ -> {
@@ -1451,8 +1428,7 @@ machine emit_conventions_and_reservations(
         cur: PoolCursor
     ) -> PoolCursor
         requires res_out.length >= X86_RESERVATION_COUNT && cur.names <= name_pool.length && cur.unit_pool <= unit_pool.length
-        ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool == cur.view_pool
-    {
+        ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool == cur.view_pool {
         let u_mxcsr: [u16; 1] = [99u16];
         let u_rsp: [u16; 4] = [28u16, 29u16, 30u16, 31u16];
         let u_rip: [u16; 1] = [98u16];
@@ -1479,8 +1455,7 @@ machine emit_conventions_and_reservations(
         units: @[u16]
     ) -> PoolCursor
         requires reservation_index < res_out.length && cur.names <= name_pool.length && cur.unit_pool <= unit_pool.length
-        ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool == cur.view_pool
-    {
+        ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool == cur.view_pool {
         transition !cur.ok {
             true -> cur,
             _ -> {
@@ -1535,8 +1510,7 @@ public machine build_x86_64_physical_register_model(
     unit_pool_out: @mutable [u16],
     view_pool_out: @mutable [u16]
 ) -> X86PhysicalModelLayout
-    ensures result.name_pool_len <= name_pool_out.length && result.unit_pool_len <= unit_pool_out.length && result.view_pool_len <= view_pool_out.length
-{
+    ensures result.name_pool_len <= name_pool_out.length && result.unit_pool_len <= unit_pool_out.length && result.view_pool_len <= view_pool_out.length {
     transition units_out.length < X86_UNIT_COUNT || views_out.length < X86_VIEW_COUNT || classes_out.length < X86_CLASS_COUNT || convs_out.length < X86_CONVENTION_COUNT
             || res_out.length < X86_RESERVATION_COUNT {
         true -> fail_layout(),
@@ -1659,8 +1633,7 @@ public machine build_x86_64_physical_register_model(
 
     machine fail_layout(
     ) -> X86PhysicalModelLayout
-        ensures result.name_pool_len == 0u64 && result.unit_pool_len == 0u64 && result.view_pool_len == 0u64
-    {
+        ensures result.name_pool_len == 0u64 && result.unit_pool_len == 0u64 && result.view_pool_len == 0u64 {
         X86PhysicalModelLayout {
             ok: false,
             unit_count: 0u64,

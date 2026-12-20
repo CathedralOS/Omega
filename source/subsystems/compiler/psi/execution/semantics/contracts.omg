@@ -46,8 +46,7 @@ machine bsearch_decl_contract_step(
 ) -> u64
     requires low_index <= contracts.length
     requires remaining_span <= contracts.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> not_found,
         false -> {
@@ -91,8 +90,7 @@ public machine find_declaration_contract(
     len: u64,
     target_id: u64
 ) -> u64
-    requires len <= contracts.length
-{
+    requires len <= contracts.length {
     match len == 0u64 {
         true -> 0u64,
         false -> {
@@ -142,8 +140,7 @@ machine find_machine_summary_step(
 ) -> u64
     requires machine_index <= machines_count
     requires machines_count <= machines.length
-    terminates by machines_count - machine_index
-{
+    terminates by machines_count - machine_index {
     transition machine_index == machines_count {
         true -> machines_count,
         false -> {
@@ -163,8 +160,7 @@ machine find_boundary_summary_step(
 ) -> u64
     requires boundary_index <= boundaries_count
     requires boundaries_count <= boundaries.length
-    terminates by boundaries_count - boundary_index
-{
+    terminates by boundaries_count - boundary_index {
     transition boundary_index == boundaries_count {
         true -> boundaries_count,
         false -> {
@@ -193,8 +189,7 @@ public machine invocation_machine_contract(
     required_id: u64
 ) -> MachineContractLookup
     requires machines_len <= machines.length
-    requires decl_len <= decl_contracts.length
-{
+    requires decl_len <= decl_contracts.length {
     let machine_index: u64 = find_machine_summary_step(machines, 0u64, machines_len, callee);
     transition machine_index < machines_len {
         false -> MachineContractLookup { found: false, is_declaration_contract: false, index: 0u64 },
@@ -242,8 +237,7 @@ public machine invocation_requires_span(
 ) -> SpanLookup
     requires machines_len <= machines.length
     requires boundaries_len <= boundaries.length
-    requires decl_len <= decl_contracts.length
-{
+    requires decl_len <= decl_contracts.length {
     transition target_kind == TARGET_MACHINE {
         true -> {
             let lookup: MachineContractLookup = invocation_machine_contract(
@@ -328,8 +322,7 @@ public machine callable_structural_params_span(
     target_id: u64
 ) -> SpanLookup
     requires machines_len <= machines.length
-    requires boundaries_len <= boundaries.length
-{
+    requires boundaries_len <= boundaries.length {
     transition target_kind == TARGET_MACHINE {
         true -> {
             let machine_index: u64 = find_machine_summary_step(machines, 0u64, machines_len, target_id);
@@ -382,8 +375,7 @@ public machine invocation_structural_params_span(
 ) -> SpanLookup
     requires machines_len <= machines.length
     requires boundaries_len <= boundaries.length
-    requires decl_len <= decl_contracts.length
-{
+    requires decl_len <= decl_contracts.length {
     transition target_kind == TARGET_MACHINE {
         true -> {
             let lookup: MachineContractLookup = invocation_machine_contract(

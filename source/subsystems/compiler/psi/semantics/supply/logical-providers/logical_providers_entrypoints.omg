@@ -12,8 +12,7 @@ public machine logical_providers_match_declared_guarantees(
     ensures: @[|conservation|::ConservationClause]
 ) -> u8
     requires guarantees_len <= guarantees.length
-    requires map_len <= mappings.length
-{
+    requires map_len <= mappings.length {
     |conservation|::match_declared_guarantees(guarantees, guarantees_len, mappings, map_len, ensures)
 }
 

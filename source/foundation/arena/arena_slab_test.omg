@@ -44,8 +44,7 @@ public trait ArenaSlabTests {
 public data ArenaSlabTestFn = machine(bufs: @mutable ArenaSlabTestBufs) crashes? Trap;
 
 public machine with_arena_slab_bufs<const Test: ArenaSlabTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ArenaSlabTestBufs;
     Test(@mutable bufs);
 }
@@ -53,17 +52,17 @@ public machine with_arena_slab_bufs<const Test: ArenaSlabTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -72,8 +71,7 @@ public machine test_extent_ledger_conservation_and_refusals(
     bufs: @mutable ArenaSlabTestBufs
 )
     satisfies ArenaSlabTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive: grant -> 2x grow -> 2x grow -> release -> exact conservation.
     mutable ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
     mutable ext1: |slab|::SlabExtent = |slab|::extent_grant(@mutable ledger, 4096u64);
@@ -121,8 +119,7 @@ public machine test_token_stream_view_stack_and_extent_grow(
     bufs: @mutable ArenaSlabTestBufs
 )
     satisfies ArenaSlabTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable view: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_STACK, 128u64, 0u32);
     require_true(view.ok && view.mode == |slab|::SLAB_MODE_STACK);
     let pushed1: bool = push_tokens(
@@ -192,8 +189,7 @@ public machine test_token_stream_view_stack_and_extent_grow(
         limit: u64
     ) -> bool
         requires index <= limit
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             true ->
                 match |slab|::ts_view_push(view, kinds, starts, lengths, 7u16, index, 4u64) {
@@ -209,8 +205,7 @@ public machine test_program_view_widened_u32_and_rehash_grow(
     bufs: @mutable ArenaSlabTestBufs
 )
     satisfies ArenaSlabTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     clear_buckets(@mutable bufs.prog_src_buckets[..], 0u64);
     mutable view: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_STACK, 64u32, 128u32, 0u32);
     require_true(view.ok && view.mode == |slab|::SLAB_MODE_STACK);
@@ -273,8 +268,7 @@ public machine test_program_view_widened_u32_and_rehash_grow(
         index: u64
     )
         requires index <= buckets.length
-        terminates by buckets.length - index
-    {
+        terminates by buckets.length - index {
         transition index < buckets.length {
             true -> {
                 buckets[index] = 0u32;
@@ -293,8 +287,7 @@ public machine test_program_view_widened_u32_and_rehash_grow(
         limit: u64
     ) -> bool
         requires current <= limit + 1u64 && limit <= 600u64
-        terminates by limit + 1u64 - current
-    {
+        terminates by limit + 1u64 - current {
         transition current <= limit {
             true -> {
                 let decl_id: u32 = |slab|::prog_view_push_decl(view, kinds, hashes, buckets, 1u8, current * 1000003u64);
@@ -312,8 +305,7 @@ public machine test_output_view_encodings_fixups_file_mode_and_grow(
     bufs: @mutable ArenaSlabTestBufs
 )
     satisfies ArenaSlabTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
     mutable view: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 32u64, 4u64, 0u32);
     require_true(view.ok && |slab|::out_view_has_room(@view, 32u64));
@@ -381,8 +373,7 @@ public machine test_image_view_unrolled_copy_zero_and_grow(
     bufs: @mutable ArenaSlabTestBufs
 )
     satisfies ArenaSlabTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 64u64, 0u32);
     require_true(view.ok);

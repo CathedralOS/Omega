@@ -24,8 +24,7 @@ public machine clear_in_process_parses(
     store: @mutable RetainedParseStore
 )
     reaches none
-    ensures store.count == 0
-{
+    ensures store.count == 0 {
     store.count = 0;
 }
 
@@ -44,8 +43,7 @@ machine find_position(
     reaches none
     requires low <= high, high <= entries.length
     ensures result.index <= entries.length
-    terminates by high - low
-{
+    terminates by high - low {
     match low == high {
         true -> StorePosition { index: low, .. },
         false -> {
@@ -77,8 +75,7 @@ public machine lookup_retained_parse_in_slice(
     sources: @[u8],
     source: @[u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     let position: StorePosition = find_position(entries, key, 0, entries.length);
     match position.unit_id != 0 && position.index < entries.length {
         false -> 0,
@@ -100,8 +97,7 @@ public machine lookup_retained_parse(
     source: @[u8]
 ) -> u64
     reaches none
-    requires store.count <= MAX_IN_PROCESS_UNITS
-{
+    requires store.count <= MAX_IN_PROCESS_UNITS {
     lookup_retained_parse_in_slice(@store.entries[0..store.count], key, sources, source)
 }
 
@@ -115,8 +111,7 @@ public machine insert_retained_parse_sorted_into(
     reaches none
     requires slot.unit_id > 0
     requires count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match entries.length == 0 {
         true -> 0,
         false -> {
@@ -152,8 +147,7 @@ public machine insert_retained_parse_sorted_into(
         index: u64
     )
         requires start <= index, index < entries.length
-        terminates by index - start
-    {
+        terminates by index - start {
         transition start < index {
             false -> {},
             true -> {
@@ -169,8 +163,7 @@ public machine insert_retained_parse_sorted_into(
         end: u64
     )
         requires index <= end, end < entries.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition index < end {
             false -> {},
             true -> {
@@ -188,8 +181,7 @@ public machine insert_retained_parse_sorted(
     reaches none
     requires slot.unit_id > 0
     requires store.count <= MAX_IN_PROCESS_UNITS
-    ensures store.count <= MAX_IN_PROCESS_UNITS
-{
+    ensures store.count <= MAX_IN_PROCESS_UNITS {
     let count: u64 = store.count;
     store.count = insert_retained_parse_sorted_into(@mutable store.entries[..], count, slot);
 }
@@ -259,8 +251,7 @@ public machine load_retained_parses_in_slice(
     requests: @[|files|::LoadedSourceRecord],
     units: @mutable [u64]
 )
-    requires requests.length == units.length
-{
+    requires requests.length == units.length {
     mutable enc: |dde|::DomainDigestEncoder;
     load(entries, identity_bytes, identities, sources, requests, units, @mutable enc, 0)
 
@@ -275,8 +266,7 @@ public machine load_retained_parses_in_slice(
         index: u64
     )
         requires requests.length == units.length, index <= requests.length
-        terminates by requests.length - index
-    {
+        terminates by requests.length - index {
         transition index < requests.length {
             false -> {},
             true -> {
@@ -312,8 +302,7 @@ public machine load_retained_parses(
     requests: @[|files|::LoadedSourceRecord],
     units: @mutable [u64]
 )
-    requires requests.length == units.length, store.count <= MAX_IN_PROCESS_UNITS
-{
+    requires requests.length == units.length, store.count <= MAX_IN_PROCESS_UNITS {
     load_retained_parses_in_slice(@store.entries[0..store.count], identity_bytes, identities, sources, requests, units)
 }
 
@@ -327,8 +316,7 @@ public machine store_retained_parses_into(
     units: @[u64]
 ) -> u64
     requires requests.length == units.length, count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     mutable enc: |dde|::DomainDigestEncoder;
     save(entries, count, identity_bytes, identities, sources, requests, units, @mutable enc, 0)
 
@@ -345,8 +333,7 @@ public machine store_retained_parses_into(
     ) -> u64
         requires requests.length == units.length, index <= requests.length, count <= entries.length
         ensures result <= entries.length
-        terminates by requests.length - index
-    {
+        terminates by requests.length - index {
         match index < requests.length {
             false -> count,
             true -> {
@@ -368,8 +355,7 @@ machine save_one_into(
     enc: @mutable |dde|::DomainDigestEncoder
 ) -> u64
     requires count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match unit > 0 {
         false -> count,
         true ->
@@ -393,8 +379,7 @@ public machine store_retained_parses(
     units: @[u64]
 )
     requires requests.length == units.length, store.count <= MAX_IN_PROCESS_UNITS
-    ensures store.count <= MAX_IN_PROCESS_UNITS
-{
+    ensures store.count <= MAX_IN_PROCESS_UNITS {
     let count: u64 = store.count;
     store.count = store_retained_parses_into(@mutable store.entries[..], count, identity_bytes, identities, sources, requests, units);
 }

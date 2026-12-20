@@ -439,8 +439,7 @@ machine copy_bytes_range(
         src_cursor: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: dst_cursor },
             _ ->
@@ -644,8 +643,7 @@ machine encode_canon_opt_list(
         opt_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
             _ ->

@@ -119,8 +119,7 @@ machine calls_sorted_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= calls.length
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     match idx < calls.length {
         false -> true,
         true ->
@@ -147,8 +146,7 @@ machine bs_call_site(
     span: u64
 ) -> UniqueCallLookup
     requires lo <= calls.length && span <= calls.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> UniqueCallLookup { found: false, index: 0u64 },
         false -> {
@@ -206,8 +204,7 @@ machine linear_unique_call(
     found_idx: u64
 ) -> UniqueCallLookup
     requires idx <= calls.length
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     match idx >= calls.length {
         true -> UniqueCallLookup { found: found, index: found_idx },
         false ->

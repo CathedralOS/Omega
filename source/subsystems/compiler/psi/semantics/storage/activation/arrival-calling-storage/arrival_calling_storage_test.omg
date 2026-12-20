@@ -11,8 +11,7 @@ public trait PsiSemanticsArrivalCallingStorageTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine zero_valid_and_descriptor_access_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plain_scalar: |zero|::ZeroValidScalarDecl = |zero|::ZeroValidScalarDecl {
         shape_kind: |zero|::SHAPE_PRIMITIVE_SCALAR,
         has_scalar_restriction: false,
@@ -154,8 +152,7 @@ public machine zero_valid_and_descriptor_access_test()
 
 public machine arrival_storage_names_and_forwarding_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let places: [|arrival|::PlaceDecl; 2] = [
         |arrival|::PlaceDecl {
             place_id: 100u64,
@@ -235,8 +232,7 @@ public machine arrival_storage_names_and_forwarding_test()
 
 public machine calling_storage_extents_and_slots_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 1: Record with 2 fields -> Type 2 (FixedArray app=77 -> Type 3 leaf) & Type 4 (FixedArray app=55 -> Type 3)
     // Type 5: Record with private_callback_demands = true (nested inside Type 1 via field 2)
     let types: [|calling|::ForeignTypeRow; 5] = [
@@ -375,8 +371,7 @@ data CallbackChain {
 
 public machine deep_callback_storage_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable chain: CallbackChain = CallbackChain { .. };
     fill(@mutable chain.types[..], @mutable chain.fields[..], 0u64);
     chain.types[129u64].field_len = 0u64;
@@ -405,8 +400,7 @@ public machine deep_callback_storage_test()
         fuel: u64
     ) -> u8
         requires depth <= 130u64
-        requires words <= 5u64
-    {
+        requires words <= 5u64 {
         |calling|::callback_storage_has_slots(@chain.types[..], @chain.fields[..], 1u64, @mutable chain.frames[..depth], @mutable chain.clear[..words], fuel)
     }
 
@@ -418,8 +412,7 @@ public machine deep_callback_storage_test()
         requires types.length == fields.length
         requires position <= types.length
         requires types.length <= 130u64
-        terminates by types.length - position
-    {
+        terminates by types.length - position {
         transition position < types.length {
             true -> {
                 types[position] = |calling|::ForeignTypeRow {
@@ -443,8 +436,7 @@ data WideRecord {
 
 public machine wide_record_extent_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|calling|::ForeignTypeRow; 3] = [
         |calling|::ForeignTypeRow {
             type_id: 91u64,
@@ -490,8 +482,7 @@ public machine wide_record_extent_test()
         position: u64
     )
         requires position <= fields.length
-        terminates by fields.length - position
-    {
+        terminates by fields.length - position {
         transition position < fields.length {
             true -> {
                 fields[position] = edge(50u64);
@@ -509,8 +500,7 @@ public machine wide_record_extent_test()
         expected: u8
     )
         requires types.length == 3u64 && capacity <= 3u64
-        crashes? Trap
-    {
+        crashes? Trap {
         let empty: |calling|::DfsStepFrame = |calling|::DfsStepFrame { .. };
         mutable stack: [|calling|::DfsStepFrame; 3] = [empty, empty, empty];
         mutable states: [u8; 3] = [0u8, 0u8, 0u8];
@@ -532,8 +522,7 @@ public machine wide_record_extent_test()
 
 public machine test_wired_arrival_calling_storage_entrypoints()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|acse|::acs_is_reading_borrow(|arrival|::ACCESS_SHARED));
     assert_true(!|acse|::acs_is_reading_borrow(|arrival|::ACCESS_OWNED));
     assert_true(|acse|::acs_access_admits_referent(|arrival|::ACCESS_SHARED, |arrival|::ACCESS_MUTABLE));
@@ -562,8 +551,7 @@ data LargeArrivalCallingScratch {
 
 public machine test_unbounded_4200_arrival_and_calling_storage()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeArrivalCallingScratch;
 
     // 1. arrival_storage::collect_storage_names on a 4,200-block sorted chain (> old 4096 cap).
@@ -683,8 +671,7 @@ public machine test_unbounded_4200_arrival_and_calling_storage()
         idx: u64
     )
         requires edges.length == 4199u64 && idx <= 4199u64
-        terminates by 4199u64 - idx
-    {
+        terminates by 4199u64 - idx {
         transition idx < 4199u64 {
             false -> {},
             true -> {
@@ -700,8 +687,7 @@ public machine test_unbounded_4200_arrival_and_calling_storage()
         idx: u64
     )
         requires types.length == 4200u64 && states.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {
@@ -737,8 +723,7 @@ public machine test_unbounded_4200_arrival_and_calling_storage()
         idx: u64
     )
         requires idx <= states.length
-        terminates by states.length - idx
-    {
+        terminates by states.length - idx {
         transition idx < states.length {
             false -> {},
             true -> {
@@ -755,8 +740,7 @@ public machine test_unbounded_4200_arrival_and_calling_storage()
         tail_private: bool
     )
         requires types.length == 4200u64 && fields.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {

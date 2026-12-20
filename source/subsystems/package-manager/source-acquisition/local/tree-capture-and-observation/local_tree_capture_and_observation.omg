@@ -133,8 +133,7 @@ machine increment_count_if(
     cond: bool
 ) -> u64
     requires base < 18446744073709551615u64
-    ensures result <= base + 1u64
-{
+    ensures result <= base + 1u64 {
     transition (cond) {
         true -> base + 1u64,
         false -> base
@@ -151,8 +150,7 @@ machine summarize_entries_slice_loop(
 ) -> CaptureSummary
     requires idx <= entries.length
     requires files <= idx
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> CaptureSummary {
                 valid: true,

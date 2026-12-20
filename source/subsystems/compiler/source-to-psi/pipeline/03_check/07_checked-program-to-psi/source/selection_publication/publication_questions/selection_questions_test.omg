@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_equal_u64(
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -50,8 +47,7 @@ machine assert_true(
 
 public machine test_dictionary_symbol_written_origin_and_callable_dedup()
     satisfies Stage07PublicationSelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(|declarations|::resolve_selection_purpose(true, true, 100u64, true, 100u64), |declarations|::PURPOSE_BUILD);
     assert_equal_u32(|declarations|::resolve_selection_purpose(true, true, 100u64, true, 200u64), |declarations|::PURPOSE_PRODUCT);
 
@@ -147,8 +143,7 @@ public machine test_dictionary_symbol_written_origin_and_callable_dedup()
 
 public machine test_local_binding_visibility_and_package_witness_scopes()
     satisfies Stage07PublicationSelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|declarations|::SymbolNodeRow; 6];
     // Slot 0: machine owning state 1.
     nodes[0u64] = |declarations|::SymbolNodeRow {
@@ -294,8 +289,7 @@ public machine test_local_binding_visibility_and_package_witness_scopes()
 
 public machine test_requirement_selections_call_origins_and_consent()
     satisfies Stage07PublicationSelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|questions|::RequirementSelectionEntry; 3];
     entries[0u64] = |questions|::RequirementSelectionEntry {
         caller_machine_id: 4u32,
@@ -413,8 +407,7 @@ public machine test_requirement_selections_call_origins_and_consent()
 
 public machine test_cleanup_bindings_build_sites_and_physical_joins()
     satisfies Stage07PublicationSelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable published_questions: [|questions|::PublishedQuestionKeyRow; 2];
     published_questions[0u64] = |questions|::PublishedQuestionKeyRow {
         lexical_owner_id: 10u32,
@@ -518,8 +511,7 @@ public machine test_cleanup_bindings_build_sites_and_physical_joins()
 
 public machine test_wired_all_selection_questions_entrypoints()
     satisfies Stage07PublicationSelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // declarations.omg through facade
     assert_equal_u32(|ep|::resolve_selection_purpose(true, true, 10u64, true, 10u64), |declarations|::PURPOSE_BUILD);
     assert_equal_u32(|ep|::resolve_selection_purpose(false, true, 10u64, true, 20u64), |declarations|::PURPOSE_PRODUCT);

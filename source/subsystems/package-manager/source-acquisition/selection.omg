@@ -62,8 +62,7 @@ machine segment_is_valid(
     forbid_drive_prefix: bool
 ) -> bool
     requires seg_start <= seg_end
-    requires seg_end <= path.length
-{
+    requires seg_end <= path.length {
     let seg_len: u64 = seg_end - seg_start;
     match seg_len == 0u64 {
         true -> false,
@@ -99,8 +98,7 @@ machine scan_canonical_components(
 ) -> bool
     requires idx <= path.length
     requires seg_start <= idx
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     match idx == path.length {
         true -> segment_is_valid(path, seg_start, idx, forbid_drive_prefix),
         false -> {
@@ -132,8 +130,7 @@ machine is_valid_utf8_from(
     idx: u64
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> true,
         true -> {
@@ -253,8 +250,7 @@ machine compare_path_spans_at(
     requires b.len <= pool.length - b.start
     requires offset <= a.len
     requires offset <= b.len
-    terminates by a.len - offset
-{
+    terminates by a.len - offset {
     match offset < a.len && offset < b.len {
         true -> {
             let ba: u8 = pool[a.start + offset];
@@ -296,8 +292,7 @@ machine search_capture_entries(
     requires target.len <= pool.length - target.start
     requires lo <= entries.length
     requires len <= entries.length - lo
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> PathSearchResult { found: false, index: lo },
         false -> {
@@ -342,8 +337,7 @@ machine insert_entry(
 )
     requires insert_at <= cursor
     requires cursor < entries.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -362,8 +356,7 @@ machine lookup_capture_entry(
     target: PathSpan
 ) -> PathSearchResult
     requires target.start <= pool.length
-    requires target.len <= pool.length - target.start
-{
+    requires target.len <= pool.length - target.start {
     match entries.length == 0u64 {
         true -> PathSearchResult { found: false, index: 0u64 },
         false -> {
@@ -419,8 +412,7 @@ machine capture_entries_strictly_sorted_and_valid(
 ) -> bool
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true -> {
@@ -456,8 +448,7 @@ public machine register_capture_entry(
 ) -> RequestInsertResult
     requires len <= entries.length
     requires path.start <= pool.length
-    requires path.len <= pool.length - path.start
-{
+    requires path.len <= pool.length - path.start {
     match obligation > OBLIGATION_OPTIONAL || !source_snapshot_path_is_canonical(@pool[path.start..path.start + path.len], false) || !capture_entries_strictly_sorted_and_valid(
             pool,
             @entries[..],
@@ -502,8 +493,7 @@ machine span_starts_with_loop(
     requires prefix.len <= pool.length - prefix.start
     requires prefix.len <= candidate.len
     requires byte_offset <= prefix.len
-    terminates by prefix.len - byte_offset
-{
+    terminates by prefix.len - byte_offset {
     match byte_offset >= prefix.len {
         true -> true,
         false ->
@@ -522,8 +512,7 @@ machine classify_sorted_prefix_relation(
     requires candidate.start <= pool.length
     requires candidate.len <= pool.length - candidate.start
     requires prefix.start <= pool.length
-    requires prefix.len <= pool.length - prefix.start
-{
+    requires prefix.len <= pool.length - prefix.start {
     match candidate.len <= prefix.len {
         true -> PREFIX_REL_POP,
         false ->
@@ -559,8 +548,7 @@ machine unwind_prefix_stack(
     requires candidate.start <= pool.length
     requires candidate.len <= pool.length - candidate.start
     requires stack_len <= prefix_stack.length
-    terminates by stack_len
-{
+    terminates by stack_len {
     match stack_len == 0u64 {
         true -> PrefixPopOutcome::Remaining { count: 0 },
         false -> {
@@ -606,8 +594,7 @@ machine declared_ancestor_from(
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
     requires offset <= path.len
-    terminates by path.len - offset
-{
+    terminates by path.len - offset {
     transition {
         offset >= path.len -> CaptureOverlap::Disjoint,
         pool[path.start + offset] != 47u8 -> declared_ancestor_from(pool, entries, path, offset + 1),
@@ -641,8 +628,7 @@ machine check_no_nested_monotonic_loop(
 ) -> CaptureOverlap
     requires entry_cursor <= entries.length
     requires stack_len <= prefix_stack.length
-    terminates by entries.length - entry_cursor
-{
+    terminates by entries.length - entry_cursor {
     transition entry_cursor < entries.length {
         false -> CaptureOverlap::Disjoint,
         true -> {
@@ -681,8 +667,7 @@ public machine validate_no_nested_capture_entries_with_scratch(
     entry_count: u64,
     prefix_stack_scratch: @mutable [u64]
 ) -> CaptureOverlap
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match capture_entries_strictly_sorted_and_valid(pool, entries, entry_count, 0u64) {
         false -> CaptureOverlap::Invalid,
         true ->
@@ -698,8 +683,7 @@ public machine validate_no_nested_capture_entries(
     entries: @[CaptureEntry],
     len: u64
 ) -> CaptureOverlap
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     mutable prefix_stack: [u64; 32];
     validate_no_nested_capture_entries_with_scratch(pool, entries, len, @mutable prefix_stack[..])
 }
@@ -710,8 +694,7 @@ machine fnv1a_64_step(
     hash: u64
 ) -> u64
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         true -> {
             let mixed: u64 = hash ^ (bytes[idx] as u64);
@@ -758,8 +741,7 @@ machine probe_selected_table(
     requires slots.length > 0u64
     requires slots.length <= 4294967295u64
     requires slot_idx < slots.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match steps_left == 0u64 {
         true -> LookupSlotResult { found: false, row_index: EMPTY_SLOT },
         false -> {
@@ -805,8 +787,7 @@ public machine lookup_selected_path(
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
     requires slots.length > 0u64
-    requires slots.length <= 4294967295u64
-{
+    requires slots.length <= 4294967295u64 {
     let hash: u64 = fnv1a_64(@pool[target.start..target.start + target.len]);
     let start_slot: u64 = hash % slots.length;
     probe_selected_table(pool, rows, row_count, slots, target, start_slot, slots.length)
@@ -827,8 +808,7 @@ public machine charge_and_insert_selected(
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
     requires slots.length > 0u64
-    requires slots.length <= 4294967295u64
-{
+    requires slots.length <= 4294967295u64 {
     match row_count >= row_limit {
         true -> SelectInsertResult {
                 status: SEL_ERR_ROW_LIMIT,

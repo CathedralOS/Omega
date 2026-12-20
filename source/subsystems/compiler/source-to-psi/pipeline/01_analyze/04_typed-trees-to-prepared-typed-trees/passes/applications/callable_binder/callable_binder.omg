@@ -119,8 +119,7 @@ public machine partition_bound_entries(
     requires static_parameter_count <= required_parameters.length
     requires static_parameter_count <= supplied_parameters.length
     ensures result.substitution_count <= substitutions.length
-    ensures result.correspondence_count <= corresponding_parameters.length
-{
+    ensures result.correspondence_count <= corresponding_parameters.length {
     let after_bound: PartitionedBindings = partition_bound_loop(bound_entries, bound_count, 0u64, substitutions, 0u64, corresponding_parameters, 0u64, false);
     append_parameter_correspondences_loop(
         required_parameters,
@@ -149,8 +148,7 @@ machine partition_bound_loop(
     requires correspondence_count <= corresponding_parameters.length
     ensures result.substitution_count <= substitutions.length
     ensures result.correspondence_count <= corresponding_parameters.length
-    terminates by bound_count - binding_index
-{
+    terminates by bound_count - binding_index {
     transition binding_index < bound_count {
         false -> PartitionedBindings {
                 substitution_count: substitution_count,
@@ -241,8 +239,7 @@ machine append_parameter_correspondences_loop(
     requires correspondence_count <= corresponding_parameters.length
     ensures result.substitution_count == substitution_count
     ensures result.correspondence_count <= corresponding_parameters.length
-    terminates by static_parameter_count - parameter_index
-{
+    terminates by static_parameter_count - parameter_index {
     transition parameter_index < static_parameter_count {
         false -> PartitionedBindings {
                 substitution_count: substitution_count,
@@ -293,8 +290,7 @@ public machine type_parameter_properties_match(
     application_multiplicities: @[u8],
     application_count: u64
 ) -> bool
-    requires application_count <= application_multiplicities.length
-{
+    requires application_count <= application_multiplicities.length {
     let demands_stronger: bool = required_multiplicity == MULTIPLICITY_AFFINE && supplied_multiplicity == MULTIPLICITY_UNRESTRICTED;
     match demands_stronger {
         false -> true,
@@ -313,8 +309,7 @@ machine all_applications_match_multiplicity_loop(
     expected_multiplicity: u8
 ) -> bool
     requires application_index <= application_count, application_count <= application_multiplicities.length
-    terminates by application_count - application_index
-{
+    terminates by application_count - application_index {
     transition application_index < application_count {
         false -> true,
         true ->
@@ -334,8 +329,7 @@ public machine contract_admits_types_only(
     fact_count: u64,
     expression_node_kinds: @[u8]
 ) -> bool
-    requires fact_count <= facts.length
-{
+    requires fact_count <= facts.length {
     match fact_count == 0u64 {
         true -> false,
         false -> check_facts_types_only_loop(facts, fact_count, 0u64, expression_node_kinds)
@@ -349,8 +343,7 @@ machine check_facts_types_only_loop(
     expression_node_kinds: @[u8]
 ) -> bool
     requires fact_index <= fact_count, fact_count <= facts.length
-    terminates by fact_count - fact_index
-{
+    terminates by fact_count - fact_index {
     transition fact_index < fact_count {
         false -> true,
         true -> {
@@ -376,8 +369,7 @@ machine check_nodes_types_only_loop(
     requires node_offset <= expression_node_kinds.length
     requires node_count <= expression_node_kinds.length - node_offset
     requires node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition node_index < node_count {
         false -> true,
         true -> {
@@ -402,8 +394,7 @@ machine resolve_carrier_identity(
     correspondence_count: u64
 ) -> u64
     requires substitution_count <= substitutions.length
-    requires correspondence_count <= corresponding_parameters.length
-{
+    requires correspondence_count <= corresponding_parameters.length {
     let substituted: u64 = match is_required_side {
         true -> lookup_substitution_loop(substitutions, substitution_count, 0u64, carrier_type_id),
         false -> carrier_type_id
@@ -418,8 +409,7 @@ machine lookup_substitution_loop(
     target_symbol: u64
 ) -> u64
     requires substitution_index <= substitution_count, substitution_count <= substitutions.length
-    terminates by substitution_count - substitution_index
-{
+    terminates by substitution_count - substitution_index {
     transition substitution_index < substitution_count {
         false -> target_symbol,
         true -> {
@@ -440,8 +430,7 @@ machine lookup_correspondence_tag_loop(
     is_required_side: bool
 ) -> u64
     requires correspondence_index <= correspondence_count, correspondence_count <= corresponding_parameters.length
-    terminates by correspondence_count - correspondence_index
-{
+    terminates by correspondence_count - correspondence_index {
     transition correspondence_index < correspondence_count {
         false -> target_symbol,
         true -> {
@@ -479,8 +468,7 @@ public machine compare_static_parameters(
     requires supplied_count <= supplied_parameters.length
     requires substitution_count <= substitutions.length
     requires correspondence_count <= corresponding_parameters.length
-    requires application_count <= application_multiplicities.length
-{
+    requires application_count <= application_multiplicities.length {
     match all_required_parameters_standard_loop(required_parameters, required_count, 0u64) {
         false -> StaticParameterCheckOutcome {
                 verdict: VERDICT_UNSERVED_FULL_INTERFACE,
@@ -519,8 +507,7 @@ machine all_required_parameters_standard_loop(
     parameter_index: u64
 ) -> bool
     requires parameter_index <= required_count, required_count <= required_parameters.length
-    terminates by required_count - parameter_index
-{
+    terminates by required_count - parameter_index {
     transition parameter_index < required_count {
         false -> true,
         true -> {
@@ -554,8 +541,7 @@ machine compare_static_parameters_loop(
     requires substitution_count <= substitutions.length
     requires correspondence_count <= corresponding_parameters.length
     requires application_count <= application_multiplicities.length
-    terminates by parameter_count - parameter_index
-{
+    terminates by parameter_count - parameter_index {
     transition parameter_index < parameter_count {
         false -> StaticParameterCheckOutcome {
                 verdict: VERDICT_OK,
@@ -678,8 +664,7 @@ public machine classify_binder_shape_preflight(
     required_count: u64,
     supplied_static_count: u64
 ) -> u8
-    requires required_count <= required_parameters.length
-{
+    requires required_count <= required_parameters.length {
     match {
         binder.has_conformance_bounds || binder.has_native_callback_params -> VERDICT_UNSERVED_FULL_INTERFACE,
         !all_required_parameters_standard_loop(required_parameters, required_count, 0u64) -> VERDICT_UNSERVED_FULL_INTERFACE,

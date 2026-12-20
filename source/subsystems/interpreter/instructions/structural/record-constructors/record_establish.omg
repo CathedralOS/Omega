@@ -37,8 +37,7 @@ machine sat_inc_8(
     n: u64
 ) -> u64
     requires n <= MAX_REC_FIELDS
-    ensures result <= MAX_REC_FIELDS
-{
+    ensures result <= MAX_REC_FIELDS {
     transition (n < MAX_REC_FIELDS) {
         true -> {
             n + 1u64
@@ -55,8 +54,7 @@ machine count_live_decls(
 ) -> u64
     requires idx <= MAX_REC_FIELDS
     requires acc <= MAX_REC_FIELDS
-    terminates by MAX_REC_FIELDS - idx
-{
+    terminates by MAX_REC_FIELDS - idx {
     transition (idx >= count || idx >= MAX_REC_FIELDS) {
         true -> acc,
         false -> {
@@ -113,8 +111,7 @@ machine match_fields_loop(
     requires scalars <= MAX_REC_FIELDS
     requires structs <= MAX_REC_FIELDS
     requires owners <= MAX_REC_FIELDS
-    terminates by MAX_REC_FIELDS - d_idx
-{
+    terminates by MAX_REC_FIELDS - d_idx {
     transition (d_idx >= d_len || d_idx >= MAX_REC_FIELDS) {
         true -> {
             transition (i_idx == i_len) {
@@ -168,8 +165,7 @@ machine inc_if(
     n: u64
 ) -> u64
     requires n <= MAX_REC_FIELDS
-    ensures result <= MAX_REC_FIELDS
-{
+    ensures result <= MAX_REC_FIELDS {
     transition (cond) {
         true -> sat_inc_8(n),
         false -> n
@@ -194,8 +190,7 @@ machine apply_init_field(
     requires scalars <= MAX_REC_FIELDS
     requires structs <= MAX_REC_FIELDS
     requires owners <= MAX_REC_FIELDS
-    terminates by MAX_REC_FIELDS - d_idx
-{
+    terminates by MAX_REC_FIELDS - d_idx {
     transition (f.kind == INIT_UNINIT) {
         true -> match_fields_loop(decls, d_idx + 1u64, d_len, inits, i_idx + 1u64, i_len, scalars, structs, owners),
         false -> {
@@ -251,8 +246,7 @@ machine count_live_decls_slice(
     requires decl_count <= decls.length
     requires decl_index <= decl_count
     requires live_count <= decl_index
-    terminates by decl_count - decl_index
-{
+    terminates by decl_count - decl_index {
     transition (decl_index >= decl_count) {
         true -> live_count,
         false -> {
@@ -282,8 +276,7 @@ machine match_fields_slice_loop(
     requires staged_scalars <= decl_index
     requires staged_structurals <= decl_index
     requires recorded_owners <= decl_index
-    terminates by decl_count - decl_index
-{
+    terminates by decl_count - decl_index {
     transition (decl_index >= decl_count) {
         true -> {
             transition (init_index == init_count) {

@@ -34,6 +34,7 @@ public data RegisterHomePlanHandle [copy] {
 
 public data FunctionFixedPrecoloredSegmentHomes [copy] {
     machine: u64;
+
     assignments: |rv|::SliceRange;
 }
 
@@ -57,6 +58,7 @@ public data AllocatedCalleeSavedUnitRequirement [copy] {
 
 public data FunctionAllocatedCalleeSavedRequirements [copy] {
     machine: u64;
+
     modified_units: |rv|::SliceRange;
 }
 
@@ -121,8 +123,7 @@ machine virtual_register_home_slice_eq(
     ) -> bool
         requires i <= a.length
         requires a.length == b.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match virtual_register_home_eq(@a[i], @b[i]) {
@@ -166,8 +167,7 @@ machine function_register_homes_slice_eq(
     ) -> bool
         requires i <= a.length
         requires a.length == b.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match function_register_homes_eq(@a[i], @b[i], homes_a, homes_b) {
@@ -248,8 +248,7 @@ public machine count_modified_callee_saved_units(
         acc: u64
     ) -> u64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let r: |rv|::SliceRange = rows[i].modified_units;

@@ -10,8 +10,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine test_ieee_meaning_projection_and_order_laws()
     satisfies IeeeAndBitwiseArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nan: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 0u8, payload: 0i64 };
     let ninf: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 1u8, payload: 0i64 };
     let pinf: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 2u8, payload: 0i64 };
@@ -63,8 +61,7 @@ public machine test_ieee_meaning_projection_and_order_laws()
 
 public machine test_twos_complement_bitwise_clamp_and_pow2()
     satisfies IeeeAndBitwiseArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // NonNeg(12) = +12 (0b1100), NonNeg(10) = +10 (0b1010)
     let p12: |bac|::KernelInt = |bac|::KernelInt { is_neg_succ: false, mag: 12u64 };
     let p10: |bac|::KernelInt = |bac|::KernelInt { is_neg_succ: false, mag: 10u64 };

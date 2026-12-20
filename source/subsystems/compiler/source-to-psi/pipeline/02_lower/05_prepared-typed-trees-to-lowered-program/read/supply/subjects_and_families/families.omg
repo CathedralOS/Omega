@@ -132,8 +132,7 @@ machine type_at_bsearch(
     remaining_span: u64
 ) -> TypeLookup
     requires limit <= 4u64 && low_index <= limit && remaining_span <= limit - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> TypeLookup { found: false, symbol: 0u64 },
         false -> {
@@ -248,8 +247,7 @@ machine find_sub_loop(
     idx: u64
 ) -> SubLookup
     requires idx <= subs.length
-    terminates by subs.length - idx
-{
+    terminates by subs.length - idx {
     match (idx < sub_count) && (idx < subs.length) {
         false -> SubLookup { found: false, replacement_node: 0u64 },
         true ->
@@ -273,8 +271,7 @@ machine map_names_slices_pass(
     requires src_count <= src_nodes.length
     requires src_count <= mapped.length
     requires idx <= src_count
-    terminates by src_count - idx
-{
+    terminates by src_count - idx {
     match idx < src_count {
         false -> 0u64,
         true -> {
@@ -397,8 +394,7 @@ machine try_to_evidence_slices_pass(
     requires src_count <= src_nodes.length
     requires src_count <= mapped.length
     requires idx <= src_count
-    terminates by src_count - idx
-{
+    terminates by src_count - idx {
     match idx < src_count {
         false -> 0u64,
         true -> {

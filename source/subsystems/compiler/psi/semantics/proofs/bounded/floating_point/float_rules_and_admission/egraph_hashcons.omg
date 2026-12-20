@@ -94,8 +94,7 @@ machine find_root_slice_loop(
 ) -> u64
     requires cur < parents.length
     ensures result < parents.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> cur,
         false -> {
@@ -113,8 +112,7 @@ public machine egraph_root_slices(
     id: u64
 ) -> u64
     requires id < parents.length
-    ensures result < parents.length
-{
+    ensures result < parents.length {
     find_root_slice_loop(parents, id, parents.length)
 }
 
@@ -123,8 +121,7 @@ public machine egraph_root(
     id: u64
 ) -> u64
     requires id < 64u64
-    ensures result < 64u64
-{
+    ensures result < 64u64 {
     egraph_root_slices(@eg.parents[..], id)
 }
 
@@ -166,8 +163,7 @@ machine next_bucket_slot(
     cap: u64
 ) -> u64
     requires cap > 0u64 && slot < cap
-    ensures result < cap
-{
+    ensures result < cap {
     match slot + 1u64 == cap {
         true -> 0u64,
         false -> slot + 1u64
@@ -179,8 +175,7 @@ machine cyclic_bucket_dist(
     home: u64,
     cap: u64
 ) -> u64
-    requires pos < cap && home < cap
-{
+    requires pos < cap && home < cap {
     match pos >= home {
         true -> pos - home,
         false -> cap - (home - pos)
@@ -196,8 +191,7 @@ machine find_key_probe_slices(
     rem: u64
 ) -> u64
     requires key_buckets.length > 0u64 && slot < key_buckets.length && node_count <= active_keys.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> EGRAPH_NOT_FOUND,
         false -> {
@@ -253,8 +247,7 @@ machine insert_key_probe_slices(
     rem: u64
 ) -> InsertKeySliceResult
     requires key_buckets.length > 0u64 && slot < key_buckets.length && node_count <= active_keys.length && id < 4294967294u64
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> InsertKeySliceResult {
                 ok: false,
@@ -316,8 +309,7 @@ machine backward_shift_slices_loop(
     rem: u64
 )
     requires key_buckets.length > 0u64 && empty < key_buckets.length && cur < key_buckets.length && node_count <= active_keys.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> {
             key_buckets[empty] = 0u32;
@@ -363,8 +355,7 @@ machine remove_key_probe_slices(
     rem: u64
 )
     requires key_buckets.length > 0u64 && slot < key_buckets.length && node_count <= active_keys.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> {},
         false -> {
@@ -426,8 +417,7 @@ public machine egraph_remove_key_if_owner(
     eg: @mutable EGraphHashcons,
     id: u64
 )
-    requires id < 64u64
-{
+    requires id < 64u64 {
     let n: u64 = match eg.node_count <= EGRAPH_MAX_NODES {
         true -> eg.node_count,
         false -> EGRAPH_MAX_NODES
@@ -522,8 +512,7 @@ public machine egraph_union(
     a: u64,
     b: u64
 )
-    requires a < 64u64 && b < 64u64
-{
+    requires a < 64u64 && b < 64u64 {
     let _ok: bool = egraph_union_slices(@mutable eg.parents[..], EGRAPH_MAX_NODES, a, b);
 }
 
@@ -574,8 +563,7 @@ public machine egraph_repair_node(
     id: u64,
     raw: EGraphKey
 ) -> RepairResult
-    requires id < 64u64
-{
+    requires id < 64u64 {
     let n: u64 = match eg.node_count <= EGRAPH_MAX_NODES {
         true -> eg.node_count,
         false -> EGRAPH_MAX_NODES

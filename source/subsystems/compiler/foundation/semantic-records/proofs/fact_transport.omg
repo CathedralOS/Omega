@@ -383,8 +383,7 @@ public machine count_ones_u16(
         accum: u64
     ) -> u64
         requires bit_index <= 16u64 && accum <= bit_index
-        terminates by 16u64 - bit_index
-    {
+        terminates by 16u64 - bit_index {
         transition bit_index < 16u64 {
             true ->
                 match (remaining & 1u16) != 0u16 {
@@ -695,8 +694,7 @@ machine digest_is_non_zero(
         byte_index: u64
     ) -> bool
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true ->
                 match bytes[byte_index] != 0u8 {
@@ -723,8 +721,7 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool
         requires byte_index <= lhs.length && lhs.length == rhs.length
-        terminates by lhs.length - byte_index
-    {
+        terminates by lhs.length - byte_index {
         transition byte_index < lhs.length {
             true ->
                 match lhs[byte_index] == rhs[byte_index] {
@@ -1267,8 +1264,7 @@ machine append_bytes(
         byte_index: u64
     )
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length && $pos < dst.length {
             true -> {
                 dst[$pos] = bytes[byte_index];
@@ -1326,8 +1322,7 @@ machine append_u64_decimal(
         steps_remaining: u64
     ) -> u64
         requires count <= digits_buf.length
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition steps_remaining > 0u64 && remaining > 0u64 && count < digits_buf.length {
             true -> {
                 let digit: u8 = ((remaining % 10u64) as u8) + 48u8;
@@ -1346,8 +1341,7 @@ machine append_u64_decimal(
         remaining: u64
     )
         requires remaining <= digits_buf.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let single: [u8; 1] = [digits_buf[remaining - 1u64]];
@@ -1474,8 +1468,7 @@ machine line_has_bad_whitespace(
         prev_space: bool
     ) -> bool
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
                 let current_byte: u8 = bytes[byte_index];
@@ -1498,8 +1491,7 @@ machine tokenize_spaces_28(
     line: @[u8],
     out_tokens: @mutable [TokenBounds]
 ) -> u64
-    requires out_tokens.length >= 28u64
-{
+    requires out_tokens.length >= 28u64 {
     mutable token_count: u64 = 0u64;
     scan_tokens(line, out_tokens, 0u64, 0u64, @mutable token_count);
     token_count
@@ -1512,8 +1504,7 @@ machine tokenize_spaces_28(
         count: @mutable u64
     )
         requires token_start <= byte_index && byte_index <= bytes.length && tokens.length >= 28u64
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true ->
                 match bytes[byte_index] == 32u8 {
@@ -1553,8 +1544,7 @@ machine find_equals(
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end && end <= bytes.length
-{
+    requires start <= end && end <= bytes.length {
     scan_eq(bytes, start, end)
 
     machine scan_eq(
@@ -1563,8 +1553,7 @@ machine find_equals(
         limit: u64
     ) -> u64
         requires byte_index <= limit && limit <= data_bytes.length
-        terminates by limit - byte_index
-    {
+        terminates by limit - byte_index {
         transition byte_index < limit {
             true ->
                 match data_bytes[byte_index] == 61u8 {
@@ -1627,8 +1616,7 @@ machine parse_strict_u64(
         accum: u64
     ) -> CheckedU64
         requires byte_index <= digits.length
-        terminates by digits.length - byte_index
-    {
+        terminates by digits.length - byte_index {
         transition byte_index < digits.length {
             true -> {
                 let ch: u8 = digits[byte_index];
@@ -1797,8 +1785,7 @@ public machine parse_canonical_report_line(
         tokens: @[TokenBounds],
         blank: FactBoundaryAccountingReport
     ) -> ReportParseResult
-        requires tokens.length == 28u64
-    {
+        requires tokens.length == 28u64 {
         mutable report: FactBoundaryAccountingReport = blank;
         mutable err_kind: u8 = PARSE_OK;
         // Validate token bounds safely before slicing.
@@ -1977,8 +1964,7 @@ public machine parse_canonical_report_line(
             token_index: u64
         ) -> bool
             requires token_index <= toks.length
-            terminates by toks.length - token_index
-        {
+            terminates by toks.length - token_index {
             transition token_index < toks.length {
                 true ->
                     match toks[token_index].start <= toks[token_index].end && toks[token_index].end <= limit {
@@ -2037,8 +2023,7 @@ machine slice_contains_subject(
     end: u64,
     target: FactSubjectIdentity
 ) -> bool
-    requires start <= end && end <= subject_members.length
-{
+    requires start <= end && end <= subject_members.length {
     scan_loop(subject_members, start, end, target)
 
     machine scan_loop(
@@ -2048,8 +2033,7 @@ machine slice_contains_subject(
         needle: FactSubjectIdentity
     ) -> bool
         requires member_index <= limit && limit <= members.length
-        terminates by limit - member_index
-    {
+        terminates by limit - member_index {
         transition member_index < limit {
             true ->
                 match subject_eq(members[member_index], needle) {
@@ -2068,8 +2052,7 @@ machine members_subset_of(
     cand_start: u64,
     cand_end: u64
 ) -> bool
-    requires req_start <= req_end && req_end <= subject_members.length && cand_start <= cand_end && cand_end <= subject_members.length
-{
+    requires req_start <= req_end && req_end <= subject_members.length && cand_start <= cand_end && cand_end <= subject_members.length {
     check_loop(subject_members, req_start, req_end, cand_start, cand_end)
 
     machine check_loop(
@@ -2080,8 +2063,7 @@ machine members_subset_of(
         cand_hi: u64
     ) -> bool
         requires req_index <= req_limit && req_limit <= members.length && cand_lo <= cand_hi && cand_hi <= members.length
-        terminates by req_limit - req_index
-    {
+        terminates by req_limit - req_index {
         transition req_index < req_limit {
             true ->
                 match slice_contains_subject(members, cand_lo, cand_hi, members[req_index]) {
@@ -2230,8 +2212,7 @@ machine rule_name_is_blank(
         limit: u64
     ) -> bool
         requires byte_index <= limit && limit <= bytes.length
-        terminates by limit - byte_index
-    {
+        terminates by limit - byte_index {
         transition byte_index < limit {
             true -> {
                 let ch: u8 = bytes[byte_index];
@@ -2293,8 +2274,7 @@ machine validate_subject_entry(
         ovf: @mutable bool
     )
         requires base_start <= member_index && member_index <= limit && limit <= members.length
-        terminates by limit - member_index
-    {
+        terminates by limit - member_index {
         transition member_index < limit {
             true -> {
                 let member: FactSubjectIdentity = members[member_index];
@@ -2476,8 +2456,7 @@ public machine analyze_boundary_ledger(
         ovf: @mutable bool
     )
         requires fact_index <= all_facts.length
-        terminates by all_facts.length - fact_index
-    {
+        terminates by all_facts.length - fact_index {
         transition fact_index < all_facts.length {
             true -> {
                 validate_one_fact(
@@ -2874,8 +2853,7 @@ public machine analyze_boundary_ledger(
         ovf: @mutable bool
     )
         requires base_start <= step_cursor && step_cursor <= limit && limit <= all_steps.length
-        terminates by limit - step_cursor
-    {
+        terminates by limit - step_cursor {
         transition step_cursor < limit {
             true -> {
                 validate_one_step(
@@ -2937,8 +2915,7 @@ public machine analyze_boundary_ledger(
         err_cnt: @mutable u64,
         ovf: @mutable bool
     )
-        requires step_cursor < limit && limit <= all_steps.length
-    {
+        requires step_cursor < limit && limit <= all_steps.length {
         let step: FactTransformStep = all_steps[step_cursor];
         let is_final_step: bool = step_cursor + 1u64 == limit;
         match stage_boundary_violates_firewall_a(step.boundary) {
@@ -3057,8 +3034,7 @@ public machine analyze_boundary_ledger(
         err_cnt: @mutable u64,
         ovf: @mutable bool
     )
-        requires step_cursor < limit && limit <= all_steps.length
-    {
+        requires step_cursor < limit && limit <= all_steps.length {
         match step_cursor + 1u64 < limit {
             true -> {
                 let next_step: FactTransformStep = all_steps[step_cursor + 1u64];
@@ -3232,8 +3208,7 @@ public machine analyze_boundary_ledger(
         ovf: @mutable bool
     )
         requires use_index <= all_uses.length
-        terminates by all_uses.length - use_index
-    {
+        terminates by all_uses.length - use_index {
         transition use_index < all_uses.length {
             true -> {
                 validate_one_consumer_use(

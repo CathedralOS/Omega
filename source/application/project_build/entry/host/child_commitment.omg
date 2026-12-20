@@ -142,8 +142,7 @@ machine restore(
     index: u64
 ) -> bool
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition {
         index == files.length -> true,
         index >= selection.flags.length || !selection.flags[index] || index >= out.length -> false,
@@ -230,8 +229,7 @@ machine installed(
         slot: u64
     ) -> bool
         requires slot <= |imports|::FILE_COUNT
-        terminates by |imports|::FILE_COUNT - slot
-    {
+        terminates by |imports|::FILE_COUNT - slot {
         transition {
             slot == |imports|::FILE_COUNT -> false,
             |bytes|::bytes_equal(path, |imports|::unit_path(slot)) -> |bytes|::bytes_equal(body, |imports|::unit_source(slot)),

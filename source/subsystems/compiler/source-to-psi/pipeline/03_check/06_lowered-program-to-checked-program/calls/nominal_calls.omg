@@ -191,8 +191,7 @@ machine check_machines_ordered(
 ) -> bool
     requires i <= count
     requires count <= machines.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> true,
         false ->
@@ -217,8 +216,7 @@ machine check_nominal_types_ordered(
 ) -> bool
     requires i <= count
     requires count <= types.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> true,
         false ->
@@ -243,8 +241,7 @@ machine check_nominal_calls_ordered(
 ) -> bool
     requires i <= count
     requires count <= rows.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> true,
         false ->
@@ -282,8 +279,7 @@ machine find_machine_by_id_bsearch(
 ) -> SearchIdx
     requires lo <= hi
     requires hi <= machines.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> SearchIdx { found: false, index: 0u64 },
         false -> {
@@ -312,8 +308,7 @@ machine find_machine_by_id(
     machine_id: u32,
     machines: @[MachineRosterRow]
 ) -> SearchIdx
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     let machine_id_u64: u64 = machine_id as u64;
     match machine_id_u64 > 0u64 && machine_id_u64 - 1u64 < machine_count {
         true -> {
@@ -335,8 +330,7 @@ machine contains_nominal_type(
 ) -> bool
     requires lo <= hi
     requires hi <= types.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -369,8 +363,7 @@ machine callee_has_nominal_type(
 ) -> bool
     requires lo <= hi
     requires hi <= types.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -438,8 +431,7 @@ machine site_has_nominal_call(
 ) -> bool
     requires lo <= hi
     requires hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -476,8 +468,7 @@ machine find_nominal_call(
 ) -> SearchIdx
     requires lo <= hi
     requires hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> SearchIdx { found: false, index: 0u64 },
         false -> {
@@ -512,8 +503,7 @@ machine machine_has_structural_param_type(
     requires i <= count
     requires start <= formals.length
     requires count <= formals.length - start
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> false,
         false -> {
@@ -537,8 +527,7 @@ machine verify_nominal_types_backed(
     requires i <= type_count
     requires type_count <= types.length
     requires machine_count <= machines.length
-    terminates by type_count - i
-{
+    terminates by type_count - i {
     match i >= type_count {
         true -> NominalValidationResult {
                 status: NOMINAL_OK,
@@ -595,8 +584,7 @@ machine any_const_arg_below_start(
     requires i <= count
     requires start_idx <= const_args.length
     requires count <= const_args.length - start_idx
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> false,
         false -> {
@@ -627,8 +615,7 @@ machine validate_one_position(
     const_args: @[ConstArgBindingRow]
 ) -> SiteOutcome
     requires type_count <= nominal_types.length
-    requires call_count <= nominal_calls.length
-{
+    requires call_count <= nominal_calls.length {
     let req_pair: NominalTypePair = NominalTypePair {
         owner_machine: callee.machine_id,
         structural_type: formal_type
@@ -695,8 +682,7 @@ machine validate_site_params(
     requires p_count <= formals.length - callee.structural_params_start
     requires type_count <= nominal_types.length
     requires call_count <= nominal_calls.length
-    terminates by p_count - p_idx
-{
+    terminates by p_count - p_idx {
     match p_idx >= p_count {
         true -> SiteOutcome { status: NOMINAL_OK, observed: observed },
         false -> {
@@ -786,8 +772,7 @@ machine validate_caller_sites(
     requires machine_count <= machines.length
     requires type_count <= nominal_types.length
     requires call_count <= nominal_calls.length
-    terminates by s_count - s_idx
-{
+    terminates by s_count - s_idx {
     match s_idx >= s_count {
         true -> NominalValidationResult {
                 status: NOMINAL_OK,
@@ -975,8 +960,7 @@ machine walk_callers(
     requires machine_count <= machines.length
     requires type_count <= nominal_types.length
     requires call_count <= nominal_calls.length
-    terminates by machine_count - m_idx
-{
+    terminates by machine_count - m_idx {
     match m_idx >= machine_count {
         true -> NominalValidationResult {
                 status: NOMINAL_OK,
@@ -1053,8 +1037,7 @@ public machine validate_nominal_calls(
 ) -> NominalValidationResult
     requires machine_count <= machines.length
     requires type_count <= nominal_types.length
-    requires call_count <= nominal_calls.length
-{
+    requires call_count <= nominal_calls.length {
     match type_count == 0u64 && call_count == 0u64 {
         true -> NominalValidationResult {
                 status: NOMINAL_OK,

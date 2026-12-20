@@ -53,8 +53,7 @@ machine wshl(
     a: u32,
     s: u8
 ) -> u32
-    requires s < 32u8
-{
+    requires s < 32u8 {
     let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
     let rw: u32 in |numeric_policy|::Wrapping = aw << s;
     rw as - |numeric_policy|::Wrapping

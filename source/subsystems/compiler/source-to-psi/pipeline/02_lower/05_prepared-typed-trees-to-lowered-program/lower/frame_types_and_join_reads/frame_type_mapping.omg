@@ -31,8 +31,7 @@ public machine lookup_mapped_identifier(
     ) -> u32
         requires high <= sorted_entries.length
         requires low <= high
-        terminates by high - low
-    {
+        terminates by high - low {
         match low == high {
             true -> source_identifier,
             false -> {
@@ -77,8 +76,7 @@ public machine path_needs_rebinding(
         segment_index: u64
     ) -> bool
         requires segment_index <= segments.length
-        terminates by segments.length - segment_index
-    {
+        terminates by segments.length - segment_index {
         transition segment_index >= segments.length {
             true -> false,
             false -> {
@@ -113,8 +111,7 @@ public machine rebind_path_segments_in_place(
         changed_count: u32
     ) -> u32
         requires segment_index <= segments.length
-        terminates by segments.length - segment_index
-    {
+        terminates by segments.length - segment_index {
         transition segment_index >= segments.length {
             true -> changed_count,
             false -> {
@@ -157,8 +154,7 @@ public machine insert_mapped_identifier(
     target_identifier: u32
 ) -> InsertMappingOutcome
     requires entry_count <= entries.length
-    ensures result.new_count <= entries.length
-{
+    ensures result.new_count <= entries.length {
     match entry_count == 0u64 {
         true ->
             match entries.length > 0u64 {
@@ -204,8 +200,7 @@ public machine insert_mapped_identifier(
         target_identifier: u32
     ) -> InsertMappingOutcome
         requires entry_count <= entries.length
-        ensures result.new_count <= entries.length
-    {
+        ensures result.new_count <= entries.length {
         let pos: u64 = find_insert_pos(@entries[..], entry_count, source_identifier);
         match pos < entry_count && entries[pos].source_identifier == source_identifier {
             true -> {
@@ -236,8 +231,7 @@ public machine insert_mapped_identifier(
         source_identifier: u32
     ) -> u64
         requires entry_count <= entries.length
-        ensures result <= entry_count
-    {
+        ensures result <= entry_count {
         bsearch_lower(entries, entry_count, 0u64, entry_count, source_identifier)
 
         machine bsearch_lower(
@@ -249,8 +243,7 @@ public machine insert_mapped_identifier(
         ) -> u64
             requires upper_bound <= arr.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
             ensures result <= upper_bound
-            terminates by remaining_span
-        {
+            terminates by remaining_span {
             transition remaining_span == 0u64 {
                 true -> low_index,
                 false -> {
@@ -276,8 +269,7 @@ public machine insert_mapped_identifier(
         write_index: u64
     )
         requires stop_pos <= write_index, write_index < entries.length
-        terminates by write_index - stop_pos
-    {
+        terminates by write_index - stop_pos {
         transition write_index > stop_pos {
             false -> {},
             true -> {
@@ -301,8 +293,7 @@ machine mapping_entries_strictly_ascending(
     count: u64
 ) -> bool
     requires idx >= 1u64 && idx <= count && count <= entries.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -319,8 +310,7 @@ machine sift_down_mapping_entries(
     end: u64
 )
     requires root_index < end && end <= entries.length
-    terminates by end - root_index
-{
+    terminates by end - root_index {
     let remaining_after_root: u64 = (end - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -358,8 +348,7 @@ public machine build_sorted_identifier_mapping(
     count: u64
 ) -> u64
     requires count <= entries.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false ->
@@ -379,8 +368,7 @@ public machine build_sorted_identifier_mapping(
         remaining: u64
     )
         requires n <= arr.length && remaining <= n
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining > 0u64 {
             false -> {},
             true -> {
@@ -395,8 +383,7 @@ public machine build_sorted_identifier_mapping(
         end: u64
     )
         requires end <= arr.length
-        terminates by end
-    {
+        terminates by end {
         match end > 1u64 {
             false -> {},
             true -> {
@@ -418,8 +405,7 @@ public machine build_sorted_identifier_mapping(
     ) -> u64
         requires total <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
         ensures result <= total
-        terminates by total - read_idx
-    {
+        terminates by total - read_idx {
         match read_idx < total {
             false -> write_idx,
             true -> {
@@ -478,8 +464,7 @@ machine find_inline_id_entry_loop(
 ) -> u64
     requires count <= entries.length && entry_index <= count
     ensures result <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> count,
         true ->
@@ -500,8 +485,7 @@ machine find_open_id_entry_loop(
 ) -> u64
     requires count <= entries.length && slots.length > 0u64 && slot_index < slots.length
     ensures result <= count
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> count,
         false -> {
@@ -531,8 +515,7 @@ machine lookup_id_entry_position(
     source_identifier: u32
 ) -> u64
     requires slots.length > 0u64
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     let limit: u64 = match id_map.entry_count <= entries.length {
         true -> id_map.entry_count,
         false -> entries.length
@@ -554,8 +537,7 @@ machine insert_id_slot_open_loop(
     remaining_probes: u64
 ) -> bool
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> false,
         false ->
@@ -582,8 +564,7 @@ machine spill_inline_id_entries_loop(
     entry_index: u64
 ) -> bool
     requires count <= entries.length && slots.length > 0u64 && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true -> {
@@ -604,8 +585,7 @@ public machine identifier_map_insert_open(
     source_identifier: u32,
     target_identifier: u32
 ) -> bool
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let current_count: u64 = match id_map.entry_count <= entries.length {
         true -> id_map.entry_count,
         false -> entries.length
@@ -672,8 +652,7 @@ public machine identifier_map_lookup_open(
     slots: @[IdentifierMapSlot],
     source_identifier: u32
 ) -> u32
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let limit: u64 = match id_map.entry_count <= entries.length {
         true -> id_map.entry_count,
         false -> entries.length

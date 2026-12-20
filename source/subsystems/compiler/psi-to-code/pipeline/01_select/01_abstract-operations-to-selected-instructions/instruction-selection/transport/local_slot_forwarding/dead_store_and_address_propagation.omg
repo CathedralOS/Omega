@@ -128,8 +128,7 @@ public machine propagate_dse_local_addrs(
     addr_clean: @mutable [bool],
     max_rounds: u64
 ) -> u64
-    requires escaped.length == addr_clean.length
-{
+    requires escaped.length == addr_clean.length {
     run_round(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, 0u64, max_rounds)
 
     machine sweep(
@@ -144,8 +143,7 @@ public machine propagate_dse_local_addrs(
     ) -> bool
         requires escaped.length == addr_clean.length
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition (edge_index < edges.length) {
             false -> changed,
             true -> {
@@ -205,8 +203,7 @@ public machine propagate_dse_local_addrs(
         addr_clean: @mutable [bool],
         slot_idx: u64
     )
-        requires escaped.length == addr_clean.length
-    {
+        requires escaped.length == addr_clean.length {
         match slot_idx < escaped.length {
             true -> {
                 escaped[slot_idx] = true;
@@ -228,8 +225,7 @@ public machine propagate_dse_local_addrs(
     ) -> u64
         requires escaped.length == addr_clean.length
         requires rounds_done <= 1048576u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64) {
             false -> rounds_done,
             true -> {
@@ -258,8 +254,7 @@ public machine propagate_ssa_const_u64(
         changed: bool
     ) -> bool
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition (edge_index < edges.length) {
             false -> changed,
             true -> {
@@ -285,8 +280,7 @@ public machine propagate_ssa_const_u64(
         remaining: u64
     ) -> u64
         requires rounds_done <= 1048576u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64) {
             false -> rounds_done,
             true -> {
@@ -307,8 +301,7 @@ public machine compute_entry_pre_escape_indices(
     local_addr: @[LocalAddrOrigin],
     first_escape_out: @mutable [u64]
 )
-    requires inst_count <= insts.length
-{
+    requires inst_count <= insts.length {
     let out_len: u64 = first_escape_out.length;
     init_loop(first_escape_out, out_len, inst_count, 0u64);
     scan_loop(insts, inst_count, local_addr, first_escape_out, 0u64);
@@ -320,8 +313,7 @@ public machine compute_entry_pre_escape_indices(
         idx: u64
     )
         requires len <= out.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition (idx < len) {
             false -> done(),
             true -> {
@@ -355,8 +347,7 @@ public machine compute_entry_pre_escape_indices(
         i_pos: u64
     )
         requires inst_count <= insts.length && i_pos <= inst_count
-        terminates by inst_count - i_pos
-    {
+        terminates by inst_count - i_pos {
         transition (i_pos < inst_count) {
             false -> done(),
             true -> {
@@ -397,8 +388,7 @@ machine slot_has_overlapping_read(
     scan_index: u64
 ) -> bool
     requires scan_index <= slot_reads.length
-    terminates by slot_reads.length - scan_index
-{
+    terminates by slot_reads.length - scan_index {
     transition (scan_index < slot_reads.length) {
         false -> false,
         true -> {
@@ -421,8 +411,7 @@ machine retain_written_not_slot(
     requires count <= written.length
     requires write_idx <= read_idx && read_idx <= count
     ensures result <= written.length
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition (read_idx < count) {
         false -> write_idx,
         true -> {
@@ -450,8 +439,7 @@ machine retain_written_non_overlapping(
     requires count <= written.length
     requires write_idx <= read_idx && read_idx <= count
     ensures result <= written.length
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition (read_idx < count) {
         false -> write_idx,
         true -> {
@@ -476,8 +464,7 @@ machine retain_written_if_src(
     src_slot_index: u32
 ) -> u64
     requires count <= written.length
-    ensures result <= written.length
-{
+    ensures result <= written.length {
     match has_src_slot {
         true -> retain_written_not_slot(written, count, src_slot_index, 0u64, 0u64),
         false -> count
@@ -502,8 +489,7 @@ public machine eliminate_dead_stores_in_block_into(
     clipped_scratch: @mutable [|lsf|::ClippedInterval],
     deleted_out: @mutable [bool]
 ) -> DseBlockResult
-    requires inst_count <= insts.length
-{
+    requires inst_count <= insts.length {
     let can_merge_prov: bool = term_accepts_prov || has_host_inst;
     step(
         insts,
@@ -537,8 +523,7 @@ public machine eliminate_dead_stores_in_block_into(
         end_off: u32
     ) -> u64
         requires count <= written.length
-        ensures result <= written.length
-    {
+        ensures result <= written.length {
         match do_push && count < written.length {
             true -> {
                 written[count] = |lsf|::WrittenByteRange {
@@ -560,8 +545,7 @@ public machine eliminate_dead_stores_in_block_into(
         end_off: u32
     ) -> u64
         requires count <= written.length
-        ensures result <= written.length
-    {
+        ensures result <= written.length {
         match count < written.length {
             true -> {
                 written[count] = |lsf|::WrittenByteRange {
@@ -600,8 +584,7 @@ public machine eliminate_dead_stores_in_block_into(
         requires inst_count <= insts.length
         requires remaining <= inst_count
         requires written_count <= written.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining == 0u64) {
             true -> DseBlockResult {
                     deleted_stores: deleted_stores,
@@ -888,8 +871,7 @@ public machine eliminate_dead_stores_in_block(
     written_scratch: @mutable [|lsf|::WrittenByteRange],
     deleted_out: @mutable [bool]
 ) -> DseBlockResult
-    requires inst_count <= insts.length
-{
+    requires inst_count <= insts.length {
     mutable clipped_scratch: [|lsf|::ClippedInterval; 16];
     eliminate_dead_stores_in_block_into(
         insts,
@@ -974,8 +956,7 @@ public machine cleanup_dead_pure_producers_in_block(
     live_uses: @mutable [u32],
     deleted: @mutable [bool]
 ) -> u64
-    requires inst_count <= insts.length
-{
+    requires inst_count <= insts.length {
     step(insts, inst_count, can_merge_prov, is_ssa_vreg, is_entry_fixed_vreg, edge_transported, origin_attachments, live_uses, deleted, inst_count, 0u64)
 
     machine decrement_use(
@@ -1005,8 +986,7 @@ public machine cleanup_dead_pure_producers_in_block(
         cleaned_count: u64
     ) -> u64
         requires inst_count <= insts.length && remaining <= inst_count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining == 0u64) {
             true -> cleaned_count,
             false -> {

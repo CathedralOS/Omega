@@ -15,8 +15,7 @@ public trait BodyFactsTests {
 public data BodyFactsTestFn = machine(bufs: @mutable BodyFactsTestBufs) crashes? Trap;
 
 public machine with_body_facts_bufs<const Test: BodyFactsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: BodyFactsTestBufs;
     Test(@mutable bufs);
 }
@@ -24,11 +23,9 @@ public machine with_body_facts_bufs<const Test: BodyFactsTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -81,8 +78,7 @@ public machine test_native_body_facts_private_reference_closure(
     bufs: @mutable BodyFactsTestBufs
 )
     satisfies BodyFactsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.stored_refs[0u64] = |bf|::MachineFunctionIdentity { program_digest: 11u64, kind: 1u8, ordinal: 0u64 };
     bufs.stored_refs[1u64] = |bf|::MachineFunctionIdentity { program_digest: 11u64, kind: 2u8, ordinal: 1u64 };
     bufs.actual_refs[0u64] = bufs.stored_refs[0u64];
@@ -121,8 +117,7 @@ public machine test_bound_body_contracts_encoding_subject(
     bufs: @mutable BodyFactsTestBufs
 )
     satisfies BodyFactsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.stored_refs[0u64].ordinal = 0u64;
     let base: |bf|::BoundBodyContracts = sample_bound_contracts();
     require_true(|bf|::needs_installed_branch_checks(base));

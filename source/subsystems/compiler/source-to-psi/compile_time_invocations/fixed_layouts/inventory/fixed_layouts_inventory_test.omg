@@ -9,8 +9,7 @@ machine assert_eq_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         _ -> {
@@ -36,8 +34,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -48,8 +45,7 @@ machine assert_true(
 
 public machine test_domains_scopes_and_invariant_policy()
     satisfies CompileTimeFixedLayoutsInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Constrained wrapper chain reaching an access-policy domain.
     let nodes: [|fl|::ConstrainedTypeNode; 3] = [
         |fl|::ConstrainedTypeNode {
@@ -135,8 +131,7 @@ public machine test_domains_scopes_and_invariant_policy()
 
 public machine test_holder_partition_precompile_deps_and_install()
     satisfies CompileTimeFixedLayoutsInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted written holders partition point lookup.
     let written: [|fl|::WrittenHolderRow; 5] = [
         |fl|::WrittenHolderRow { identity: 10u64, holder: 1u32 },
@@ -198,8 +193,7 @@ public machine test_holder_partition_precompile_deps_and_install()
 
 public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed()
     satisfies CompileTimeFixedLayoutsInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72-node dependency chain (> 64-node cap): 0 -> 1 -> ... -> 71 -> external 500.
     mutable nodes: [|fl|::DepNodeEdges; 72];
     mutable edges: [u32; 72];
@@ -274,8 +268,7 @@ public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed
         i: u64
     )
         requires nodes.length == 72u64 && edges.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {

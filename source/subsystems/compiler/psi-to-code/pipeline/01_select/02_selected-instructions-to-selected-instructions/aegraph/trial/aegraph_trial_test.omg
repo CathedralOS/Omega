@@ -13,16 +13,14 @@ public trait AegraphTrialTests {
 public data AegraphTrialTestFn = machine() crashes? Trap;
 
 public machine run_aegraph_trial_test<const Test: AegraphTrialTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -49,8 +47,7 @@ machine site(
 
 public machine test_trial_comparison_veto_and_modes()
     satisfies AegraphTrialTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |tr|::SiteCoord = site(1u64, 2u64, 3u64, 4u64, 5u64);
     let second: |tr|::SiteCoord = site(2u64, 3u64, 4u64, 5u64, 6u64);
     let third: |tr|::SiteCoord = site(3u64, 4u64, 5u64, 6u64, 7u64);
@@ -107,8 +104,7 @@ public machine test_trial_comparison_veto_and_modes()
 
 public machine test_chain_matching_and_bounded_shortlist()
     satisfies AegraphTrialTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Copy-chain matcher (mirrors `chain_requires_both_edges_and_a_shared_source`).
     let in_ok: [|ch|::CopyEdge; 2] = [
         |ch|::CopyEdge { is_copy: true, source: 1u32, destination: 2u32 },
@@ -155,8 +151,7 @@ public machine test_chain_matching_and_bounded_shortlist()
         state: @mutable |ch|::ChainsState,
         m: u64
     )
-        terminates by m
-    {
+        terminates by m {
         transition m == 0u64 {
             true -> {},
             false -> {
@@ -175,8 +170,7 @@ public machine test_chain_matching_and_bounded_shortlist()
         idx: u64
     )
         requires ms.length == 7u64 && idx <= 7u64
-        terminates by 7u64 - idx
-    {
+        terminates by 7u64 - idx {
         transition idx < 7u64 {
             false -> {},
             true -> {
@@ -193,8 +187,7 @@ public machine test_chain_matching_and_bounded_shortlist()
 
 public machine test_screen_shortlist_and_literal_diversity()
     satisfies AegraphTrialTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Equal width prefers more input_bytes before smaller savings.
     mutable s1: |sc|::ScreenState = |sc|::empty_screen_state(false);
     |sc|::screen_consider(
@@ -376,8 +369,7 @@ public machine test_screen_shortlist_and_literal_diversity()
 
 public machine test_context_placement_and_alignment_oracle()
     satisfies AegraphTrialTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Ceiling alignment rounding for positive, zero, and negative deltas.
     require_true(|ctx|::round_up_alignment(0i64) == 0i64);
     require_true(|ctx|::round_up_alignment(1i64) == 16i64);
@@ -466,8 +458,7 @@ public machine test_context_placement_and_alignment_oracle()
 
 public machine test_wired_all_aegraph_trial_entrypoints()
     satisfies AegraphTrialTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let chains: |ch|::ChainsState = |entry|::aegraph_trial_empty_chains_state();
     require_true(chains.count == 0u64);
     require_true(|entry|::aegraph_trial_round_up_alignment(17i64) == 32i64);
@@ -497,8 +488,7 @@ machine reuse_key(
 
 public machine test_reuse_prepare_lookup_exclusion_and_capacity()
     satisfies AegraphTrialTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_key: |ru|::ReuseSnapshotKey = reuse_key(0u64, 0u64, false, 0u64);
     let empty_snap: |ru|::ReuseSnapshot = |ru|::ReuseSnapshot { key: empty_key, output_sig: 0u64, changed: false };
     mutable rows: [|ru|::ReuseSnapshot; 4] = [empty_snap, empty_snap, empty_snap, empty_snap];

@@ -93,8 +93,7 @@ machine find_cell_row_loop(
     idx: u64
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= count || idx >= rows.length) {
         true -> count,
         false -> {
@@ -114,8 +113,7 @@ machine check_original_residents_covered_loop(
     idx: u64
 ) -> bool
     requires idx <= original.length
-    terminates by original.length - idx
-{
+    terminates by original.length - idx {
     transition (idx >= orig_count || idx >= original.length) {
         true -> true,
         false -> {
@@ -138,8 +136,7 @@ machine count_resident_writes_loop(
 ) -> ReplacementPreflight
     requires idx <= incoming.length
     requires writes <= idx
-    terminates by incoming.length - idx
-{
+    terminates by incoming.length - idx {
     transition (idx >= inc_count || idx >= incoming.length) {
         true -> ReplacementPreflight { status: REPLACE_OK, write_count: writes },
         false -> {
@@ -506,8 +503,7 @@ machine append_rows_loop(
     requires src_count <= src.length
     requires idx <= src_count
     ensures result.count <= dst.length
-    terminates by src_count - idx
-{
+    terminates by src_count - idx {
     transition (idx >= src_count) {
         true -> AppendLoopResult { ok: true, count: dst_count },
         false -> {

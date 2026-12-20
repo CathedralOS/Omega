@@ -121,8 +121,7 @@ machine find_unique_build_loop(
     found_idx: u64
 ) -> BuildMatchResult
     requires idx <= builds.length, found_count <= 2
-    terminates by builds.length - idx
-{
+    terminates by builds.length - idx {
     transition idx < builds.length {
         true -> {
             let b: SettledBuildTag = builds[idx];
@@ -191,8 +190,7 @@ machine insert_sorted_unique_u64_shift(
     idx: u64
 ) -> u64
     requires idx < out.length
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0 {
         true -> {
             let prev: u64 = out[idx - 1];
@@ -224,8 +222,7 @@ machine u64_bsearch(
     requires len <= sorted.length
     requires lo <= len
     requires span <= len - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0 {
         true -> {
             let span_minus_one: u64 = span - 1;
@@ -255,8 +252,7 @@ machine u64_lookup_sorted(
     len: u64,
     target: u64
 ) -> LookupResult
-    requires len <= sorted.length
-{
+    requires len <= sorted.length {
     match len == 0 {
         true -> LookupResult { found: false, index: 0 },
         false -> {
@@ -297,8 +293,7 @@ machine canonicalize_targets_loop(
 ) -> TargetProfileCanonResult
     requires idx <= profiles.length, out_len <= out.length
     ensures result.count <= out.length
-    terminates by profiles.length - idx
-{
+    terminates by profiles.length - idx {
     transition idx < profiles.length {
         true -> {
             let p: u64 = profiles[idx];
@@ -353,8 +348,7 @@ machine validate_catalogs_loop(
     has_prep: bool
 ) -> u8
     requires idx <= catalogs.length
-    terminates by catalogs.length - idx
-{
+    terminates by catalogs.length - idx {
     transition idx < catalogs.length {
         true -> {
             let c: CatalogDependencyTag = catalogs[idx];
@@ -381,8 +375,7 @@ machine validate_occurrences_loop(
     idx: u64
 ) -> u8
     requires roster.length == occurrences.length, idx <= roster.length
-    terminates by roster.length - idx
-{
+    terminates by roster.length - idx {
     transition idx < roster.length {
         true -> {
             let r: RosterOccurrence = roster[idx];
@@ -479,8 +472,7 @@ machine is_target_order_bad(
     idx: u64,
     cur_id: u64
 ) -> bool
-    requires idx < targets.length
-{
+    requires idx < targets.length {
     transition idx > 0 {
         true -> {
             targets[idx - 1].target_id >= cur_id
@@ -500,8 +492,7 @@ machine validate_lock_targets_loop(
     acc_decs: u64
 ) -> u8
     requires idx <= targets.length, acc_pkgs <= limits.max_packages, acc_reqs <= limits.max_requests, acc_decs <= limits.max_decisions
-    terminates by targets.length - idx
-{
+    terminates by targets.length - idx {
     transition idx < targets.length {
         true -> {
             let t: LockTargetSummary = targets[idx];
@@ -560,8 +551,7 @@ machine find_lock_target_bsearch(
 ) -> LookupResult
     requires lo <= targets.length
     requires span <= targets.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0 {
         true -> {
             let span_minus_one: u64 = span - 1;

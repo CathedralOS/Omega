@@ -42,16 +42,14 @@ public data OptAbiShape [copy] {
 public machine is_exclusive_borrow(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     access == |nf|::ACCESS_MUTABLE_BORROW || access == |nf|::ACCESS_WRITE_ONLY_BORROW
 }
 
 public machine is_reading_borrow_access(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     access == |nf|::ACCESS_SHARED_BORROW || access == |nf|::ACCESS_MUTABLE_BORROW
 }
 
@@ -63,8 +61,7 @@ public machine access_admits_referent(
     requested: u8,
     root_access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     match requested {
         0u8 -> root_access == |nf|::ACCESS_OWNED,
         1u8 -> root_access == |nf|::ACCESS_OWNED || root_access == |nf|::ACCESS_SHARED_BORROW || root_access == |nf|::ACCESS_MUTABLE_BORROW,
@@ -79,8 +76,7 @@ public machine count_prior_structural_args(
     argument_index: u64
 ) -> u64
     requires argument_index <= args.length
-    reaches none
-{
+    reaches none {
     scan(args, 0u64, argument_index, 0u64)
 
     machine scan(
@@ -91,8 +87,7 @@ public machine count_prior_structural_args(
     ) -> u64
         requires count <= idx && idx <= lim && lim <= xs.length
         terminates by lim - idx
-        reaches none
-    {
+        reaches none {
         match idx >= lim {
             true -> count,
             false ->
@@ -108,8 +103,7 @@ public machine has_claim_transfer_for_structural_arg(
     transfer_arg_indices: @[u64],
     structural_argument_index: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(transfer_arg_indices, structural_argument_index, 0u64)
 
     machine scan(
@@ -119,8 +113,7 @@ public machine has_claim_transfer_for_structural_arg(
     ) -> bool
         requires idx <= ts.length
         terminates by ts.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ts.length {
             true -> false,
             false ->
@@ -142,8 +135,7 @@ public machine stored_argument_placement_matches(
     argument_index: u64,
     expected_shape: |nf|::AbiValueShape
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !stored_plan_placements_valid || (uses_direct_only_inputs && !target_is_machine) || argument_index >= call_plan_param_shapes.length {
         true -> false,
         false ->
@@ -159,8 +151,7 @@ public machine stored_argument_placement_matches(
     ) -> bool
         requires idx <= xs.length
         terminates by xs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= xs.length {
             true -> true,
             false -> {
@@ -204,8 +195,7 @@ public data ProjectedLoanSpec [copy] {
 public machine compute_projected_loan_shape(
     spec: ProjectedLoanSpec
 ) -> OptAbiShape
-    reaches none
-{
+    reaches none {
     match !spec.has_arrival_parameter || !access_admits_referent(spec.semantic_access, spec.root_access) {
         true -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } },
         false -> {
@@ -329,8 +319,7 @@ public machine validate_reference_argument(
     call_plan_param_shapes: @[|nf|::AbiValueShape],
     argument_index: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let cut_ok: bool = spec.source_kind != BSRC_STRUCTURAL_HOME || spec.reference_producer_before_cut;
     cut_ok && spec.reference_input_present && stored_argument_placement_matches(
         spec.stored_plan_placements_valid,
@@ -348,8 +337,7 @@ public machine resolve_borrowed_argument_shape(
     spec: BorrowedArgSpec,
     projected_loan: OptAbiShape
 ) -> OptAbiShape
-    reaches none
-{
+    reaches none {
     let has_dest_shape: bool = projected_loan.found || spec.has_internal_borrow_shape;
     let destination_shape: |nf|::AbiValueShape = match projected_loan.found {
         true -> projected_loan.shape,
@@ -465,8 +453,7 @@ public machine resolve_borrowed_argument_shape(
 public machine validate_borrowed_argument_source(
     spec: BorrowedArgSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     match spec.has_byte_field {
         true -> true,
         false ->
@@ -514,8 +501,7 @@ public machine validate_borrowed_argument(
     call_plan_param_shapes: @[|nf|::AbiValueShape],
     argument_index: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !spec.use_cut_found || !spec.has_structural_signature || argument_index >= args.length {
         true -> BA_ERR_PRECONDITION,
         false ->

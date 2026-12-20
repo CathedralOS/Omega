@@ -23,8 +23,7 @@ machine shown_operand(
     table: @|values|::ExpressionTable,
     value: |spans|::PageHandle
 ) -> |spans|::PageHandle
-    terminates by value.arena_index
-{
+    terminates by value.arena_index {
     let index: u64 = value.arena_index as u64;
     transition index > 0 && index <= table.count && index <= table.nodes.length {
         false -> |spans|::PageHandle { .. },
@@ -102,8 +101,7 @@ machine wholly_anonymous(
     end: u64
 ) -> bool
     requires index <= end && end <= tables.expressions.nodes.length
-    terminates by end - index
-{
+    terminates by end - index {
     transition index == end {
         true -> true,
         false -> {

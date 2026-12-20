@@ -62,8 +62,7 @@ public data SelectedMemoryFootprint [copy] {
 machine failed_footprint(
     status: MemoryValidationStatus
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length == 0u64
-{
+    ensures result.encoded_length == 0u64 {
     SelectedMemoryFootprint {
         status: status,
         encoded_length: 0u64,
@@ -85,8 +84,7 @@ machine bytes_equal_loop(
     byte_count: u64
 ) -> bool
     requires byte_index <= byte_count && byte_count <= left.length && byte_count <= right.length
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     match byte_index < byte_count {
         false -> true,
         true ->
@@ -167,8 +165,7 @@ public machine classify_x86_64_frame_memory_request(
     first_operand: u8,
     second_operand: u8
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length == 0u64
-{
+    ensures result.encoded_length == 0u64 {
     let is_address: bool = match access {
         FrameAccessKind::FrameAddressAccess -> true,
         _ -> false
@@ -335,8 +332,7 @@ public machine encode_and_validate_ordinary_memory(
     candidate_bytes: @[u8],
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length
-{
+    ensures result.encoded_length <= output.length {
     let disp_in_i32: bool = displacement >= -2147483648i64 && displacement <= 2147483647i64;
     transition {
         base_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
@@ -420,8 +416,7 @@ public machine encode_and_validate_indexed_memory(
     candidate_bytes: @[u8],
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length
-{
+    ensures result.encoded_length <= output.length {
     let disp_in_i32: bool = displacement >= -2147483648i64 && displacement <= 2147483647i64;
     transition {
         base_reg >= 16u8 || index_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
@@ -506,8 +501,7 @@ public machine encode_and_validate_packed_memory(
     candidate_bytes: @[u8],
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length
-{
+    ensures result.encoded_length <= output.length {
     let width_ok: bool = width == 3u8 || width == 5u8 || width == 6u8 || width == 7u8;
     let disp_nonneg: bool = displacement >= 0i64 && displacement <= 2147483647i64;
     let disp_fits: bool = disp_nonneg && width_ok && (displacement + ((width as i64) - 1i64)) <= 2147483647i64;

@@ -8,16 +8,14 @@ public trait ForeignCallsTests {
 public data ForeignCallsTestFn = machine() crashes? Trap;
 
 public machine run_foreign_calls_test<const Test: ForeignCallsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_covered_intervals_and_invocation_bytes()
     satisfies ForeignCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let attrs_ok: [|fc|::AttributionSpanRow; 2] = [
         |fc|::AttributionSpanRow { code_offset: 0u64, byte_count: 4u64, text_offset: 100u64 },
         |fc|::AttributionSpanRow { code_offset: 8u64, byte_count: 5u64, text_offset: 108u64 }
@@ -106,8 +103,7 @@ public machine test_covered_intervals_and_invocation_bytes()
 
 public machine test_aarch64_invocation_and_structural_lane()
     satisfies ForeignCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let arm_spans: [|fc|::ByteSpan; 1] = [|fc|::ByteSpan { offset: 4u64, byte_count: 4u64 }];
     let arm_obj: [u8; 8] = [0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x94u8];
     assert_true(|fc|::require_invocation_instruction(@arm_spans[..], false, 0u64, 0u64, true, |fc|::ARCH_AARCH64, 4u64, @arm_obj[..]));
@@ -127,8 +123,7 @@ public machine test_aarch64_invocation_and_structural_lane()
 
 public machine test_fail_closed_spans_and_structural_lane()
     satisfies ForeignCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsorted_spans: [|fc|::ByteSpan; 2] = [
         |fc|::ByteSpan { offset: 6u64, byte_count: 4u64 },
         |fc|::ByteSpan { offset: 0u64, byte_count: 4u64 }

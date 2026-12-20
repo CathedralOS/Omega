@@ -14,8 +14,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine assert_true(
 // merging, and deterministic lowest-ID refusal selection.
 public machine test_lpt_batch_scheduling_and_lowest_refusal()
     satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine 1: low prio (2), OK
     // Machine 3: medium prio (10), REFUSED (Unsupported)
     // Machine 8: high prio (50 = 10 + 4*8 + 8), REFUSED (Violation) -> runs FIRST in LPT!
@@ -128,8 +126,7 @@ public machine test_lpt_batch_scheduling_and_lowest_refusal()
 // Test 2: Linear O(N) machine input association with first-carried-offer semantics.
 public machine test_linear_machine_inputs_and_first_carried_offer()
     satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sources: [|bi|::MachineSourceSlice; 3] = [
         |bi|::MachineSourceSlice { machine_id: 1u64, branches_off: 0u64, branches_len: 2u64 },
         |bi|::MachineSourceSlice { machine_id: 2u64, branches_off: 2u64, branches_len: 0u64 },
@@ -166,8 +163,7 @@ public machine test_linear_machine_inputs_and_first_carried_offer()
 // Test 3: Formation multi-push disjunction rollback, alignment legality, and version resolution.
 public machine test_formation_disjunction_pop_alignment_and_versions()
     satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|fe|::map_binding_error_to_refusal(|fe|::ERR_MALFORMED) == |fe|::REFUSAL_FOREIGN_IDENTITY);
     assert_true(|fe|::map_binding_error_to_refusal(|fe|::ERR_VIOLATION) == |fe|::REFUSAL_VIOLATION);
     assert_true(|fe|::map_binding_error_to_refusal(|fe|::ERR_UNSUPPORTED) == |fe|::REFUSAL_UNSUPPORTED);
@@ -207,8 +203,7 @@ public machine test_formation_disjunction_pop_alignment_and_versions()
 // repeat-query O(1) reuse) and static scalar parameter suffix calculation.
 public machine test_parameter_extent_classifier_and_static_suffix()
     satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Parameter order: [Scalar, Structural, Scalar, Scalar], 2 value binders -> 2 static scalars.
     let order: [bool; 4] = [true, false, true, true];
     let suf: |fe|::StaticScalarSuffix = |fe|::first_static_scalar(@order[..], 2u64, 3u64);
@@ -346,8 +341,7 @@ machine insert_proved_goals_range_step(
 ) -> bool
     requires cursor <= limit
     requires limit <= 100u64
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> true,
         false -> {
@@ -371,8 +365,7 @@ machine verify_proved_goals_after_remove_step(
 ) -> bool
     requires cursor <= limit
     requires limit <= 100u64
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> true,
         false -> {
@@ -389,8 +382,7 @@ machine verify_proved_goals_after_remove_step(
 
 public machine test_proved_goals_open_set_spill_remove_reinsert_and_clear()
     satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_goal: |fe|::ProvedGoalEntry = |fe|::ProvedGoalEntry { goal_hash: 0u64, goal_id: 0u64 };
     mutable entries: [|fe|::ProvedGoalEntry; 24] = [
         zero_goal,
@@ -539,8 +531,7 @@ public machine test_proved_goals_open_set_spill_remove_reinsert_and_clear()
 
 public machine test_obligation_checks_fail_closed_on_overflow_and_unknown_tags()
     satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // execute_lpt_batch must refuse when len exceeds scheduled or out_verdicts capacity.
     let j0: |bi|::BatchJobRow = |bi|::empty_batch_job();
     let sched: [|bi|::BatchJobRow; 1] = [j0];
@@ -606,8 +597,7 @@ public machine test_obligation_checks_fail_closed_on_overflow_and_unknown_tags()
 
 public machine test_wired_obligation_checks_entrypoints()
     satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_small: u64 = |ep|::obligation_checks_compute_lpt_priority(1u64, 0u64, 1u64);
     let p_large: u64 = |ep|::obligation_checks_compute_lpt_priority(10u64, 5u64, 4u64);
     assert_true(p_large > p_small);
@@ -622,8 +612,7 @@ machine fill_reverse_batch_jobs_step(
     requires idx <= 24u64
     requires raw_jobs.length == 24u64
     requires specs.length == 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> {},
         true -> {
@@ -656,8 +645,7 @@ machine verify_lpt_and_verdicts_step(
     requires idx <= 24u64
     requires scheduled.length == 24u64
     requires verdicts.length == 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> true,
         true ->
@@ -670,8 +658,7 @@ machine verify_lpt_and_verdicts_step(
 
 public machine test_lpt_batch_24_jobs_reverse_heapsort()
     satisfies Stage06ObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable raw_jobs: [|bi|::BatchJobRow; 24];
     mutable specs: [|bi|::JobOutcomeSpec; 24];
     fill_reverse_batch_jobs_step(@mutable raw_jobs[..], @mutable specs[..], 0u64);

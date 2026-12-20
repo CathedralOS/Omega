@@ -70,8 +70,7 @@ public machine digest_is_zero(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match digest[i] == 0u8 {
@@ -95,8 +94,7 @@ public machine digest_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -120,8 +118,7 @@ public machine digest_cmp(
         i: u64
     ) -> i8
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match {
@@ -209,8 +206,7 @@ machine copy_digests_loop(
     n: u64
 )
     requires i <= n && n <= dst.length && n <= src.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -226,8 +222,7 @@ machine sift_down_digests(
     root_index: u64
 )
     requires heap_len <= arr.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -263,8 +258,7 @@ machine build_digests_heap(
     remaining: u64
 )
     requires cnt <= arr.length && remaining <= cnt
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -280,8 +274,7 @@ machine extract_digests_heap(
     heap_len: u64
 )
     requires heap_len <= arr.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -303,8 +296,7 @@ machine dedup_sorted_digests_loop(
 ) -> u64
     requires cnt <= arr.length && read_index <= cnt && write_index <= read_index && write_index > 0u64
     ensures result <= cnt
-    terminates by cnt - read_index
-{
+    terminates by cnt - read_index {
     transition read_index < cnt {
         true -> {
             let current: [u8; 32] = arr[read_index];
@@ -326,8 +318,7 @@ machine sort_dedup_digests(
     cnt: u64
 ) -> u64
     requires cnt <= arr.length
-    ensures result <= cnt
-{
+    ensures result <= cnt {
     match cnt <= 1u64 {
         true -> cnt,
         false -> {
@@ -345,8 +336,7 @@ machine digest_present_sorted_loop(
     target: @[u8; 32]
 ) -> bool
     requires low_index <= high_index && high_index <= arr.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -374,8 +364,7 @@ machine append_digest_compacting(
     item: [u8; 32]
 ) -> DigestAppendResult
     requires cnt <= arr.length
-    ensures result.count <= arr.length
-{
+    ensures result.count <= arr.length {
     transition cnt < arr.length {
         true -> {
             arr[cnt] = item;
@@ -407,8 +396,7 @@ machine collect_unique_digests_loop(
 ) -> DigestAppendResult
     requires i <= n && n <= receipts.length && cnt <= dst.length
     ensures result.count <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let step: DigestAppendResult = append_digest_compacting(dst, cnt, receipts[i]);
@@ -428,8 +416,7 @@ machine hash_unique_digests_loop(
     u_cnt: u64
 )
     requires i <= u_cnt && u_cnt <= unique.length
-    terminates by u_cnt - i
-{
+    terminates by u_cnt - i {
     transition i < u_cnt {
         true -> {
             |de|::dde_raw(enc, @unique[i][..]);

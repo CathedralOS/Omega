@@ -25,8 +25,7 @@ public machine hierarchy_init(
         slot_index: u64
     )
         requires slot_index <= |sa|::ARENA_MAX_SLOTS
-        terminates by |sa|::ARENA_MAX_SLOTS - slot_index
-    {
+        terminates by |sa|::ARENA_MAX_SLOTS - slot_index {
         transition slot_index < |sa|::ARENA_MAX_SLOTS {
             true -> {
                 hierarchy.links[slot_index] = HierarchyNodeLinks { parent: |h|::handle_invalid(), children: |h|::span_empty() };
@@ -100,8 +99,7 @@ public machine hierarchy_insert_children(
         child_offset: u32
     )
         requires child_offset <= span.count
-        terminates by span.count - child_offset
-    {
+        terminates by span.count - child_offset {
         transition child_offset < span.count {
             true -> {
                 let child: |h|::OptHandle = |h|::span_handle_at(span, child_offset);
@@ -220,8 +218,7 @@ public machine hierarchy_validate(
     state_scratch: @mutable [u8],
     chain_scratch: @mutable [u64]
 ) -> bool
-    requires |sa|::ARENA_MAX_SLOTS <= parents_scratch.length && |sa|::ARENA_MAX_SLOTS <= state_scratch.length && |sa|::ARENA_MAX_SLOTS <= chain_scratch.length
-{
+    requires |sa|::ARENA_MAX_SLOTS <= parents_scratch.length && |sa|::ARENA_MAX_SLOTS <= state_scratch.length && |sa|::ARENA_MAX_SLOTS <= chain_scratch.length {
     match hier.slots.len > |sa|::ARENA_MAX_SLOTS || hier.slots.active_count > hier.slots.len {
         true -> false,
         _ ->
@@ -251,8 +248,7 @@ public machine hierarchy_validate(
         strictly_top_down: bool
     ) -> LinkCheckResult
         requires slot_index <= slot_count && live_count <= slot_index && slot_count <= |sa|::ARENA_MAX_SLOTS && |sa|::ARENA_MAX_SLOTS <= parents_scratch.length
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             true -> {
                 let live: bool = match hierarchy.slots.implicit_slot_metadata {
@@ -307,8 +303,7 @@ public machine hierarchy_validate(
         child_offset: u32
     ) -> bool
         requires child_offset <= span.count
-        terminates by span.count - child_offset
-    {
+        terminates by span.count - child_offset {
         transition child_offset < span.count {
             true -> {
                 let child: |h|::OptHandle = |h|::span_handle_at(span, child_offset);

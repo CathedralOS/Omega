@@ -880,8 +880,7 @@ machine pl_check_operand_loop(
     len: u64
 ) -> bool
     requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let tag: u8 = path.segments[idx].tag;
@@ -900,8 +899,7 @@ machine pl_check_lifetime_loop(
     len: u64
 ) -> bool
     requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let tag: u8 = path.segments[idx].tag;
@@ -923,8 +921,7 @@ machine pl_encode_segs_loop(
     len: u64
 ) -> u8
     requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let st: u8 = encode_path_segment(writer, buf, path.segments[idx]);
@@ -945,8 +942,7 @@ machine pl_decode_segs_loop(
     out: @mutable StructuralPathList
 ) -> u8
     requires idx <= count && count <= PL_MAX_SEGMENTS
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
@@ -1096,8 +1092,7 @@ machine pl_encode_origin_loop(
     len: u64
 ) -> u8
     requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let seg: StructuralPathSeg = path.segments[idx];
@@ -1134,8 +1129,7 @@ machine pl_decode_origin_loop(
     out: @mutable StructuralPathList
 ) -> u8
     requires idx <= count && count <= PL_MAX_SEGMENTS
-    terminates by count - idx
-{
+    terminates by count - idx {
     let zero_scalar: ScalarTypeWire = ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     transition idx < count {
         true -> {

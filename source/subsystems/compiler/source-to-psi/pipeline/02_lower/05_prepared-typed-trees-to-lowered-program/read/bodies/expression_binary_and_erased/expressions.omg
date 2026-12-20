@@ -52,8 +52,7 @@ machine find_slot_rev(
     remaining: u64
 ) -> SlotLookupResult
     requires remaining <= slots.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> SlotLookupResult { status: EXPR_FOREIGN, slot_index: 0u64 },
         false -> {
@@ -139,8 +138,7 @@ machine push_term_args(
     requires remaining <= arg_indices.length - start
     requires sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> PushArgsResult { ok: true, sp: sp },
         false ->
@@ -168,8 +166,7 @@ machine check_formed_loop(
     remaining_steps: u64
 ) -> bool
     requires sp <= stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match sp == 0u64 {
         true -> true,
         false ->

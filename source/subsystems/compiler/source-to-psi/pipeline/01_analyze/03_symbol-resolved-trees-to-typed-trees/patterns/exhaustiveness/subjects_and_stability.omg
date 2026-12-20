@@ -51,8 +51,7 @@ public machine classify_shared_read_type(
     start_index: u32,
     initially_shared: bool
 ) -> bool
-    requires types.length <= 1048576u64
-{
+    requires types.length <= 1048576u64 {
     walk(types, start_index, initially_shared, 0u64)
 
     machine walk(
@@ -63,8 +62,7 @@ public machine classify_shared_read_type(
     ) -> bool
         requires types.length <= 1048576u64
         requires steps <= types.length
-        terminates by types.length - steps
-    {
+        terminates by types.length - steps {
         transition steps >= types.length || (current as u64) >= types.length {
             true -> false,
             false -> {
@@ -97,8 +95,7 @@ public machine classify_scalar_value_type(
     types: @[SubjectTypeNode],
     start_index: u32
 ) -> bool
-    requires types.length <= 1048576u64
-{
+    requires types.length <= 1048576u64 {
     walk(types, start_index, 0u64)
 
     machine walk(
@@ -108,8 +105,7 @@ public machine classify_scalar_value_type(
     ) -> bool
         requires types.length <= 1048576u64
         requires steps <= types.length
-        terminates by types.length - steps
-    {
+        terminates by types.length - steps {
         transition steps >= types.length || (current as u64) >= types.length {
             true -> false,
             false -> {
@@ -130,8 +126,7 @@ public machine resolve_builtin_index_element_type(
     collection_type_index: u32,
     index_is_builtin_operand: bool
 ) -> u32
-    requires types.length <= 1048576u64
-{
+    requires types.length <= 1048576u64 {
     match !index_is_builtin_operand {
         true -> SUBJ_ABSENT,
         false -> walk(types, collection_type_index, 0u64)
@@ -144,8 +139,7 @@ public machine resolve_builtin_index_element_type(
     ) -> u32
         requires types.length <= 1048576u64
         requires steps <= types.length
-        terminates by types.length - steps
-    {
+        terminates by types.length - steps {
         transition steps >= types.length || (current as u64) >= types.length {
             true -> SUBJ_ABSENT,
             false -> {
@@ -180,8 +174,7 @@ public machine resolve_builtin_index_element_type(
 public machine compact_unique_coverage_bindings_in_place(
     bindings: @mutable [CoverageBindingRow]
 ) -> u64
-    requires bindings.length <= 1048576u64
-{
+    requires bindings.length <= 1048576u64 {
     transition bindings.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -201,8 +194,7 @@ public machine compact_unique_coverage_bindings_in_place(
         requires cursor <= bindings.length
         requires write_pos < cursor
         requires pending_count >= 1u64 && pending_count <= 1048576u64
-        terminates by bindings.length - cursor
-    {
+        terminates by bindings.length - cursor {
         transition cursor >= bindings.length {
             true ->
                 match pending_count == 1u64 {
@@ -247,8 +239,7 @@ public machine check_guard_storage_mutation_risk(
 ) -> bool
     requires exprs.length <= 1048576u64
     requires worklist.length >= 1u64 && worklist.length <= 1048576u64
-    requires step_budget <= 1048576u64
-{
+    requires step_budget <= 1048576u64 {
     worklist[0u64] = root_index;
     walk(exprs, worklist, 1u64, step_budget)
 
@@ -262,8 +253,7 @@ public machine check_guard_storage_mutation_risk(
         requires worklist.length >= 1u64 && worklist.length <= 1048576u64
         requires top <= worklist.length
         requires remaining <= 1048576u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition top == 0u64 {
             true -> false,
             false -> {

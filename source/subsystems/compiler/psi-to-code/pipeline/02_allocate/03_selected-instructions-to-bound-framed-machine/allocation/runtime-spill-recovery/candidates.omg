@@ -63,8 +63,7 @@ public machine loop_depth_weight(
         acc: u64
     ) -> u64
         requires rem <= 16u32 && acc <= 281474976710656u64
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u32 {
             true ->
                 match acc <= 35184372088832u64 {
@@ -145,8 +144,7 @@ public machine score_loop_uses(
     occ_count: u64,
     transfer_loop_uses: u64
 ) -> u64
-    requires domain_count <= loop_domains.length && occ_count <= occurrences.length
-{
+    requires domain_count <= loop_domains.length && occ_count <= occurrences.length {
     match domain_count == 0u64 || occ_count == 0u64 {
         true -> transfer_loop_uses,
         _ -> scan_occs(loop_domains, domain_count, occurrences, 0u64, occ_count, transfer_loop_uses)
@@ -159,8 +157,7 @@ public machine score_loop_uses(
         point: u32
     ) -> u64
         requires low_index <= loop_domains.length && remaining_span <= loop_domains.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> 0u64,
             _ -> {
@@ -193,8 +190,7 @@ public machine score_loop_uses(
         total: u64
     ) -> u64
         requires domain_count <= loop_domains.length && occ_count <= occurrences.length && i <= occ_count
-        terminates by occ_count - i
-    {
+        terminates by occ_count - i {
         transition i < occ_count {
             true -> {
                 let occ: RegOccurrence = occurrences[i];
@@ -239,8 +235,7 @@ public machine collect_sorted_neighbors(
     reg_id: u32,
     out_neighbors: @mutable [u32]
 ) -> |cb|::OptU64
-    requires pair_count <= interference.length
-{
+    requires pair_count <= interference.length {
     let raw: |cb|::OptU64 = scan_pairs(interference, 0u64, pair_count, reg_id, out_neighbors, 0u64);
     match raw.some && raw.value <= out_neighbors.length {
         false -> raw,
@@ -256,8 +251,7 @@ public machine collect_sorted_neighbors(
         idx: u64
     ) -> bool
         requires len <= buf.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true ->
                 match buf[idx - 1u64] < buf[idx] {
@@ -274,8 +268,7 @@ public machine collect_sorted_neighbors(
         heap_len: u64
     )
         requires heap_len <= buf.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -311,8 +304,7 @@ public machine collect_sorted_neighbors(
         remaining: u64
     )
         requires len <= buf.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             _ -> {
@@ -328,8 +320,7 @@ public machine collect_sorted_neighbors(
         heap_len: u64
     )
         requires heap_len <= buf.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             _ -> {
@@ -351,8 +342,7 @@ public machine collect_sorted_neighbors(
     ) -> u64
         requires len <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
         ensures result <= len
-        terminates by len - read_idx
-    {
+        terminates by len - read_idx {
         transition read_idx < len {
             true -> {
                 let cur: u32 = buf[read_idx];
@@ -373,8 +363,7 @@ public machine collect_sorted_neighbors(
         len: u64
     ) -> u64
         requires len <= buf.length
-        ensures result <= len
-    {
+        ensures result <= len {
         transition len <= 1u64 {
             true -> len,
             _ ->
@@ -396,8 +385,7 @@ public machine collect_sorted_neighbors(
         target: u32
     ) -> bool
         requires low_index <= buf.length && remaining_span <= buf.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             _ -> {
@@ -431,8 +419,7 @@ public machine collect_sorted_neighbors(
     ) -> |cb|::OptU64
         requires pair_count <= interference.length && i <= pair_count && written <= out_neighbors.length
         ensures result.value <= out_neighbors.length
-        terminates by pair_count - i
-    {
+        terminates by pair_count - i {
         transition i < pair_count {
             true -> {
                 let p: InterferencePair = interference[i];
@@ -483,8 +470,7 @@ public machine discount_conditional_cold_call_depths(
     dom_masks: @[u64],
     depths: @mutable [u32]
 )
-    requires block_count <= 64u64 && block_count <= dom_masks.length && block_count <= depths.length
-{
+    requires block_count <= 64u64 && block_count <= dom_masks.length && block_count <= depths.length {
     let latch_oob: bool = match block_count < 64u64 {
         true -> (latch_mask >> block_count) != 0u64,
         false -> false
@@ -500,8 +486,7 @@ public machine discount_conditional_cold_call_depths(
         block_index: u64
     ) -> bool
         requires block_count <= 64u64 && block_count <= dom_masks.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> true,
             true ->
@@ -520,8 +505,7 @@ public machine discount_conditional_cold_call_depths(
         latch_index: u64
     ) -> bool
         requires block_count <= 64u64 && candidate_block < block_count && block_count <= dom_masks.length && latch_index <= block_count
-        terminates by block_count - latch_index
-    {
+        terminates by block_count - latch_index {
         transition latch_index < block_count {
             false -> false,
             true -> {
@@ -544,8 +528,7 @@ public machine discount_conditional_cold_call_depths(
         block_index: u64
     )
         requires block_count <= 64u64 && block_count <= dom_masks.length && block_count <= depths.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -580,8 +563,7 @@ machine euler_intervals_valid(
     block_index: u64
 ) -> bool
     requires block_count <= dom_tin.length && block_count <= dom_tout.length && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> true,
         true -> {
@@ -604,8 +586,7 @@ machine euler_dominates(
     dominator: u64,
     target: u64
 ) -> bool
-    requires dominator < dom_tin.length && dominator < dom_tout.length && target < dom_tin.length && target < dom_tout.length
-{
+    requires dominator < dom_tin.length && dominator < dom_tout.length && target < dom_tin.length && target < dom_tout.length {
     let td: u32 = dom_tin[dominator];
     let tt: u32 = dom_tin[target];
     td != DOM_UNREACHED && tt != DOM_UNREACHED && td <= tt && dom_tout[target] <= dom_tout[dominator]
@@ -625,8 +606,7 @@ public machine collect_natural_loop_latches_csr(
     latches_out: @mutable [u32]
 ) -> |cb|::OptU64
     requires block_count <= 4294967295u64 && block_count + 1u64 <= succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length
-    ensures result.value <= latches_out.length
-{
+    ensures result.value <= latches_out.length {
     match euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) {
         false -> |cb|::OptU64 { some: false, value: 0u64 },
         true -> scan_blocks(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_out, 0u64, 0u64)
@@ -648,8 +628,7 @@ public machine collect_natural_loop_latches_csr(
             && block_count <= dom_tout.length
             && edge_end <= succ_targets.length
             && edge_idx <= edge_end
-        terminates by edge_end - edge_idx
-    {
+        terminates by edge_end - edge_idx {
         transition edge_idx < edge_end {
             false ->
                 match found_backedge {
@@ -686,8 +665,7 @@ public machine collect_natural_loop_latches_csr(
             && block_index <= block_count
             && written <= latches_out.length
         ensures result.value <= latches_out.length
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> |cb|::OptU64 { some: true, value: written },
             true -> {
@@ -735,8 +713,7 @@ public machine discount_conditional_cold_call_depths_euler(
         && latch_count <= latches.length
         && block_count <= dom_tin.length
         && block_count <= dom_tout.length
-        && block_count <= depths.length
-{
+        && block_count <= depths.length {
     let inputs_valid: bool = latch_count > 0u64 && euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) && latches_valid(
         block_count,
         latches,
@@ -757,8 +734,7 @@ public machine discount_conditional_cold_call_depths_euler(
         idx: u64
     ) -> bool
         requires latch_count <= latches.length && block_count <= dom_tin.length && idx <= latch_count
-        terminates by latch_count - idx
-    {
+        terminates by latch_count - idx {
         transition idx < latch_count {
             false -> true,
             true -> {
@@ -789,8 +765,7 @@ public machine discount_conditional_cold_call_depths_euler(
             && block_count <= dom_tin.length
             && block_count <= dom_tout.length
             && idx <= latch_count
-        terminates by latch_count - idx
-    {
+        terminates by latch_count - idx {
         transition idx < latch_count {
             false -> false,
             true -> {
@@ -823,8 +798,7 @@ public machine discount_conditional_cold_call_depths_euler(
             && block_count <= dom_tout.length
             && block_count <= depths.length
             && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {

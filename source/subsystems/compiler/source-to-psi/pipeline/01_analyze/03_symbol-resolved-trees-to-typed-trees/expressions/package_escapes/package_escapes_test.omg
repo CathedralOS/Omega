@@ -10,8 +10,7 @@ public trait Stage03PackageEscapesTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -33,8 +32,7 @@ machine make_symbol(
 
 public machine test_witness_bindings_record_invalidate_and_merge()
     satisfies Stage03PackageEscapesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_binding: |pe|::WitnessBinding = |pe|::WitnessBinding { symbol: make_symbol(0u32, 0u32), stale: false };
     mutable left: [|pe|::WitnessBinding; 4] = [empty_binding, empty_binding, empty_binding, empty_binding];
     let c1: u64 = |pe|::record_witness_binding(@mutable left[0u64..4u64], 0u64, make_symbol(20u32, 1u32), false);
@@ -83,8 +81,7 @@ public machine test_witness_bindings_record_invalidate_and_merge()
 
 public machine test_state_opening_envelope_lookup()
     satisfies Stage03PackageEscapesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|pe|::StateOpeningRow; 3] = [
         |pe|::StateOpeningRow {
             state_symbol: make_symbol(10u32, 1u32),

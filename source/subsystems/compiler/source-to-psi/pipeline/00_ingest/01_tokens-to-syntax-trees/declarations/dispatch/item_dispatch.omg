@@ -140,8 +140,7 @@ public machine named_implementation_prefix(
     start: u64,
     end: u64
 ) -> bool
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
-{
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
     let kinds: @[u8] = @stream.kinds[0u64..end];
     let name: u64 = |tokens|::next_semantic(kinds, start);
     transition |tokens|::code_at(kinds, name) == |tokens|::KIND_IDENTIFIER {
@@ -169,8 +168,7 @@ machine after_parameters(
     operand_depth: u64
 ) -> u64
     requires index <= kinds.length && angle_depth <= index && operand_depth <= index
-    terminates by kinds.length - index
-{
+    terminates by kinds.length - index {
     transition index < kinds.length {
         false -> kinds.length,
         true -> {

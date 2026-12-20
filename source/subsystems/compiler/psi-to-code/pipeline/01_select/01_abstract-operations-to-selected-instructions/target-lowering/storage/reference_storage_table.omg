@@ -42,8 +42,7 @@ machine find_row_loop(
 ) -> u64
     requires count <= rows.length && i <= count
     ensures result <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> count,
         _ ->
@@ -61,8 +60,7 @@ public machine find_ref_row(
     path_hash: u64
 ) -> u64
     requires count <= rows.length
-    ensures result <= count
-{
+    ensures result <= count {
     find_row_loop(rows, count, place, path_hash, 0u64)
 }
 
@@ -74,8 +72,7 @@ machine rows_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true -> {
@@ -105,8 +102,7 @@ machine merge_arrivals_loop(
 ) -> TableOpResult
     requires left_count <= left.length && right_count <= right.length
     requires li <= left_count && ri <= right_count && oi <= out.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 && (li < left_count || ri < right_count) {
         false ->
             match li == left_count && ri == right_count {
@@ -172,10 +168,12 @@ public machine merge_reference_arrivals(
     right_count: u64,
     out: @mutable [RefStorageRow]
 ) -> TableOpResult
-    requires left_count <= left.length && right_count <= right.length
-{
-    match left_count <= MAX_MERGE_SIDE && right_count <= MAX_MERGE_SIDE && rows_strictly_sorted_loop(left, left_count, 0u64)
-            && rows_strictly_sorted_loop(right, right_count, 0u64) {
+    requires left_count <= left.length && right_count <= right.length {
+    match left_count <= MAX_MERGE_SIDE && right_count <= MAX_MERGE_SIDE && rows_strictly_sorted_loop(left, left_count, 0u64) && rows_strictly_sorted_loop(
+            right,
+            right_count,
+            0u64
+        ) {
         false -> TableOpResult { ok: false, count: 0u64 },
         true -> merge_arrivals_loop(left, left_count, right, right_count, out, 0u64, 0u64, 0u64, left_count + right_count)
     }
@@ -189,8 +187,7 @@ machine is_moved_loop(
     i: u64
 ) -> bool
     requires moved_places.length == moved_paths.length && i <= moved_places.length
-    terminates by moved_places.length - i
-{
+    terminates by moved_places.length - i {
     transition i < moved_places.length {
         false -> false,
         _ ->
@@ -212,8 +209,7 @@ machine filter_unmoved_loop(
 ) -> TableOpResult
     requires count <= rows.length && moved_places.length == moved_paths.length
     requires i <= count && oi <= out.length
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> TableOpResult { ok: true, count: oi },
         _ -> {
@@ -240,8 +236,7 @@ public machine remove_moved_leaves(
     moved_paths: @[u64],
     out: @mutable [RefStorageRow]
 ) -> TableOpResult
-    requires count <= rows.length && moved_places.length == moved_paths.length
-{
+    requires count <= rows.length && moved_places.length == moved_paths.length {
     filter_unmoved_loop(rows, count, moved_places, moved_paths, out, 0u64, 0u64)
 }
 
@@ -252,8 +247,7 @@ machine has_dup_dest_inner(
     j: u64
 ) -> bool
     requires places.length == paths.length && i < places.length && j <= places.length
-    terminates by places.length - j
-{
+    terminates by places.length - j {
     transition j < places.length {
         false -> false,
         _ ->
@@ -270,8 +264,7 @@ machine has_dup_dest_outer(
     i: u64
 ) -> bool
     requires places.length == paths.length && i <= places.length
-    terminates by places.length - i
-{
+    terminates by places.length - i {
     transition i < places.length {
         false -> false,
         _ ->
@@ -286,7 +279,6 @@ public machine destinations_are_disjoint(
     places: @[u32],
     paths: @[u64]
 ) -> bool
-    requires places.length == paths.length
-{
+    requires places.length == paths.length {
     !has_dup_dest_outer(places, paths, 0u64)
 }

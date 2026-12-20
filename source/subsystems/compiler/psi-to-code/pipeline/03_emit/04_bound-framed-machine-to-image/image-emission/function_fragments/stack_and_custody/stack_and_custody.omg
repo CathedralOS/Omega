@@ -85,8 +85,7 @@ machine scan_call_edges_loop(
 ) -> EdgeScanState
     requires calls.length == rows.length
     requires index <= calls.length
-    terminates by calls.length - index
-{
+    terminates by calls.length - index {
     match state.status != STATUS_OK || index >= calls.length {
         true -> state,
         false -> {
@@ -270,8 +269,7 @@ public machine call_edges_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= caller_ids.length
-        terminates by caller_ids.length - idx
-    {
+        terminates by caller_ids.length - idx {
         transition idx < caller_ids.length {
             false -> true,
             true ->
@@ -289,8 +287,7 @@ public machine find_caller_edge_range_soa(
     caller_ids: @[u64],
     target_caller: u64
 ) -> CallerEdgeRange
-    ensures result.start <= caller_ids.length && result.count <= caller_ids.length - result.start
-{
+    ensures result.start <= caller_ids.length && result.count <= caller_ids.length - result.start {
     let first: u64 = lower_bound(caller_ids, 0u64, caller_ids.length, target_caller);
     let end: u64 = upper_bound(caller_ids, first, caller_ids.length - first, target_caller);
     CallerEdgeRange { start: first, count: end - first }
@@ -303,8 +300,7 @@ public machine find_caller_edge_range_soa(
     ) -> u64
         requires lo <= caller_ids.length && len <= caller_ids.length - lo
         ensures result <= caller_ids.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> lo,
             false -> {
@@ -331,8 +327,7 @@ public machine find_caller_edge_range_soa(
     ) -> u64
         requires lo <= caller_ids.length && len <= caller_ids.length - lo
         ensures result >= lo && result <= caller_ids.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> lo,
             false -> {

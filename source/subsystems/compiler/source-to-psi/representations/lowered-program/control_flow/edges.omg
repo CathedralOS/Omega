@@ -79,8 +79,7 @@ machine clear_u64_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx < slots.length {
         false -> {},
         true -> {
@@ -95,8 +94,7 @@ machine edge_obligation_slot_start(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     let mixed: u64 = obligation *% 0x9E37_79B9_7F4A_7C15u64;
     let folded: u64 = mixed ^ (mixed >> 29u64) ^ (mixed >> 17u64);
     folded % slot_count
@@ -107,8 +105,7 @@ machine edge_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64 && slot_index < slot_count
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     match slot_index + 1u64 < slot_count {
         true -> slot_index + 1u64,
         false -> 0u64
@@ -125,8 +122,7 @@ machine edge_probe_insert_obligation(
     steps_remaining: u64
 ) -> u8
     requires disposition_len <= dispositions.length && entry_index < disposition_len && slots.length > 0u64 && slot_index < slots.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match steps_remaining == 0u64 {
         true -> DUP_STATUS_CAPACITY_EXCEEDED,
         false -> {
@@ -163,8 +159,7 @@ public machine edge_push_disposition_slice(
     obligation: u64,
     fate: Fate
 ) -> PushSliceOutcome
-    ensures result.next_len <= dispositions.length || !result.ok
-{
+    ensures result.next_len <= dispositions.length || !result.ok {
     match disposition_len < dispositions.length {
         true -> {
             dispositions[disposition_len] = Disposition { obligation: obligation, fate: fate };
@@ -191,8 +186,7 @@ public machine edge_contains_obligation_slice(
         obligation: u64
     ) -> bool
         requires i <= limit && limit <= dispositions.length
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true -> {
                 transition dispositions[i].obligation == obligation {
@@ -235,8 +229,7 @@ public machine edge_has_duplicate_obligation_indexed(
         i: u64
     ) -> u8
         requires limit <= dispositions.length && slots.length >= limit && slots.length > 0u64 && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         match i < limit {
             false -> DUP_STATUS_UNIQUE,
             true -> {
@@ -271,8 +264,7 @@ public machine edge_dispositions_match_destination_slice(
         is_no_normal: bool
     ) -> bool
         requires i <= limit && limit <= dispositions.length
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true -> {
                 let fk: u8 = dispositions[i].fate.kind;
@@ -299,8 +291,7 @@ public machine invocation_push_actual_slice(
     actual_len: u64,
     actual: Actual
 ) -> PushSliceOutcome
-    ensures result.next_len <= actuals.length || !result.ok
-{
+    ensures result.next_len <= actuals.length || !result.ok {
     match actual_len < actuals.length {
         true -> {
             actuals[actual_len] = actual;
@@ -315,8 +306,7 @@ public machine invocation_push_requirement_slice(
     requirement_len: u64,
     obligation: u64
 ) -> PushSliceOutcome
-    ensures result.next_len <= requirements.length || !result.ok
-{
+    ensures result.next_len <= requirements.length || !result.ok {
     match requirement_len < requirements.length {
         true -> {
             requirements[requirement_len] = obligation;

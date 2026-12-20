@@ -80,8 +80,7 @@ machine find_unique_domain_step(
 ) -> DomainLookup
     requires idx <= len
     requires len <= domains.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> DomainLookup { unique: found_count == 1u64, index: first_idx },
         false -> {
@@ -108,8 +107,7 @@ machine find_carrier_unique_step(
 ) -> u64
     requires idx <= len
     requires len <= carriers.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {
             transition found_count == 1u64 {
@@ -138,8 +136,7 @@ machine find_carrier_step(
     target_type_id: u32
 ) -> u64
     requires idx <= len
-    requires len <= carriers.length
-{
+    requires len <= carriers.length {
     transition target_type_id == 0u32 {
         true -> carriers.length,
         false -> find_carrier_unique_step(carriers, idx, len, target_type_id, 0u64, carriers.length)
@@ -181,8 +178,7 @@ public machine resolve_program_storage_grant(
     length_name_id: u32
 ) -> ProgramStorageGrantRow
     requires domains_len <= domains.length
-    requires carriers_len <= carriers.length
-{
+    requires carriers_len <= carriers.length {
     transition expected_domain_identity == 0u32 {
         true -> grant_err(GRANT_ERR_MISSING_DOMAIN_ID),
         false -> {

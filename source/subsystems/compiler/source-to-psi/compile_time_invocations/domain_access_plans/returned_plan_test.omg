@@ -29,11 +29,9 @@ machine assert_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -45,8 +43,7 @@ machine copy_bytes_into(
     cursor: u64,
     source_bytes: @[u8]
 ) -> |reflection|::ByteSpan
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(cursor <= buffer.length && source_bytes.length <= buffer.length - cursor);
     copy_loop(buffer, cursor, source_bytes, 0u64);
     |reflection|::make_byte_span(cursor, source_bytes.length)
@@ -59,11 +56,9 @@ machine copy_bytes_into(
     )
         requires start_offset <= buffer.length && source_bytes.length <= buffer.length - start_offset
         requires byte_index <= source_bytes.length
-        terminates by source_bytes.length - byte_index
-    {
+        terminates by source_bytes.length - byte_index {
         transition byte_index < source_bytes.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buffer[start_offset + byte_index] = source_bytes[byte_index];
                 copy_loop(buffer, start_offset, source_bytes, byte_index + 1u64)
@@ -78,8 +73,7 @@ machine fill_u32_range(
     count: u64,
     fill_value: u32
 )
-    requires start_offset <= elements.length && count <= elements.length - start_offset
-{
+    requires start_offset <= elements.length && count <= elements.length - start_offset {
     fill_loop(elements, start_offset, count, fill_value, 0u64)
 
     machine fill_loop(
@@ -91,11 +85,9 @@ machine fill_u32_range(
     )
         requires start_offset <= elements.length && count <= elements.length - start_offset
         requires element_index <= count
-        terminates by count - element_index
-    {
+        terminates by count - element_index {
         transition element_index < count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 elements[start_offset + element_index] = fill_value;
                 fill_loop(elements, start_offset, count, fill_value, element_index + 1u64)
@@ -107,8 +99,7 @@ machine fill_u32_range(
 // Tests B1 + B2 + B6: Full `access_plan_construction.omg` observed plan normalization,
 // intersecting reader rows preservation, 32-element zero-tail enforcement, PlanLookalike & tampering twins.
 public machine test_observed_plan_normalization_zero_tails_and_refusals()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 1024];
     let str_schema: [u8; 6] = "schema";
     let str_issuance: [u8; 8] = "issuance";
@@ -931,8 +922,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
 
 // Tests B3 + B4 + Atomic/External observations + Erased field guard + UTF-8 validation.
 public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 256];
     let str_ok_utf8: [u8; 8] = "ok:ident";
     let ok_span: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 0u64, @str_ok_utf8[..]);
@@ -1131,8 +1121,7 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
 // Tests B3 & B4: `Fields` collection skips variant payload fields and yields 0 rows on scalar `u32`,
 // while `Subject` yields `[root]` on scalar `u32`; also exercises receipt/caller/arg/duplicate-member refusals.
 public machine test_fields_collection_scalar_u32_and_precondition_refusals()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 512];
     let str_schema: [u8; 6] = "schema";
     let str_issuance: [u8; 8] = "issuance";
@@ -1581,8 +1570,7 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
 
 public machine run_all_returned_plan_tests()
     satisfies ReturnedPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_observed_plan_normalization_zero_tails_and_refusals();
     test_field_collections_scalar_u32_erased_fields_and_utf8();
     test_fields_collection_scalar_u32_and_precondition_refusals();

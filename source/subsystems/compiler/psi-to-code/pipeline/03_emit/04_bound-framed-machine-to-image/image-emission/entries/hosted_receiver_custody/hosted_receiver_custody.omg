@@ -76,8 +76,7 @@ machine read_le_u64(
     bytes: @[u8],
     byte_offset: u64
 ) -> u64
-    requires byte_offset <= MAX_U64 - 8u64 && byte_offset + 8u64 <= bytes.length
-{
+    requires byte_offset <= MAX_U64 - 8u64 && byte_offset + 8u64 <= bytes.length {
     let b0: u64 = bytes[byte_offset] as u64;
     let b1: u64 = bytes[byte_offset + 1u64] as u64;
     let b2: u64 = bytes[byte_offset + 2u64] as u64;

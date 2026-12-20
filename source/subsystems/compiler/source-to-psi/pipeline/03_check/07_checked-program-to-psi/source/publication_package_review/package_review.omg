@@ -43,8 +43,7 @@ machine insert_sorted_unique_u32(
     count: u64,
     value: u32
 ) -> u64
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     transition count == 0u64 {
         true -> {
             transition count < buf.length {
@@ -85,8 +84,7 @@ machine insert_sorted_unique_u32(
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             _ -> {
@@ -118,8 +116,7 @@ machine insert_sorted_unique_u32(
         slot: u64
     )
         requires slot <= pos, pos < buf.length
-        terminates by pos - slot
-    {
+        terminates by pos - slot {
         transition pos > slot {
             true -> {
                 let prev: u64 = pos - 1u64;
@@ -135,8 +132,7 @@ machine insert_sorted_unique_u32(
         count: u64,
         value: u32
     ) -> u64
-        requires count <= buf.length
-    {
+        requires count <= buf.length {
         let slot: u64 = find_slot(@buf[..], 0u64, count, count, value);
         let dup: bool = match slot < count {
             true -> buf[slot] == value,
@@ -165,8 +161,7 @@ machine collect_bodies_loop(
     count: u64
 ) -> u64
     requires i <= provider_bodies.length, count <= out_roots.length
-    terminates by provider_bodies.length - i
-{
+    terminates by provider_bodies.length - i {
     transition i < provider_bodies.length {
         true -> {
             let next_count: u64 = insert_sorted_unique_u32(out_roots, count, provider_bodies[i]);
@@ -217,8 +212,7 @@ machine contains_u32_sorted(
         requires upper_bound <= items.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             _ -> {
@@ -254,8 +248,7 @@ machine collect_numeric_decls_loop(
     count: u64
 ) -> u64
     requires i <= boundaries.length, count <= out_numeric.length
-    terminates by boundaries.length - i
-{
+    terminates by boundaries.length - i {
     transition i < boundaries.length {
         true -> {
             let b: BoundaryDecl = boundaries[i];
@@ -285,8 +278,7 @@ machine collect_reached_numeric_loop(
     demanded_count: u64
 ) -> u64
     requires i <= calls.length, demanded_count <= out_demanded.length
-    terminates by calls.length - i
-{
+    terminates by calls.length - i {
     transition i < calls.length {
         true -> {
             let c: MachineBoundaryCall = calls[i];
@@ -318,8 +310,7 @@ machine copy_u32_slice(
     i: u64
 )
     requires i <= count, count <= src.length, count <= dst.length
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             dst[i] = src[i];
@@ -403,8 +394,7 @@ public machine lookup_cached_root_set(
         requires upper_bound <= entries.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> CacheLookupResult {
                     found: false,

@@ -11,8 +11,7 @@ use registered_tests.omg as tests;
 public machine provider_applies_to_interpreter(
     entry: |handoff|::RetainedProviderEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     |handoff|::provider_applies_to_interpreter(entry)
 }
 
@@ -20,8 +19,7 @@ public machine extend_interpreter_package_defaults(
     incoming_defaults: @[|handoff|::RetainedProviderEntry],
     table: @mutable |handoff|::InterpretedDefaultTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     |handoff|::extend_interpreter_package_defaults(incoming_defaults, table)
 }
 
@@ -32,8 +30,7 @@ public machine extend_interpreter_package_defaults_into(
 ) -> |handoff|::HandoffCollectionOutcome
     reaches none
     requires count <= out_entries.length
-    ensures result.count <= out_entries.length
-{
+    ensures result.count <= out_entries.length {
     |handoff|::extend_interpreter_package_defaults_into(incoming_defaults, out_entries, count)
 }
 
@@ -43,8 +40,7 @@ public machine collect_required_handoff_source_paths(
     sorted_build_paths: @[u64],
     output: @mutable |handoff|::RequiredSourcePathTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     |handoff|::collect_required_handoff_source_paths(overrides, defaults, sorted_build_paths, output)
 }
 
@@ -55,8 +51,7 @@ public machine collect_required_handoff_source_paths_into(
     out_path_ids: @mutable [u64]
 ) -> |handoff|::HandoffCollectionOutcome
     reaches none
-    ensures result.count <= out_path_ids.length
-{
+    ensures result.count <= out_path_ids.length {
     |handoff|::collect_required_handoff_source_paths_into(overrides, defaults, sorted_build_paths, out_path_ids)
 }
 

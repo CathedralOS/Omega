@@ -8,16 +8,14 @@ public trait HostedProgramTests {
 }
 
 public machine run_hosted_program_test<const Test: HostedProgramTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -31,8 +29,7 @@ machine put_u32_le(
     off: u64,
     val: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match off <= 0xffffffffffffffffu64 - 4u64 {
         true -> {},
         false -> {
@@ -53,8 +50,7 @@ machine put_u32_le(
 
 public machine test_hosted_loader_entry_targets()
     satisfies HostedProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. macOS ARM64 loader entry calling backward to entry=0x40 from start=0x100.
     // Branch instruction sits at start + 8 = 0x108; target = 0x40 -> delta = -0xc8 (-50 words).
     let bl_mac: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x40u64, 0x100u64, 8u64);
@@ -132,8 +128,7 @@ public machine test_hosted_loader_entry_targets()
 
 public machine test_mode_surface_and_fixup_bounds()
     satisfies HostedProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|hp|::mode_matches_backing(|hp|::MODE_LOADER_STACK, |hp|::BACKING_LOADER));
     assert_true(|hp|::mode_matches_backing(|hp|::MODE_LINUX_ARGUMENTS, |hp|::BACKING_LINUX_ARGUMENTS));
     assert_true(|hp|::mode_matches_backing(|hp|::MODE_OWNED_STACK, |hp|::BACKING_OWNED));

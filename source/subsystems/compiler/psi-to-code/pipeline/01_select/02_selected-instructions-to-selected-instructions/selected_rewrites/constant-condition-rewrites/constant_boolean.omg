@@ -188,8 +188,7 @@ public machine slice_contains_u16(
 ) -> bool
     requires start <= end
     requires end <= buf.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start >= end {
         true -> false,
         _ -> {
@@ -213,8 +212,7 @@ machine subset_u16_loop(
     requires a_end <= a.length
     requires b_start <= b_end
     requires b_end <= b.length
-    terminates by a_end - a_index
-{
+    terminates by a_end - a_index {
     transition a_index >= a_end {
         true -> true,
         _ -> {
@@ -254,8 +252,7 @@ machine find_reaching_for_unit(
     event_index: u64
 ) -> u64
     requires event_index <= events.length
-    terminates by events.length - event_index
-{
+    terminates by events.length - event_index {
     transition event_index >= events.length {
         true -> events.length,
         _ -> {
@@ -288,8 +285,7 @@ machine scan_bool_implicit_uses(
 ) -> FlagScanResult
     requires unit_index <= unit_end
     requires unit_end <= units_pool.length
-    terminates by unit_end - unit_index
-{
+    terminates by unit_end - unit_index {
     transition unit_index >= unit_end {
         true -> FlagScanResult {
                 ok: true,
@@ -358,8 +354,7 @@ machine all_flag_uses_defined_by_producer(
     requires unit_end <= units_pool.length
     requires prod_defs_start <= prod_defs_end
     requires prod_defs_end <= units_pool.length
-    terminates by unit_end - unit_index
-{
+    terminates by unit_end - unit_index {
     transition unit_index >= unit_end {
         true -> true,
         _ -> {

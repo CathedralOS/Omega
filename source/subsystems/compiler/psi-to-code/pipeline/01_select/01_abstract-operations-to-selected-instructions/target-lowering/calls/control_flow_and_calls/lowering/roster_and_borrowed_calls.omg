@@ -139,8 +139,7 @@ machine checked_mul_u64_loop(
     b: u64,
     acc: u64
 ) -> u64
-    terminates by b
-{
+    terminates by b {
     match b == 0u64 {
         true -> acc,
         false -> {

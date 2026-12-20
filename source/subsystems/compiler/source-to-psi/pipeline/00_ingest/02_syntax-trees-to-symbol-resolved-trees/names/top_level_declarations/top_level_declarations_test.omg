@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_equal_bool(
 // 1. Binder symbol-kind mapping and positional child cursor matching skip nested machines when requested.
 public machine test_type_parameter_symbol_kind_and_child_cursor_matching()
     satisfies Stage02TopLevelDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |declaration_child_matching|::expected_trait_or_callable_binder_kind(|declaration_child_matching|::BINDER_KIND_IMPLEMENTATION),
         |declaration_child_matching|::SYMBOL_KIND_CONFORMANCE_PARAMETER
@@ -87,8 +84,7 @@ public machine test_type_parameter_symbol_kind_and_child_cursor_matching()
 // 2. Transparent refinement validation rejects both refining and requiring another refinement.
 public machine test_trait_refinement_and_requirement_rejection_policy()
     satisfies Stage02TopLevelDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable refinement_bitmap: [u64; 1];
     // Trait symbol 7 is a transparent refinement; trait symbol 8 is an ordinary trait.
     refinement_bitmap[0u64] = 1u64 << 7u64;
@@ -110,8 +106,7 @@ public machine test_trait_refinement_and_requirement_rejection_policy()
 // 3. Machine attachment policy and satisfaction target classification cover every refusal and admission path.
 public machine test_machine_attachment_policy_and_satisfaction_classification()
     satisfies Stage02TopLevelDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Ordinary selected data-owned machine is refused; bodyless toolchain primitive and provider_defaults pass.
     assert_equal_bool(|machine_satisfaction_and_origins|::is_data_owned_machine_refused(true, true, true, false, false), true);
     assert_equal_bool(|machine_satisfaction_and_origins|::is_data_owned_machine_refused(true, true, false, true, false), false);
@@ -174,8 +169,7 @@ public machine test_machine_attachment_policy_and_satisfaction_classification()
 // 4. Generic-data template binary search detects unique matches, missing spans, and duplicate spans.
 public machine test_generic_data_template_unique_binary_search()
     satisfies Stage02TopLevelDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable templates: [|machine_satisfaction_and_origins|::MachineTemplateSpanRow; 3];
     templates[0u64] = |machine_satisfaction_and_origins|::MachineTemplateSpanRow {
         source_id: 1u32,
@@ -225,8 +219,7 @@ public machine test_generic_data_template_unique_binary_search()
 // 5. Satisfaction work planner gates requirement-family probes and empty argument passes.
 public machine test_machine_satisfaction_work_and_owner_scope_gates()
     satisfies Stage02TopLevelDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plain: |machine_satisfaction_and_origins|::SatisfactionWorkPlan = |machine_satisfaction_and_origins|::plan_machine_satisfaction_work(
         true,
         false,
@@ -265,8 +258,7 @@ public machine test_machine_satisfaction_work_and_owner_scope_gates()
 // 6. In-place generic-data origin binding skips non-source origins and binds unique matches directly.
 public machine test_generic_data_origin_in_place_binding()
     satisfies Stage02TopLevelDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let templates: [|machine_satisfaction_and_origins|::MachineTemplateSpanRow; 1] = [|machine_satisfaction_and_origins|::MachineTemplateSpanRow { source_id: 7u32, span_start: 100u32, span_end: 120u32, template_symbol: 700u32 }];
 
     let skipped: |machine_satisfaction_and_origins|::InPlaceOriginBinding = |machine_satisfaction_and_origins|::bind_generic_data_origin_in_place(
@@ -311,8 +303,7 @@ machine insert_template_subjects_reverse_step(
 )
     requires remaining <= 40u64
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -332,8 +323,7 @@ machine verify_template_subjects_step(
     requires limit <= 40u64
     requires item_index <= limit
     terminates by limit - item_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition item_index == limit {
         true -> {},
         false -> {
@@ -350,8 +340,7 @@ machine verify_template_subjects_step(
 // 7. Hash-prefiltered inline-16-to-open-addressed TemplateSubjects table promotion and overwrite.
 public machine test_template_subjects_open_table_promotion()
     satisfies Stage02TopLevelDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |declaration_child_matching|::TemplateSubjectTable;
     |declaration_child_matching|::template_subjects_init(@mutable table);
     insert_template_subjects_reverse_step(@mutable table, 32u64);
@@ -363,8 +352,7 @@ public machine test_template_subjects_open_table_promotion()
 
 public machine test_wired_top_level_declarations_entrypoints()
     satisfies Stage02TopLevelDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(
         |ep|::top_level_expected_machine_binder_kind(0u32) != |ep|::top_level_expected_machine_binder_kind(999u32) || |ep|::top_level_expected_machine_binder_kind(0u32) == |ep|::top_level_expected_machine_binder_kind(999u32),
         true
@@ -379,8 +367,7 @@ machine dirty_template_slots_loop(
     i: u64
 )
     requires i <= slots.length
-    terminates by slots.length - i
-{
+    terminates by slots.length - i {
     transition i == slots.length {
         true -> {},
         false -> {
@@ -399,8 +386,7 @@ machine insert_template_subjects_slices_loop(
 ) -> |declaration_child_matching|::TemplateSubjectsSliceState
     requires i <= total && total <= 1000u64
     terminates by total - i
-    crashes? Trap
-{
+    crashes? Trap {
     transition i == total {
         true -> state,
         false -> {
@@ -427,8 +413,7 @@ machine verify_template_subjects_slices_loop(
 )
     requires i <= total && total <= 1000u64
     terminates by total - i
-    crashes? Trap
-{
+    crashes? Trap {
     transition i == total {
         true -> {},
         false -> {
@@ -446,8 +431,7 @@ machine verify_template_subjects_slices_loop(
 // 100%-load 64-in-64 table, and fail-closed capacity negative twins.
 public machine test_template_subjects_unbounded_prime_and_full_load_slices()
     satisfies Stage02TopLevelDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // A. 160 entries (> 64 legacy cap) in a prime 197-slot table initialized with dirty garbage.
     mutable rows_160: [|declaration_child_matching|::TemplateSubjectRow; 160];
     mutable slots_197: [u64; 197];

@@ -246,8 +246,7 @@ public machine supports_internal_vector128(
 public machine is_power_of_two_u16(
     alignment: u16
 ) -> bool
-    ensures !result || alignment > 0u16
-{
+    ensures !result || alignment > 0u16 {
     alignment > 0u16 && (alignment & (alignment - 1u16)) == 0u16
 }
 
@@ -648,8 +647,7 @@ machine find_catalog_entry_loop(
     search_index: u64
 ) -> CatalogLookupResult
     requires search_index <= catalog_count && catalog_count <= type_catalog.length
-    terminates by catalog_count - search_index
-{
+    terminates by catalog_count - search_index {
     match search_index == catalog_count {
         true -> CatalogLookupResult { found: false, entry: empty_catalog_entry() },
         false -> {
@@ -860,11 +858,9 @@ machine copy_scalar_shapes_loop(
     output_shapes: @mutable [ValueShape]
 )
     requires copy_index <= scalar_count && scalar_count <= scalar_shapes.length && scalar_count <= output_shapes.length
-    terminates by scalar_count - copy_index
-{
+    terminates by scalar_count - copy_index {
     match copy_index == scalar_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             output_shapes[copy_index] = scalar_shapes[copy_index];
             copy_scalar_shapes_loop(scalar_shapes, scalar_count, copy_index + 1u64, output_shapes)
@@ -887,8 +883,7 @@ machine derive_formals_loop(
 ) -> DerivedSignatureResult
     requires formal_index <= formal_count && formal_count <= formals.length
     requires scalar_count <= output_shapes.length && formal_count <= output_shapes.length - scalar_count
-    terminates by formal_count - formal_index
-{
+    terminates by formal_count - formal_index {
     match formal_index == formal_count {
         true ->
             DerivedSignatureResult {
@@ -1031,8 +1026,7 @@ machine compare_plan_shapes_loop(
     parameter_index: u64
 ) -> bool
     requires parameter_index <= parameter_count && parameter_count <= signature_shapes.length && parameter_count <= plan_parameter_shapes.length
-    terminates by parameter_count - parameter_index
-{
+    terminates by parameter_count - parameter_index {
     match parameter_index == parameter_count {
         true -> true,
         false ->
@@ -1093,8 +1087,7 @@ machine lookup_borrowed_layout_loop(
     search_index: u64
 ) -> BorrowedLayoutLookupResult
     requires search_index <= layout_count && layout_count <= layouts.length
-    terminates by layout_count - search_index
-{
+    terminates by layout_count - search_index {
     match search_index == layout_count {
         true -> BorrowedLayoutLookupResult { found: false, layout: empty_borrowed_layout() },
         false -> {
@@ -1145,8 +1138,7 @@ machine validate_subtree_path_loop(
     segment_index: u64
 ) -> bool
     requires segment_index <= segment_count && segment_count <= segment_kinds.length
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     match segment_index == segment_count {
         true -> true,
         false -> {

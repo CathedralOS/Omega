@@ -10,8 +10,7 @@ public trait Stage05StatementsAndTransitionsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_type_const_checks_unary_peel_and_generic_walk()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nodes:
     // 0: Named (u64)
     // 1: Reference -> 0 (@u64) — peels cleanly with zero work stack!
@@ -157,8 +155,7 @@ public machine test_type_const_checks_unary_peel_and_generic_walk()
 
 public machine test_cite_theorem_whole_replacement_and_write_refusal()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|stmts|::can_cite_theorem(false, true, false, false, false, false, false, false, true));
     assert_true(!|stmts|::can_cite_theorem(true, true, false, false, false, false, false, false, true));
     assert_true(!|stmts|::can_cite_theorem(false, true, false, false, false, false, false, true, true));
@@ -174,8 +171,7 @@ public machine test_cite_theorem_whole_replacement_and_write_refusal()
 
 public machine test_transition_arm_labels_and_header_validation()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|trans|::transition_arm_label(false, 0u64, false, false) == |trans|::LABEL_WILDCARD);
     assert_true(|trans|::transition_arm_label(true, 1u64, true, true) == |trans|::LABEL_TRUE);
     assert_true(|trans|::transition_arm_label(true, 1u64, true, false) == |trans|::LABEL_FALSE);
@@ -188,8 +184,7 @@ public machine test_transition_arm_labels_and_header_validation()
 
 public machine test_transition_condition_plan_and_case_arm_dispatch()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let all_none: [bool; 2] = [false, false];
     let mixed: [bool; 3] = [true, false, true];
 
@@ -219,8 +214,7 @@ public machine test_transition_condition_plan_and_case_arm_dispatch()
 // annotations also enforce exact region identity.
 public machine test_reference_capture_inferred_field_lifetimes()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let declared_shared: |stmts|::ReferenceCaptureType = |stmts|::ReferenceCaptureType {
         access: |stmts|::BORROW_SHARED,
         erased_carrier: 100u64,
@@ -275,8 +269,7 @@ public machine test_reference_capture_inferred_field_lifetimes()
 
 public machine test_wired_all_statements_and_transitions_entrypoints()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // statements.omg through facade
     assert_true(|ep|::check_whole_replacement(false, false, false) == |stmts|::STMT_OK);
     assert_true(|ep|::check_whole_replacement(true, false, false) == |stmts|::STMT_REJECT);
@@ -300,8 +293,7 @@ machine init_wide_generic_const_nodes_step(
     requires arg_count + 2u64 <= nodes.length
     requires arg_count <= args.length
     requires idx <= arg_count
-    terminates by arg_count - idx
-{
+    terminates by arg_count - idx {
     match idx == arg_count {
         true -> {},
         false -> {
@@ -326,8 +318,7 @@ machine fill_bools_step(
     idx: u64
 )
     requires idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     match idx == dst.length {
         true -> {},
         false -> {
@@ -339,8 +330,7 @@ machine fill_bools_step(
 
 public machine test_type_const_checks_unbounded_work_and_visited_twins()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 82 nodes: Reference(0) -> Generic(1) with 80 (>64) open ConstExpr args [2..82].
     mutable nodes: [|stmts|::TypeRefNode; 82];
     nodes[0u64] = |stmts|::TypeRefNode {
@@ -437,8 +427,7 @@ machine init_200_test_present(
     idx: u64
 )
     requires flags.length == 200u64 && idx <= 200u64
-    terminates by 200u64 - idx
-{
+    terminates by 200u64 - idx {
     transition idx < 200u64 {
         false -> {},
         true -> {
@@ -450,8 +439,7 @@ machine init_200_test_present(
 
 public machine test_plan_transition_condition_above_128_tests()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 200 test flags (> old 128-entry cap): 50 present tests (indices 0, 4, ..., 196).
     mutable flags: [bool; 200];
     init_200_test_present(@mutable flags[..], 0u64);

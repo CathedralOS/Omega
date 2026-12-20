@@ -17,8 +17,7 @@ public machine al_checked_offset_u32(
     base: u32,
     delta: u64
 ) -> |al|::OptU32
-    reaches none
-{
+    reaches none {
     |al|::checked_offset_u32(base, delta)
 }
 
@@ -27,8 +26,7 @@ public machine al_checked_align_up_u32(
     size: u32,
     alignment: u32
 ) -> |al|::OptU32
-    reaches none
-{
+    reaches none {
     |it|::checked_align_up_u32(size, alignment)
 }
 
@@ -48,8 +46,7 @@ public machine al_emit_compare(
 public machine al_is_power_of_two_u64(
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |rp|::is_power_of_two_u64(value)
 }
 
@@ -57,7 +54,6 @@ public machine al_checked_add_u64_ok(
     left: u64,
     right: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |rp|::checked_add_u64_ok(left, right)
 }

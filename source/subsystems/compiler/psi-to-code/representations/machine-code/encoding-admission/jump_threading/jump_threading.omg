@@ -86,8 +86,7 @@ public machine has_any_trampoline(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx < blocks.length {
         false -> false,
         true ->
@@ -110,8 +109,7 @@ public machine blocks_sorted_by_id(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match blocks.length <= 1u64 {
         true -> true,
         false ->
@@ -136,8 +134,7 @@ machine find_block_by_id_linear(
     ensures !result.found || result.idx <
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx < blocks.length {
         false -> FindBlockResult { found: false, idx: 0u64 },
         true ->
@@ -160,8 +157,7 @@ machine find_block_by_id_binary(
     blocks.length - lo
     ensures !result.found || result.idx <
     blocks.length
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> FindBlockResult { found: false, idx: 0u64 },
         false -> {
@@ -191,8 +187,7 @@ machine find_block_by_id_with_order(
     sorted: bool
 ) -> FindBlockResult
     ensures !result.found || result.idx <
-    blocks.length
-{
+    blocks.length {
     let hint: u64 = target_id as u64;
     match hint < blocks.length && blocks[hint].block_id == target_id {
         true -> FindBlockResult { found: true, idx: hint },
@@ -224,8 +219,7 @@ machine init_states(
     requires
     blocks.length <= exit_offset.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx < blocks.length {
         false -> {},
         true -> {
@@ -280,8 +274,7 @@ machine walk_chain(
     budget: u64
 ) -> WalkOutcome
     requires trail_len <= trail.length
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 {
         true -> WalkOutcome {
                 kind: STATE_CYCLE,
@@ -376,8 +369,7 @@ machine write_back_trail(
 )
     requires len <= trail.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> {},
         true -> {
@@ -417,8 +409,7 @@ machine compress_all(
     requires idx <= count
     requires count <= state_kind.length
     requires count < 0xffffffffffffffffu64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -453,8 +444,7 @@ machine finalize_exits(
     requires count <= exit_block.length
     requires count <= exit_offset.length
     requires count <= out_exits.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -513,8 +503,7 @@ machine fill_identity_exits(
     requires
     blocks.length <= out_exits.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx < blocks.length {
         false -> {},
         true -> {
@@ -604,8 +593,7 @@ machine lookup_exit_with_order(
     target_id: u32
 ) -> TrampolineExit
     requires
-    blocks.length <= exits.length
-{
+    blocks.length <= exits.length {
     let f: FindBlockResult = find_block_by_id_with_order(blocks, target_id, blocks_sorted);
     match f.found {
         true -> exits[f.idx],
@@ -627,8 +615,7 @@ machine validate_rows_loop(
     requires before_rows.length == after_rows.length
     requires idx <= before_rows.length
     requires usage.rule_evaluations <= idx && usage.candidates <= idx && usage.commits <= idx && usage.validation_steps <= idx
-    terminates by before_rows.length - idx
-{
+    terminates by before_rows.length - idx {
     match idx < before_rows.length {
         false -> ValidateThreadingResult { code: OK, usage: usage },
         true -> {

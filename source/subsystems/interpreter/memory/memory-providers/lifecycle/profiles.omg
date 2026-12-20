@@ -425,8 +425,7 @@ machine decode_external_transfers_step(
     requires count <= raw_transfers.length
     requires count <= out_transfers.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> PROFILE_OK,
         false -> {
@@ -444,8 +443,7 @@ machine decode_external_transfers_step(
 
 machine empty_external_capability_header(
 ) -> ExternalCapabilityHeader
-    ensures result.transfer_count == 0u64
-{
+    ensures result.transfer_count == 0u64 {
     ExternalCapabilityHeader {
         enabled: false,
         read_behavior: EXTERNAL_READ_NONE,
@@ -456,8 +454,7 @@ machine empty_external_capability_header(
 
 machine empty_atomic_capability_header(
 ) -> AtomicCapabilityHeader
-    ensures result.transfer_count == 0u64
-{
+    ensures result.transfer_count == 0u64 {
     AtomicCapabilityHeader { enabled: false, transfer_count: 0u64 }
 }
 
@@ -475,8 +472,7 @@ public machine decode_external_capability_into(
     transfer_count: u64,
     out_transfers: @mutable [TransferRule]
 ) -> DecodeExternalHeaderOutcome
-    ensures result.header.transfer_count <= out_transfers.length
-{
+    ensures result.header.transfer_count <= out_transfers.length {
     transition case_count != 2u64 || selected_case >= 2u64 {
         true -> DecodeExternalHeaderOutcome {
                 status: PROFILE_ERR_MALFORMED,
@@ -620,8 +616,7 @@ machine decode_atomic_entries_step(
     requires count <= raw_entries.length
     requires count <= out_entries.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> PROFILE_OK,
         false -> {
@@ -657,8 +652,7 @@ public machine decode_atomic_capability_into(
     transfer_count: u64,
     out_entries: @mutable [AtomicTransferRule]
 ) -> DecodeAtomicHeaderOutcome
-    ensures result.header.transfer_count <= out_entries.length
-{
+    ensures result.header.transfer_count <= out_entries.length {
     transition case_count != 2u64 || selected_case >= 2u64 {
         true -> DecodeAtomicHeaderOutcome {
                 status: PROFILE_ERR_MALFORMED,
@@ -773,8 +767,7 @@ machine copy_nonzero_services_loop(
     requires count <= raw_services.length
     requires count <= out_services.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> PROFILE_OK,
         false -> {
@@ -797,8 +790,7 @@ machine sift_down_service_u64(
 )
     requires heap_len <= services.length
     requires root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     transition root < remaining_after_root {
         false -> {},
@@ -835,8 +827,7 @@ machine build_service_heap_loop(
 )
     requires count <= services.length
     requires remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -852,8 +843,7 @@ machine extract_service_heap_loop(
     heap_len: u64
 )
     requires heap_len <= services.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -877,8 +867,7 @@ machine dedup_sorted_services_loop(
     requires read_idx <= count
     requires write_idx <= count
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx == count {
         true -> write_idx,
         false -> {
@@ -905,8 +894,7 @@ public machine decode_boundary_reach_into(
     raw_services: @[u64],
     out_services: @mutable [u64]
 ) -> DecodeReachHeaderOutcome
-    ensures result.service_count <= out_services.length
-{
+    ensures result.service_count <= out_services.length {
     transition count > capacity {
         true -> DecodeReachHeaderOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, service_count: 0u64 },
         false -> {
@@ -1027,8 +1015,7 @@ machine validate_regions_step(
 ) -> u8
     requires count <= regions.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> PROFILE_OK,
         false -> {
@@ -1058,8 +1045,7 @@ public machine validate_resource_profile_window_unbounded(
     region_count: u64,
     window_length: u64
 ) -> u8
-    requires region_count <= regions.length
-{
+    requires region_count <= regions.length {
     validate_regions_step(regions, 0u64, region_count, window_length, 0u64)
 }
 
@@ -1069,8 +1055,7 @@ public machine validate_resource_profile_window(
     region_count: u64,
     window_length: u64
 ) -> u8
-    requires region_count <= regions.length
-{
+    requires region_count <= regions.length {
     transition region_count > MAX_PROFILE_REGIONS {
         true -> PROFILE_ERR_RESOURCE_PROFILE,
         false -> validate_resource_profile_window_unbounded(regions, region_count, window_length)
@@ -1104,8 +1089,7 @@ public machine capture_resource_profile_call_with_domains(
     has_resolved_backing: bool,
     resolved_backing: |storage|::ProviderStorageBinding
 ) -> CaptureProfileOutcome
-    requires storage_domain_count <= storage_domains.length
-{
+    requires storage_domain_count <= storage_domains.length {
     let empty_pending: PendingResourceProfile = PendingResourceProfile {
         boundary_id: 0u64,
         provider_machine_id: 0u64,
@@ -1236,8 +1220,7 @@ machine scan_completed_profiles(
 ) -> LookupProfileOutcome
     requires limit <= table.length
     requires cursor <= limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> LookupProfileOutcome {
                 found: false,
@@ -1334,8 +1317,7 @@ machine required_content_domain_slice_ok(
     storage_domains: @[u64],
     storage_domain_count: u64
 ) -> bool
-    requires storage_domain_count <= storage_domains.length
-{
+    requires storage_domain_count <= storage_domains.length {
     transition request.operation_kind == LIFECYCLE_OP_INITIALIZE {
         true -> |life|::domain_slice_contains(storage_domains, storage_domain_count, request.vacant_domain),
         false -> {
@@ -1413,8 +1395,7 @@ public machine validate_lifecycle_profile_unbounded(
     profile_region_count: u64
 ) -> LifecycleProfileOutcome
     requires storage_domain_count <= storage_domains.length
-    requires profile_region_count <= profile_regions.length
-{
+    requires profile_region_count <= profile_regions.length {
     let empty_binding: |storage|::ProviderStorageBinding = request.storage_binding;
     let lookup: LookupProfileOutcome = scan_completed_profiles(completed_table, 0u64, completed_table.length, request.profile_home_place_id, false, 0u64);
     transition !lookup.found {
@@ -1469,8 +1450,7 @@ public machine validate_lifecycle_profile(
     profile_regions: @[ResourceRegion],
     profile_region_count: u64
 ) -> LifecycleProfileOutcome
-    requires profile_region_count <= profile_regions.length
-{
+    requires profile_region_count <= profile_regions.length {
     let empty_binding: |storage|::ProviderStorageBinding = request.storage_binding;
     transition completed_table.length > MAX_COMPLETED_PROFILES {
         true -> LifecycleProfileOutcome { status: PROFILE_ERR_CAPACITY, binding: empty_binding },

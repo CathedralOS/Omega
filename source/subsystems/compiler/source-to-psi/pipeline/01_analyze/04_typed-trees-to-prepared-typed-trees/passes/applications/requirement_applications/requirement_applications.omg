@@ -51,8 +51,7 @@ machine all_callable_binders_supported_loop(
     param_index: u64
 ) -> bool
     requires param_index <= parameter_kinds.length
-    terminates by parameter_kinds.length - param_index
-{
+    terminates by parameter_kinds.length - param_index {
     transition param_index < parameter_kinds.length {
         false -> true,
         true -> {
@@ -83,8 +82,7 @@ machine all_value_binders_loop(
     param_index: u64
 ) -> bool
     requires param_index <= parameter_kinds.length
-    terminates by parameter_kinds.length - param_index
-{
+    terminates by parameter_kinds.length - param_index {
     transition param_index < parameter_kinds.length {
         false -> true,
         true -> {
@@ -105,8 +103,7 @@ machine find_unique_requirement_row_loop(
     matched_index: u64
 ) -> SelectionResult
     requires row_index <= rows.length, matched_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         false ->
             match found_count == 1u64 && matched_index < rows.length {
@@ -179,8 +176,7 @@ machine any_argument_has_application_loop(
     arg_index: u64
 ) -> bool
     requires arg_index <= arguments.length
-    terminates by arguments.length - arg_index
-{
+    terminates by arguments.length - arg_index {
     transition arg_index < arguments.length {
         false -> false,
         true ->
@@ -270,8 +266,7 @@ machine collect_closure_indices_loop(
     requires cursor <= arguments.length
     requires written <= out_indices.length
     ensures result <= out_indices.length
-    terminates by arguments.length - cursor
-{
+    terminates by arguments.length - cursor {
     transition cursor < arguments.length {
         false -> written,
         true -> {
@@ -294,8 +289,7 @@ public machine collect_machine_or_proof_closure_indices(
     arguments: @[StaticArgumentSummary],
     out_indices: @mutable [u64]
 ) -> u64
-    ensures result <= out_indices.length
-{
+    ensures result <= out_indices.length {
     match parameter_kinds.length == arguments.length && any_argument_has_application_loop(arguments, 0u64) {
         false -> 0u64,
         true -> collect_closure_indices_loop(parameter_kinds, arguments, 0u64, out_indices, 0u64)

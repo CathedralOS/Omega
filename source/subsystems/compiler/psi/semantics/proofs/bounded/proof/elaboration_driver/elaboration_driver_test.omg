@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_disjunction_intro_and_conjunction_elim_shapes()
     satisfies ElaborationDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify closed-form tag plan for arities 2, 3, 4 (all indices).
     let p2_0: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(2u32, 0u32);
     require_true(p2_0.valid && p2_0.leading_ones == 0u32 && p2_0.trailing_zero);
@@ -61,8 +59,7 @@ public machine test_disjunction_intro_and_conjunction_elim_shapes()
 
 public machine test_implication_intro_and_ambient_shift_reuse()
     satisfies ElaborationDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Props:
     // 0: Atom(10)  (ambient assumption 0)
     // 1: Atom(20)  (semantic axiom 0)
@@ -244,8 +241,7 @@ public machine test_implication_intro_and_ambient_shift_reuse()
 
 public machine test_disjunction_elimination_three_way_and_equality_symmetry()
     satisfies ElaborationDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Props:
     // 0: Equal(10, 20)
     // 1: Equal(20, 10)  (symmetric goal)
@@ -395,8 +391,7 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
 
 public machine test_props_equal_rejects_unknown_kind_and_out_of_range_handles()
     satisfies ElaborationDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let props: [|ed|::PropDesc; 4] = [
         |ed|::PropDesc {
             kind: |ed|::PROP_ATOM,
@@ -444,8 +439,7 @@ machine init_wide_conj_atoms(
     count: u64
 )
     requires count <= 24u64 && count + count <= props.length && count + count <= prop_lists.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -479,8 +473,7 @@ machine init_deep_imp_chains(
     idx: u64
 )
     requires base_a <= 1000u64 && base_b <= 1000u64 && depth <= 80u64 && base_a + depth < props.length && base_b + depth < props.length && idx <= depth
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx >= depth {
         true -> {},
         false -> {
@@ -517,8 +510,7 @@ machine init_deep_imp_chains(
 
 public machine test_elaboration_driver_unbounded_slices()
     satisfies ElaborationDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Layout of props[220]:
     // 0..24: atoms A (tags 100..124)
     // 24..48: distinct duplicate atoms B (tags 100..124)

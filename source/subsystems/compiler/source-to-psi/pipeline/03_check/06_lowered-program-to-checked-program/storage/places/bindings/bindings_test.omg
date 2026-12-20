@@ -15,8 +15,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_true(
 
 public machine test_canonical_fixed_reads_and_entry_bindings()
     satisfies StorageBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // canonical_segment accepts Field/Case/FixedIndex/Referent, rejects Extent/RuntimeIndex.
     assert_true(|base|::canonical_segment(|base|::PathSegment { kind: |base|::SEG_FIELD, payload: 3u64 }));
     assert_true(|base|::canonical_segment(|base|::PathSegment { kind: |base|::SEG_REFERENT, payload: 0u64 }));
@@ -120,8 +118,7 @@ public machine test_canonical_fixed_reads_and_entry_bindings()
 
 public machine test_held_case_at_recast_and_clause_input()
     satisfies StorageBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cases: [u64; 3] = [10u64, 20u64, 30u64];
     let names: [|base|::EntryCaseName; 2] = [
         |base|::EntryCaseName { place_id: 5u64, case_id: 20u64, bool_value_id: 99u64 },
@@ -226,8 +223,7 @@ public machine test_held_case_at_recast_and_clause_input()
 
 public machine test_join_entry_reads_renaming_and_entry_preservation()
     satisfies StorageBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u64_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
         kind: |base|::SCALAR_INT_UNSIGNED,
         bits: 64u64,
@@ -371,8 +367,7 @@ public machine test_join_entry_reads_renaming_and_entry_preservation()
 
 public machine test_call_theorem_subjects_and_returned_access_policies()
     satisfies StorageBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u64_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
         kind: |base|::SCALAR_INT_UNSIGNED,
         bits: 64u64,
@@ -463,8 +458,7 @@ public machine test_call_theorem_subjects_and_returned_access_policies()
 
 public machine test_wired_bindings_entrypoints()
     satisfies StorageBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::bindings_is_canonical_segment_kind(|base|::SEG_FIELD));
     assert_true(!|ep|::bindings_is_canonical_segment_kind(|base|::SEG_RUNTIME_INDEX));
     assert_true(|ep|::bindings_structural_access_covers(|base|::ACCESS_MUTABLE, |base|::ACCESS_SHARED));

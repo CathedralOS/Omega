@@ -75,8 +75,7 @@ public machine resolve_authored_root_binding(
     request: RootBindingRequest,
     candidates: @[MachineBindingCandidate]
 ) -> SingleRootBindingResolution
-    reaches none
-{
+    reaches none {
     let start: u64 = request.candidate_start;
     let count: u64 = request.candidate_count;
     transition {
@@ -97,8 +96,7 @@ machine resolve_visible_candidates(
     request: RootBindingRequest,
     candidates: @[MachineBindingCandidate]
 ) -> SingleRootBindingResolution
-    reaches none
-{
+    reaches none {
     match request.has_non_empty_span && !request.occurrence_source_selected {
         true -> SingleRootBindingResolution {
                 status: ROOT_BIND_SOURCE_UNSELECTED,
@@ -144,8 +142,7 @@ machine resolve_visible_candidates(
         reaches none
         requires candidate_index <= candidates.length
         requires matched_count <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> matched_count,
             false -> {
@@ -165,8 +162,7 @@ machine resolve_visible_candidates(
     ) -> SingleRootBindingResolution
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> SingleRootBindingResolution {
                     status: ROOT_BIND_TARGET_NOT_FOUND,
@@ -194,8 +190,7 @@ machine resolve_visible_candidates(
         reaches none
         requires candidate_index <= candidates.length
         requires matched_count <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> matched_count,
             false -> {
@@ -217,8 +212,7 @@ machine resolve_visible_candidates(
     ) -> SingleRootBindingResolution
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> SingleRootBindingResolution {
                     status: ROOT_BIND_TARGET_NOT_FOUND,
@@ -244,8 +238,7 @@ machine resolve_visible_candidates(
     ) -> bool
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> false,
             false -> {
@@ -264,8 +257,7 @@ public machine collect_root_bindings_into(
     candidates: @[MachineBindingCandidate],
     rows: @mutable [AdmittedRootBindingRow]
 ) -> RootBindingsOutcome
-    reaches none
-{
+    reaches none {
     walk_requests(requests, candidates, 0u64, rows, 0u64)
 
     machine has_slot_in_slice(
@@ -275,8 +267,7 @@ public machine collect_root_bindings_into(
     ) -> bool
         reaches none
         requires remaining <= rows.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> false,
             false -> {
@@ -299,8 +290,7 @@ public machine collect_root_bindings_into(
         reaches none
         requires request_index <= requests.length
         requires count <= rows.length
-        terminates by requests.length - request_index
-    {
+        terminates by requests.length - request_index {
         match request_index == requests.length {
             true -> RootBindingsOutcome { status: ROOT_BIND_OK, count: count },
             false -> {
@@ -354,8 +344,7 @@ public machine collect_root_bindings(
     candidates: @[MachineBindingCandidate],
     output: @mutable AdmittedRootBindingTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: RootBindingsOutcome = collect_root_bindings_into(requests, candidates, @mutable output.rows[..]);
     output.status = outcome.status;
     output.count = outcome.count;

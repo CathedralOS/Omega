@@ -100,8 +100,7 @@ machine locate(
     found: u64
 ) -> u64
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition {
         index == files.length -> found,
         _ -> {
@@ -268,8 +267,7 @@ machine selected(
     index: u64
 ) -> u32
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> 0,
         rows[index].subject == subject -> rows[index].provider,

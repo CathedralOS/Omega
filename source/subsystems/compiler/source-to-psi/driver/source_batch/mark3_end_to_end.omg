@@ -83,8 +83,7 @@ machine pull_lex_into_cold_spans(
         cold_spans: @mutable |cold|::ColdSpanTable,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let tok: |pull|::PullTokenEntry = |pull|::pull_cursor_advance(source, cursor);
@@ -111,8 +110,7 @@ public machine compile_file_mark3_end_to_end(
     source_bytes: @[u8],
     package_id: u64
 ) -> Mark3CompileMetrics
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Track file in growable inline-256 `FileSet` and load into bounded `ProjectPool` window.
     scratch.file_set = |fset|::file_set_empty();
     let inserted: bool = |fset|::file_set_insert(@mutable scratch.file_set, @mutable scratch.file_set_spill[..], file_id);
@@ -140,8 +138,7 @@ public machine compile_file_mark3_end_to_end(
         package_id: u64
     ) -> Mark3CompileMetrics
         requires win_start <= 4096u64 && win_len <= 4096u64 - win_start
-        crashes? Trap
-    {
+        crashes? Trap {
         // 2. Pull-stream lexing into 8-byte `ColdSpanTable` (zero whole-file token buffer).
         let clamped_fid: u32 = match file_id <= 4294967295u64 {
             true -> file_id as u32,
@@ -186,8 +183,7 @@ public machine compile_file_mark3_end_to_end(
         win_len: u64,
         package_id: u64
     ) -> Mark3CompileMetrics
-        requires win_start <= 4096u64 && win_len <= 4096u64 - win_start
-    {
+        requires win_start <= 4096u64 && win_len <= 4096u64 - win_start {
         let published: |summary|::Publication = |summary|::publish(
             @scratch.lowered,
             @scratch.checked,

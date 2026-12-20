@@ -16,8 +16,7 @@ public data DisplayResult [copy] {
 machine hex_nibble_ascii(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8
-{
+    requires nibble < 16u8 {
     match nibble < 10u8 {
         true -> 48u8 + nibble,
         _ -> 87u8 + nibble
@@ -43,8 +42,7 @@ machine format_u64_decimal_digits(
         digit_index: u64
     ) -> u64
         requires digit_index <= 20u64
-        terminates by 20u64 - digit_index
-    {
+        terminates by 20u64 - digit_index {
         transition digit_index < 20u64 {
             true -> {
                 let digit_byte: u8 = ((remaining_value % 10u64) as u8) + 48u8;
@@ -66,8 +64,7 @@ machine format_u64_decimal_digits(
         output_index: u64
     )
         requires total_digits <= 20u64 && output_index <= total_digits
-        terminates by total_digits - output_index
-    {
+        terminates by total_digits - output_index {
         transition output_index < total_digits {
             true -> {
                 let source_index: u64 = total_digits - 1u64 - output_index;
@@ -76,6 +73,7 @@ machine format_u64_decimal_digits(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }

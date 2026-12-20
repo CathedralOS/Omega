@@ -8,8 +8,7 @@ public trait CandidateErrorsAndTimingsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_candidate_error_and_pass_policies()
     satisfies CandidateErrorsAndTimingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     match |cet|::classify_compilation_failure_cause(|cet|::CompileFailureKind::Diagnostics, false) {
         |cet|::CompileReviewCauseKind::Compilation -> {},
         _ -> {
@@ -80,8 +78,7 @@ public machine test_candidate_error_and_pass_policies()
 
 public machine test_timings_nesting_and_source_error_policies()
     satisfies CandidateErrorsAndTimingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|cet|::timings_enabled(false, false));
     assert_true(|cet|::timings_enabled(true, false));
     assert_true(|cet|::timings_enabled(false, true));

@@ -65,8 +65,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length
         requires i <= a.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match a[i] == b[i] {
@@ -94,8 +93,7 @@ public machine can_declare_image_residence_symbol(
     ) -> bool
         requires i <= rows.length
         requires target.length == 28u64
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let s: NameSpan = rows[i];

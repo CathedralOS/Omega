@@ -8,16 +8,14 @@ public trait SegmentPlacementTests {
 public data SegmentPlacementTestFn = machine() crashes? Trap;
 
 public machine run_segment_placement_test<const Test: SegmentPlacementTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -31,8 +29,7 @@ machine require_ok(
 //   domain 1 forced to view 1 -> conflicts with domain 2 view 1 (domain 2 had {1}, stranded -> true!)
 public machine test_propagate_forced_detects_stranding_chain()
     satisfies SegmentPlacementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let conflicts: [|sp|::ConflictEntry; 2] = [
         |sp|::ConflictEntry {
             left_domain: 0u32,
@@ -87,8 +84,7 @@ public machine test_propagate_forced_detects_stranding_chain()
 //   When domain 2 expands to {0, 1, 2} (mask 0b111), clique of size 3 fits in pool of size 3 -> valid!
 public machine test_clique_hall_bound_detection()
     satisfies SegmentPlacementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mutual conflicts among 0, 1, 2:
     let conflict_masks: [u64; 3] = [6u64, 5u64, 3u64];
     let tight_retained: [u64; 3] = [3u64, 3u64, 3u64];
@@ -105,8 +101,7 @@ public machine test_clique_hall_bound_detection()
 //   Picking view 0 for domain 0 steals 1 coalesce from domain 1; picking view 1 steals 0 -> view 1 wins!
 public machine test_coalescing_stolen_view_tiebreak()
     satisfies SegmentPlacementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edges: [|sp|::AffinityEdge; 1] = [|sp|::AffinityEdge { lower: 1u32, upper: 2u32 }];
     let conflict_masks: [u64; 3] = [2u64, 1u64, 0u64];
     let viable_masks: [u64; 3] = [3u64, 3u64, 0u64];
@@ -127,8 +122,7 @@ public machine test_coalescing_stolen_view_tiebreak()
 
 public machine test_sorted_view_counts_and_partner_outlooks()
     satisfies SegmentPlacementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable view_counts: [|sp|::ViewCountEntry; 4] = [
         |sp|::ViewCountEntry { view: 0u16, count: 0u64 },
         |sp|::ViewCountEntry { view: 0u16, count: 0u64 },
@@ -169,8 +163,7 @@ machine fill_block_closings_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -189,8 +182,7 @@ machine verify_block_closings_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -204,8 +196,7 @@ machine verify_block_closings_loop(
 
 public machine test_block_closing_table_rehash_and_clear()
     satisfies SegmentPlacementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable closings: |sp|::BlockClosingTable = |sp|::block_closing_table_empty();
     fill_block_closings_loop(@mutable closings, 0u64, 30u64);
     require_ok(closings.use_slots && closings.entry_count == 30u64);
@@ -275,8 +266,7 @@ machine verify_sp_bitops_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     transition (bit < 64u64) {
         false -> {},
         true -> {
@@ -293,8 +283,7 @@ machine verify_sp_bitops_loop(
 
 public machine test_segment_placement_swar_popcount_and_binary_search_lowest_view()
     satisfies SegmentPlacementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|sp|::popcount_u64(0u64) == 0u64);
     require_ok(|sp|::lowest_view(0u64) == 64u16);
     require_ok(|sp|::popcount_u64(18446744073709551615u64) == 64u64);

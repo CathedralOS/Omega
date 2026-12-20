@@ -17,8 +17,7 @@ public trait InterpreterMemoryCustodyTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_true(
 
 public machine test_affine_frontier_root_and_projected_claims()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_empty: |af|::PathKey = |af|::empty_path();
     let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
     let p_f1_0: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 0u64 };
@@ -91,8 +89,7 @@ public machine test_affine_frontier_root_and_projected_claims()
 
 public machine test_restore_store_frontier_overlap_and_collapse()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_f0: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 0u64, seg1: 0u64 };
     let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
     let p_f0_0: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 0u64, seg1: 0u64 };
@@ -133,8 +130,7 @@ public machine test_restore_store_frontier_overlap_and_collapse()
 
 public machine test_store_counts_only_active_direct_siblings_at_destination()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let left: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 0u64, seg1: 0u64 };
     let right: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
     let nested: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 2u64, seg1: 0u64 };
@@ -165,8 +161,7 @@ public machine test_store_counts_only_active_direct_siblings_at_destination()
 
 public machine test_complete_value_component_prefix()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_empty: |af|::PathKey = |af|::empty_path();
     let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
     let p_f1_0: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 0u64 };
@@ -276,8 +271,7 @@ machine bind_projected_argument(
 
 public machine test_projected_qualifications_and_binding_error_order()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inactive: |ab|::StructuralBindResult = bind_projected_argument(0u64, 10u64, 0u64, 0u64, 0u64);
     assert_true(inactive.status == |ab|::BIND_OK);
     let second: |ab|::StructuralBindResult = bind_projected_argument(1u64, 10u64, 2u64, 1u64, 3u64);
@@ -294,8 +288,7 @@ public machine test_projected_qualifications_and_binding_error_order()
 
 public machine test_argument_binding_scalar_structural_and_retained_lenders()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Scalar argument binding: happy path, count mismatch, type mismatch, integer range violation.
     let scalar_params: [|ab|::ScalarParameterDecl; 2] = [
         |ab|::ScalarParameterDecl { value_id: 10u64, scalar_type: 1u32 },
@@ -587,8 +580,7 @@ public machine test_argument_binding_scalar_structural_and_retained_lenders()
 
 public machine test_primitive_binding_preserves_slot_and_error_order()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |ab|::PrimitiveParameterEntry = |ab|::PrimitiveParameterEntry {
         argument_index: 0u32,
         place_id: 1u64,
@@ -638,8 +630,7 @@ public machine test_primitive_binding_preserves_slot_and_error_order()
 
 public machine test_custody_entry_claims_transfer_rebind_and_completion()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_empty: |af|::PathKey = |af|::empty_path();
     let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
     let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
@@ -770,8 +761,7 @@ public machine test_custody_entry_claims_transfer_rebind_and_completion()
 
 public machine test_custody_boundary_requirements_home_retirement_and_windows()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_empty: |af|::PathKey = |af|::empty_path();
     let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
     let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
@@ -825,8 +815,7 @@ public machine test_custody_boundary_requirements_home_retirement_and_windows()
 
 public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_empty: |af|::PathKey = |af|::empty_path();
     let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
     let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
@@ -1107,8 +1096,7 @@ machine seed_unbounded_transfer_fixture_loop(
 )
     requires caller_claims.length >= 24u64 && caller_args.length >= 20u64 && callee_params.length >= 20u64
     requires callee_entries.length >= 24u64 && transfers.length >= 24u64 && idx <= 20u64
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     transition idx >= 20u64 {
         true -> {},
         false -> {
@@ -1143,8 +1131,7 @@ machine seed_unbounded_transfer_fixture_loop(
 
 public machine test_intrusive_unbounded_claim_transfer_matching()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 20 arguments and 24 claims (exceeding MAX_CLAIMS = 16):
     // args 0..19 each carry a root claim; args 0..3 also carry a projected field claim [seg0 = 1].
     mutable caller_claims: [|cu|::LiveClaimRow; 24];
@@ -1347,8 +1334,7 @@ public machine test_intrusive_unbounded_claim_transfer_matching()
 
 public machine test_wired_all_memory_custody_entrypoints()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. affine_frontier.omg
     let root: |af|::PathKey = |mce|::custody_empty_path();
     assert_true(root.len == 0u64);
@@ -1381,8 +1367,7 @@ machine insert_root_frontier_places_loop(
     requires place_index <= total_places
     requires total_places <= 1024u64
     ensures result <= entries.length
-    terminates by total_places - place_index
-{
+    terminates by total_places - place_index {
     transition (place_index == total_places) {
         true -> current_count,
         false -> {
@@ -1408,8 +1393,7 @@ machine fill_projected_claims_loop(
     requires total_claims <= claims.length
     requires claim_index <= total_claims
     requires total_claims <= 1024u64
-    terminates by total_claims - claim_index
-{
+    terminates by total_claims - claim_index {
     transition (claim_index == total_claims) {
         true -> {},
         false -> {
@@ -1427,8 +1411,7 @@ machine fill_projected_claims_loop(
 
 public machine test_affine_frontier_complete_values_and_field_stores_unbounded_slices()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Sorted frontier slice insert, root removal, and place-prefix removal over 12 entries (> 8).
     mutable entries: [|af|::FrontierEntry; 16];
     let count_12: u64 = insert_root_frontier_places_loop(@mutable entries[..], 0u64, 0u64, 12u64);
@@ -1737,8 +1720,7 @@ machine fill_entry_claim_specs_20(
     requires total_specs <= params.length
     requires spec_index <= total_specs
     requires total_specs <= 1024u64
-    terminates by total_specs - spec_index
-{
+    terminates by total_specs - spec_index {
     transition (spec_index == total_specs) {
         true -> {},
         false -> {
@@ -1773,8 +1755,7 @@ machine fill_result_and_completion_specs_20(
     requires total_specs <= receipts.length
     requires spec_index <= total_specs
     requires total_specs <= 1024u64
-    terminates by total_specs - spec_index
-{
+    terminates by total_specs - spec_index {
     transition (spec_index == total_specs) {
         true -> {},
         false -> {
@@ -1799,8 +1780,7 @@ machine copy_live_claim_rows_loop(
     requires row_count <= source_rows.length
     requires row_count <= destination_rows.length
     requires row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition (row_index == row_count) {
         true -> {},
         false -> {
@@ -1812,8 +1792,7 @@ machine copy_live_claim_rows_loop(
 
 public machine test_custody_claim_tables_and_lifecycle_unbounded_slices()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Bind 20 entry claims (> legacy MAX_CLAIMS = 16) + 1 result claim = 21 live claims.
     mutable entry_specs: [|cu|::EntryClaimSpec; 20];
     mutable params: [|cu|::StructuralParamSpec; 20];
@@ -1923,8 +1902,7 @@ machine fill_transfer_fixture_20(
         && callee_entry_claims.length >= 20u64
         && dirty_matched.length >= 20u64
         && claim_cursor <= claim_count
-    terminates by claim_count - claim_cursor
-{
+    terminates by claim_count - claim_cursor {
     transition claim_cursor < claim_count {
         false -> {},
         true -> {
@@ -1952,8 +1930,7 @@ machine fill_transfer_fixture_20(
 
 public machine test_custody_transfer_claims_unbounded_slices()
     satisfies InterpreterMemoryCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Transfer 20 linear claims (> legacy MAX_CLAIMS = 16) on owned arg 0 (place 50 -> param place 80),
     //    preserving 1 unrelated caller claim (place 77) and attaching 2 extra content claims (total 22 callee claims).
     mutable caller_entries: [|cu|::LiveClaimRow; 24];

@@ -23,8 +23,7 @@ machine assert_ok(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -35,8 +34,7 @@ machine assert_ok(
 
 public machine test_task_activation_validation_and_refusals()
     satisfies CallValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: CallValidationTestBufs;
     let bufs: @mutable CallValidationTestBufs = @mutable storage;
     // Empty demands fast path.
@@ -133,8 +131,7 @@ public machine test_task_activation_validation_and_refusals()
 
 public machine test_task_activation_unbounded_slices()
     satisfies CallValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: CallValidationTestBufs;
     let bufs: @mutable CallValidationTestBufs = @mutable storage;
     bufs.ta_mod.demands_len = 0u64;
@@ -297,8 +294,7 @@ public machine test_task_activation_unbounded_slices()
         idx: u64
     )
         requires idx <= states.length && states.length == 80u64
-        terminates by states.length - idx
-    {
+        terminates by states.length - idx {
         match idx >= states.length {
             true -> {},
             false -> {
@@ -313,8 +309,7 @@ public machine test_task_activation_unbounded_slices()
         idx: u64
     )
         requires idx <= calls.length && calls.length == 40u64
-        terminates by calls.length - idx
-    {
+        terminates by calls.length - idx {
         match idx >= calls.length {
             true -> {},
             false -> {
@@ -329,8 +324,7 @@ public machine test_task_activation_unbounded_slices()
         idx: u64
     )
         requires idx <= unresolved.length && unresolved.length == 40u64
-        terminates by unresolved.length - idx
-    {
+        terminates by unresolved.length - idx {
         match idx >= unresolved.length {
             true -> {},
             false -> {
@@ -349,8 +343,7 @@ public machine test_task_activation_unbounded_slices()
         idx: u64
     )
         requires idx <= live_carry.length && live_carry.length == 40u64
-        terminates by live_carry.length - idx
-    {
+        terminates by live_carry.length - idx {
         match idx >= live_carry.length {
             true -> {},
             false -> {
@@ -369,8 +362,7 @@ public machine test_task_activation_unbounded_slices()
         idx: u64
     )
         requires idx <= crossings.length && crossings.length == 20u64
-        terminates by crossings.length - idx
-    {
+        terminates by crossings.length - idx {
         match idx >= crossings.length {
             true -> {},
             false -> {
@@ -392,8 +384,7 @@ public machine test_task_activation_unbounded_slices()
         idx: u64
     )
         requires idx <= frames.length && frames.length == 80u64
-        terminates by frames.length - idx
-    {
+        terminates by frames.length - idx {
         match idx >= frames.length {
             true -> {},
             false -> {
@@ -432,8 +423,7 @@ public machine test_task_activation_unbounded_slices()
         idx: u64
     )
         requires idx <= demands.length && demands.length == 40u64
-        terminates by demands.length - idx
-    {
+        terminates by demands.length - idx {
         match idx >= demands.length {
             true -> {},
             false -> {
@@ -473,8 +463,7 @@ public machine test_task_activation_unbounded_slices()
 
 public machine test_installed_interrupts_validation_and_refusals()
     satisfies CallValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: CallValidationTestBufs;
     let bufs: @mutable CallValidationTestBufs = @mutable storage;
     // Fast path: 0 calls and 0 registrations passes immediately.
@@ -564,8 +553,7 @@ public machine test_installed_interrupts_validation_and_refusals()
 
 public machine test_installed_interrupts_unbounded_slices()
     satisfies CallValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: CallValidationTestBufs;
     let bufs: @mutable CallValidationTestBufs = @mutable storage;
     bufs.ta_mod.demands_len = 0u64;
@@ -651,8 +639,7 @@ public machine test_installed_interrupts_unbounded_slices()
         idx: u64
     )
         requires idx <= dst.length && dst.length == 48u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx >= dst.length {
             true -> {},
             false -> {
@@ -672,8 +659,7 @@ public machine test_installed_interrupts_unbounded_slices()
         idx: u64
     )
         requires idx <= dst.length && dst.length == 10u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx >= dst.length {
             true -> {},
             false -> {
@@ -689,8 +675,7 @@ public machine test_installed_interrupts_unbounded_slices()
         idx: u64
     )
         requires idx <= regs.length && regs.length == 48u64 && cbs.length == 48u64
-        terminates by regs.length - idx
-    {
+        terminates by regs.length - idx {
         match idx >= regs.length {
             true -> {},
             false -> {

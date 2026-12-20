@@ -14,8 +14,7 @@ machine read_u32_le(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-{
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
     let b0: u32 = bytes[offset] as u32;
     let b1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
     let b2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
@@ -28,8 +27,7 @@ machine write_u32_le(
     offset: u64,
     value: u32
 )
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-{
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
     bytes[offset] = (value & 0xffu32) as u8;
     bytes[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
     bytes[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
@@ -41,8 +39,7 @@ machine patch_x86_rel32(
     field: u64,
     target: u64
 ) -> bool
-    requires text.length >= 4u64 && field <= text.length - 4u64
-{
+    requires text.length >= 4u64 && field <= text.length - 4u64 {
     let end: u64 = field + 4u64;
     match target >= end {
         true -> {
@@ -75,8 +72,7 @@ machine patch_aarch64_branch26(
     target: u64,
     opcode_base: u32
 ) -> bool
-    requires text.length >= 4u64 && field <= text.length - 4u64 && ((field | target) & 3u64) == 0u64
-{
+    requires text.length >= 4u64 && field <= text.length - 4u64 && ((field | target) & 3u64) == 0u64 {
     match target >= field {
         true -> {
             let words: u64 = (target -field) >> 2u64;
@@ -246,8 +242,7 @@ public machine fixed_calls_sorted(
     machines: @[u64],
     text_offsets: @[u64]
 ) -> bool
-    requires machines.length == text_offsets.length
-{
+    requires machines.length == text_offsets.length {
     transition machines.length <= 1u64 {
         true -> true,
         false -> scan_sorted(machines, text_offsets, 1u64)
@@ -259,8 +254,7 @@ public machine fixed_calls_sorted(
         idx: u64
     ) -> bool
         requires ms.length == offs.length && idx >= 1u64 && idx <= ms.length
-        terminates by ms.length - idx
-    {
+        terminates by ms.length - idx {
         transition idx < ms.length {
             false -> true,
             true -> {
@@ -298,8 +292,7 @@ public machine find_unique_fixed_call_index(
     is_sorted: bool
 ) -> FixedCallLookupResult
     requires machines.length == text_offsets.length
-    ensures result.index <= machines.length
-{
+    ensures result.index <= machines.length {
     match is_sorted {
         true -> {
             let pos: u64 = lower_bound_pair(machines, text_offsets, target_machine, target_offset, 0u64, machines.length);
@@ -333,8 +326,7 @@ public machine find_unique_fixed_call_index(
     ) -> u64
         requires ms.length == offs.length && lo <= ms.length && len <= ms.length - lo
         ensures result <= ms.length
-        terminates by len
-    {
+        terminates by len {
         match len == 0u64 {
             true -> lo,
             false -> {
@@ -367,8 +359,7 @@ public machine find_unique_fixed_call_index(
     ) -> FixedCallLookupResult
         requires ms.length == offs.length && idx <= ms.length && found_idx <= ms.length
         ensures result.index <= ms.length
-        terminates by ms.length - idx
-    {
+        terminates by ms.length - idx {
         transition idx < ms.length {
             false ->
                 match has_match {

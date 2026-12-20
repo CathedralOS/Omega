@@ -148,8 +148,7 @@ public machine live_claim_path_multiplicity(
     path: |af|::PathKey,
     declared: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match path.len == 0u64 {
         true -> declared,
         false -> |af|::MULT_LINEAR
@@ -160,8 +159,7 @@ public machine path_strip_prefix(
     full: |af|::PathKey,
     prefix: |af|::PathKey
 ) -> PathStripResult
-    reaches none
-{
+    reaches none {
     match !|af|::path_starts_with(full, prefix) {
         true -> PathStripResult { matched: false, suffix: |af|::empty_path() },
         false ->
@@ -187,8 +185,7 @@ public machine path_concat(
     prefix: |af|::PathKey,
     suffix: |af|::PathKey
 ) -> PathConcatResult
-    reaches none
-{
+    reaches none {
     match prefix.len > 2u64 || suffix.len > 2u64 || prefix.len + suffix.len > 2u64 {
         true -> PathConcatResult { ok: false, combined: |af|::empty_path() },
         false ->
@@ -208,8 +205,7 @@ public machine path_concat(
 
 public machine empty_live_claim_row(
 ) -> LiveClaimRow
-    reaches none
-{
+    reaches none {
     LiveClaimRow {
         claim_id: 0u64,
         has_place: false,
@@ -226,8 +222,7 @@ public machine live_claim_at(
     path: |af|::PathKey,
     declared_multiplicity: u8
 ) -> LiveClaimRow
-    reaches none
-{
+    reaches none {
     LiveClaimRow {
         claim_id: claim_id,
         has_place: true,
@@ -240,8 +235,7 @@ public machine live_claim_at(
 
 public machine claim_table_empty(
 ) -> ClaimTable
-    reaches none
-{
+    reaches none {
     ClaimTable { count: 0u64, entries: zero_value::<[LiveClaimRow; 16]>() }
 }
 
@@ -254,8 +248,7 @@ machine claim_lower_bound_loop(
     requires low <= entries.length
     requires span <= entries.length - low
     terminates by span
-    reaches none
-{
+    reaches none {
     match span == 0u64 {
         true -> low,
         false -> {
@@ -279,8 +272,7 @@ public machine claim_table_find(
     table: ClaimTable,
     claim_id: u64
 ) -> ClaimLookup
-    reaches none
-{
+    reaches none {
     match table.count == 0u64 || table.count > MAX_CLAIMS {
         true -> ClaimLookup { found: false, index: 0u64 },
         false -> {
@@ -300,8 +292,7 @@ machine shift_claims_right_loop(
 )
     requires cursor < entries.length
     terminates by cursor
-    reaches none
-{
+    reaches none {
     transition cursor > from_pos {
         false -> {},
         true -> {
@@ -320,8 +311,7 @@ machine shift_claims_left_loop(
     requires cursor >= 1u64
     requires cursor <= count
     terminates by count - cursor
-    reaches none
-{
+    reaches none {
     transition cursor < count {
         false -> {},
         true -> {
@@ -341,8 +331,7 @@ public machine claim_table_insert(
     table: ClaimTable,
     row: LiveClaimRow
 ) -> ClaimInsertOutcome
-    reaches none
-{
+    reaches none {
     match table.count > MAX_CLAIMS {
         true -> ClaimInsertOutcome { ok: false, existed: false, table: table },
         false -> {
@@ -372,8 +361,7 @@ public machine claim_table_or_insert(
     table: ClaimTable,
     row: LiveClaimRow
 ) -> ClaimInsertOutcome
-    reaches none
-{
+    reaches none {
     let lookup: ClaimLookup = claim_table_find(table, row.claim_id);
     match lookup.found {
         true -> ClaimInsertOutcome { ok: true, existed: true, table: table },
@@ -391,8 +379,7 @@ public machine claim_table_remove(
     table: ClaimTable,
     claim_id: u64
 ) -> ClaimRemoveOutcome
-    reaches none
-{
+    reaches none {
     match table.count == 0u64 || table.count > MAX_CLAIMS {
         true -> ClaimRemoveOutcome { found: false, removed: empty_live_claim_row(), table: table },
         false -> {
@@ -420,8 +407,7 @@ public machine bind_result_claim(
     binding_path: |af|::PathKey,
     result_multiplicity: u8
 ) -> ClaimTableOutcome
-    reaches none
-{
+    reaches none {
     let row: LiveClaimRow = live_claim_at(claim_id, result_place, binding_path, result_multiplicity);
     let ins: ClaimInsertOutcome = claim_table_insert(table, row);
     match !ins.ok {
@@ -443,8 +429,7 @@ machine place_is_claimed_loop(
     requires count <= entries.length
     requires index <= count
     terminates by count - index
-    reaches none
-{
+    reaches none {
     match index < count {
         false -> false,
         true -> {
@@ -462,8 +447,7 @@ public machine place_is_claimed(
     table: ClaimTable,
     place: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match table.count <= MAX_CLAIMS {
         false -> false,
         true -> place_is_claimed_loop(@table.entries[..], table.count, place, 0u64)
@@ -484,8 +468,7 @@ machine find_param_by_place_loop(
     requires param_count <= params.length
     requires index <= param_count
     terminates by param_count - index
-    reaches none
-{
+    reaches none {
     match index < param_count {
         false -> ParamLookup { found: false, index: 0u64 },
         true ->
@@ -508,8 +491,7 @@ machine bind_entry_claims_loop(
     requires param_count <= params.length
     requires index <= entry_count
     terminates by entry_count - index
-    reaches none
-{
+    reaches none {
     match index < entry_count {
         false -> ClaimTableOutcome { status: CUSTODY_OK, table: table },
         true -> {
@@ -552,8 +534,7 @@ machine bind_content_entry_claims_loop(
     requires param_count <= params.length
     requires index <= content_count
     terminates by content_count - index
-    reaches none
-{
+    reaches none {
     match index < content_count {
         false -> ClaimTableOutcome { status: CUSTODY_OK, table: table },
         true -> {
@@ -600,8 +581,7 @@ public machine bind_entry_claims(
     requires entry_count <= entry_claims.length
     requires content_count <= content_claims.length
     requires param_count <= params.length
-    reaches none
-{
+    reaches none {
     let first_stage: ClaimTableOutcome = bind_entry_claims_loop(entry_claims, entry_count, params, param_count, 0u64, claim_table_empty());
     match first_stage.status != CUSTODY_OK {
         true -> first_stage,
@@ -618,8 +598,7 @@ machine bsearch_sorted_entry_claim_loop(
     requires low <= entries.length
     requires span <= entries.length - low
     terminates by span
-    reaches none
-{
+    reaches none {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -651,8 +630,7 @@ public machine contains_sorted_entry_claim(
     claim_id: u64
 ) -> bool
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     match entry_count == 0u64 {
         true -> false,
         false -> {
@@ -704,8 +682,7 @@ machine transfers_have_duplicate_inner(
     requires count <= transfers.length
     requires j <= count
     terminates by count - j
-    reaches none
-{
+    reaches none {
     match j < count {
         false -> false,
         true ->
@@ -724,8 +701,7 @@ machine transfers_have_duplicate_outer(
     requires count <= transfers.length
     requires i <= count
     terminates by count - i
-    reaches none
-{
+    reaches none {
     match i < count {
         false -> false,
         true ->
@@ -747,8 +723,7 @@ machine validate_callee_entries_loop(
     requires param_count <= callee_params.length
     requires index <= entry_count
     terminates by entry_count - index
-    reaches none
-{
+    reaches none {
     match index < entry_count {
         false -> true,
         true -> {
@@ -778,8 +753,7 @@ machine entry_claim_exists_for_param_path_loop(
     requires entry_count <= callee_entry_claims.length
     requires index <= entry_count
     terminates by entry_count - index
-    reaches none
-{
+    reaches none {
     match index < entry_count {
         false -> false,
         true -> {
@@ -807,8 +781,7 @@ machine validate_transfers_against_caller_loop(
     requires entry_count <= callee_entry_claims.length
     requires index <= transfer_count
     terminates by transfer_count - index
-    reaches none
-{
+    reaches none {
     match index < transfer_count {
         false -> true,
         true -> {
@@ -872,8 +845,7 @@ machine count_active_entries_for_place_loop(
     requires index <= entry_count
     requires acc <= index
     terminates by entry_count - index
-    reaches none
-{
+    reaches none {
     match index < entry_count {
         false -> acc,
         true -> {
@@ -898,8 +870,7 @@ machine count_active_transfers_for_arg_loop(
     requires index <= transfer_count
     requires acc <= index
     terminates by transfer_count - index
-    reaches none
-{
+    reaches none {
     match index < transfer_count {
         false -> acc,
         true -> {
@@ -927,8 +898,7 @@ machine check_per_argument_counts_loop(
     requires transfer_count <= transfers.length
     requires arg_index <= param_count
     terminates by param_count - arg_index
-    reaches none
-{
+    reaches none {
     match arg_index < param_count {
         false -> true,
         true -> {
@@ -960,8 +930,7 @@ machine find_unmatched_active_entry_loop(
     requires entry_count <= matched_flags.length
     requires index <= entry_count
     terminates by entry_count - index
-    reaches none
-{
+    reaches none {
     match index < entry_count {
         false -> MatchEntryClaimResult { found: false, entry_index: 0u64 },
         true -> {
@@ -994,8 +963,7 @@ machine apply_active_transfers_loop(
     requires entry_count <= matched_flags.length
     requires index <= transfer_count
     terminates by transfer_count - index
-    reaches none
-{
+    reaches none {
     match index < transfer_count {
         false -> TransferClaimsOutcome {
                 status: CUSTODY_OK,
@@ -1112,8 +1080,7 @@ machine remaining_overlaps_owned_arg_inner(
     requires claim_count <= entries.length
     requires index <= claim_count
     terminates by claim_count - index
-    reaches none
-{
+    reaches none {
     match index < claim_count {
         false -> false,
         true -> {
@@ -1135,8 +1102,7 @@ machine remaining_overlaps_any_owned_arg_loop(
     requires arg_count <= caller_args.length
     requires index <= arg_count
     terminates by arg_count - index
-    reaches none
-{
+    reaches none {
     match index < arg_count {
         false -> false,
         true -> {
@@ -1167,8 +1133,7 @@ machine attach_content_claims_after_transfer_loop(
     requires content_count <= callee_content_claims.length
     requires index <= content_count
     terminates by content_count - index
-    reaches none
-{
+    reaches none {
     match index < content_count {
         false -> ClaimTableOutcome { status: CUSTODY_OK, table: callee_claims },
         true -> {
@@ -1230,8 +1195,7 @@ public machine transfer_claims(
     requires param_count <= callee_params.length
     requires entry_count <= callee_entry_claims.length
     requires content_count <= callee_content_claims.length
-    reaches none
-{
+    reaches none {
     let mismatch: TransferClaimsOutcome = TransferClaimsOutcome {
         status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
         remaining: caller_claims,
@@ -1319,8 +1283,7 @@ machine returned_claims_have_dup_inner(
     requires count <= returned.length
     requires j <= count
     terminates by count - j
-    reaches none
-{
+    reaches none {
     match j < count {
         false -> false,
         true ->
@@ -1339,8 +1302,7 @@ machine returned_claims_have_dup_outer(
     requires count <= returned.length
     requires i <= count
     terminates by count - i
-    reaches none
-{
+    reaches none {
     match i < count {
         false -> false,
         true ->
@@ -1371,8 +1333,7 @@ machine find_unique_returned_claim_loop(
     requires returned_count <= returned_claims.length
     requires index <= returned_count
     terminates by returned_count - index
-    reaches none
-{
+    reaches none {
     match index < returned_count {
         false -> UniqueReturnedMatch {
                 match_count: match_count,
@@ -1436,8 +1397,7 @@ machine rebind_result_claims_loop(
     requires returned_count <= consumed_flags.length
     requires index <= binding_count
     terminates by binding_count - index
-    reaches none
-{
+    reaches none {
     match index < binding_count {
         false -> ClaimTableOutcome { status: CUSTODY_OK, table: rebound },
         true -> {
@@ -1503,8 +1463,7 @@ public machine rebind_structural_result_claims(
 ) -> ClaimTableOutcome
     requires binding_count <= result_bindings.length
     requires returned_count <= returned_claims.length
-    reaches none
-{
+    reaches none {
     match returned_count != binding_count || returned_count > MAX_CLAIMS || returned_claims_have_dup_outer(returned_claims, returned_count, 0u64) {
         true -> ClaimTableOutcome {
                 status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
@@ -1541,8 +1500,7 @@ machine apply_completion_receipts_loop(
     requires receipt_count <= receipts.length
     requires index <= receipt_count
     terminates by receipt_count - index
-    reaches none
-{
+    reaches none {
     match index < receipt_count {
         false -> ClaimTableOutcome { status: CUSTODY_OK, table: remaining },
         true -> {
@@ -1587,8 +1545,7 @@ public machine complete_claims(
 ) -> ClaimTableOutcome
     requires arg_count <= caller_args.length
     requires receipt_count <= receipts.length
-    reaches none
-{
+    reaches none {
     let applied: ClaimTableOutcome = apply_completion_receipts_loop(caller_args, arg_count, receipts, receipt_count, 0u64, caller_claims);
     match applied.status != CUSTODY_OK {
         true -> applied,
@@ -1614,8 +1571,7 @@ machine arg_supplies_qualification_loop(
     requires qual_count <= quals.length
     requires index <= qual_count
     terminates by qual_count - index
-    reaches none
-{
+    reaches none {
     match index < qual_count {
         false -> false,
         true -> {
@@ -1641,8 +1597,7 @@ machine validate_boundary_requirements_loop(
     requires qual_count <= quals.length
     requires index <= req_count
     terminates by req_count - index
-    reaches none
-{
+    reaches none {
     match index < req_count {
         false -> BoundaryRequirementOutcome {
                 status: CUSTODY_OK,
@@ -1687,8 +1642,7 @@ public machine validate_boundary_requirements(
 ) -> BoundaryRequirementOutcome
     requires req_count <= requirements.length
     requires qual_count <= quals.length
-    reaches none
-{
+    reaches none {
     validate_boundary_requirements_loop(boundary_id, requirements, req_count, arg_count, quals, qual_count, 0u64)
 }
 
@@ -1697,8 +1651,7 @@ public machine retiring_structural_home(
     structural_present: bool,
     packed_present: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match structural_present {
         true ->
             match packed_present {
@@ -1723,8 +1676,7 @@ machine has_live_loan_loop(
     requires referent_count <= referents.length
     requires index <= referent_count
     terminates by referent_count - index
-    reaches none
-{
+    reaches none {
     match index < referent_count {
         false -> false,
         true -> {
@@ -1745,8 +1697,7 @@ public machine has_live_loan(
     value_path: |af|::PathKey
 ) -> bool
     requires referent_count <= referents.length
-    reaches none
-{
+    reaches none {
     has_live_loan_loop(referents, referent_count, opaque_identity, value_path, 0u64)
 }
 
@@ -1761,8 +1712,7 @@ public machine owned_window_projection(
     hole_opaque_identity: u64,
     hole_path: |af|::PathKey
 ) -> WindowProjectionOutcome
-    reaches none
-{
+    reaches none {
     match path_contains_referent || is_element_view_root || is_mutable_borrow_param {
         true -> WindowProjectionOutcome {
                 kind: WINDOW_PROJ_NONE,
@@ -1803,8 +1753,7 @@ public machine fixed_index_step(
     segment_is_fixed_index: bool,
     segment_index: u64
 ) -> FixedIndexStepOutcome
-    reaches none
-{
+    reaches none {
     match !is_literal_fixed_array || !segment_is_fixed_index || segment_index >= array_length {
         true -> FixedIndexStepOutcome { ok: false, element_type: 0u64, index: 0u64, length: 0u64 },
         false -> FixedIndexStepOutcome {
@@ -1830,8 +1779,7 @@ machine stage_window_store_claims_loop(
     requires snapshot_count <= MAX_CLAIMS
     requires index <= snapshot_count
     terminates by snapshot_count - index
-    reaches none
-{
+    reaches none {
     match index < snapshot_count {
         false -> ClaimTableOutcome { status: CUSTODY_OK, table: claims },
         true -> {
@@ -1939,8 +1887,7 @@ public machine stage_window_store_claims(
     value_place: u64,
     value_path: |af|::PathKey
 ) -> ClaimTableOutcome
-    reaches none
-{
+    reaches none {
     match claims.count > MAX_CLAIMS {
         true -> ClaimTableOutcome { status: CUSTODY_ERR_CAPACITY, table: claims },
         false -> stage_window_store_claims_loop(claims, claims.count, dest_is_owned, dest_place, dest_path, value_place, value_path, 0u64, claims)
@@ -1971,8 +1918,7 @@ machine find_claim_in_sorted_slice(
     claim_id: u64
 ) -> ClaimLookup
     requires count <= entries.length
-    reaches none
-{
+    reaches none {
     transition count == 0u64 {
         true -> ClaimLookup { found: false, index: 0u64 },
         false -> {
@@ -1993,8 +1939,7 @@ machine fill_u32_custody_loop(
 )
     requires count <= buf.length && idx <= count
     terminates by count - idx
-    reaches none
-{
+    reaches none {
     transition idx >= count {
         true -> {},
         false -> {
@@ -2012,8 +1957,7 @@ machine fill_bool_custody_loop(
 )
     requires count <= buf.length && idx <= count
     terminates by count - idx
-    reaches none
-{
+    reaches none {
     transition idx >= count {
         true -> {},
         false -> {
@@ -2041,8 +1985,7 @@ machine build_expected_intrusive_loop(
     requires entry_idx <= entry_count && node_count <= entry_idx
     ensures result.matched_count <= entry_count
     terminates by entry_count - entry_idx
-    reaches none
-{
+    reaches none {
     transition entry_idx >= entry_count {
         true -> IntrusiveTransferMatchOutcome { status: CUSTODY_OK, matched_count: node_count },
         false -> {
@@ -2164,8 +2107,7 @@ machine count_and_validate_transfers_intrusive_loop(
     requires param_count <= callee_params.length && param_count <= actual_counts.length
     requires entry_count <= callee_entry_claims.length && caller_claim_count <= caller_claims_sorted.length
     terminates by transfer_count - idx
-    reaches none
-{
+    reaches none {
     transition idx >= transfer_count {
         true -> true,
         false -> {
@@ -2235,8 +2177,7 @@ machine counts_equal_u32_loop(
 ) -> bool
     requires param_count <= expected_counts.length && param_count <= actual_counts.length && idx <= param_count
     terminates by param_count - idx
-    reaches none
-{
+    reaches none {
     transition idx >= param_count {
         true -> true,
         false -> {
@@ -2262,8 +2203,7 @@ machine claim_first_unmatched_expected_node(
     requires node_count <= expected_nodes.length && node_count <= expected_matched.length
     ensures result <= entry_count
     terminates by budget
-    reaches none
-{
+    reaches none {
     transition cursor == EMPTY_EXPECTED_NODE_U32 || budget == 0u64 {
         true -> entry_count,
         false -> {
@@ -2325,8 +2265,7 @@ machine apply_transfers_intrusive_loop(
     requires node_count <= expected_nodes.length && node_count <= expected_matched.length
     requires written <= matched_callee_claims.length
     terminates by transfer_count - idx
-    reaches none
-{
+    reaches none {
     transition idx >= transfer_count {
         true -> IntrusiveTransferMatchOutcome { status: CUSTODY_OK, matched_count: written },
         false -> {
@@ -2449,8 +2388,7 @@ public machine match_transfer_claims_intrusive(
     expected_matched: @mutable [bool],
     matched_callee_claims: @mutable [LiveClaimRow]
 ) -> IntrusiveTransferMatchOutcome
-    reaches none
-{
+    reaches none {
     let mismatch: IntrusiveTransferMatchOutcome = IntrusiveTransferMatchOutcome {
         status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
         matched_count: 0u64
@@ -2571,8 +2509,7 @@ public machine claim_slice_find(
     claim_id: u64
 ) -> ClaimLookup
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     find_claim_in_sorted_slice(entries, entry_count, claim_id)
 }
 
@@ -2583,8 +2520,7 @@ public machine claim_slice_insert(
 ) -> ClaimSliceInsertOutcome
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     let lookup: ClaimLookup = find_claim_in_sorted_slice(@entries[..], entry_count, row.claim_id);
     match lookup.found && lookup.index < entry_count {
         true -> {
@@ -2610,8 +2546,7 @@ public machine claim_slice_or_insert(
 ) -> ClaimSliceInsertOutcome
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     let lookup: ClaimLookup = find_claim_in_sorted_slice(@entries[..], entry_count, row.claim_id);
     match lookup.found {
         true -> ClaimSliceInsertOutcome { ok: true, existed: true, count: entry_count },
@@ -2626,8 +2561,7 @@ public machine claim_slice_remove(
 ) -> ClaimSliceRemoveOutcome
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none
-{
+    reaches none {
     match entry_count == 0u64 {
         true -> ClaimSliceRemoveOutcome {
                 found: false,
@@ -2665,8 +2599,7 @@ public machine bind_result_claim_slice(
 ) -> ClaimSliceOutcome
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     let row: LiveClaimRow = live_claim_at(claim_id, result_place, binding_path, result_multiplicity);
     let inserted: ClaimSliceInsertOutcome = claim_slice_insert(entries, entry_count, row);
     match !inserted.ok {
@@ -2686,8 +2619,7 @@ public machine place_is_claimed_slice(
     place: u64
 ) -> bool
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     place_is_claimed_loop(entries, entry_count, place, 0u64)
 }
 
@@ -2706,8 +2638,7 @@ machine bind_entry_claims_slice_loop(
     requires out_count <= out_entries.length
     ensures result.count <= out_entries.length
     terminates by entry_count - spec_index
-    reaches none
-{
+    reaches none {
     match spec_index < entry_count {
         false -> ClaimSliceOutcome { status: CUSTODY_OK, count: out_count },
         true -> {
@@ -2762,8 +2693,7 @@ machine bind_content_entry_claims_slice_loop(
     requires out_count <= out_entries.length
     ensures result.count <= out_entries.length
     terminates by content_count - spec_index
-    reaches none
-{
+    reaches none {
     match spec_index < content_count {
         false -> ClaimSliceOutcome { status: CUSTODY_OK, count: out_count },
         true -> {
@@ -2813,8 +2743,7 @@ public machine bind_entry_claims_slice(
     requires content_count <= content_claims.length
     requires param_count <= params.length
     ensures result.count <= out_entries.length
-    reaches none
-{
+    reaches none {
     let first_stage: ClaimSliceOutcome = bind_entry_claims_slice_loop(entry_claims, entry_count, params, param_count, 0u64, out_entries, 0u64);
     match first_stage.status != CUSTODY_OK {
         true -> first_stage,
@@ -2838,8 +2767,7 @@ machine find_unique_returned_claim_slice_loop(
     requires callee_count <= callee_entries.length
     requires returned_index <= returned_count
     terminates by returned_count - returned_index
-    reaches none
-{
+    reaches none {
     match returned_index < returned_count {
         false -> UniqueReturnedMatch {
                 match_count: match_count,
@@ -2910,8 +2838,7 @@ machine rebind_result_claims_slice_loop(
     requires caller_count <= caller_entries.length
     ensures result.count <= caller_entries.length
     terminates by binding_count - binding_index
-    reaches none
-{
+    reaches none {
     match binding_index < binding_count {
         false -> ClaimSliceOutcome { status: CUSTODY_OK, count: caller_count },
         true -> {
@@ -2995,8 +2922,7 @@ public machine rebind_structural_result_claims_slice(
     requires binding_count <= result_bindings.length
     requires returned_count <= returned_claims.length
     ensures result.count <= caller_entries.length
-    reaches none
-{
+    reaches none {
     match returned_count != binding_count || returned_count > consumed_flags.length || returned_claims_have_dup_outer(returned_claims, returned_count, 0u64) {
         true -> ClaimSliceOutcome {
                 status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
@@ -3034,8 +2960,7 @@ machine remaining_overlaps_any_owned_arg_slice_loop(
     requires arg_count <= caller_args.length
     requires arg_index <= arg_count
     terminates by arg_count - arg_index
-    reaches none
-{
+    reaches none {
     match arg_index < arg_count {
         false -> false,
         true -> {
@@ -3063,8 +2988,7 @@ machine apply_completion_receipts_slice_loop(
     requires remaining_count <= remaining_entries.length
     ensures result.count <= remaining_entries.length
     terminates by receipt_count - receipt_index
-    reaches none
-{
+    reaches none {
     match receipt_index < receipt_count {
         false -> ClaimSliceOutcome { status: CUSTODY_OK, count: remaining_count },
         true -> {
@@ -3121,8 +3045,7 @@ public machine complete_claims_slice(
     requires arg_count <= caller_args.length
     requires receipt_count <= receipts.length
     ensures result.count <= caller_entries.length
-    reaches none
-{
+    reaches none {
     let applied: ClaimSliceOutcome = apply_completion_receipts_slice_loop(caller_args, arg_count, receipts, receipt_count, 0u64, caller_entries, caller_count);
     match applied.status != CUSTODY_OK {
         true -> applied,
@@ -3154,8 +3077,7 @@ machine stage_window_store_claims_slice_loop(
     requires claim_count <= claim_entries.length
     ensures result.count <= claim_entries.length
     terminates by snapshot_count - snapshot_index
-    reaches none
-{
+    reaches none {
     match snapshot_index < snapshot_count {
         false -> ClaimSliceOutcome { status: CUSTODY_OK, count: claim_count },
         true -> {
@@ -3270,8 +3192,7 @@ public machine stage_window_store_claims_slice(
     requires snapshot_count <= snapshot_entries.length
     requires claim_count <= claim_entries.length
     ensures result.count <= claim_entries.length
-    reaches none
-{
+    reaches none {
     stage_window_store_claims_slice_loop(
         snapshot_entries,
         snapshot_count,
@@ -3294,8 +3215,7 @@ machine clear_matched_flags_slice_loop(
     requires flag_count <= matched_flags.length
     requires flag_cursor <= flag_count
     terminates by flag_count - flag_cursor
-    reaches none
-{
+    reaches none {
     match flag_cursor < flag_count {
         false -> {},
         true -> {
@@ -3322,8 +3242,7 @@ machine validate_transfers_against_caller_slice_loop(
     requires caller_count <= caller_entries.length
     requires transfer_cursor <= transfer_count
     terminates by transfer_count - transfer_cursor
-    reaches none
-{
+    reaches none {
     match transfer_cursor < transfer_count {
         false -> true,
         true -> {
@@ -3404,8 +3323,7 @@ machine apply_active_transfers_slice_loop(
     ensures result.remaining_count <= caller_entries.length
     ensures result.callee_count <= callee_entries.length
     terminates by transfer_count - transfer_cursor
-    reaches none
-{
+    reaches none {
     match transfer_cursor < transfer_count {
         false -> TransferClaimsSliceOutcome {
                 status: CUSTODY_OK,
@@ -3536,8 +3454,7 @@ machine remaining_overlaps_any_owned_arg_slice_loop(
     requires arg_count <= caller_args.length
     requires arg_cursor <= arg_count
     terminates by arg_count - arg_cursor
-    reaches none
-{
+    reaches none {
     match arg_cursor < arg_count {
         false -> false,
         true -> {
@@ -3571,8 +3488,7 @@ machine attach_content_claims_after_transfer_slice_loop(
     requires callee_count <= callee_entries.length
     ensures result.count <= callee_entries.length
     terminates by content_count - content_cursor
-    reaches none
-{
+    reaches none {
     match content_cursor < content_count {
         false -> ClaimSliceOutcome { status: CUSTODY_OK, count: callee_count },
         true -> {
@@ -3642,8 +3558,7 @@ public machine transfer_claims_slice(
     requires content_count <= callee_content_claims.length
     ensures result.remaining_count <= caller_entries.length
     ensures result.callee_count <= callee_entries.length
-    reaches none
-{
+    reaches none {
     let mismatch: TransferClaimsSliceOutcome = TransferClaimsSliceOutcome {
         status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
         remaining_count: caller_count,

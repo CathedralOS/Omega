@@ -434,8 +434,7 @@ machine any_requires_proves_step(
     requires clause_index <= req_len
     requires req_start <= props.length
     requires req_len <= props.length - req_start
-    terminates by req_len - clause_index
-{
+    terminates by req_len - clause_index {
     transition clause_index == req_len {
         true -> false,
         false -> {
@@ -497,8 +496,7 @@ machine has_live_field_step(
     requires field_index <= field_count
     requires start <= fields.length
     requires field_count <= fields.length - start
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index == field_count {
         true -> false,
         false -> {
@@ -522,8 +520,7 @@ machine unique_live_field_step(
     requires field_index <= field_count
     requires start <= fields.length
     requires field_count <= fields.length - start
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index == field_count {
         true -> {
             transition found {
@@ -554,8 +551,7 @@ machine find_type_step(
 ) -> u64
     requires type_index <= type_count
     requires type_count <= types.length
-    terminates by type_count - type_index
-{
+    terminates by type_count - type_index {
     transition type_index == type_count {
         true -> type_count,
         false -> {
@@ -575,8 +571,7 @@ machine visited_contains_step(
 ) -> bool
     requires visited_index <= visited_count
     requires visited_count <= 10u64
-    terminates by visited_count - visited_index
-{
+    terminates by visited_count - visited_index {
     transition visited_index == visited_count {
         true -> false,
         false -> {
@@ -614,8 +609,7 @@ machine field_nonzero_info(
 ) -> ZeroSentinelSumInfo
     requires types_len <= types.length
     requires visited_len <= 10u64
-    terminates by 10u64 - visited_len
-{
+    terminates by 10u64 - visited_len {
     transition field.has_explicit_storage {
         true -> not_eligible(),
         false -> {
@@ -855,8 +849,7 @@ public machine sum_zero_sentinel_info(
     props: @[PropNode],
     decl: StructuralTypeDecl
 ) -> ZeroSentinelSumInfo
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     transition decl.shape_kind != SHAPE_SUM || decl.cases_len != 2u64 {
         true -> not_eligible(),
         false -> {

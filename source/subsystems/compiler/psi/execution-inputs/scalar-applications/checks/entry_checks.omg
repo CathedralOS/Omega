@@ -192,8 +192,7 @@ public machine prepare_entry_prerequisites(
         owner_index: u64
     ) -> ApplicationOwnerRow
         requires owner_index <= owners.length
-        terminates by owners.length - owner_index
-    {
+        terminates by owners.length - owner_index {
         transition owner_index < owners.length {
             true ->
                 match owners[owner_index].application_id == app_id {
@@ -218,8 +217,7 @@ public machine prepare_entry_prerequisites(
         written_count: u64
     ) -> PrepareResult
         requires condition_index <= conditions.length && written_count <= out_rows.length
-        terminates by conditions.length - condition_index
-    {
+        terminates by conditions.length - condition_index {
         transition condition_index < conditions.length {
             true -> {
                 let condition: PrereqConditionMeta = conditions[condition_index];
@@ -308,8 +306,7 @@ public machine collect_prerequisite_applications_slices(
         count: u64
     ) -> PrepareResult
         requires spec_index <= specs.length && count <= out_apps.length
-        terminates by specs.length - spec_index
-    {
+        terminates by specs.length - spec_index {
         transition spec_index < specs.length {
             true -> {
                 let spec: ConditionSpecHeader = specs[spec_index];
@@ -343,8 +340,7 @@ public machine collect_prerequisite_applications_slices(
         count: u64
     ) -> PrepareResult
         requires input_start <= spec_inputs.length && input_count <= spec_inputs.length - input_start && input_index <= input_count && count <= out_apps.length
-        terminates by input_count - input_index
-    {
+        terminates by input_count - input_index {
         transition input_index < input_count {
             true -> {
                 let obs: ObservationRef = spec_inputs[input_start + input_index];
@@ -384,8 +380,7 @@ public machine collect_prerequisite_applications(
         count: u64
     ) -> u64
         requires spec_index <= specs.length && count <= out_apps.length
-        terminates by specs.length - spec_index
-    {
+        terminates by specs.length - spec_index {
         transition spec_index < specs.length {
             true -> {
                 let spec: ConditionSpec = specs[spec_index];
@@ -411,8 +406,7 @@ public machine collect_prerequisite_applications(
     ) -> u64
         requires input_count <= MAX_CHECK_INPUTS && input_index <= input_count && count <= out_apps.length
         ensures result <= out_apps.length
-        terminates by input_count - input_index
-    {
+        terminates by input_count - input_index {
         transition input_index < input_count {
             true -> {
                 let obs: ObservationRef = spec.inputs[input_index];
@@ -448,8 +442,7 @@ public machine find_dependency_reason_slices(
         spec_index: u64
     ) -> DependencyReasonResult
         requires spec_index <= specs.length
-        terminates by specs.length - spec_index
-    {
+        terminates by specs.length - spec_index {
         transition spec_index < specs.length {
             true -> {
                 let spec: ConditionSpecHeader = specs[spec_index];
@@ -476,8 +469,7 @@ public machine find_dependency_reason_slices(
         input_index: u64
     ) -> bool
         requires input_start <= spec_inputs.length && input_count <= spec_inputs.length - input_start && input_index <= input_count
-        terminates by input_count - input_index
-    {
+        terminates by input_count - input_index {
         transition input_index < input_count {
             true -> {
                 let obs: ObservationRef = spec_inputs[input_start + input_index];
@@ -508,8 +500,7 @@ public machine find_dependency_reason(
         spec_index: u64
     ) -> DependencyReasonResult
         requires spec_index <= specs.length
-        terminates by specs.length - spec_index
-    {
+        terminates by specs.length - spec_index {
         transition spec_index < specs.length {
             true -> {
                 let spec: ConditionSpec = specs[spec_index];
@@ -535,8 +526,7 @@ public machine find_dependency_reason(
         input_index: u64
     ) -> bool
         requires input_count <= MAX_CHECK_INPUTS && input_index <= input_count
-        terminates by input_count - input_index
-    {
+        terminates by input_count - input_index {
         transition input_index < input_count {
             true -> {
                 let obs: ObservationRef = spec.inputs[input_index];
@@ -574,8 +564,7 @@ machine eval_condition_inputs_core(
     inputs: @[EntryCheckInput],
     count: u64
 ) -> u8
-    requires count <= inputs.length
-{
+    requires count <= inputs.length {
     match kind == COND_RANGE {
         true -> {
             let ok: bool = check_all_in_range(inputs, count, minimum, maximum, 0u64);
@@ -618,8 +607,7 @@ machine eval_condition_inputs_core(
         input_index: u64
     ) -> bool
         requires count <= inputs.length && input_index <= count
-        terminates by count - input_index
-    {
+        terminates by count - input_index {
         transition input_index < count {
             true -> {
                 let value: i64 = inputs[input_index].value;
@@ -638,8 +626,7 @@ machine eval_condition_inputs(
     inputs: @[EntryCheckInput],
     count: u64
 ) -> u8
-    requires count <= inputs.length
-{
+    requires count <= inputs.length {
     eval_condition_inputs_core(spec.id.kind, spec.minimum, spec.maximum, spec.predicate_op, spec.rhs_const, inputs, count)
 }
 
@@ -684,8 +671,7 @@ public machine admit_entry_checks_slices(
         known_index: u64
     ) -> u64
         requires known_index <= known.length
-        terminates by known.length - known_index
-    {
+        terminates by known.length - known_index {
         transition known_index < known.length {
             true ->
                 match obs_eq(known[known_index].obs, obs) {
@@ -704,8 +690,7 @@ public machine admit_entry_checks_slices(
         capture_index: u64
     ) -> bool
         requires count <= results.length && capture_index <= count
-        terminates by count - capture_index
-    {
+        terminates by count - capture_index {
         transition capture_index < count {
             true -> {
                 let capture: CapturedResultKey = results[capture_index];
@@ -764,8 +749,7 @@ public machine admit_entry_checks_slices(
             && bound_start <= out_bound_inputs.length
             && input_count <= out_bound_inputs.length - bound_start
             && input_index <= input_count
-        terminates by input_count - input_index
-    {
+        terminates by input_count - input_index {
         // Returns 0 = ok (all bound), 1 = ok (has local), 2 = missing independent, 3 = capacity.
         transition input_index < input_count {
             true -> {
@@ -840,8 +824,7 @@ public machine admit_entry_checks_slices(
         spec_index: u64
     ) -> u8
         requires spec_index <= specs.length
-        terminates by specs.length - spec_index
-    {
+        terminates by specs.length - spec_index {
         transition spec_index < specs.length {
             true -> {
                 let spec: ConditionSpecHeader = specs[spec_index];
@@ -969,8 +952,7 @@ public machine admit_entry_checks(
         known_index: u64
     ) -> u64
         requires known_index <= known.length
-        terminates by known.length - known_index
-    {
+        terminates by known.length - known_index {
         transition known_index < known.length {
             true ->
                 match obs_eq(known[known_index].obs, obs) {
@@ -1015,8 +997,7 @@ public machine admit_entry_checks(
         capture_index: u64
     ) -> bool
         requires count <= MAX_CAPTURED_RESULTS && capture_index <= count
-        terminates by count - capture_index
-    {
+        terminates by count - capture_index {
         transition capture_index < count {
             true -> {
                 let capture: CapturedResultKey = checks.results[capture_index];
@@ -1041,8 +1022,7 @@ public machine admit_entry_checks(
         has_local: bool
     ) -> u8
         requires input_count <= MAX_CHECK_INPUTS && input_count <= dst.length && input_index <= input_count
-        terminates by input_count - input_index
-    {
+        terminates by input_count - input_index {
         // Returns 0 = ok (all bound), 1 = ok (has local), 2 = missing independent, 3 = capacity.
         transition input_index < input_count {
             true -> {
@@ -1087,8 +1067,7 @@ public machine admit_entry_checks(
         spec_index: u64
     ) -> u8
         requires spec_index <= specs.length
-        terminates by specs.length - spec_index
-    {
+        terminates by specs.length - spec_index {
         transition spec_index < specs.length {
             true -> {
                 let spec: ConditionSpec = specs[spec_index];
@@ -1157,8 +1136,7 @@ public machine discharge_entry_checks_slices(
         observed_index: u64
     ) -> u64
         requires observed_index <= observed.length
-        terminates by observed.length - observed_index
-    {
+        terminates by observed.length - observed_index {
         transition observed_index < observed.length {
             true ->
                 match observed[observed_index].observed && observed[observed_index].result_value_id == value_id {
@@ -1178,8 +1156,7 @@ public machine discharge_entry_checks_slices(
         any_missing: bool
     ) -> u8
         requires bound_start <= bound_inputs.length && input_count <= bound_inputs.length - bound_start && input_index <= input_count
-        terminates by input_count - input_index
-    {
+        terminates by input_count - input_index {
         // Returns 0 = all present, 1 = some still missing, or ENTRY_ERR_*.
         transition input_index < input_count {
             true -> {
@@ -1229,8 +1206,7 @@ public machine discharge_entry_checks_slices(
         pending_index: u64
     ) -> u8
         requires pending_count <= pending.length && pending_index <= pending_count
-        terminates by pending_count - pending_index
-    {
+        terminates by pending_count - pending_index {
         transition pending_index < pending_count {
             true ->
                 match pending[pending_index].complete {
@@ -1292,8 +1268,7 @@ public machine discharge_entry_checks(
         observed_index: u64
     ) -> u64
         requires observed_index <= observed.length
-        terminates by observed.length - observed_index
-    {
+        terminates by observed.length - observed_index {
         transition observed_index < observed.length {
             true ->
                 match observed[observed_index].observed && observed[observed_index].result_value_id == value_id {
@@ -1312,8 +1287,7 @@ public machine discharge_entry_checks(
         any_missing: bool
     ) -> u8
         requires input_count <= MAX_CHECK_INPUTS && input_index <= input_count
-        terminates by input_count - input_index
-    {
+        terminates by input_count - input_index {
         // Returns 0 = all present, 1 = some still missing, or ENTRY_ERR_*.
         transition input_index < input_count {
             true -> {
@@ -1362,8 +1336,7 @@ public machine discharge_entry_checks(
         pending_index: u64
     ) -> u8
         requires pending_count <= MAX_PREREQ_ROWS && pending_index <= pending_count
-        terminates by pending_count - pending_index
-    {
+        terminates by pending_count - pending_index {
         transition pending_index < pending_count {
             true ->
                 match checks.pending[pending_index].complete {
@@ -1415,8 +1388,7 @@ public machine require_entry_checks_complete_slices(
         pending_index: u64
     ) -> u8
         requires pending_count <= pending.length && pending_index <= pending_count
-        terminates by pending_count - pending_index
-    {
+        terminates by pending_count - pending_index {
         transition pending_index < pending_count {
             true ->
                 match pending[pending_index].complete {
@@ -1444,8 +1416,7 @@ public machine require_entry_checks_complete(
         pending_index: u64
     ) -> u8
         requires pending_count <= MAX_PREREQ_ROWS && pending_index <= pending_count
-        terminates by pending_count - pending_index
-    {
+        terminates by pending_count - pending_index {
         transition pending_index < pending_count {
             true ->
                 match checks.pending[pending_index].complete {

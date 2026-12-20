@@ -50,8 +50,7 @@ machine scan_unix_canonical_slice_loop(
     requires pos <= buf.length
     requires seg_len <= pos
     requires dot_count <= seg_len
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition (pos >= buf.length) {
         true -> {
             // Final segment must be non-empty and neither "." nor ".."

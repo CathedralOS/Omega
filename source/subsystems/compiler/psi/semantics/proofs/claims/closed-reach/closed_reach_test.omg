@@ -8,25 +8,24 @@ public trait ClosedReachTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_telescope_rows_and_bindings()
     satisfies ClosedReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let kinds: [u8; 2] = [|cr|::PARAM_TYPE, |cr|::PARAM_CONST];
     let ok_params: [|cr|::TelescopeParam; 2] = [
         |cr|::TelescopeParam { kind: |cr|::PARAM_TYPE, const_is_canonical: true },
@@ -101,8 +100,7 @@ public machine test_telescope_rows_and_bindings()
 
 public machine test_service_declaration_order()
     satisfies ClosedReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root: |cr|::ServiceDecl = |cr|::ServiceDecl { id: 3u64, .. };
     let child: |cr|::ServiceDecl = |cr|::ServiceDecl { id: 17u64, parents_start: 1u64, parents_len: 1u64 };
     let other: |cr|::ServiceDecl = |cr|::ServiceDecl { id: 9u64, .. };
@@ -126,8 +124,7 @@ public machine test_service_declaration_order()
 
 public machine test_packed_binder_occurrences()
     satisfies ClosedReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bindings: [|cr|::CallbackBinding; 66];
     bindings[0u64] = |cr|::CallbackBinding { selected_reach_mask: 1u64, .. };
     bindings[63u64] = |cr|::CallbackBinding { selected_reach_mask: 2u64, .. };
@@ -149,8 +146,7 @@ public machine test_packed_binder_occurrences()
 
 public machine test_external_completion_passthrough()
     satisfies ClosedReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine formal value 10 forwarded from Block 0 to Block 1 param 20 (via two branches),
     // then passed to ExternalCompletion(kind=1, args=[20]).
     let formals: [u64; 1] = [10u64];
@@ -325,8 +321,7 @@ machine fill_dirty_trace_scratch(
 )
     requires slot_cursor <= param_marks.length
     requires param_marks.length <= param_heights.length
-    terminates by param_marks.length - slot_cursor
-{
+    terminates by param_marks.length - slot_cursor {
     transition slot_cursor == param_marks.length {
         true -> {},
         false -> {
@@ -355,8 +350,7 @@ machine build_diamond_cfg(
     requires stages <= block_params.length
     requires 2u64 * stages <= edges.length
     requires 2u64 * stages <= edge_args.length
-    terminates by stages - stage_cursor
-{
+    terminates by stages - stage_cursor {
     transition stage_cursor == stages {
         true -> {},
         false -> {
@@ -412,8 +406,7 @@ machine build_diamond_cfg(
 
 public machine test_external_completion_diamond_and_unbounded_scratch()
     satisfies ClosedReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 45-stage diamond CFG (46 blocks, 45 block params, 90 edges):
     // 2^45 paths (~35 trillion without memoization) and 33^45 would overflow u64.
     let formals: [u64; 2] = [10u64, 20u64];

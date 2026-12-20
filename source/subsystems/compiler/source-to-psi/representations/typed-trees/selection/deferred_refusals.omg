@@ -108,8 +108,7 @@ machine lower_bound(
 ) -> u64
     requires low_index <= order.length, remaining_span <= order.length - low_index
     ensures result <= order.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> low_index,
         true -> {
@@ -142,8 +141,7 @@ machine insertion_position(
     declaration: |storage|::SymbolHandle,
     request: u8
 ) -> u64
-    ensures result <= order.length
-{
+    ensures result <= order.length {
     match order.length > 0u64 {
         false -> 0u64,
         true -> {
@@ -162,8 +160,7 @@ machine shift_right(
     current: u64
 )
     requires position <= current, current < order.length
-    terminates by current - position
-{
+    terminates by current - position {
     transition current > position {
         false -> {},
         true -> {
@@ -239,8 +236,7 @@ machine select_refusal(
 ) -> u64
     requires position <= order.length, fallback <= rows.length
     ensures result <= rows.length
-    terminates by order.length - position
-{
+    terminates by order.length - position {
     transition position < order.length {
         false -> fallback,
         true -> {
@@ -278,8 +274,7 @@ public machine deferred_refusal(
     count: u64,
     declaration: |storage|::SymbolHandle
 ) -> u64
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     match count <= rows.length && count <= order.length {
         false -> 0u64,
         true -> {

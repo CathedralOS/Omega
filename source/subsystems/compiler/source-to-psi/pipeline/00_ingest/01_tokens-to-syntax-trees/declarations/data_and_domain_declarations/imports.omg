@@ -32,8 +32,7 @@ public machine is_packed_contract_import_path(
         count: u64
     ) -> bool
         requires offset <= path.length, index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         let remaining: u64 = path.length - offset;
         transition index == count {
             true -> remaining == 4 && starts_with_at(path, offset, ".omg", 0),
@@ -57,8 +56,7 @@ public machine is_packed_contract_import_path(
         offset: u64
     ) -> bool
         requires base <= text.length, offset <= prefix.length
-        terminates by prefix.length - offset
-    {
+        terminates by prefix.length - offset {
         transition {
             offset == prefix.length -> true,
             offset >= text.length - base || text[base + offset] != prefix[offset] -> false,
@@ -93,8 +91,7 @@ machine compare(
     offset: u64
 ) -> Order
     requires offset <= left.length
-    terminates by left.length - offset
-{
+    terminates by left.length - offset {
     transition {
         offset == left.length && offset == right.length -> Order::Equal,
         offset == left.length -> Order::Before,
@@ -115,8 +112,7 @@ public machine check_file_aliases(
     starts: @[u64],
     lengths: @[u64]
 ) -> DuplicateAlias
-    requires starts.length == lengths.length
-{
+    requires starts.length == lengths.length {
     scan(source, starts, lengths, 0u64, Alias { .. }, DuplicateAlias { .. })
 
     machine scan(
@@ -128,8 +124,7 @@ public machine check_file_aliases(
         duplicate: DuplicateAlias
     ) -> DuplicateAlias
         requires starts.length == lengths.length, index <= starts.length
-        terminates by starts.length - index
-    {
+        terminates by starts.length - index {
         transition index == starts.length {
             true -> duplicate,
             false -> {
@@ -163,8 +158,7 @@ public machine check_file_aliases(
         end: u64
     ) -> DuplicateAlias
         requires starts.length == lengths.length, index <= end, end <= starts.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition {
             index == end -> DuplicateAlias { .. },
             lengths[index] == current.length && compare(source, Alias { start: starts[index], length: lengths[index] }, current, 0u64) in Order::Equal ->
@@ -235,8 +229,7 @@ machine name(
     first: |input|::ParserCursor,
     rest: |input|::ParserCursor
 ) -> |ids|::Identifier
-    crashes? Trap
-{
+    crashes? Trap {
     |ids|::ident_source_backed(generation, syntax_span(|input|::cursor_source_span_until(stream, first, rest)))
 }
 
@@ -249,8 +242,7 @@ machine component_end(
     expected: u32
 ) -> |input|::ParserCursor
     requires at.pos <= at.end
-    terminates by at.end - at.pos
-{
+    terminates by at.end - at.pos {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, at.pos);
     let start: u64 = span.start as u64;
     let end: u64 = span.end as u64;
@@ -283,8 +275,7 @@ machine finish_import(
     item: UseItem,
     alias: |ids|::Identifier
 ) -> ImportResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::cursor_code(stream, at) == |input|::PUNCT_SEMICOLON {
         false -> refuse(stream, at, ImportStatus::ExpectedSemicolon),
         true -> {
@@ -310,8 +301,7 @@ machine parse_extension(
     stem_start: |input|::ParserCursor,
     stem: |ids|::Identifier
 ) -> ImportResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition contextual(source, stream, at, "omg") {
         false -> refuse(stream, at, ImportStatus::ExpectedExtension),
         true -> {
@@ -349,8 +339,7 @@ machine parse_components(
 ) -> ImportResult
     requires at.pos <= at.end
     terminates by at.end - at.pos
-    crashes? Trap
-{
+    crashes? Trap {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, at.pos);
     let rest: |input|::ParserCursor = component_end(source, stream, at, span.start);
     let index: u64 = used as u64;
@@ -387,8 +376,7 @@ public machine parse_use_item(
     used: u32,
     generation: u32
 ) -> ImportResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         !stream.finished || (stream.source_len as u64) != source.length || first.pos > first.end || first.end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS ->
             refuse(stream, first, ImportStatus::InvalidInput),
@@ -478,8 +466,7 @@ machine check_path(
         matches: bool
     ) -> FileImportCheck
         requires index <= path.length
-        terminates by path.length - index
-    {
+        terminates by path.length - index {
         let depth: u64 = match !explicit && index > 0 {
             true -> index - 1,
             false -> index
@@ -514,8 +501,7 @@ public machine check_parsed_imports(
     starts: @mutable [u64],
     lengths: @mutable [u64]
 ) -> FileImportCheck
-    requires starts.length == items.length, lengths.length == items.length
-{
+    requires starts.length == items.length, lengths.length == items.length {
     collect(source, source_id, generation, items, members, starts, lengths, 0)
 
     machine collect(
@@ -529,8 +515,7 @@ public machine check_parsed_imports(
         index: u64
     ) -> FileImportCheck
         requires starts.length == items.length, lengths.length == items.length, index <= items.length
-        terminates by items.length - index
-    {
+        terminates by items.length - index {
         transition index == items.length {
             true -> {
                 let conflict: DuplicateAlias = check_file_aliases(source, starts, lengths);

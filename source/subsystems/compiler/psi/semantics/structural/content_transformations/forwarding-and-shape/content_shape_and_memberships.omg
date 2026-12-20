@@ -15,8 +15,7 @@ machine all_current_loop(
     idx: u64
 ) -> bool
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     transition (idx >= bindings.length) {
         true -> true,
         false -> {
@@ -35,8 +34,7 @@ machine has_dup_projection_inner(
 ) -> bool
     requires idx < bindings.length
     requires prior <= idx
-    terminates by idx - prior
-{
+    terminates by idx - prior {
     transition (prior >= idx) {
         true -> false,
         false -> {
@@ -55,8 +53,7 @@ machine has_dup_projection_loop(
     idx: u64
 ) -> bool
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     transition (idx >= bindings.length) {
         true -> false,
         false -> {
@@ -130,8 +127,7 @@ machine arg_conflicts_with_prior(
 ) -> bool
     requires idx < parents.length
     requires prior <= idx
-    terminates by idx - prior
-{
+    terminates by idx - prior {
     transition (prior >= idx) {
         true -> false,
         false -> {
@@ -152,8 +148,7 @@ machine check_parents_disjoint_loop(
     idx: u64
 ) -> bool
     requires idx <= parents.length
-    terminates by parents.length - idx
-{
+    terminates by parents.length - idx {
     transition (idx >= parents.length) {
         true -> true,
         false -> {
@@ -184,8 +179,7 @@ machine strictly_ascending_keys_loop(
     idx: u64
 ) -> bool
     requires idx <= keys.length
-    terminates by keys.length - idx
-{
+    terminates by keys.length - idx {
     transition (keys.length <= 1u64 || idx >= keys.length - 1u64) {
         true -> true,
         false -> {
@@ -214,8 +208,7 @@ machine contains_membership_loop(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= rows.length) {
         true -> false,
         false -> {
@@ -233,8 +226,7 @@ machine derived_no_overlap_with_inherited_loop(
     idx: u64
 ) -> bool
     requires idx <= derived.length
-    terminates by derived.length - idx
-{
+    terminates by derived.length - idx {
     transition (idx >= derived.length) {
         true -> true,
         false -> {
@@ -253,8 +245,7 @@ machine derived_has_dup_inner(
 ) -> bool
     requires idx < derived.length
     requires prior <= idx
-    terminates by idx - prior
-{
+    terminates by idx - prior {
     transition (prior >= idx) {
         true -> false,
         false -> {
@@ -271,8 +262,7 @@ machine derived_has_dup_loop(
     idx: u64
 ) -> bool
     requires idx <= derived.length
-    terminates by derived.length - idx
-{
+    terminates by derived.length - idx {
     transition (idx >= derived.length) {
         true -> false,
         false -> {
@@ -290,8 +280,7 @@ machine all_in_declared_loop(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition (idx >= items.length) {
         true -> true,
         false -> {
@@ -308,8 +297,7 @@ machine declared_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= declared.length
-    terminates by declared.length - idx
-{
+    terminates by declared.length - idx {
     transition (declared.length <= 1u64 || idx >= declared.length - 1u64) {
         true -> true,
         false -> {

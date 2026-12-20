@@ -40,8 +40,7 @@ public machine load_forwarding_audit_dead_unit_with_scratch(
     queue: @mutable [u64]
 ) -> bool
     requires block_count <=
-    blocks.length && inst_count <= insts.length
-{
+    blocks.length && inst_count <= insts.length {
     |dc|::audit_dead_unit_with_scratch(blocks, block_count, insts, inst_count, start_block, start_pos, visited_head, queue)
 }
 
@@ -59,8 +58,7 @@ public machine load_forwarding_build_csr_predecessors(
     requires block_count <= last_predecessor_scratch.length
     requires block_count + 1u64 <= predecessor_offsets_out.length
     requires block_count <= predecessor_write_scratch.length
-    requires edge_count <= predecessor_blocks_out.length
-{
+    requires edge_count <= predecessor_blocks_out.length {
     |fi|::build_csr_predecessors(
         block_count,
         edges,

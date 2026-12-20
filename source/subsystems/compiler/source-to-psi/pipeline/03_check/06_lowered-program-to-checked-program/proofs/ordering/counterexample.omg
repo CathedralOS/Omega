@@ -82,8 +82,7 @@ public machine seed_carrier_edges(
     requires pos <= node_count
     requires edge_count <= edges.length
     ensures result.edge_count <= edges.length
-    terminates by node_count - pos
-{
+    terminates by node_count - pos {
     match pos < node_count {
         false -> EdgePushResult { ok: true, edge_count: edge_count },
         true ->
@@ -134,8 +133,7 @@ public machine add_le_edge(
     strict: bool
 ) -> EdgePushResult
     requires edge_count <= edges.length
-    ensures result.edge_count <= edges.length
-{
+    ensures result.edge_count <= edges.length {
     match left.node < node_count {
         false -> EdgePushResult { ok: false, edge_count: edge_count },
         true ->
@@ -175,8 +173,7 @@ public machine add_atom_edges(
     atom: OrderAtom
 ) -> EdgePushResult
     requires edge_count <= edges.length
-    ensures result.edge_count <= edges.length
-{
+    ensures result.edge_count <= edges.length {
     match atom.relation == ATOM_LESS_THAN {
         true -> add_le_edge(edges, edge_count, node_count, atom.left, atom.right, true),
         false ->
@@ -204,8 +201,7 @@ machine zero_i64_slice(
 )
     requires len <= buf.length
     requires pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos < len {
         false -> {},
         true -> {
@@ -226,8 +222,7 @@ machine bellman_ford_pass(
     requires edge_count <= edges.length
     requires pos <= edge_count
     requires node_count <= dist.length
-    terminates by edge_count - pos
-{
+    terminates by edge_count - pos {
     match pos < edge_count {
         false -> RelaxPassResult { ok: true, changed: changed },
         true -> {
@@ -274,8 +269,7 @@ machine bellman_ford_rounds(
 ) -> BellmanFordResult
     requires edge_count <= edges.length
     requires node_count <= dist.length
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     match rounds_left == 0u64 {
         true -> BellmanFordResult { ok: true, converged: false },
         false -> {
@@ -302,8 +296,7 @@ machine check_no_negative_cycle(
     requires edge_count <= edges.length
     requires pos <= edge_count
     requires node_count <= dist.length
-    terminates by edge_count - pos
-{
+    terminates by edge_count - pos {
     match pos < edge_count {
         false -> true,
         true -> {
@@ -338,8 +331,7 @@ machine normalize_origin(
 ) -> bool
     requires node_count <= dist.length
     requires pos <= node_count
-    terminates by node_count - pos
-{
+    terminates by node_count - pos {
     match pos < node_count {
         false -> true,
         true -> {
@@ -364,8 +356,7 @@ public machine solve_bellman_ford(
 ) -> bool
     requires edge_count <= edges.length
     requires node_count <= dist.length
-    requires node_count >= 1u64
-{
+    requires node_count >= 1u64 {
     zero_i64_slice(dist, 0u64, node_count);
     let result: BellmanFordResult = bellman_ford_rounds(edges, edge_count, node_count, dist, node_count - 1u64);
     match result.ok {
@@ -400,8 +391,7 @@ public machine violate_goal(
 ) -> bool
     requires edge_count <= edges.length
     requires node_count <= dist.length
-    requires node_count >= 1u64
-{
+    requires node_count >= 1u64 {
     match goal.relation == ATOM_LESS_OR_EQUAL {
         true -> {
             let r: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.right, goal.left, true);
@@ -469,8 +459,7 @@ machine init_lower_bounds(
     requires node_count <= carriers.length
     requires node_count <= lower.length
     requires pos <= node_count
-    terminates by node_count - pos
-{
+    terminates by node_count - pos {
     match pos < node_count {
         false -> true,
         true ->
@@ -504,8 +493,7 @@ machine propagate_lower_pass(
     requires edge_count <= edges.length
     requires pos <= edge_count
     requires node_count <= lower.length
-    terminates by edge_count - pos
-{
+    terminates by edge_count - pos {
     match pos < edge_count {
         false -> RelaxPassResult { ok: true, changed: changed },
         true -> {
@@ -547,8 +535,7 @@ machine propagate_lower_rounds(
 ) -> BellmanFordResult
     requires edge_count <= edges.length
     requires node_count <= lower.length
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     match rounds_left == 0u64 {
         true -> BellmanFordResult { ok: true, converged: false },
         false -> {
@@ -575,8 +562,7 @@ machine check_no_lower_increase(
     requires edge_count <= edges.length
     requires pos <= edge_count
     requires node_count <= lower.length
-    terminates by edge_count - pos
-{
+    terminates by edge_count - pos {
     match pos < edge_count {
         false -> true,
         true -> {
@@ -614,8 +600,7 @@ public machine lower_endpoint(
     requires edge_count <= edges.length
     requires node_count <= carriers.length
     requires node_count <= lower.length
-    requires node_count >= 1u64
-{
+    requires node_count >= 1u64 {
     match target_node < node_count {
         false -> |po|::OptI64 { present: false, value: 0i64 },
         true ->
@@ -680,8 +665,7 @@ public machine fix_weighted_in(
     requires node_count <= carriers.length
     requires node_count <= lower_scratch.length
     requires node_count >= 1u64
-    ensures result.edge_count <= edges.length
-{
+    ensures result.edge_count <= edges.length {
     let lo: |po|::OptI64 = lower_endpoint(edges, edge_count, carriers, node_count, term.node, lower_scratch);
     match lo.present {
         false -> WeightedFixResult {
@@ -809,8 +793,7 @@ machine zero_u64_slice(
 )
     requires len <= buf.length
     requires pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos < len {
         false -> {},
         true -> {
@@ -832,8 +815,7 @@ machine count_diff_edge_degrees(
     requires node_count + 1u64 <= offsets.length
     requires edge_count <= edges.length
     requires edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     match edge_index < edge_count {
         false -> true,
         true -> {
@@ -870,8 +852,7 @@ machine prefix_sum_offsets(
     requires node_count + 1u64 <= offsets.length
     requires node_count <= cursor.length
     requires node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     match node_index < node_count {
         false -> true,
         true -> {
@@ -903,8 +884,7 @@ machine scatter_diff_edges(
     requires edge_count <= edges.length
     requires edge_count <= csr_edge_indices.length
     requires edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     match edge_index < edge_count {
         false -> true,
         true -> {
@@ -944,8 +924,7 @@ machine build_diff_edge_csr(
     requires node_count + 1u64 <= offsets.length
     requires node_count <= cursor.length
     requires edge_count <= edges.length
-    requires edge_count <= csr_edge_indices.length
-{
+    requires edge_count <= csr_edge_indices.length {
     zero_u64_slice(offsets, 0u64, node_count + 1u64);
     match count_diff_edge_degrees(edges, edge_count, 0u64, node_count, by_from, offsets) {
         false -> false,
@@ -968,8 +947,7 @@ machine seed_spfa_queue(
     requires node_count <= in_queue.length
     requires node_count <= worklist.length
     requires node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     match node_index < node_count {
         false -> {},
         true -> {
@@ -1006,8 +984,7 @@ machine relax_forward_spfa_edges(
     requires edge_pos <= edge_end
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos < edge_end {
         false -> SpfaRelaxResult { ok: true, queue_len: queue_len },
         true -> {
@@ -1121,8 +1098,7 @@ machine drain_forward_spfa_worklist(
     requires node_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by pop_fuel
-{
+    terminates by pop_fuel {
     match queue_len == 0u64 {
         true -> true,
         false ->
@@ -1207,8 +1183,7 @@ public machine solve_spfa_csr(
     requires node_count <= path_lengths.length
     requires node_count <= in_queue.length
     requires node_count <= worklist.length
-    requires node_count <= dist.length
-{
+    requires node_count <= dist.length {
     match build_diff_edge_csr(edges, edge_count, node_count, true, out_offsets, out_cursor, out_edge_indices) {
         false -> false,
         true -> {
@@ -1254,8 +1229,7 @@ machine relax_reverse_lower_edges(
     requires edge_pos <= edge_end
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos < edge_end {
         false -> SpfaRelaxResult { ok: true, queue_len: queue_len },
         true -> {
@@ -1369,8 +1343,7 @@ machine drain_reverse_lower_worklist(
     requires node_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by pop_fuel
-{
+    terminates by pop_fuel {
     match queue_len == 0u64 {
         true -> true,
         false ->
@@ -1458,8 +1431,7 @@ public machine lower_endpoint_spfa_csr(
     requires node_count <= path_lengths.length
     requires node_count <= in_queue.length
     requires node_count <= worklist.length
-    requires node_count <= lower.length
-{
+    requires node_count <= lower.length {
     match target_node < node_count {
         false -> |po|::OptI64 { present: false, value: 0i64 },
         true ->

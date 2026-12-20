@@ -26,16 +26,14 @@ public trait TargetOperationsTests {
 public data TargetOperationsTestFn = machine() crashes? Trap;
 
 public machine run_target_operations_test<const Test: TargetOperationsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -45,16 +43,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_plan_and_control_flow()
     satisfies TargetOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // TargetOperationPlan::function lookup.
     let functions: [|cf|::TargetFunctionDesc; 3] = [
         |cf|::TargetFunctionDesc {
@@ -218,8 +214,7 @@ public machine test_plan_and_control_flow()
 
 public machine test_control_lookup_handles_respect_owner_spans()
     satisfies TargetOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let functions: [|cf|::TargetFunctionDesc; 4] = [
         |cf|::TargetFunctionDesc { entry_block: 1u64, .. },
         |cf|::TargetFunctionDesc { machine_id: 7u64, entry_block: 1u64, .. },
@@ -292,8 +287,7 @@ public machine test_control_lookup_handles_respect_owner_spans()
 
 public machine test_operation_result_and_home_queries()
     satisfies TargetOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let home: |tvops|::TargetStructuralHomeRequirement = |tvops|::TargetStructuralHomeRequirement {
         origin_kind: |tvops|::HOME_ORIGIN_OP_RESULT,
         operation_or_block_id: 12u64,
@@ -385,8 +379,7 @@ public machine test_operation_result_and_home_queries()
 
 public machine test_wired_body_plan_and_legalized_operations_entrypoints()
     satisfies TargetOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive + fail-closed negative twin for body-plan issuer & audit token release.
     mutable plan: |bp|::NativeBodyPlan = |to|::issue_body_plan_from_lowering(77u64, 15u64, 9001u64, 3u32, true, 10u64, 2u64);
     require_true(|bp|::native_body_plan_execution_plan(plan) == 77u64);
@@ -424,8 +417,7 @@ public machine test_wired_body_plan_and_legalized_operations_entrypoints()
 
 public machine test_wired_all_legalized_and_vocabulary_entrypoints()
     satisfies TargetOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. interrupt_geometry: valid vs zero-extent fail-closed
     let int_in: |ig|::InstalledInterruptInputs = |ig|::InstalledInterruptInputs {
         table_bytes: 4096u32,
@@ -672,8 +664,7 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
 
 public machine test_wired_target_operations_direct_modules_entrypoints()
     satisfies TargetOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. control_flow via facade: graph_operation_count + structural_parameter hit & miss.
     let blocks: [|cf|::TargetControlBlock; 2] = [
         |cf|::TargetControlBlock {

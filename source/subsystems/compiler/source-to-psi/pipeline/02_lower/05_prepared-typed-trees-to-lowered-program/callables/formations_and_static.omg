@@ -305,8 +305,7 @@ machine project_visible_parameters_step(
     requires required_param_count <= required_params.length
     requires occurrence_count <= occurrences.length
     requires idx <= occurrence_count
-    terminates by occurrence_count - idx
-{
+    terminates by occurrence_count - idx {
     match idx < occurrence_count {
         false -> DEFECT_OK,
         true -> {
@@ -361,8 +360,7 @@ machine filter_visible_actual_step(
 ) -> FilterVisibleResult
     requires actual_param_count <= actual_params.length
     requires idx <= actual_param_count
-    terminates by actual_param_count - idx
-{
+    terminates by actual_param_count - idx {
     match idx < actual_param_count {
         false -> FilterVisibleResult { ok: true, count: written },
         true -> {
@@ -391,8 +389,7 @@ machine resolve_param_types_step(
 ) -> MarkTypeResult
     requires count <= params.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> MarkTypeResult { ok: true, bitset: bitset },
         true -> {
@@ -421,8 +418,7 @@ machine compare_params_step(
     requires count <= projected.length
     requires count <= visible.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> CompareParamsResult { defect_code: DEFECT_OK, failure_count: failure_count },
         true -> {
@@ -501,8 +497,7 @@ public machine check_bound_callable_shape(
     requires required_param_count <= required_params.length
     requires occurrence_count <= visible_occurrences.length
     requires actual_param_count <= actual_params.length
-    requires occurrence_count <= projected_scratch.length
-{
+    requires occurrence_count <= projected_scratch.length {
     match schema_is_boundary {
         false -> FormationCheckResult {
                 defect_code: DEFECT_NOT_BOUNDARY,
@@ -799,8 +794,7 @@ machine conformance_bsearch_step(
 ) -> BinarySearchResult
     requires lo <= formed.length
     requires span <= formed.length - lo
-    terminates by span
-{
+    terminates by span {
     match span > 0u64 {
         false -> BinarySearchResult { found: false, position: lo },
         true -> {
@@ -839,8 +833,7 @@ public machine conformance_position(
     has_application: bool,
     application_hash: u64
 ) -> BinarySearchResult
-    requires formed_count <= formed.length
-{
+    requires formed_count <= formed.length {
     conformance_bsearch_step(formed, 0u64, formed_count, declaration, has_application, application_hash)
 }
 
@@ -852,8 +845,7 @@ machine schema_bsearch_step(
 ) -> BinarySearchResult
     requires lo <= schemas.length
     requires span <= schemas.length - lo
-    terminates by span
-{
+    terminates by span {
     match span > 0u64 {
         false -> BinarySearchResult { found: false, position: lo },
         true -> {
@@ -914,8 +906,7 @@ machine clear_binding_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -936,8 +927,7 @@ machine place_binding_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -968,8 +958,7 @@ machine rebuild_binding_slots_step(
     requires slot_count <= slots.length
     requires binding_limit <= record_bindings.length
     requires binding_index <= binding_limit
-    terminates by binding_limit - binding_index
-{
+    terminates by binding_limit - binding_index {
     transition binding_index == binding_limit {
         true -> binding_limit,
         false -> {
@@ -988,8 +977,7 @@ machine find_binding_inline_step(
 ) -> u64
     requires binding_limit <= record_bindings.length
     requires binding_index <= binding_limit
-    terminates by binding_limit - binding_index
-{
+    terminates by binding_limit - binding_index {
     transition binding_index == binding_limit {
         true -> RECORD_BINDING_EMPTY_SLOT,
         false ->
@@ -1014,8 +1002,7 @@ machine find_binding_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires binding_limit <= record_bindings.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> RECORD_BINDING_EMPTY_SLOT,
         false -> {
@@ -1057,8 +1044,7 @@ public machine record_binding_position(
     parameter: SymbolKey
 ) -> RecordBindingLookup
     requires schema_count <= schemas.length
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let binding_limit: u64 = match table.binding_count <= record_bindings.length {
         true -> table.binding_count,
         false -> record_bindings.length
@@ -1098,8 +1084,7 @@ public machine insert_record_binding(
     parameter: SymbolKey
 ) -> InsertBindingResult
     requires schema_count <= schemas.length
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let binding_limit: u64 = match table.binding_count <= record_bindings.length {
         true -> table.binding_count,
         false -> record_bindings.length
@@ -1194,8 +1179,7 @@ machine map_invocations_step(
     requires count <= source_invocations.length
     requires count <= out_invocations.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true -> {
@@ -1219,8 +1203,7 @@ machine is_sorted_u64_step(
     requires count <= values.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true -> {
@@ -1238,8 +1221,7 @@ machine sift_down_invocations_u64(
     root_index: u64
 )
     requires heap_len <= values.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -1275,8 +1257,7 @@ machine build_invocations_u64_heap(
     remaining: u64
 )
     requires count <= values.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -1292,8 +1273,7 @@ machine extract_invocations_u64_heap(
     heap_len: u64
 )
     requires heap_len <= values.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -1311,8 +1291,7 @@ machine sort_invocations_u64_heapsort(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -1332,8 +1311,7 @@ machine dedup_sorted_u64_step(
     requires write_idx >= 1u64
     requires write_idx <= read_idx
     requires read_idx <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx < count {
         false -> write_idx,
         true -> {
@@ -1359,8 +1337,7 @@ public machine publish_static_invocations(
     out_invocations: @mutable [u64]
 ) -> PublishInvocationsResult
     requires count <= source_invocations.length
-    requires count <= out_invocations.length
-{
+    requires count <= out_invocations.length {
     match count == 0u64 {
         true -> PublishInvocationsResult { ok: true, count: 0u64 },
         false -> {
@@ -1397,8 +1374,7 @@ public machine classify_record_binding_tail_insert(
     binding_count: u64,
     parameter: SymbolKey
 ) -> u64
-    requires binding_count <= bindings.length
-{
+    requires binding_count <= bindings.length {
     match binding_count == 0u64 {
         true -> BINDING_INSERT_TAIL_APPEND,
         false -> {

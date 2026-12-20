@@ -9,8 +9,7 @@ machine assert_eq_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         _ -> {
@@ -37,8 +35,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         _ -> {
@@ -50,8 +47,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -62,8 +58,7 @@ machine assert_true(
 
 public machine test_entry_predicates_supplies_and_tight_scope()
     satisfies CompileTimeCallsProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|cp|::uses_target_layout(0u64, 0u64));
     assert_true(|cp|::uses_target_layout(1u64, 0u64));
     assert_true(|cp|::uses_target_layout(0u64, 2u64));
@@ -181,8 +176,7 @@ public machine test_entry_predicates_supplies_and_tight_scope()
 
 public machine test_plan_selected_and_accepted_entry()
     satisfies CompileTimeCallsProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_ops: [|cp|::StaticOperandNode; 3] = [
         |cp|::StaticOperandNode {
             has_symbol: true,
@@ -344,8 +338,7 @@ machine fill_80_operand_chain(
     index: u64
 )
     requires ops.length == 80u64 && index <= 79u64
-    terminates by 79u64 - index
-{
+    terminates by 79u64 - index {
     transition index < 79u64 {
         true -> {
             ops[index] = |cp|::StaticOperandNode {
@@ -373,8 +366,7 @@ machine fill_80_operand_chain(
 
 public machine test_validate_selection_operands_with_scratch_above_64_nodes()
     satisfies CompileTimeCallsProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ops: [|cp|::StaticOperandNode; 80];
     fill_80_operand_chain(@mutable ops[..], 0u64);
     mutable stack: [u64; 80];

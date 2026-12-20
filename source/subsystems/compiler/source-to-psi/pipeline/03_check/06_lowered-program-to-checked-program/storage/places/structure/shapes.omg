@@ -173,8 +173,7 @@ machine find_param_step(
     idx: u64
 ) -> u64
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> params.length,
         true -> {
@@ -304,8 +303,7 @@ machine find_field_in_range_step(
     field_id: u64
 ) -> u64
     requires step <= len
-    terminates by len - step
-{
+    terminates by len - step {
     match step < len && off <= fields.length && step < fields.length - off {
         false -> fields.length,
         true ->
@@ -324,8 +322,7 @@ machine find_case_in_range_step(
     case_id: u64
 ) -> u64
     requires step <= len
-    terminates by len - step
-{
+    terminates by len - step {
     match step < len && off <= cases.length && step < cases.length - off {
         false -> cases.length,
         true ->
@@ -511,8 +508,7 @@ machine resolve_shape_step(
 ) -> ShapeValue
     requires seg_off <= segments.length && seg_len <= segments.length - seg_off
     requires step <= seg_len
-    terminates by seg_len - step
-{
+    terminates by seg_len - step {
     match step < seg_len {
         false -> cur,
         true -> {
@@ -566,8 +562,7 @@ machine collect_referent_prefixes_step(
 ) -> u64
     requires seg_off <= segments.length && seg_len <= segments.length - seg_off
     requires step <= seg_len
-    terminates by seg_len - step
-{
+    terminates by seg_len - step {
     match step < seg_len {
         false -> written,
         true ->

@@ -65,6 +65,7 @@ public data StackRequirementRow [copy] {
 
 public data ScopeKey [copy] {
     machine: u64;
+
     operation: u64;
 }
 
@@ -131,8 +132,7 @@ machine find_scope_step(
     scope_index: u64
 ) -> ScopeLookup
     requires scope_index <= scopes.length
-    terminates by scopes.length - scope_index
-{
+    terminates by scopes.length - scope_index {
     match scope_index < count && scope_index < scopes.length {
         false -> ScopeLookup { found: false, index: 0u64 },
         true -> {
@@ -153,8 +153,7 @@ machine scan_reserves_and_scopes_step(
     scan_state: ReserveScanState
 ) -> ReserveScanState
     requires row_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     match scan_state.status == PLAN_OK && row_index < rows.length {
         false -> scan_state,
         true -> {
@@ -229,8 +228,7 @@ machine observe_private_entries_step(
     observe_state: ObserveState
 ) -> ObserveState
     requires entry_index <= privates.length
-    terminates by privates.length - entry_index
-{
+    terminates by privates.length - entry_index {
     match observe_state.ok && entry_index < privates.length {
         false -> observe_state,
         true -> {

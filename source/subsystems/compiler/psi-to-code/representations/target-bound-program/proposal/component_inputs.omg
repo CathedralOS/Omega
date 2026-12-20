@@ -108,8 +108,7 @@ machine collect_row_candidates_loop(
     out: @mutable [u64]
 ) -> SelectedExportPositionsOutcome
     requires cand_count <= candidates.length && base < cand_count && count <= cand_count - base && offset <= count && out_len <= out.length
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition (offset >= count) {
         true -> SelectedExportPositionsOutcome { status: COMP_OK, len: out_len },
         false -> {
@@ -140,8 +139,7 @@ machine validate_plan_rows_loop(
     out: @mutable [u64]
 ) -> SelectedExportPositionsOutcome
     requires row_count <= rows.length && cand_count <= candidates.length && idx <= row_count && out_len <= out.length
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     transition (idx >= row_count) {
         true -> SelectedExportPositionsOutcome { status: COMP_OK, len: out_len },
         false -> {
@@ -188,8 +186,7 @@ public machine selected_plan_export_positions(
     unresolved_install_dep_count: u64,
     out: @mutable [u64]
 ) -> SelectedExportPositionsOutcome
-    requires row_count <= rows.length && cand_count <= candidates.length
-{
+    requires row_count <= rows.length && cand_count <= candidates.length {
     transition (!has_provider_type) {
         true -> SelectedExportPositionsOutcome { status: COMP_ERR_EMPTY_PROVIDER_TYPE, len: 0u64 },
         false -> {
@@ -229,8 +226,7 @@ machine count_matching_imports_loop(
     acc: u64
 ) -> u64
     requires import_count <= imports.length && idx <= import_count && acc <= idx
-    terminates by import_count - idx
-{
+    terminates by import_count - idx {
     transition (idx >= import_count) {
         true -> acc,
         false -> {
@@ -251,8 +247,7 @@ machine contains_digest_loop(
     idx: u64
 ) -> bool
     requires len <= digests.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -273,8 +268,7 @@ machine check_all_imports_required_loop(
     idx: u64
 ) -> bool
     requires import_count <= imports.length && req_len <= required.length && idx <= import_count
-    terminates by import_count - idx
-{
+    terminates by import_count - idx {
     transition (idx >= import_count) {
         true -> true,
         false -> {
@@ -298,8 +292,7 @@ machine match_choice_plans_loop(
     required: @mutable [u64]
 ) -> LocalAdaptersCheckOutcome
     requires plan_count <= plans.length && import_count <= imports.length && plan_idx <= plan_count && req_len <= required.length
-    terminates by plan_count - plan_idx
-{
+    terminates by plan_count - plan_idx {
     transition (plan_idx >= plan_count) {
         true -> LocalAdaptersCheckOutcome { status: COMP_OK, imported_len: req_len },
         false -> {
@@ -359,8 +352,7 @@ machine collect_independent_imports_loop(
         && import_count <= imports.length
         && choice_idx <= choice_count
         && req_len <= required.length
-    terminates by choice_count - choice_idx
-{
+    terminates by choice_count - choice_idx {
     transition (choice_idx >= choice_count) {
         true -> {
             transition (req_len != import_count || !check_all_imports_required_loop(receiver_psi, imports, import_count, required, req_len, 0u64)) {
@@ -454,8 +446,7 @@ public machine validate_local_adapters_roster(
     import_count: u64,
     out_imported_digests: @mutable [u64]
 ) -> LocalAdaptersCheckOutcome
-    requires choice_count <= choices.length && plan_count <= plans.length && import_count <= imports.length
-{
+    requires choice_count <= choices.length && plan_count <= plans.length && import_count <= imports.length {
     collect_independent_imports_loop(receiver_psi, target_id, choices, choice_count, plans, plan_count, imports, import_count, 0u64, 0u64, out_imported_digests)
 }
 
@@ -472,8 +463,7 @@ machine find_one_component_app_loop(
     found_idx: u64
 ) -> ComponentCallAdmissionResult
     requires app_count <= apps.length && idx <= app_count && found_count <= idx && found_idx <= app_count
-    terminates by app_count - idx
-{
+    terminates by app_count - idx {
     transition (idx >= app_count) {
         true -> {
             transition (found_count == 0u64) {
@@ -570,8 +560,7 @@ public machine admit_native_component_call(
     receiver_apps: @[ComponentCallingApp],
     receiver_app_count: u64
 ) -> ComponentCallAdmissionResult
-    requires imp.call_count <= imp_calls.length && producer_app_count <= producer_apps.length && receiver_app_count <= receiver_apps.length
-{
+    requires imp.call_count <= imp_calls.length && producer_app_count <= producer_apps.length && receiver_app_count <= receiver_apps.length {
     transition (export_index >= imp.call_count) {
         true -> ComponentCallAdmissionResult {
                 status: COMP_ERR_EXPORT_INDEX_ABSENT,

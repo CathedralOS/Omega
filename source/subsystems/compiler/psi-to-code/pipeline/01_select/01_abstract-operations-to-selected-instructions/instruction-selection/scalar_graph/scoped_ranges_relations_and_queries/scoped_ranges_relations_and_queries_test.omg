@@ -8,16 +8,14 @@ public trait ScopedRangesRelationsAndQueriesTests {
 public data ScopedRangesRelationsAndQueriesTestFn = machine() crashes? Trap;
 
 public machine run_scoped_ranges_relations_and_queries_test<const Test: ScopedRangesRelationsAndQueriesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -39,8 +37,7 @@ machine decision_is(
 
 public machine test_value_order_and_checked_access()
     satisfies ScopedRangesRelationsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let less: |core|::ValueOrder = |core|::value_order_less();
     let reversed_less: |core|::ValueOrder = |core|::value_order_reversed(less);
     assert_true(reversed_less.bits == 4u8);
@@ -194,8 +191,7 @@ machine step(
 
 public machine test_checked_byte_comparison()
     satisfies ScopedRangesRelationsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let whole: |core|::CheckedByteView = |core|::CheckedByteView { place: 1u32, path: 2u32, indices: 3u32 };
     let other: |core|::CheckedByteView = |core|::CheckedByteView { place: 2u32, path: 2u32, indices: 3u32 };
     let first: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: whole, offset: 8u32 }, 0, 1, 3u32);
@@ -245,8 +241,7 @@ public machine test_checked_byte_comparison()
 
 public machine test_paired_read_bounds()
     satisfies ScopedRangesRelationsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let left: |core|::CheckedByteView = |core|::CheckedByteView { place: 1u32, path: 2u32, indices: 3u32 };
     let right: |core|::CheckedByteView = |core|::CheckedByteView { place: 2u32, path: 2u32, indices: 3u32 };
     let first: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: left, offset: 8u32 }, 0, 1, 3u32);
@@ -293,8 +288,7 @@ public machine test_paired_read_bounds()
 
 public machine test_comparison_facts_and_queries()
     satisfies ScopedRangesRelationsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let conditions: [|core|::ConditionDefinition; 1] = [|core|::ConditionDefinition { result_value_id: 3u32, kind: |core|::ConditionDefinitionKind::Compare, predicate: |core|::OrderComparisonPredicate::LessThan, left_value_id: 1u32, right_value_id: 2u32 }];
     let no_bindings: [|core|::EdgeParameterBinding; 2] = [
         |core|::EdgeParameterBinding { parameter_value_id: 1u32, argument_value_id: 2u32 },
@@ -558,8 +552,7 @@ machine init_deep_and_guard_tree(
     requires conditions.length >= 2u64
     requires conditions.length <= 256u64
     requires idx <= conditions.length
-    terminates by conditions.length - idx
-{
+    terminates by conditions.length - idx {
     transition idx == conditions.length {
         true -> {},
         false -> {
@@ -592,8 +585,7 @@ machine init_deep_and_guard_tree(
 
 public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
     satisfies ScopedRangesRelationsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Depth-20 BooleanAnd guard chain (exceeds legacy 8-depth and 16-stack ceilings),
     // with remaining_budget = 300 (> 256 legacy cap).
     mutable conditions: [|core|::ConditionDefinition; 21];
@@ -673,8 +665,7 @@ machine init_unsorted_boolean_guard_stream(
     requires pair_count <= 200u64
     requires pair_count + pair_count <= instructions.length
     requires idx <= pair_count
-    terminates by pair_count - idx
-{
+    terminates by pair_count - idx {
     transition idx == pair_count {
         true -> {},
         false -> {
@@ -718,8 +709,7 @@ machine init_unsorted_boolean_guard_stream(
 
 public machine test_analyze_boolean_guards_unbounded_unsorted_and_lookup()
     satisfies ScopedRangesRelationsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 300 instructions (> 256 legacy cap) in descending value_id and operation_id order
     // to exercise both heapsort paths and O(log N) binary-search resolution & lookup.
     mutable instructions: [|core|::GuardScanInstruction; 300];

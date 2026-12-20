@@ -33,8 +33,7 @@ LinuxArm64VirtualMemorySyscalls satisfies |linux_vm|::VirtualMemoryIo {
         fd: i64,
         offset: u64
     ) -> i64
-        reaches |vm|::OsPageMemory
-    {
+        reaches |vm|::OsPageMemory {
         LinuxArm64VirtualMemoryIo::mmap(addr, len, prot, flags, fd, offset)
     }
 
@@ -42,8 +41,7 @@ LinuxArm64VirtualMemorySyscalls satisfies |linux_vm|::VirtualMemoryIo {
         addr: u64,
         len: u64
     ) -> i64
-        reaches |vm|::OsPageMemory
-    {
+        reaches |vm|::OsPageMemory {
         LinuxArm64VirtualMemoryIo::munmap(addr, len)
     }
 }
@@ -54,8 +52,7 @@ public LinuxArm64VirtualMemory satisfies |vm|::VirtualMemoryHost {
     ) -> |vm|::VirtualMemoryResult
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         |linux_vm|::try_allocate::<LinuxArm64VirtualMemorySyscalls>(byte_count)
     }
 
@@ -65,8 +62,7 @@ public LinuxArm64VirtualMemory satisfies |vm|::VirtualMemoryHost {
         reaches |vm|::OsPageMemory
         ensures result.length >= byte_count
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         |linux_vm|::allocate::<LinuxArm64VirtualMemorySyscalls>(byte_count)
     }
 
@@ -75,8 +71,7 @@ public LinuxArm64VirtualMemory satisfies |vm|::VirtualMemoryHost {
     )
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         |linux_vm|::deallocate::<LinuxArm64VirtualMemorySyscalls>(storage);
     }
 }

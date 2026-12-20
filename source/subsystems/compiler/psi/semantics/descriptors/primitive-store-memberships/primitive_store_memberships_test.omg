@@ -9,25 +9,24 @@ public trait PrimitiveStoreMembershipsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_intrinsic_plan_and_byte_narrowing()
     satisfies PrimitiveStoreMembershipsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Domains:
     // 0: id=10, carrier=1, complete, no prereqs, ref=[1..=100] -> eligible
     // 1: id=20, carrier=1, duplicated id=20 -> rejected!
@@ -185,8 +184,7 @@ public machine test_intrinsic_plan_and_byte_narrowing()
 
 public machine test_required_domains_closure()
     satisfies PrimitiveStoreMembershipsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond DAG: sem 1 -> {2, 3}, sem 2 -> {4}, sem 3 -> {4}, sem 4 -> {}.
     let domains: [|psm|::DomainDeclRow; 4] = [
         |psm|::DomainDeclRow {
@@ -388,8 +386,7 @@ data LargeClosureScratch {
 
 public machine test_unbounded_4200_domains_and_sorted_fast_paths()
     satisfies PrimitiveStoreMembershipsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeClosureScratch;
     fill_chain_4200(@mutable scratch.domains[..], @mutable scratch.prereqs[..], 0u64);
 
@@ -530,8 +527,7 @@ public machine test_unbounded_4200_domains_and_sorted_fast_paths()
         idx: u64
     )
         requires domains.length == 4200u64 && prereqs.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {

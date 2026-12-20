@@ -70,8 +70,7 @@ machine value_rows_strictly_ascending(
     idx: u64
 ) -> bool
     requires len <= rows.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> true,
         false ->
@@ -91,8 +90,7 @@ public machine lookup_value_row(
     len: u64,
     value_id: u64
 ) -> LookupResult
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match value_rows_strictly_ascending(rows, len, 0u64) {
         false -> LookupResult { found: false, index: 0u64 },
         true -> lookup_value_loop(rows, len, value_id, 0u64, len)
@@ -107,8 +105,7 @@ machine lookup_value_loop(
     hi: u64
 ) -> LookupResult
     requires len <= rows.length && lo <= hi && hi <= len
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> LookupResult { found: false, index: lo },
         false -> {
@@ -143,8 +140,7 @@ public machine check_insert_value(
     scalar_type_id: u64,
     entry_parameter: bool
 ) -> u32
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match value_rows_strictly_ascending(rows, len, 0u64) {
         false -> ERR_AMBIGUOUS_SSA,
         true -> {
@@ -196,8 +192,7 @@ machine find_primary_loop(
     ambiguous: bool
 ) -> PrimaryInvocationResult
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true ->
             match !has_match {
@@ -242,8 +237,7 @@ machine bindings_strictly_ascending(
     idx: u64
 ) -> bool
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> true,
         false ->
@@ -265,8 +259,7 @@ machine lookup_binding_loop(
     hi: u64
 ) -> LookupResult
     requires lo <= hi && hi <= bindings.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> LookupResult { found: false, index: lo },
         false -> {
@@ -343,8 +336,7 @@ machine u64_strictly_ascending(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx >= values.length {
         true -> true,
         false ->
@@ -366,8 +358,7 @@ machine lookup_sorted_u64_loop(
     hi: u64
 ) -> bool
     requires lo <= hi && hi <= values.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -409,8 +400,7 @@ machine validate_sorted_bindings_loop(
     idx: u64
 ) -> u32
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> ERR_OK,
         false -> {
@@ -477,8 +467,7 @@ machine check_structural_actuals_loop(
     requires actuals.length == formals.length
     requires stored.length == actuals.length
     requires idx <= actuals.length
-    terminates by actuals.length - idx
-{
+    terminates by actuals.length - idx {
     match idx >= actuals.length {
         true -> ERR_OK,
         false -> {
@@ -500,8 +489,7 @@ machine check_scalar_actuals_loop(
 ) -> u32
     requires actuals.length == formals.length
     requires idx <= actuals.length
-    terminates by actuals.length - idx
-{
+    terminates by actuals.length - idx {
     match idx >= actuals.length {
         true -> ERR_OK,
         false ->
@@ -548,8 +536,7 @@ machine check_cleanup_overlap_loop(
 ) -> CleanupInputResult
     requires ordinal <= actions.length
     requires idx <= ordinal
-    terminates by ordinal - idx
-{
+    terminates by ordinal - idx {
     match idx >= ordinal {
         true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_VALUE },
         false ->
@@ -595,8 +582,7 @@ machine find_type_decl(
     idx: u64
 ) -> LookupResult
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx >= types.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
@@ -626,8 +612,7 @@ machine walk_storage_contract_loop(
     leaf_contract_id: u64
 ) -> ContractLookup
     requires idx <= segments.length
-    terminates by segments.length - idx
-{
+    terminates by segments.length - idx {
     match idx >= segments.length {
         true ->
             match has_leaf {
@@ -751,8 +736,7 @@ machine formal_clear_slots(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> {},
         true -> {
@@ -771,8 +755,7 @@ machine formal_place_slot_slice(
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probes_done <= slots.length
-    terminates by slots.length - probes_done
-{
+    terminates by slots.length - probes_done {
     transition probes_done < slots.length {
         false -> false,
         true ->
@@ -799,8 +782,7 @@ machine formal_rebuild_slots_slice(
     entry_count: u64
 ) -> bool
     requires slots.length > 0u64 && entry_count <= entries.length && entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         false -> true,
         true -> {
@@ -820,8 +802,7 @@ machine formal_linear_lookup(
     key: FormalInputKey
 ) -> LookupResult
     requires len <= entries.length && entry_index <= len
-    terminates by len - entry_index
-{
+    terminates by len - entry_index {
     transition entry_index < len {
         false -> LookupResult { found: false, index: len },
         true ->
@@ -844,8 +825,7 @@ machine formal_open_lookup_slice(
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probes_done <= slots.length
-    terminates by slots.length - probes_done
-{
+    terminates by slots.length - probes_done {
     transition probes_done < slots.length {
         false -> LookupResult { found: false, index: len },
         true -> {

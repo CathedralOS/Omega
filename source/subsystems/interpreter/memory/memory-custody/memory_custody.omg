@@ -26,8 +26,7 @@ public machine custody_frontier_slice_insert(
 ) -> |af|::FrontierSliceInsertResult
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     |af|::frontier_slice_insert(entries, entry_count, entry)
 }
 
@@ -38,8 +37,7 @@ public machine custody_frontier_slice_remove_entry(
 ) -> |af|::FrontierSliceRemoveResult
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none
-{
+    reaches none {
     |af|::frontier_slice_remove_entry(entries, entry_count, entry)
 }
 
@@ -50,8 +48,7 @@ public machine custody_remove_affine_root_slice(
 ) -> |af|::FrontierSliceRemoveResult
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none
-{
+    reaches none {
     |af|::remove_affine_root_slice(entries, entry_count, place)
 }
 
@@ -62,8 +59,7 @@ public machine custody_projected_ownership_claims_slice(
     arg_path: |af|::PathKey
 ) -> |af|::ProjectedClaimsResult
     requires claim_count <= claims.length
-    reaches none
-{
+    reaches none {
     |af|::projected_ownership_claims_slice(claims, claim_count, arg_place, arg_path)
 }
 
@@ -75,8 +71,7 @@ public machine custody_remove_frontier_entries_for_place_prefix_slice(
 ) -> |af|::FrontierSliceRemoveRangeResult
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none
-{
+    reaches none {
     |af|::remove_frontier_entries_for_place_prefix_slice(entries, entry_count, target_place, target_prefix)
 }
 
@@ -100,8 +95,7 @@ public machine custody_whole_value_frontier_slice(
     requires case_count <= active_cases.length
     requires claim_count <= claims.length
     ensures result.count <= out_entries.length
-    reaches none
-{
+    reaches none {
     |af|::whole_value_frontier_slice(
         type_decls,
         type_count,
@@ -142,8 +136,7 @@ public machine custody_consume_affine_discard_slice(
     requires entry_count <= entries.length
     requires claim_count <= claims.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     |af|::consume_affine_discard_slice(
         type_decls,
         type_count,
@@ -182,8 +175,7 @@ public machine custody_consume_projected_affine_complement_slice(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     |af|::consume_projected_affine_complement_slice(
         type_decls,
         type_count,
@@ -224,8 +216,7 @@ public machine custody_validate_complete_affine_frontier_slice(
     requires entry_count <= entries.length
     requires claim_count <= claims.length
     ensures result.count <= expected_scratch.length
-    reaches none
-{
+    reaches none {
     |af|::validate_complete_affine_frontier_slice(
         type_decls,
         type_count,
@@ -270,8 +261,7 @@ public machine custody_resolve_complete_component_prefix_slice(
     place: u64,
     region: |af|::PathKey
 ) -> |cv|::CompleteComponentPrefix
-    requires frontier_count <= frontier_entries.length
-{
+    requires frontier_count <= frontier_entries.length {
     |cv|::resolve_complete_component_prefix_slice(frontier_entries, frontier_count, claims, place, region)
 }
 
@@ -280,8 +270,7 @@ public machine custody_live_claim_path_multiplicity(
     path: |af|::PathKey,
     declared: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     |cu|::live_claim_path_multiplicity(path, declared)
 }
 
@@ -291,8 +280,7 @@ public machine custody_claim_slice_find(
     claim_id: u64
 ) -> |cu|::ClaimLookup
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     |cu|::claim_slice_find(entries, entry_count, claim_id)
 }
 
@@ -303,8 +291,7 @@ public machine custody_claim_slice_insert(
 ) -> |cu|::ClaimSliceInsertOutcome
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     |cu|::claim_slice_insert(entries, entry_count, row)
 }
 
@@ -315,8 +302,7 @@ public machine custody_claim_slice_remove(
 ) -> |cu|::ClaimSliceRemoveOutcome
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none
-{
+    reaches none {
     |cu|::claim_slice_remove(entries, entry_count, claim_id)
 }
 
@@ -330,8 +316,7 @@ public machine custody_bind_result_claim_slice(
 ) -> |cu|::ClaimSliceOutcome
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     |cu|::bind_result_claim_slice(entries, entry_count, claim_id, result_place, binding_path, result_multiplicity)
 }
 
@@ -341,8 +326,7 @@ public machine custody_place_is_claimed_slice(
     place: u64
 ) -> bool
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     |cu|::place_is_claimed_slice(entries, entry_count, place)
 }
 
@@ -359,8 +343,7 @@ public machine custody_bind_entry_claims_slice(
     requires content_count <= content_claims.length
     requires param_count <= params.length
     ensures result.count <= out_entries.length
-    reaches none
-{
+    reaches none {
     |cu|::bind_entry_claims_slice(entry_claims, entry_count, content_claims, content_count, params, param_count, out_entries)
 }
 
@@ -388,8 +371,7 @@ public machine custody_transfer_claims_slice(
     requires content_count <= callee_content_claims.length
     ensures result.remaining_count <= caller_entries.length
     ensures result.callee_count <= callee_entries.length
-    reaches none
-{
+    reaches none {
     |cu|::transfer_claims_slice(
         caller_entries,
         caller_count,
@@ -427,8 +409,7 @@ public machine custody_rebind_structural_result_claims_slice(
     requires binding_count <= result_bindings.length
     requires returned_count <= returned_claims.length
     ensures result.count <= caller_entries.length
-    reaches none
-{
+    reaches none {
     |cu|::rebind_structural_result_claims_slice(
         caller_entries,
         caller_count,
@@ -457,8 +438,7 @@ public machine custody_complete_claims_slice(
     requires arg_count <= caller_args.length
     requires receipt_count <= receipts.length
     ensures result.count <= caller_entries.length
-    reaches none
-{
+    reaches none {
     |cu|::complete_claims_slice(caller_entries, caller_count, caller_args, arg_count, receipts, receipt_count)
 }
 
@@ -476,8 +456,7 @@ public machine custody_stage_window_store_claims_slice(
     requires snapshot_count <= snapshot_entries.length
     requires claim_count <= claim_entries.length
     ensures result.count <= claim_entries.length
-    reaches none
-{
+    reaches none {
     |cu|::stage_window_store_claims_slice(
         snapshot_entries,
         snapshot_count,
@@ -513,8 +492,7 @@ public machine custody_restore_store_frontier_slice(
     selected_path: |af|::PathKey,
     parent_expected_children: u64
 ) -> |fs|::RestoreStoreResult
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     |fs|::restore_store_frontier_slice(
         entries,
         entry_count,
@@ -533,8 +511,7 @@ public machine custody_frontier_place_range_slice(
     place: u64
 ) -> |af|::PlaceRange
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     |af|::frontier_place_range_slice(entries, entry_count, place)
 }
 
@@ -555,8 +532,7 @@ public machine custody_split_affine_frontier_at_projection_slice(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     |af|::split_affine_frontier_at_projection_slice(
         type_decls,
         type_count,
@@ -590,8 +566,7 @@ public machine custody_exclude_linear_regions_slice(
     requires entry_count <= entries.length
     requires claim_count <= claims.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     |af|::exclude_linear_regions_slice(
         type_decls,
         type_count,
@@ -625,8 +600,7 @@ public machine custody_consume_affine_projection_if_present_slice(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     |af|::consume_affine_projection_if_present_slice(
         type_decls,
         type_count,
@@ -660,8 +634,7 @@ public machine custody_consume_affine_projection_slice(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     |af|::consume_affine_projection_slice(
         type_decls,
         type_count,
@@ -684,7 +657,6 @@ public machine custody_claim_slice_or_insert(
 ) -> |cu|::ClaimSliceInsertOutcome
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     |cu|::claim_slice_or_insert(entries, entry_count, row)
 }

@@ -15,16 +15,14 @@ public trait BoundFramedMachineTests {
 public data BoundFramedMachineTestFn = machine() crashes? Trap;
 
 public machine run_bound_framed_machine_test<const Test: BoundFramedMachineTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -34,8 +32,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -81,8 +78,7 @@ machine sample_digest(
 
 public machine test_issuer_and_bound_function_body()
     satisfies BoundFramedMachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let issuer: |iss|::BindingIssuer = |iss|::binder();
     require_true(|iss|::issuer_is_valid(issuer));
     require_true(|iss|::origin_is_valid(|iss|::binding_origin(issuer)));
@@ -126,8 +122,7 @@ public machine test_issuer_and_bound_function_body()
 
 public machine test_bound_entries()
     satisfies BoundFramedMachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let issuer: |iss|::BindingIssuer = |iss|::binder();
     let plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
         policy: |pr_fa|::POLICY_DARWIN_AAPCS64,
@@ -281,8 +276,7 @@ public machine test_bound_entries()
 
 public machine test_wired_all_bound_framed_machine_entrypoints()
     satisfies BoundFramedMachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let binder_iss: |iss|::BindingIssuer = |iss|::binder();
     let origin: |iss|::BindingOrigin = |iss|::binding_origin(binder_iss);
     require_true(|iss|::origin_is_valid(origin));

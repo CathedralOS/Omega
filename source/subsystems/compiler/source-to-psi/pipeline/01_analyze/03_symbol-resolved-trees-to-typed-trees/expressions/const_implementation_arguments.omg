@@ -75,8 +75,7 @@ public machine check(
         remaining: u32,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         let index: u64 = (arguments.start.arena_index as u64) + (remaining as u64);
         transition {
             remaining == 0 || !|types|::is_ok(typed) -> {},
@@ -281,8 +280,7 @@ machine compare_elements(
     typed: @|types|::TypedSyntaxSideTable,
     remaining: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let left: u64 = (expected.start.arena_index as u64) + (remaining as u64);
     let right: u64 = (supplied.start.arena_index as u64) + (remaining as u64);
     transition {
@@ -318,8 +316,7 @@ machine compare_fields(
     typed: @|types|::TypedSyntaxSideTable,
     remaining: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let left: u64 = (expected.start.arena_index as u64) + (remaining as u64);
     let right: u64 = (supplied.start.arena_index as u64) + (remaining as u64);
     transition {
@@ -365,8 +362,7 @@ machine scalar(
         typed: @|types|::TypedSyntaxSideTable,
         fuel: u64
     ) -> bool
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             count == 0 -> true,
             count > stack.length || fuel == 0 -> false,

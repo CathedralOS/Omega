@@ -9,8 +9,7 @@ public machine mm512_add_ps(
     left: @|reg|::M512,
     right: @|reg|::M512
 ) -> |reg|::M512
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f) {
     mutable output: [f32; 16];
     add_f32x16(@write output, left, right);
     |reg|::M512 { lanes: output }
@@ -21,8 +20,7 @@ asm machine add_f32x16(
     left: @|reg|::M512,
     right: @|reg|::M512
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f) {
     add_f32x16 $destination, left.lanes, right.lanes;
     ret;
 }
@@ -31,8 +29,7 @@ public machine mm512_mul_ps(
     left: @|reg|::M512,
     right: @|reg|::M512
 ) -> |reg|::M512
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f) {
     mutable output: [f32; 16];
     mul_f32x16(@write output, left, right);
     |reg|::M512 { lanes: output }
@@ -43,8 +40,7 @@ asm machine mul_f32x16(
     left: @|reg|::M512,
     right: @|reg|::M512
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f) {
     mul_f32x16 $destination, left.lanes, right.lanes;
     ret;
 }
@@ -55,8 +51,7 @@ public machine mm512_fmadd_ps(
     multiplier: @|reg|::M512,
     addend: @|reg|::M512
 ) -> |reg|::M512
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f) {
     mutable output: [f32; 16];
     fma_f32x16(@write output, addend, multiplicand, multiplier);
     |reg|::M512 { lanes: output }
@@ -68,8 +63,7 @@ asm machine fma_f32x16(
     right: @|reg|::M512,
     third: @|reg|::M512
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f) {
     fma_f32x16 $destination, left.lanes, right.lanes, third.lanes;
     ret;
 }
@@ -80,8 +74,7 @@ public machine mm512_dpbusd_epi32(
     unsigned_bytes: @|reg|::M512i,
     signed_bytes: @|reg|::M512i
 ) -> |reg|::M512i
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f) {
     let accumulator_lanes: [i32; 16] = |reg|::m512i_to_i32x16(accumulator);
     let signed_lanes: [i8; 64] = |reg|::m512i_to_i8x64(signed_bytes);
     mutable output_lanes: [i32; 16];
@@ -95,8 +88,7 @@ asm machine vusdot_add_u8_i8_x64(
     right: @[i8; 64],
     third: @[i32; 16]
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f) {
     vusdot_add_u8_i8_x64 $destination, left.bytes, right, third;
     ret;
 }

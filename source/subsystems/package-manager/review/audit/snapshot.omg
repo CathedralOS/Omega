@@ -58,8 +58,7 @@ machine cmp_bytes(
         i: u64
     ) -> i8
         requires n <= a.length && n <= b.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match a[i] < b[i] {
@@ -128,8 +127,7 @@ machine snapshot_entries_valid(
     i: u64
 ) -> bool
     requires n <= entries.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match snapshot_entry_valid(pool_len, entries[i]) {
@@ -152,8 +150,7 @@ public machine merge_changed_entries(
     out_changed: @mutable [ChangedEntry],
     out_count: @mutable |au|::CountOut
 ) -> u8
-    requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 4611686018427387903u64 && cand_n <= 4611686018427387903u64
-{
+    requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 4611686018427387903u64 && cand_n <= 4611686018427387903u64 {
     out_count.value = 0u64;
     match snapshot_entries_valid(base_pool.length, base_entries, base_n, 0u64) && snapshot_entries_valid(cand_pool.length, cand_entries, cand_n, 0u64) {
         false -> |au|::AUDIT_ERR_INVALID_INPUT,
@@ -181,8 +178,7 @@ public machine merge_changed_entries(
             && bi <= base_n
             && ci <= cand_n
             && w <= out_changed.length
-        terminates by rem
-    {
+        terminates by rem {
         transition bi < base_n {
             true ->
                 match rem == 0u64 {

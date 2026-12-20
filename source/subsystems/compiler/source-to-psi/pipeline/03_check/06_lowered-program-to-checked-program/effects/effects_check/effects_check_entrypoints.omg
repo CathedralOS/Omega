@@ -51,7 +51,6 @@ public machine ec_has_reachable_normal_return(
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length
-    requires stack.length > 0u64
-{
+    requires stack.length > 0u64 {
     |op|::has_reachable_normal_return(block_count, entry_idx, blocks, succs, reachable, stack)
 }

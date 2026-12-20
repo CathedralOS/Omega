@@ -11,8 +11,7 @@ public trait PsiInterfacesCallbacksTests {
 machine expect(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine expect(
 
 public machine callback_roster_and_interrupt_test()
     satisfies PsiInterfacesCallbacksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_req: |cd|::CallbackRequirementDeclaration = |cd|::default_callback_requirement();
     expect(!|cd|::callback_requirement_is_complete(empty_req));
 
@@ -147,8 +145,7 @@ public machine callback_roster_and_interrupt_test()
 
 public machine calling_abi_validation_test()
     satisfies PsiInterfacesCallbacksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let identities: [|cp|::IdentityTextEntry; 5] = [
         |cp|::IdentityTextEntry { present: true, non_empty: true, digest: 1001u64 },
         |cp|::IdentityTextEntry { present: true, non_empty: true, digest: 2002u64 },
@@ -257,8 +254,7 @@ public machine calling_abi_validation_test()
 
 public machine reference_result_regions_test()
     satisfies PsiInterfacesCallbacksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segs: [u64; 6] = [10u64, 20u64, 10u64, 30u64, 10u64, 20u64];
     let regions: [|rr|::ReferenceRegionRow; 3] = [
         |rr|::ReferenceRegionRow {
@@ -309,8 +305,7 @@ public machine reference_result_regions_test()
 
 public machine test_wired_callbacks_entrypoints()
     satisfies PsiInterfacesCallbacksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req: |cd|::CallbackRequirementDeclaration = |cbe|::cb_default_callback_requirement();
     expect(!|cbe|::cb_callback_requirement_is_complete(req));
     let decl: |cp|::CallingAbiDeclaration = zero_value::<|cp|::CallingAbiDeclaration>();

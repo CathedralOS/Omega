@@ -74,8 +74,7 @@ public machine an_widening_select_into(
     pos_scratch: @mutable [u64]
 ) -> |avw|::WideningSelectResult
     requires dag_len >= 1u64 && dag_len <= dag.length && root < dag_len
-    requires dag_len <= live_scratch.length && dag_len <= pos_scratch.length
-{
+    requires dag_len <= live_scratch.length && dag_len <= pos_scratch.length {
     |avw|::widening_select_into(dag, dag_len, root, width, caps, allow_fused, live_scratch, pos_scratch)
 }
 
@@ -87,8 +86,7 @@ public machine an_widening_load_into(
     has_destination: bool,
     destination_width: u8
 ) -> |avw|::WideningAppendResult
-    requires dag_len >= 1u64 && dag_len <= dag.length
-{
+    requires dag_len >= 1u64 && dag_len <= dag.length {
     |avw|::widening_load_into(dag, dag_len, signed_load, bytes, has_destination, destination_width)
 }
 
@@ -99,8 +97,7 @@ public machine an_widening_normalize_into(
     bits: u8,
     signed: bool
 ) -> |avw|::WideningAppendResult
-    requires dag_len <= dag.length && input < dag_len
-{
+    requires dag_len <= dag.length && input < dag_len {
     |avw|::widening_normalize_into(dag, dag_len, input, bits, signed)
 }
 
@@ -129,8 +126,7 @@ public machine an_build_loop_cfg_predecessors_into(
     edges: @[|avm|::CfgEdgeSpec],
     preds_out: @mutable [|avm|::BlockPredState]
 )
-    requires table_len <= preds_out.length
-{
+    requires table_len <= preds_out.length {
     |avm|::build_loop_cfg_predecessors_into(table_len, edges, preds_out);
 }
 
@@ -157,8 +153,7 @@ public machine an_build_pointer_origins_into(
     edge_bound_vregs: @[u32],
     origins_out: @mutable [|avm|::PointerOriginEntry]
 )
-    requires vreg_inits.length <= origins_out.length
-{
+    requires vreg_inits.length <= origins_out.length {
     |avm|::build_pointer_origins_into(vreg_inits, def_insts, edge_bound_vregs, origins_out);
 }
 
@@ -167,8 +162,7 @@ public machine an_build_access_by_inst_into(
     rows: @[|avm|::AccessRowInstSpec],
     table_out: @mutable [u32]
 )
-    requires table_len <= table_out.length
-{
+    requires table_len <= table_out.length {
     |avm|::build_access_by_inst_into(table_len, rows, table_out);
 }
 
@@ -184,8 +178,7 @@ public machine an_recognize_reduction_recurrence_with_scratch(
     vreg_count: u64,
     originals_scratch: @mutable [u32]
 ) -> |avr|::RecurrenceResult
-    requires vreg_count <= originals_scratch.length && vreg_count <= 4294967295u64
-{
+    requires vreg_count <= originals_scratch.length && vreg_count <= 4294967295u64 {
     |avr|::recognize_reduction_recurrence_with_scratch(
         has_boundary_settlement,
         bindings,
@@ -209,8 +202,7 @@ public machine an_finish_reduction_into(
     reloads: u64,
     accumulator: u32
 ) -> |avr|::ReductionFinishResult
-    requires dag_len <= dag.length && root < dag_len
-{
+    requires dag_len <= dag.length && root < dag_len {
     |avr|::finish_reduction_into(dag, dag_len, root, caps, header_defs, reloads, accumulator)
 }
 
@@ -218,8 +210,7 @@ public machine an_parse_forwarded_bases_into(
     pairs: @[|avr|::ForwardedHeaderPair],
     out_slots: @mutable [|avr|::ForwardedBaseSlot]
 ) -> |avr|::ForwardedParseResult
-    requires pairs.length <= 1073741824u64
-{
+    requires pairs.length <= 1073741824u64 {
     |avr|::parse_forwarded_bases_into(pairs, out_slots)
 }
 
@@ -300,8 +291,7 @@ public machine an_vectorizable_loop_can_repeat_stores(
     dag: @[|avmod|::VecDagNodeSpec],
     dag_len: u64
 ) -> bool
-    requires dag_len <= dag.length
-{
+    requires dag_len <= dag.length {
     |avmod|::vectorizable_loop_can_repeat_stores(output, dag, dag_len)
 }
 
@@ -312,8 +302,7 @@ public machine an_vectorizable_loop_last_uses_into(
     output: |avmod|::LoopOutputSpec,
     out: @mutable [u64]
 ) -> u64
-    requires dag_len <= dag.length && dag_len <= out.length
-{
+    requires dag_len <= dag.length && dag_len <= out.length {
     |avmod|::vectorizable_loop_last_uses_into(dag, dag_len, root, output, out)
 }
 

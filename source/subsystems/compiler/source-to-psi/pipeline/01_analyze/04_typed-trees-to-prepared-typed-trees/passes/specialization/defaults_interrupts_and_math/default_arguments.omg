@@ -68,8 +68,7 @@ public machine find_enclosing_default_member(
         declaring_trait_symbol: u32,
         remaining_steps: u32
     ) -> DefaultMemberMatch
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         let owner_slot: u64 = current_owner as u64;
         transition remaining_steps == 0u32 || current_owner == DEFAULT_ABSENT || owner_slot >= ownership_rows.length {
             true -> no_match(),
@@ -122,8 +121,7 @@ public machine deduplicate_sorted_default_reads(
     ) -> DefaultReadDeduplicationResult
         requires read_index <= sorted_reads.length
         requires output_count <= output_reads.length
-        terminates by sorted_reads.length - read_index
-    {
+        terminates by sorted_reads.length - read_index {
         transition read_index >= sorted_reads.length {
             true -> DefaultReadDeduplicationResult {
                     status: DEDUP_STATUS_OK,

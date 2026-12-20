@@ -16,6 +16,7 @@ machine windows_filesystem_transfer_signature(
         true -> indices(signature),
         _ -> false
     }
+
     machine indices(
         signature: @|abi|::BoundarySignature
     ) -> bool {
@@ -33,6 +34,7 @@ machine windows_filesystem_transfer_signature(
             _ -> false
         }
     }
+
     machine shapes(
         handle: @|abi|::ValueShape,
         bytes: @|abi|::ValueShape,
@@ -96,6 +98,7 @@ machine windows_transfer_integer_shape(
         _ -> false
     }
 }
+
 machine windows_transfer_reference_shape(
     shape: @|abi|::ValueShape,
     bytes: u64

@@ -18,16 +18,14 @@ public trait VectorPromotionTests {
 public data VectorPromotionTestFn = machine() crashes? Trap;
 
 public machine run_vector_promotion_test<const Test: VectorPromotionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -37,16 +35,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_addressing_and_cfg_dominators()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Target addressing predicates.
     require_true(|vp|::external_offset_supported(|vp|::ARCH_X86_64, 2147483647u64));
     require_true(!|vp|::external_offset_supported(|vp|::ARCH_X86_64, 2147483648u64));
@@ -119,8 +115,7 @@ public machine test_addressing_and_cfg_dominators()
 
 public machine test_edge_copy_and_movemask_fusion()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Clean in-block def whose last uses precede def_idx needs no copy.
     require_true(!|vp|::edge_arg_needs_copy(false, false, true, 10u64, false, 8u64, |vp|::NO_INDEX, false, false, false, false));
     // Early-clobber def forces a copy.
@@ -141,8 +136,7 @@ public machine test_edge_copy_and_movemask_fusion()
 
 public machine test_vzeroupper_module_propagation_and_contracts()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Classification helpers.
     require_true(!|vz|::needs_vzeroupper_before_inst(|vz|::INST_CALL_UNIT, |vz|::CALL_TARGET_DIRECT_MACHINE));
     require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
@@ -243,8 +237,7 @@ public machine test_vzeroupper_module_propagation_and_contracts()
 
 public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Block: [0] SaveFloatingControl(op=9), [1] Other(id=2), [2] NormalizedForeignCall(op=9), [3] DirectCall(id=4)
     // Ending in Return with emit_before_return=true.
     // Expected: VZeroUpper inserted BEFORE SaveFloatingControl (slot 0), NOT before DirectCall, AND VZeroUpper appended before Return.
@@ -297,8 +290,7 @@ public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
 
 public machine test_movemask_bitwise_fusion_block_rewrite()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // [0] movemask(v0 -> v2, prov=1)
     // [1] zext32(v2 -> v3, prov=2)
     // [2] movemask(v1 -> v4, prov=4)
@@ -385,8 +377,7 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
 
 public machine test_vec_param_csr_span_and_fast_exit_gates()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|vp|::can_skip_chunk_liveness(0u64, 0u64));
     require_true(|vp|::can_skip_chunk_liveness(1u64, 0u64));
     require_true(!|vp|::can_skip_chunk_liveness(1u64, 1u64));
@@ -420,8 +411,7 @@ public machine test_vec_param_csr_span_and_fast_exit_gates()
 
 public machine test_interprocedural_ymm_and_tail_return_bfs_matches_fixpoint()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Call graph: 0 -> 1 -> 2 <-> 3; 4 -> 5 (clean island).
     // All edges are tail calls; fn 3 directly dirties YMM; fn 0 is entry root.
     mutable funcs: [|vz|::ModuleFunctionVzeroupperInfo; 6];
@@ -446,8 +436,7 @@ public machine test_interprocedural_ymm_and_tail_return_bfs_matches_fixpoint()
 
 public machine test_packed_chunk_liveness_worklist_loop_and_kill()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (loop backedge), 3 -> {}
     let succ_masks: [u64; 4] = [2u64, 12u64, 2u64, 0u64];
     let chunk_use_masks: [u64; 4] = [0u64, 0u64, 3u64, 8u64];
@@ -463,8 +452,7 @@ public machine test_packed_chunk_liveness_worklist_loop_and_kill()
 
 public machine test_chunk_liveness_and_scc_with_dirty_scratch()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let succ_masks: [u64; 4] = [2u64, 12u64, 2u64, 0u64];
     let chunk_use_masks: [u64; 4] = [0u64, 0u64, 3u64, 8u64];
     let chunk_kill_masks: [u64; 4] = [0u64, 2u64, 0u64, 0u64];
@@ -511,8 +499,7 @@ public machine test_chunk_liveness_and_scc_with_dirty_scratch()
 
 public machine test_vector_promotion_and_vzeroupper_fail_closed()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Out-of-bounds successor mask bit fails closed in compute_chunk_liveness (all 64 chunks live-in).
     let bad_succs: [u64; 2] = [|vp|::bit_u64(5u64), 0u64];
     let zero_masks: [u64; 2] = [0u64, 0u64];
@@ -553,8 +540,7 @@ public machine test_vector_promotion_and_vzeroupper_fail_closed()
 
 public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Late VZeroUpper settlement remapping across SaveFloatingControl and pre-return insertion (#19192):
     //    Input: [0: Other, 1: SaveFloatingControl(op=7), 2: Other, 3: NormalizedForeignCall(op=7)] + Return terminator (idx 4)
     //    After VZeroUpper inserted before SaveFloatingControl (at 1) and before Return (at 5):
@@ -636,8 +622,7 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
 
 public machine test_wired_vector_promotion_subpackage_entrypoints()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. block-promotion: inline scalar codec specialization (positive + invalid width fail-closed).
     require_true(|vpe|::classify_inline_scalar_codec(260u64) == |bp|::ENCODED_EXT_SEXT_I32);
     require_true(|vpe|::classify_inline_scalar_codec(2u64) == |bp|::ENCODED_EXT_ZEXT_U16);
@@ -865,8 +850,7 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
 
 public machine test_wired_vector_promotion_direct_module_entrypoints()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // vector_promotion via facade: offset legality, CFG reachability, and movemask pair fusion.
     require_true(|vpe|::vp_external_offset_supported(|vp|::ARCH_X86_64, 64u64));
     require_true(!|vpe|::vp_external_offset_supported(99u32, 64u64));
@@ -884,8 +868,7 @@ public machine test_wired_vector_promotion_direct_module_entrypoints()
 
 public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72-instruction block (> 64-instruction cap) using vregs 70..76 (> 64-vreg cap).
     mutable items: [|vz|::BlockInstructionItem; 72];
     mutable use_counts: [u32; 80];
@@ -1041,8 +1024,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
         i: u64
     )
         requires items.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {
@@ -1061,8 +1043,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
         i: u64
     )
         requires use_counts.length == 80u64 && multi_def.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i
-    {
+        terminates by 80u64 - i {
         transition i < 80u64 {
             false -> {},
             true -> {
@@ -1076,8 +1057,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
 
 public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72-block CSR CFG (> 64-block bitmask cap):
     // Spine 0 -> 1 -> ... -> 65 (block 65 has a call, NOT in a cycle -> false)
     // Call-free 2-cycle: 66 -> 67, 67 -> 66 (neither has a call -> false)
@@ -1208,8 +1188,7 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
         i: u64
     )
         requires succ_offsets.length == 73u64 && succ_targets.length == 72u64 && has_call.length == 72u64 && i <= 65u64
-        terminates by 65u64 - i
-    {
+        terminates by 65u64 - i {
         transition i < 65u64 {
             false -> {},
             true -> {
@@ -1224,8 +1203,7 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
 
 public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
     satisfies VectorPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72-block CSR CFG (> 64-block bitmask cap):
     // Spine 0 -> 1 -> ... -> 68 -> 69 -> 70 -> {68 (loop backedge), 71 (exit)}
     // - Block 71 uses chunk 0 (mask 1); block 66 kills chunk 0 -> live_in[67..72] has bit 0, live_in[0..67] does not.
@@ -1333,8 +1311,7 @@ public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
             && kill_masks.length == 72u64
             && edge_reads.length == 72u64
             && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {

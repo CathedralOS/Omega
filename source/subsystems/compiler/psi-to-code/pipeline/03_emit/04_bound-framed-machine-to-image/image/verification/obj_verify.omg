@@ -265,8 +265,7 @@ machine elf_check_prev_overlap(
 ) -> u8
     requires earlier <= index
     requires prev <= bytes.length
-    terminates by index - earlier
-{
+    terminates by index - earlier {
     transition earlier < index {
         false -> VERIFY_OK,
         true -> {
@@ -318,8 +317,7 @@ machine elf_scan_program_headers(
     requires ph <= bytes.length
     requires index <= e_phnum
     requires load_count <= index
-    terminates by e_phnum - index
-{
+    terminates by e_phnum - index {
     transition index < e_phnum {
         false -> ElfLoadScan {
                 error: VERIFY_OK,
@@ -444,8 +442,7 @@ machine elf_scan_section_headers(
 ) -> u8
     requires sh <= bytes.length
     requires index <= e_shnum
-    terminates by e_shnum - index
-{
+    terminates by e_shnum - index {
     transition index < e_shnum {
         false -> VERIFY_OK,
         true -> {
@@ -616,8 +613,7 @@ machine pe_check_prev_overlap(
 ) -> u8
     requires earlier <= index
     requires prev <= bytes.length
-    terminates by index - earlier
-{
+    terminates by index - earlier {
     transition earlier < index {
         false -> VERIFY_OK,
         true -> {
@@ -670,8 +666,7 @@ machine pe_scan_sections(
     requires index <= section_count
     requires section_alignment >= 1u64
     requires file_alignment >= 1u64
-    terminates by section_count - index
-{
+    terminates by section_count - index {
     transition index < section_count {
         false -> PeSectionScan { error: VERIFY_OK, entry_covered: entry_covered },
         true -> {
@@ -922,8 +917,7 @@ machine macho_scan_sections(
 ) -> u8
     requires sect <= bytes.length
     requires sect_index <= nsects
-    terminates by nsects - sect_index
-{
+    terminates by nsects - sect_index {
     transition sect_index < nsects {
         false -> VERIFY_OK,
         true -> {
@@ -969,8 +963,7 @@ machine macho_check_prev_overlap(
     requires prev_cursor <= cursor
     requires cursor <= bytes.length
     requires prev_index <= cmd_index
-    terminates by cmd_index - prev_index
-{
+    terminates by cmd_index - prev_index {
     transition prev_index < cmd_index && prev_cursor < cursor {
         false -> VERIFY_OK,
         true -> {
@@ -1041,8 +1034,7 @@ machine macho_scan_commands(
     requires cursor <= commands_end
     requires cmd_index <= command_count
     requires segment_count <= cmd_index
-    terminates by command_count - cmd_index
-{
+    terminates by command_count - cmd_index {
     transition cmd_index < command_count {
         false ->
             MachoCommandScan {
@@ -1429,8 +1421,7 @@ machine macho_check_entry_covered(
     requires commands_end <= bytes.length
     requires cursor <= commands_end
     requires cmd_index <= command_count
-    terminates by command_count - cmd_index
-{
+    terminates by command_count - cmd_index {
     transition cmd_index < command_count {
         false -> false,
         true -> {

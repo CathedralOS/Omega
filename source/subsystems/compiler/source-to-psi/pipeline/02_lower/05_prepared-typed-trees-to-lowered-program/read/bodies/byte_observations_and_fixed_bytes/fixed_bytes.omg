@@ -132,8 +132,7 @@ machine copy_filtered_children_loop(
     requires idx <= item_count
     requires written <= idx
     requires child_start <= children.length
-    terminates by item_count - idx
-{
+    terminates by item_count - idx {
     match idx < item_count {
         false -> CopyResult { ok: !overflowed, short_circuited: false, written: written },
         true -> {
@@ -215,8 +214,7 @@ public machine build_all_props(
     items: @[u64],
     item_count: u64
 ) -> PropBuild
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     let init_overflow: bool = child_count > children.length;
     let safe_start: u64 = match init_overflow {
         false -> child_count,
@@ -307,8 +305,7 @@ public machine build_any_props(
     items: @[u64],
     item_count: u64
 ) -> PropBuild
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     let init_overflow: bool = child_count > children.length;
     let safe_start: u64 = match init_overflow {
         false -> child_count,
@@ -554,8 +551,7 @@ machine build_utf8_byte_rules(
     length: u64,
     idx: u64
 ) -> PropBuild
-    requires idx < length
-{
+    requires idx < length {
     mutable byte_rules: [u64; 9];
 
     // Rule 0: ASCII/continuation or valid lead C2..F4.
@@ -756,8 +752,7 @@ machine build_utf8_byte_rules_part2(
     byte_rules: @mutable [u64]
 ) -> PropBuild
     requires idx < length
-    requires byte_rules.length >= 9u64
-{
+    requires byte_rules.length >= 9u64 {
     // Rule 5: Four-byte lead F0..F4 -> 3 continuations.
     let r5p: PropBuild = build_within(nodes, children, node_count, child_count, length, idx, 240u64, 244u64);
     match r5p.status != FIXED_OK {
@@ -865,8 +860,7 @@ machine build_utf8_claimed_rule(
     byte_rules: @mutable [u64]
 ) -> PropBuild
     requires idx < length
-    requires byte_rules.length >= 9u64
-{
+    requires byte_rules.length >= 9u64 {
     let cont_i: PropBuild = build_continuation(nodes, children, node_count, child_count, length, idx);
     match cont_i.status != FIXED_OK {
         true -> cont_i,
@@ -1077,8 +1071,7 @@ machine build_byte_range_loop(
 ) -> PropBuild
     requires length <= scratch.length
     requires idx <= length
-    terminates by length - idx
-{
+    terminates by length - idx {
     match idx < length {
         false -> build_all_props(nodes, children, node_count, child_count, scratch, length),
         true -> {
@@ -1105,8 +1098,7 @@ machine build_utf8_loop(
 ) -> PropBuild
     requires length <= scratch.length
     requires idx <= length
-    terminates by length - idx
-{
+    terminates by length - idx {
     match idx < length {
         false -> build_all_props(nodes, children, node_count, child_count, scratch, length),
         true -> {
@@ -1194,8 +1186,7 @@ machine eval_all_children_loop(
 ) -> bool
     requires idx <= count
     requires node_idx <= vals.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -1234,8 +1225,7 @@ machine eval_any_children_loop(
 ) -> bool
     requires idx <= count
     requires node_idx <= vals.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true ->
@@ -1277,8 +1267,7 @@ machine eval_arena_loop(
     requires limit <= nodes.length
     requires limit <= vals.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> true,
         true -> {
@@ -1344,8 +1333,7 @@ public machine eval_prop_into(
     byte_len: u64,
     vals: @mutable [bool]
 ) -> bool
-    requires byte_len <= bytes.length
-{
+    requires byte_len <= bytes.length {
     match prop_id < node_count && node_count <= nodes.length && node_count <= vals.length {
         false -> false,
         true -> {
@@ -1363,8 +1351,7 @@ public machine eval_prop(
     bytes: @[u64],
     byte_len: u64
 ) -> bool
-    requires byte_len <= bytes.length
-{
+    requires byte_len <= bytes.length {
     mutable vals: [bool; 512];
     eval_prop_into(nodes, node_count, children, prop_id, bytes, byte_len, @mutable vals[..])
 }
@@ -1377,8 +1364,7 @@ machine oracle_ascii_loop(
 ) -> bool
     requires byte_len <= bytes.length
     requires idx <= byte_len
-    terminates by byte_len - idx
-{
+    terminates by byte_len - idx {
     match idx < byte_len {
         false -> true,
         true ->
@@ -1396,8 +1382,7 @@ machine oracle_no_nul_loop(
 ) -> bool
     requires byte_len <= bytes.length
     requires idx <= byte_len
-    terminates by byte_len - idx
-{
+    terminates by byte_len - idx {
     match idx < byte_len {
         false -> true,
         true ->
@@ -1421,8 +1406,7 @@ machine oracle_utf8_loop(
 ) -> bool
     requires byte_len <= bytes.length
     requires idx <= byte_len
-    terminates by byte_len - idx
-{
+    terminates by byte_len - idx {
     match idx < byte_len {
         false -> true,
         true -> {
@@ -1517,8 +1501,7 @@ public machine oracle_holds_for(
     bytes: @[u64],
     byte_len: u64
 ) -> bool
-    requires byte_len <= bytes.length
-{
+    requires byte_len <= bytes.length {
     match predicate == |obs|::PREDICATE_NON_EMPTY {
         true -> byte_len > 0u64,
         false ->

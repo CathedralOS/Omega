@@ -20,8 +20,7 @@ public trait Stage02SelectionsTests {
 public data Stage02SelectionsTestFn = machine(bufs: @mutable Stage02SelectionsBufs) crashes? Trap;
 
 public machine with_stage02_selections_bufs<const Test: Stage02SelectionsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Stage02SelectionsBufs;
     Test(@mutable bufs);
 }
@@ -29,17 +28,17 @@ public machine with_stage02_selections_bufs<const Test: Stage02SelectionsTestFn>
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }
@@ -48,8 +47,7 @@ public machine test_sorted_expression_handles_fast_path_and_dedup(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Strictly sorted fast path with invalid handle (generation 0) filtered out.
     |seh|::seh_reset(@mutable bufs.handles);
     let p0: bool = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 });
@@ -89,8 +87,7 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Name pool: "run" (0..3), "step" (3..7), "run" (7..10), "drop" (10..14)
     let pool: [u8; 14] = "runsteprundrop";
     let q_run: [u8; 3] = "run";
@@ -191,8 +188,7 @@ public machine test_conformance_retention_discards_unselected_subtrees(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let m0: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 1u32, generation: 1u32 };
     let m1_root: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 };
     let m1_child: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 3u32, generation: 1u32 };
@@ -229,8 +225,7 @@ public machine test_wired_stage02_selections_subpackages(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |seh|::seh_reset(@mutable bufs.handles);
 
     // 1. authored_selection_ledger
@@ -261,8 +256,7 @@ public machine test_wired_selections_direct_and_child_entrypoints(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_machines: [|cr|::MachineOwnerRow; 0] = [];
     let empty_cands: [|seh|::ExprHandleKey; 0] = [];
     |se|::sel_plan_conformance_retention(@empty_machines[..], @bufs.handles, @empty_cands[..], @mutable bufs.discarded, @mutable bufs.retention);

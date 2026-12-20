@@ -10,8 +10,7 @@ public trait AffineScheduleAndPreparedOwnerTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -33,8 +32,7 @@ machine empty_action(
 
 public machine test_affine_schedule_verification_and_claim_routing()
     satisfies AffineScheduleAndPreparedOwnerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a0: |ast|::CleanupActionRow = empty_action();
     // Places 0..4:
     // - place 0: copyable owned root (unscheduled RetireHome allowed)
@@ -150,8 +148,7 @@ public machine test_affine_schedule_verification_and_claim_routing()
 
 public machine test_transfer_source_membership_validation()
     satisfies AffineScheduleAndPreparedOwnerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Leaf copy with 0 result domains passes immediately even if carrier differs
     let copy_empty: |ast|::TransferSpec = |ast|::TransferSpec {
         op_kind: |ast|::OP_LEAF_COPY,
@@ -229,8 +226,7 @@ public machine test_transfer_source_membership_validation()
 
 public machine test_prepared_owner_invocation_planning()
     satisfies AffineScheduleAndPreparedOwnerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Prepare with worker result inventory -> PrepareWorker target, hidden len 3, retains all debts {0, 1}
     let p_prep: |poi|::PreparedOwnerPlan = |poi|::plan_prepared_owner_invocation(|poi|::ACT_PREPARE, 2u64, false, true);
     assert_true(p_prep.valid && p_prep.transfer_kind == |poi|::XFER_PREPARE);
@@ -262,8 +258,7 @@ public machine test_prepared_owner_invocation_planning()
 
 public machine test_wired_all_affine_schedule_and_prepared_owner_entrypoints()
     satisfies AffineScheduleAndPreparedOwnerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let outcome: |ast|::VerifyClaimsOutcome = |entrypoints|::affine_schedule_route_verify_with_claims(true, true, true, false, true, false);
     assert_true(outcome.plan_ok && outcome.claims_ok);
 

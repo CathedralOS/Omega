@@ -154,8 +154,7 @@ machine scan_dynamic_allocations(
 ) -> ScanAllocationsOutcome
     requires limit <= allocations.length
     requires cursor <= limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true ->
             ScanAllocationsOutcome {
@@ -262,8 +261,7 @@ machine scan_dynamic_descriptors(
 ) -> ScanDescriptorsOutcome
     requires limit <= descriptors.length
     requires cursor <= limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> ScanDescriptorsOutcome {
                 status: SUPPLY_OK,

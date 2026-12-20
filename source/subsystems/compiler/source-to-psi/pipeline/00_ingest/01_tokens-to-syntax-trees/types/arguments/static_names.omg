@@ -56,8 +56,7 @@ machine members(
     table: @mutable |types|::TypeReferenceTable
 ) -> PathResult
     requires table.used <= slot && slot <= table.names.length
-    terminates by table.names.length - slot
-{
+    terminates by table.names.length - slot {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {

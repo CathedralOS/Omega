@@ -209,8 +209,7 @@ machine clamp_u64(
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= v && result <= hi
-{
+    ensures result <= v && result <= hi {
     transition v <= hi {
         true -> v,
         false -> hi
@@ -220,8 +219,7 @@ machine clamp_u64(
 machine close_if_valid(
     h: u64
 )
-    reaches none
-{
+    reaches none {
     match h != 0 && h != INVALID_HANDLE_VALUE {
         true -> {
             _ = WindowsConsoleProcessIo::close_handle(h);
@@ -242,8 +240,7 @@ machine push_u16_32k(
     pos: u64,
     unit: u16
 ) -> U16Cursor
-    reaches none
-{
+    reaches none {
     transition pos < 32767 {
         true -> {
             buf[pos] = unit;
@@ -259,9 +256,9 @@ machine push_repeat_u16_32k(
     unit: u16,
     count: u64
 ) -> U16Cursor
-    reaches none
-{
+    reaches none {
     walk(buf, pos, unit, count)
+
     machine walk(
         buf: @mutable [u16; 32768],
         pos: u64,
@@ -269,8 +266,7 @@ machine push_repeat_u16_32k(
         rem: u64
     ) -> U16Cursor
         reaches none
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0 {
             true -> {
                 let c: U16Cursor = push_u16_32k(buf, pos, unit);
@@ -289,8 +285,7 @@ machine push_scalar_32k(
     pos: u64,
     point: u32
 ) -> U16Cursor
-    reaches none
-{
+    reaches none {
     transition point < 65536 {
         true -> push_u16_32k(buf, pos, |numeric|::narrow_u32_to_u16_wrapping(point)),
         false -> {
@@ -309,20 +304,19 @@ machine push_scalar_32k(
 machine arg_needs_quotes(
     s: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition s.length == 0 {
         true -> true,
         false -> walk(s, 0, s.length)
     }
+
     machine walk(
         s: @[u8],
         i: u64,
         fuel: u64
     ) -> bool
         reaches none
-        terminates by fuel
-    {
+        terminates by fuel {
         transition i < s.length && fuel > 0 {
             true -> {
                 let b: u8 = s[i];
@@ -342,8 +336,7 @@ machine append_quoted_arg(
     start_pos: u64,
     arg: @[u8]
 ) -> U16Cursor
-    reaches none
-{
+    reaches none {
     let quote: bool = arg_needs_quotes(arg);
     transition quote {
         true -> {
@@ -364,8 +357,7 @@ machine append_quoted_arg(
         fuel: u64
     ) -> U16Cursor
         reaches none
-        terminates by fuel
-    {
+        terminates by fuel {
         transition i < s.length && fuel > 0 {
             true -> {
                 let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(s, i);
@@ -393,8 +385,7 @@ machine append_quoted_arg(
         slashes: u64
     ) -> U16Cursor
         reaches none
-        terminates by fuel
-    {
+        terminates by fuel {
         transition i < s.length && fuel > 0 {
             true -> {
                 let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(s, i);
@@ -479,8 +470,7 @@ machine encode_command_line(
     arguments: @[@[u8]],
     cmd: @mutable [u16; 32768]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let c0: U16Cursor = append_quoted_arg(cmd, 0, executable);
     transition c0.ok {
         true -> walk_args(arguments, cmd, c0.pos, 0),
@@ -495,8 +485,7 @@ machine encode_command_line(
     ) -> bool
         requires i <= 127
         reaches none
-        terminates by 127 - i
-    {
+        terminates by 127 - i {
         transition i < arguments.length && i < 127 {
             true -> {
                 let sp: U16Cursor = push_u16_32k(cmd, pos, 32);
@@ -527,9 +516,9 @@ machine encode_utf16_4k(
     src: @[u8],
     dst: @mutable [u16; 4096]
 ) -> bool
-    reaches none
-{
+    reaches none {
     walk(src, dst, 0, 0, src.length)
+
     machine walk(
         src: @[u8],
         dst: @mutable [u16; 4096],
@@ -538,8 +527,7 @@ machine encode_utf16_4k(
         fuel: u64
     ) -> bool
         reaches none
-        terminates by fuel
-    {
+        terminates by fuel {
         transition i < src.length && fuel > 0 {
             true -> {
                 let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(src, i);
@@ -583,8 +571,7 @@ machine encode_utf16_4k(
 machine ascii_lower(
     b: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match b >= 65 && b <= 90 {
         true -> b + 32,
         false -> b
@@ -595,8 +582,7 @@ machine entry_matches_key_ci(
     entry: @[u8],
     key: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition entry.length > key.length {
         true ->
             match entry[key.length] == 61 {
@@ -605,6 +591,7 @@ machine entry_matches_key_ci(
             },
         false -> false
     }
+
     machine walk(
         entry: @[u8],
         key: @[u8],
@@ -612,8 +599,7 @@ machine entry_matches_key_ci(
     ) -> bool
         requires entry.length > key.length && rem <= key.length
         reaches none
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0 {
             true ->
                 match ascii_lower(entry[rem - 1]) == ascii_lower(key[rem - 1]) {
@@ -629,9 +615,9 @@ machine env_has_key_ci(
     env: @[@[u8]],
     key: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     walk(env, key, env.length)
+
     machine walk(
         env: @[@[u8]],
         key: @[u8],
@@ -639,8 +625,7 @@ machine env_has_key_ci(
     ) -> bool
         requires rem <= env.length
         reaches none
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0 {
             true ->
                 match entry_matches_key_ci(env[rem - 1], key) {
@@ -657,9 +642,9 @@ machine copy_ascii_key_to_u16_32(
     dst: @mutable [u16; 32]
 )
     requires key.length < 32
-    reaches none
-{
+    reaches none {
     walk(key, dst, 0)
+
     machine walk(
         key: @[u8],
         dst: @mutable [u16; 32],
@@ -667,8 +652,7 @@ machine copy_ascii_key_to_u16_32(
     )
         requires key.length < 32 && i <= key.length
         reaches none
-        terminates by key.length - i
-    {
+        terminates by key.length - i {
         transition i < key.length {
             true -> {
                 dst[i] = key[i] as u16;
@@ -687,9 +671,9 @@ machine copy_ascii_key_to_env(
     start_o: u64
 )
     requires start_o <= 16384 && key.length < 32 && start_o + key.length <= 16384
-    reaches none
-{
+    reaches none {
     walk(key, dst, start_o, 0)
+
     machine walk(
         key: @[u8],
         dst: @mutable [u16; 16384],
@@ -698,8 +682,7 @@ machine copy_ascii_key_to_env(
     )
         requires start_o <= 16384 && key.length < 32 && start_o + key.length <= 16384 && i <= key.length
         reaches none
-        terminates by key.length - i
-    {
+        terminates by key.length - i {
         transition i < key.length {
             true -> {
                 dst[start_o + i] = key[i] as u16;
@@ -717,9 +700,9 @@ machine copy_u16_4k_to_env(
     n: u64
 )
     requires start_o <= 16384 && n < 4096 && start_o + n <= 16384
-    reaches none
-{
+    reaches none {
     walk(src, dst, start_o, 0, n)
+
     machine walk(
         src: @[u16; 4096],
         dst: @mutable [u16; 16384],
@@ -729,8 +712,7 @@ machine copy_u16_4k_to_env(
     )
         requires start_o <= 16384 && n < 4096 && start_o + n <= 16384 && i <= n
         reaches none
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 dst[start_o + i] = src[i];
@@ -752,8 +734,7 @@ machine append_inherited_env_var(
 ) -> u64
     requires key.length < 32 && start_o <= 16383
     reaches none
-    ensures result <= 16383
-{
+    ensures result <= 16383 {
     transition env_has_key_ci(env, key) {
         true -> start_o,
         false -> query_and_append(key, dst, start_o)
@@ -766,8 +747,7 @@ machine append_inherited_env_var(
     ) -> u64
         requires key.length < 32 && start_o <= 16383
         reaches none
-        ensures result <= 16383
-    {
+        ensures result <= 16383 {
         mutable name_w: [u16; 32];
         copy_ascii_key_to_u16_32(key, @mutable name_w);
         mutable val_w: [u16; 4096];
@@ -788,8 +768,7 @@ machine append_inherited_env_var(
     ) -> u64
         requires key.length < 32 && val_len > 0 && val_len < 4096 && start_o <= 16383
         reaches none
-        ensures result <= 16383
-    {
+        ensures result <= 16383 {
         let eq_pos: u64 = start_o + key.length;
         let val_pos: u64 = eq_pos + 1;
         let nul_pos: u64 = val_pos + val_len;
@@ -811,9 +790,9 @@ machine encode_env_block_16k(
     env: @[@[u8]],
     dst: @mutable [u16; 16384]
 ) -> bool
-    reaches none
-{
+    reaches none {
     walk_entries(env, dst, 0, 0)
+
     machine walk_entries(
         env: @[@[u8]],
         dst: @mutable [u16; 16384],
@@ -822,8 +801,7 @@ machine encode_env_block_16k(
     ) -> bool
         requires i <= 64
         reaches none
-        terminates by 64 - i
-    {
+        terminates by 64 - i {
         transition i < env.length && i < 64 {
             true -> {
                 let c: U16Cursor = append_env_entry(env[i], dst, o);
@@ -846,8 +824,7 @@ machine encode_env_block_16k(
         o0: u64
     ) -> bool
         requires o0 <= 16383
-        reaches none
-    {
+        reaches none {
         let o1: u64 = append_inherited_env_var(env, "TEMP", dst, o0);
         let o2: u64 = append_inherited_env_var(env, "TMP", dst, o1);
         let o3: u64 = append_inherited_env_var(env, "USERPROFILE", dst, o2);
@@ -866,9 +843,9 @@ machine encode_env_block_16k(
         dst: @mutable [u16; 16384],
         start_o: u64
     ) -> U16Cursor
-        reaches none
-    {
+        reaches none {
         walk(src, dst, 0, start_o, src.length)
+
         machine walk(
             src: @[u8],
             dst: @mutable [u16; 16384],
@@ -877,8 +854,7 @@ machine encode_env_block_16k(
             fuel: u64
         ) -> U16Cursor
             reaches none
-            terminates by fuel
-        {
+            terminates by fuel {
             transition i < src.length && fuel > 0 {
                 true -> {
                     let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(src, i);
@@ -926,9 +902,9 @@ machine copy_to_16k(
     n: u64
 )
     requires n <= src.length && n <= 16384
-    reaches none
-{
+    reaches none {
     walk(src, dst, 0, n)
+
     machine walk(
         src: @[u8],
         dst: @mutable [u8; 16384],
@@ -937,13 +913,13 @@ machine copy_to_16k(
     )
         requires n <= src.length && n <= 16384 && i <= n
         reaches none
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> step(src, dst, i, n),
             false -> {}
         }
     }
+
     machine step(
         src: @[u8],
         dst: @mutable [u8; 16384],
@@ -952,8 +928,7 @@ machine copy_to_16k(
     )
         requires n <= src.length && n <= 16384 && i < n
         reaches none
-        terminates by n - i
-    {
+        terminates by n - i {
         dst[i] = src[i];
         walk(src, dst, i + 1, n)
     }
@@ -965,9 +940,9 @@ machine copy_from_16k(
     n: u64
 )
     requires n <= dst.length && n <= 16384
-    reaches none
-{
+    reaches none {
     walk(src, dst, 0, n)
+
     machine walk(
         src: @[u8; 16384],
         dst: @mutable [u8],
@@ -976,13 +951,13 @@ machine copy_from_16k(
     )
         requires n <= dst.length && n <= 16384 && i <= n
         reaches none
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> step(src, dst, i, n),
             false -> {}
         }
     }
+
     machine step(
         src: @[u8; 16384],
         dst: @mutable [u8],
@@ -991,8 +966,7 @@ machine copy_from_16k(
     )
         requires n <= dst.length && n <= 16384 && i < n
         reaches none
-        terminates by n - i
-    {
+        terminates by n - i {
         dst[i] = src[i];
         walk(src, dst, i + 1, n)
     }
@@ -1013,8 +987,7 @@ machine setup_stream(
     sa_inherit: @[u64; 3]
 ) -> StreamPair
     blocks?
-    reaches none
-{
+    reaches none {
     transition mode {
         0 -> StreamPair {
                 ok: true,
@@ -1039,8 +1012,7 @@ machine setup_stream(
         sa_inherit: @[u64; 3]
     ) -> StreamPair
         blocks?
-        reaches none
-    {
+        reaches none {
         let nul_path: [u16; 4] = [78, 85, 76, 0];
         let access: u32 = match is_input {
             true -> GENERIC_READ,
@@ -1069,8 +1041,7 @@ machine setup_stream(
         is_input: bool,
         sa_inherit: @[u64; 3]
     ) -> StreamPair
-        reaches none
-    {
+        reaches none {
         mutable rd: u64 = 0;
         mutable wr: u64 = 0;
         let rc: i32 = WindowsConsoleProcessIo::create_pipe(@mutable rd, @mutable wr, sa_inherit, 0);
@@ -1123,8 +1094,7 @@ machine cleanup_stream_pair(
     p: StreamPair,
     close_parent: bool
 )
-    reaches none
-{
+    reaches none {
     match p.close_child {
         true -> {
             close_if_valid(p.child_handle);
@@ -1142,8 +1112,7 @@ machine cleanup_stream_pair(
 machine fail_spawn(
     err: u32
 ) -> |raw_cp|::WindowsSpawnRaw
-    reaches none
-{
+    reaches none {
     |raw_cp|::WindowsSpawnRaw {
         process_handle: 0,
         stdin_handle: 0,
@@ -1156,8 +1125,7 @@ machine fail_spawn(
 machine neg_win_err_i32(
     e: u32
 ) -> i32
-    reaches none
-{
+    reaches none {
     transition e > 0 && e <= 2147483647 {
         true -> (0 - (e as i32)),
         false -> (0 - (|raw_cp|::WIN_ERR_INVALID_PARAMETER as i32))
@@ -1175,8 +1143,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         stderr_mode: i32
     ) -> |raw_cp|::WindowsSpawnRaw
         blocks?
-        reaches |authority|::ProgramLaunch
-    {
+        reaches |authority|::ProgramLaunch {
         mutable cmd: [u16; 32768];
         let cmd_ok: bool = encode_command_line(executable, arguments, @mutable cmd);
         transition cmd_ok {
@@ -1193,8 +1160,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             stderr_mode: i32
         ) -> |raw_cp|::WindowsSpawnRaw
             blocks?
-            reaches |authority|::ProgramLaunch
-        {
+            reaches |authority|::ProgramLaunch {
             let sa_inherit: [u64; 3] = [24, 0, 1];
             let s_in: StreamPair = blocks? setup_stream(stdin_mode, true, STD_INPUT_HANDLE, @sa_inherit);
             transition s_in.ok {
@@ -1213,8 +1179,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             s_in: StreamPair
         ) -> |raw_cp|::WindowsSpawnRaw
             blocks?
-            reaches |authority|::ProgramLaunch
-        {
+            reaches |authority|::ProgramLaunch {
             let s_out: StreamPair = blocks? setup_stream(stdout_mode, false, STD_OUTPUT_HANDLE, sa_inherit);
             transition s_out.ok {
                 true -> blocks? with_out(cmd, working_directory, environment, stderr_mode, sa_inherit, s_in, s_out),
@@ -1235,8 +1200,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             s_out: StreamPair
         ) -> |raw_cp|::WindowsSpawnRaw
             blocks?
-            reaches |authority|::ProgramLaunch
-        {
+            reaches |authority|::ProgramLaunch {
             let s_err: StreamPair = blocks? setup_stream(stderr_mode, false, STD_ERROR_HANDLE, sa_inherit);
             transition s_err.ok {
                 true -> blocks? launch(cmd, working_directory, environment, s_in, s_out, s_err),
@@ -1257,8 +1221,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             s_err: StreamPair
         ) -> |raw_cp|::WindowsSpawnRaw
             blocks?
-            reaches |authority|::ProgramLaunch
-        {
+            reaches |authority|::ProgramLaunch {
             let custom_stdio: bool = s_in.close_child || s_out.close_child || s_err.close_child;
             mutable si: [u64; 13];
             si[0] = 104;
@@ -1334,8 +1297,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             has_env: bool
         ) -> i32
             blocks?
-            reaches |authority|::ProgramLaunch
-        {
+            reaches |authority|::ProgramLaunch {
             transition has_env {
                 true -> blocks? dispatch_with_env(cmd, working_directory, environment, inherit_flag, flags, si, pi, has_cwd),
                 false -> blocks? dispatch_no_env(cmd, working_directory, inherit_flag, flags, si, pi, has_cwd)
@@ -1352,8 +1314,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             has_cwd: bool
         ) -> i32
             blocks?
-            reaches |authority|::ProgramLaunch
-        {
+            reaches |authority|::ProgramLaunch {
             transition has_cwd {
                 true -> {
                     mutable cwd_w: [u16; 4096];
@@ -1377,8 +1338,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             has_cwd: bool
         ) -> i32
             blocks?
-            reaches |authority|::ProgramLaunch
-        {
+            reaches |authority|::ProgramLaunch {
             mutable env_w: [u16; 16384];
             let env_ok: bool = encode_env_block_16k(environment, @mutable env_w);
             transition env_ok {
@@ -1401,8 +1361,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
     machine wait_nonblocking_raw(
         process_handle: u64
     ) -> |raw_cp|::WindowsWaitRaw
-        reaches none
-    {
+        reaches none {
         let wr: u32 = WindowsConsoleProcessIo::wait_for_single_object_poll(process_handle, 0);
         transition wr {
             258 -> |raw_cp|::WindowsWaitRaw { state: 0, exit_code: 0, error_code: 0 },
@@ -1419,8 +1378,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         process_handle: u64
     ) -> |raw_cp|::WindowsWaitRaw
         blocks?
-        reaches none
-    {
+        reaches none {
         let wr: u32 = blocks? WindowsConsoleProcessIo::wait_for_single_object(process_handle, INFINITE);
         transition wr == WAIT_OBJECT_0 {
             true -> finish_exited(process_handle),
@@ -1436,8 +1394,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         process_handle: u64
     ) -> |raw_cp|::WindowsWaitRaw
         blocks?
-        reaches none
-    {
+        reaches none {
         _ = WindowsConsoleProcessIo::terminate_process(process_handle, 1);
         let wr: u32 = blocks? WindowsConsoleProcessIo::wait_for_single_object(process_handle, INFINITE);
         transition wr == WAIT_OBJECT_0 {
@@ -1455,8 +1412,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         bytes: @[u8]
     ) -> i64
         blocks?
-        reaches none
-    {
+        reaches none {
         let n: u64 = clamp_u64(bytes.length, 16384);
         mutable buf: [u8; 16384];
         copy_to_16k(bytes, @mutable buf, n);
@@ -1477,8 +1433,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         count: u64
     ) -> i64
         blocks?
-        reaches none
-    {
+        reaches none {
         let cap: u64 = clamp_u64(count, buffer.length);
         let n: u64 = clamp_u64(cap, 16384);
         mutable buf: [u8; 16384];
@@ -1504,8 +1459,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
     machine close_handle_raw(
         handle: u64
     ) -> i32
-        reaches none
-    {
+        reaches none {
         let ok: i32 = WindowsConsoleProcessIo::close_handle(handle);
         transition ok != 0 {
             true -> 0,
@@ -1517,8 +1471,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
 machine finish_exited(
     h: u64
 ) -> |raw_cp|::WindowsWaitRaw
-    reaches none
-{
+    reaches none {
     mutable code: u32 = 0;
     let ok: i32 = WindowsConsoleProcessIo::get_exit_code_process(h, @mutable code);
     let e: u32 = match ok != 0 {
@@ -1539,8 +1492,7 @@ public ConsolePipeProbeWindowsProvider satisfies |cp|::PipeProbe {
         pipe: @|cp|::PipeReader
     ) -> |cp|::PipeTransferOutcome
         blocks?
-        reaches none
-    {
+        reaches none {
         transition pipe.handle == 0 {
             true -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed },
             false -> {

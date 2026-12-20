@@ -11,8 +11,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine native_layout_for_target_test()
     satisfies PsiLayoutsNativeLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable realizations: [|nl|::NativeLayoutRealization; 3];
     realizations[0u64] = |nl|::NativeLayoutRealization {
         has_target: true,
@@ -107,8 +105,7 @@ public machine native_layout_for_target_test()
 
 public machine foreign_record_storage_and_opaque_carrier_test()
     satisfies PsiLayoutsNativeLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tfields: [|rs|::TargetFieldStorage; 2];
     tfields[0u64] = |rs|::TargetFieldStorage { field_id: 1u64, storage_tag: 700u64 };
     tfields[1u64] = |rs|::TargetFieldStorage { field_id: 2u64, storage_tag: 701u64 };
@@ -178,8 +175,7 @@ public machine foreign_record_storage_and_opaque_carrier_test()
 
 public machine test_wired_native_layouts_entrypoints()
     satisfies PsiLayoutsNativeLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable records: [|nl|::NativeRecordLayout; 1];
     records[0u64].record_id = 42u64;
     require_true(|ep|::native_layouts_find_native_record(@records[..], 1u64, 42u64) == 0u64);

@@ -515,8 +515,7 @@ machine field_application_bucket(
     receiver: u32,
     symbol: u32
 ) -> u64
-    ensures result < TYPE_HASH_BUCKETS
-{
+    ensures result < TYPE_HASH_BUCKETS {
     mix_type_hash(((receiver as u64) << 32u64) | (symbol as u64)) & TYPE_HASH_MASK
 }
 
@@ -530,8 +529,7 @@ machine field_application_bucket_entry(
     typed: @TypedSyntaxSideTable,
     bucket: u64
 ) -> u16
-    requires bucket < TYPE_HASH_BUCKETS
-{
+    requires bucket < TYPE_HASH_BUCKETS {
     let word: u32 = typed.field_application_buckets[bucket];
     transition (word >> 16u32) == (typed.field_application_epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -570,8 +568,7 @@ public machine rebuild_field_application_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -592,8 +589,7 @@ machine index_appended_field_application(
     receiver: u32,
     symbol: u32
 )
-    requires slot < MAX_TYPES
-{
+    requires slot < MAX_TYPES {
     transition {
         typed.field_application_epoch == 0u16 && slot == 0u64 -> {
             typed.field_application_epoch = 1u16;
@@ -655,8 +651,7 @@ public machine applied_field_type(
         steps: u64
     ) -> u32
         requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps
-    {
+        terminates by TYPE_HASH_BUCKETS - steps {
         transition steps == TYPE_HASH_BUCKETS {
             true -> TYPE_NONE,
             false -> {
@@ -682,8 +677,7 @@ public machine applied_field_type(
         slot: u64
     ) -> u32
         requires slot <= MAX_TYPES
-        terminates by MAX_TYPES - slot
-    {
+        terminates by MAX_TYPES - slot {
         transition {
             slot >= typed.field_application_count || slot >= typed.field_applications.length -> TYPE_NONE,
             typed.field_applications[slot].receiver == receiver && typed.field_applications[slot].symbol == symbol -> typed.field_applications[slot].type_id,
@@ -725,8 +719,7 @@ public machine case_matches_subject(
         subject: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         let kind: u8 = type_kind(pool, subject);
         transition {
             kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE -> type_data_a(pool, subject),
@@ -798,8 +791,7 @@ public machine reference_carrier(
         subject: u32,
         fuel: u64
     ) -> u32
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel > 0 && type_kind(pool, subject) == TY_KIND_REFERENCE {
             true -> peel(pool, type_data_a(pool, subject), fuel - 1),
             false -> subject
@@ -1009,8 +1001,7 @@ machine boundary_bucket(
     receiver: u32,
     member_arguments: u32
 ) -> u64
-    ensures result < TYPE_HASH_BUCKETS
-{
+    ensures result < TYPE_HASH_BUCKETS {
     let a: u64 = mix_type_hash(((symbol as u64) << 32u64) | (receiver as u64));
     mix_type_hash(a ^ mix_type_hash(member_arguments as u64)) & TYPE_HASH_MASK
 }
@@ -1025,8 +1016,7 @@ machine boundary_bucket_entry(
     typed: @TypedSyntaxSideTable,
     bucket: u64
 ) -> u16
-    requires bucket < TYPE_HASH_BUCKETS
-{
+    requires bucket < TYPE_HASH_BUCKETS {
     let word: u32 = typed.boundary_buckets[bucket];
     transition (word >> 16u32) == (typed.boundary_epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -1054,8 +1044,7 @@ machine insert_boundary_bucket(
     start_bucket: u64,
     app_id: u32
 )
-    requires buckets.length == TYPE_HASH_BUCKETS && start_bucket < TYPE_HASH_BUCKETS
-{
+    requires buckets.length == TYPE_HASH_BUCKETS && start_bucket < TYPE_HASH_BUCKETS {
     place(buckets, epoch, app_id, start_bucket, 0u64)
 
     machine place(
@@ -1066,8 +1055,7 @@ machine insert_boundary_bucket(
         steps: u64
     )
         requires buckets.length == TYPE_HASH_BUCKETS && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps
-    {
+        terminates by TYPE_HASH_BUCKETS - steps {
         transition steps == TYPE_HASH_BUCKETS {
             true -> {},
             false -> {
@@ -1101,8 +1089,7 @@ public machine rebuild_boundary_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -1124,8 +1111,7 @@ machine index_retained_boundary(
     receiver: u32,
     member_arguments: u32
 )
-    requires slot < MAX_TYPES
-{
+    requires slot < MAX_TYPES {
     transition {
         typed.boundary_epoch == 0u16 && slot == 0u64 -> {
             typed.boundary_epoch = 1u16;
@@ -1165,8 +1151,7 @@ public machine find_boundary_application(
         steps: u64
     ) -> u32
         requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps
-    {
+        terminates by TYPE_HASH_BUCKETS - steps {
         transition steps == TYPE_HASH_BUCKETS {
             true -> 0u32,
             false -> {
@@ -1194,8 +1179,7 @@ public machine find_boundary_application(
         index: u64
     ) -> u32
         requires index <= MAX_TYPES
-        terminates by MAX_TYPES - index
-    {
+        terminates by MAX_TYPES - index {
         transition {
             index >= typed.boundary_count || index >= typed.boundary_applications.length -> 0,
             typed.boundary_applications[index].symbol == symbol && typed.boundary_applications[index].receiver == receiver && typed.boundary_applications[index].member_arguments == member_arguments ->
@@ -1440,8 +1424,7 @@ machine same_arguments(
         index: u64
     ) -> bool
         requires index <= a.length
-        terminates by a.length - index
-    {
+        terminates by a.length - index {
         transition {
             index == a.length -> index == b.length,
             index >= b.length || a[index] != b[index] -> false,
@@ -1458,8 +1441,7 @@ machine same_type(
     b: u32,
     c: u32
 ) -> bool
-    requires slot < MAX_TYPES
-{
+    requires slot < MAX_TYPES {
     transition {
         pool.kind[slot] != kind -> false,
         kind == TY_KIND_MACHINE -> pool.data_c[slot] == c && pool.data_b[slot] == b && same_arguments(pool, pool.data_a[slot], a, b),
@@ -1516,8 +1498,7 @@ machine closed_argument(
         boundary: bool
     ) -> u32
         requires slot < limit && limit <= MAX_TYPES && limit <= closed.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         let kind: u8 = pool.kind[slot];
         let a: u64 = pool.data_a[slot] as u64;
         let b: u32 = pool.data_b[slot];
@@ -1552,8 +1533,7 @@ machine closed_argument(
         index: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             index >= pool.args.length || index >= (pool.args_count as u64) -> false,
@@ -1620,8 +1600,7 @@ data LengthProbeResult [copy] {
 machine length_bucket(
     length: FixedArrayLength
 ) -> u64
-    ensures result < TYPE_HASH_BUCKETS
-{
+    ensures result < TYPE_HASH_BUCKETS {
     let h: u64 = match length {
         FixedArrayLength::Missing -> 0u64,
         FixedArrayLength::Literal { value } -> mix_type_hash(1u64 ^ mix_type_hash(value)),
@@ -1636,8 +1615,7 @@ machine length_bucket_entry(
     pool: @TypePool,
     bucket: u64
 ) -> u16
-    requires bucket < TYPE_HASH_BUCKETS
-{
+    requires bucket < TYPE_HASH_BUCKETS {
     let word: u32 = pool.length_buckets[bucket];
     transition (word >> 16u32) == (pool.length_epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -1664,8 +1642,7 @@ machine probe_length(
     length: FixedArrayLength,
     limit: u64
 ) -> LengthProbeResult
-    requires limit <= MAX_TYPES
-{
+    requires limit <= MAX_TYPES {
     probe(pool, length, limit, length_bucket(length), 0u64)
 
     machine probe(
@@ -1676,8 +1653,7 @@ machine probe_length(
         steps: u64
     ) -> LengthProbeResult
         requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps
-    {
+        terminates by TYPE_HASH_BUCKETS - steps {
         transition steps == TYPE_HASH_BUCKETS {
             true -> LengthProbeResult { found: false, slot: limit, bucket: TYPE_HASH_BUCKETS },
             false -> {
@@ -1715,8 +1691,7 @@ public machine rebuild_length_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -1806,8 +1781,7 @@ machine hash_type_words(
     offset: u64
 ) -> u64
     requires offset <= args.length
-    terminates by args.length - offset
-{
+    terminates by args.length - offset {
     transition offset < args.length {
         true -> hash_type_words(mix_type_hash(acc ^ (args[offset] as u64)), args, offset + 1u64),
         false -> acc
@@ -1859,8 +1833,7 @@ machine type_bucket_entry(
     pool: @TypePool,
     bucket: u64
 ) -> u16
-    requires bucket < TYPE_HASH_BUCKETS
-{
+    requires bucket < TYPE_HASH_BUCKETS {
     let word: u32 = pool.buckets[bucket];
     transition (word >> 16u32) == (pool.epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -1897,8 +1870,7 @@ machine probe_type_row(
     hash: u32,
     limit: u64
 ) -> TypeProbeResult
-    requires limit <= MAX_TYPES
-{
+    requires limit <= MAX_TYPES {
     probe(pool, kind, data_a, data_b, data_c, hash, limit, (hash as u64) & TYPE_HASH_MASK, 0u64)
 
     machine probe(
@@ -1913,8 +1885,7 @@ machine probe_type_row(
         steps: u64
     ) -> TypeProbeResult
         requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps
-    {
+        terminates by TYPE_HASH_BUCKETS - steps {
         transition steps == TYPE_HASH_BUCKETS {
             true -> TypeProbeResult { found: false, type_id: TYPE_NONE, bucket: TYPE_HASH_BUCKETS },
             false -> {
@@ -1952,8 +1923,7 @@ public machine rebuild_type_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -2078,8 +2048,7 @@ public machine find_type(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> TYPE_NONE,
             true ->
@@ -2132,8 +2101,7 @@ public machine find_generic_instance(
             offset: u64
         ) -> bool
             requires offset <= args.length && start <= pool.args.length && args.length <= pool.args.length - start
-            terminates by args.length - offset
-        {
+            terminates by args.length - offset {
             transition offset < args.length {
                 false -> true,
                 true ->
@@ -2155,8 +2123,7 @@ public machine find_generic_instance(
         steps: u64
     ) -> u32
         requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
-        terminates by TYPE_HASH_BUCKETS - steps
-    {
+        terminates by TYPE_HASH_BUCKETS - steps {
         transition steps == TYPE_HASH_BUCKETS {
             true -> TYPE_NONE,
             false -> {
@@ -2184,8 +2151,7 @@ public machine find_generic_instance(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= MAX_TYPES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> TYPE_NONE,
             true ->

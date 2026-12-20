@@ -10,16 +10,14 @@ public trait PackedSimdAndCryptoLoweringTests {
 public data PackedSimdAndCryptoLoweringTestFn = machine() crashes? Trap;
 
 public machine run_packed_simd_and_crypto_lowering_test<const Test: PackedSimdAndCryptoLoweringTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -30,8 +28,7 @@ machine assert_true(
 
 public machine test_crypto_rounds_and_lane_records()
     satisfies PackedSimdAndCryptoLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let aes: |ps|::CryptoRoundPlan = |ps|::plan_crypto_round(|ps|::CryptoRoundKind::AesEncrypt, true, false, true, false, 2u64);
     assert_true(aes.admitted && aes.lane_bits == 8u64 && aes.lane_count == 16u64 && aes.input_count == 2u64 && aes.total_operands == 3u64);
 
@@ -52,8 +49,7 @@ public machine test_crypto_rounds_and_lane_records()
 
 public machine test_f32x8_int256_and_128_register_routes()
     satisfies PackedSimdAndCryptoLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let splat_avx: |ps|::F32x8LoweringPlan = |ps|::plan_f32x8_lowering(|ps|::F32x8OpKind::Splat, true);
     assert_true(splat_avx.input_count == 1u64 && splat_avx.input_bytes == 4u64 && splat_avx.result_bytes == 32u64 && splat_avx.uses_vector256
         && splat_avx.fallback_halves == 0u64);
@@ -107,8 +103,7 @@ public machine test_f32x8_int256_and_128_register_routes()
 
 public machine test_wide_512_dispatch_and_argument_preconditions()
     satisfies PackedSimdAndCryptoLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ps|::validate_packed_argument_preconditions(true, 10u64, 11u64, 32u64, 32u64));
     assert_true(!|ps|::validate_packed_argument_preconditions(false, 10u64, 11u64, 32u64, 32u64));
     assert_true(!|ps|::validate_packed_argument_preconditions(true, 10u64, 10u64, 32u64, 32u64));
@@ -162,8 +157,7 @@ public machine test_wide_512_dispatch_and_argument_preconditions()
 
 public machine test_packed_simd_and_crypto_lowering_entrypoints()
     satisfies PackedSimdAndCryptoLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // packed_integer_and_float
     let st: |pif|::EmissionState = |psep|::initial_emission_state(7u32);
     assert_true(st.next_virtual_register == 7u32 && st.instruction_count == 0u64);

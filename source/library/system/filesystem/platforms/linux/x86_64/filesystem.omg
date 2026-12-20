@@ -11,8 +11,7 @@ StatLayout satisfies |layout|::Layout<StatRecord> {
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget
     ) -> |layout|::LayoutPlan
-        reaches none
-    {
+        reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,
@@ -146,80 +145,79 @@ LinuxX8664PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
     machine encode_open_options(
         filesystem: @mutable |adapter|::PosixFilesystem
     )
-        reaches none
-    {
+        reaches none {
         |linux_fs|::linux_posix_encode_open_options(filesystem)
     }
+
     machine decode_metadata(
         filesystem: @mutable |adapter|::PosixFilesystem
     ) -> |filesystem|::MetadataResult
-        reaches none
-    {
+        reaches none {
         linux_x86_64_posix_decode_metadata(filesystem)
     }
+
     machine permission_bits(
         filesystem: @|adapter|::PosixFilesystem
     ) -> u32
-        reaches none
-    {
+        reaches none {
         linux_x86_64_posix_permission_bits(filesystem)
     }
+
     machine decode_directory_kind(
         filesystem: @mutable |adapter|::PosixFilesystem
     ) -> |adapter|::PosixDirectoryKind
-        reaches none
-    {
+        reaches none {
         linux_x86_64_posix_decode_directory_kind(filesystem)
     }
+
     machine metadata_no_follow_flag(
     ) -> i32
-        reaches none
-    {
+        reaches none {
         |linux_fs|::linux_posix_metadata_no_follow_flag()
     }
+
     machine directory_type_offset(
     ) -> u64
         ensures result >= 18 && result <= 20
-        reaches none
-    {
+        reaches none {
         |linux_fs|::linux_posix_directory_type_offset()
     }
+
     machine directory_name_offset(
     ) -> u64
         ensures result >= 19 && result <= 21
-        reaches none
-    {
+        reaches none {
         |linux_fs|::linux_posix_directory_name_offset()
     }
+
     machine remove_directory_flag(
     ) -> i32
-        reaches none
-    {
+        reaches none {
         |linux_fs|::linux_posix_remove_directory_flag()
     }
+
     machine directory_open_flags(
     ) -> i32
-        reaches none
-    {
+        reaches none {
         linux_x86_64_posix_directory_open_flags()
     }
+
     machine directory_descent_flags(
     ) -> i32
-        reaches none
-    {
+        reaches none {
         linux_x86_64_posix_directory_descent_flags()
     }
+
     machine error_kind(
         code: i32
     ) -> |filesystem|::ErrorKind
-        reaches none
-    {
+        reaches none {
         |linux_fs|::linux_posix_error_kind(code)
     }
+
     machine would_block_error(
     ) -> i32
-        reaches none
-    {
+        reaches none {
         |linux_fs|::linux_posix_would_block_error()
     }
 }

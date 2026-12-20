@@ -117,8 +117,7 @@ machine rotate_right(
     word: u32,
     count: u32
 ) -> u32
-    requires count > 0u32 && count < 32u32
-{
+    requires count > 0u32 && count < 32u32 {
     let complement: u32 = 32u32 - count;
     let high_bits: u32 in |numeric_policy|::Wrapping = (word as + |numeric_policy|::Wrapping) << complement;
     (word >> count) | (high_bits as - |numeric_policy|::Wrapping)

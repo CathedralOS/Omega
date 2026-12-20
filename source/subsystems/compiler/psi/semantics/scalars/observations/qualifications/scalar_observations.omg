@@ -86,8 +86,7 @@ public machine find_obs_type_loop(
     idx: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count || idx >= types.length) {
         true -> count,
         false -> {
@@ -119,8 +118,7 @@ public machine scalar_read_endpoint_loop(
     current_type: u64
 ) -> ReadEndpointResult
     requires idx <= step_count
-    terminates by step_count - idx
-{
+    terminates by step_count - idx {
     transition (idx >= step_count || idx >= steps.length) {
         true -> {
             transition (is_scalar) {

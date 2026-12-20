@@ -16,8 +16,7 @@ public data EntryWrapperTestBufs {
 public data EntryWrapperTestFn = machine(bufs: @mutable EntryWrapperTestBufs) crashes? Trap;
 
 public machine with_entry_wrapper_bufs<const Test: EntryWrapperTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: EntryWrapperTestBufs;
     Test(@mutable bufs);
 }
@@ -33,8 +32,7 @@ machine require_ok(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         _ -> {
@@ -47,8 +45,7 @@ public machine test_wasm_f64_const_codec_and_peephole_float_drops(
     bufs: @mutable EntryWrapperTestBufs
 )
     satisfies WasmEntryWrapperTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Canonical binary encoding of OP_F64_CONST (0x44 + 8 little-endian IEEE-754 bytes for 1.0 = 0x3FF0000000000000).
     let f64_one: |am|::WasmOp = |am|::wasm_op_i64(|am|::OP_F64_CONST, 0x3FF0000000000000u64);
     let e_f64: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, f64_one);
@@ -74,8 +71,7 @@ public machine test_wasm_entry_wrapper_materialized_extents_and_epilogues(
     bufs: @mutable EntryWrapperTestBufs
 )
     satisfies WasmEntryWrapperTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two 16-byte Extent slots on wasm32 (`frame_bytes = 32`, `init_extent_base = true`).
     bufs.param_types[0u64] = |am|::VALTYPE_I32;
     bufs.param_types[1u64] = |am|::VALTYPE_I32;

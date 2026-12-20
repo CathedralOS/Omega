@@ -66,8 +66,7 @@ public machine bind(
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs
 ) -> |pages|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     let length: u64 = inputs.prepared.byte_count;
     let files: u64 = inputs.prepared.file_count;
     let slots: u64 = plan.dependency_count;
@@ -131,8 +130,7 @@ public machine bind(
         index: u64
     ) -> bool
         requires index <= generations.length
-        terminates by generations.length - index
-    {
+        terminates by generations.length - index {
         transition {
             index == generations.length -> true,
             index >= inputs.files.length || index > additional.length -> false,
@@ -172,8 +170,7 @@ machine checkout_roots(
     slot: u64
 ) -> bool
     requires slot <= roots.length
-    terminates by roots.length - slot
-{
+    terminates by roots.length - slot {
     transition {
         slot == roots.length -> true,
         !directory_root(|children|::installed(children, slot), inventory, used, @mutable roots[slot]) -> false,

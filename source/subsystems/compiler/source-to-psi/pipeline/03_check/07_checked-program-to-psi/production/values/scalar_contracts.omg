@@ -38,8 +38,7 @@ machine has_require(
     prop: |facts|::ScalarContractProp
 ) -> bool
     requires start <= end, end <= input.contract_requires.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition {
         start == end -> false,
         same_prop(input.contract_requires[start], prop) -> true,
@@ -134,8 +133,7 @@ machine emit_param_ranges(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool
     requires offset <= param_count
-    terminates by param_count - offset
-{
+    terminates by param_count - offset {
     transition offset >= param_count {
         true -> true,
         false -> {
@@ -223,8 +221,7 @@ machine emit_param_comparisons(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool
     requires index <= limit, limit <= program.comparisons.length
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition index == 0u64 && |ir|::comparison_index_ready(program) {
         true ->
             walk_chain(
@@ -254,8 +251,7 @@ machine emit_param_comparisons(
         fuel: u64,
         input: @mutable |codec|::CanonicalPublishInput
     ) -> bool
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             slot_one_based == 0u64 -> true,
             fuel == 0u64 || slot_one_based > program.comparisons.length -> false,
@@ -302,8 +298,7 @@ machine emit_param_comparisons(
         input: @mutable |codec|::CanonicalPublishInput
     ) -> bool
         requires index <= limit, limit <= program.comparisons.length
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index >= limit {
             true -> true,
             false -> {
@@ -536,8 +531,7 @@ machine block_ops_in_codec_guarantee_fragment(
     positive_lower: bool
 ) -> bool
     requires offset <= op_count
-    terminates by op_count - offset
-{
+    terminates by op_count - offset {
     let slot: u64 = first_op +| offset;
     transition {
         offset == op_count -> true,
@@ -566,8 +560,7 @@ machine return_sources(
     positive_lower: bool,
     sources: ReturnSources
 ) -> ReturnSources
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> sources,
         first >= input.blocks.rows.length || remaining > input.blocks.rows.length - first -> ReturnSources { .. },
@@ -648,8 +641,7 @@ machine return_sources(
         remaining: u64,
         value: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let index: u64 = first +| (remaining -| 1);
         transition {
             remaining == 0 || index >= input.op_count || index >= input.ops.length -> false,

@@ -420,8 +420,7 @@ machine operation_position(
     remaining: u64,
     count: u32
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> count,
         false ->
@@ -600,8 +599,7 @@ machine next_work(
     stack: @mutable LowerWorkStack,
     top: u64
 ) -> LowerWorkItem
-    requires top < WORKLIST_CAP
-{
+    requires top < WORKLIST_CAP {
     let cursor: LowerWorkItem = stack.items[top];
     let index: u32 = cursor.handle.arena_index;
     match cursor.remaining > 1 && index < 4294967295 {
@@ -682,8 +680,7 @@ machine append_value_arguments(
         offset: u64
     ) -> bool
         requires offset <= arguments.length
-        terminates by arguments.length - offset
-    {
+        terminates by arguments.length - offset {
         transition offset == arguments.length {
             true -> true,
             false -> {
@@ -796,8 +793,7 @@ machine append_call_args_from_span(
         program: @mutable |lpir|::LoweredProgram
     )
         requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && |lpir|::is_ok(program) {
             true -> {
                 let argument: |rel|::PageHandle = tables.expressions.expression_handles[base + offset];
@@ -890,8 +886,7 @@ machine emit_literal(
         ordered: @mutable [u32]
     ) -> bool
         requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             false -> {
@@ -957,8 +952,7 @@ machine emit_literal(
         limit: u64,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-    {
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS {
         match slot == 0 && |rside|::child_list_ready(resolved) {
             true ->
                 walk_children(
@@ -991,8 +985,7 @@ machine emit_literal(
         slot: u64,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires slot < |rside|::MAX_SYMBOLS
-    {
+        requires slot < |rside|::MAX_SYMBOLS {
         let operand: u32 = match {
             operands[slot] != |lpir|::VALUE_NONE -> operands[slot],
             zero_omitted -> omitted_field(tables, resolved, typed, block, variant, slot, program),
@@ -1021,8 +1014,7 @@ machine emit_literal(
         program: @mutable |lpir|::LoweredProgram
     )
         requires limit <= |rside|::MAX_SYMBOLS
-        terminates by remaining
-    {
+        terminates by remaining {
         transition symbol != |rside|::SYMBOL_NONE && remaining > 0 && |lpir|::is_ok(program) {
             false -> {},
             true -> {
@@ -1063,8 +1055,7 @@ machine emit_literal(
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit && |lpir|::is_ok(program) {
             false -> {},
             true -> {
@@ -1086,8 +1077,7 @@ machine emit_literal(
         slot: u64,
         program: @mutable |lpir|::LoweredProgram
     ) -> u32
-        requires slot < |rside|::MAX_SYMBOLS
-    {
+        requires slot < |rside|::MAX_SYMBOLS {
         let index: u64 = resolved.symbol_decl_index[slot] as u64;
         let field: |decl|::DataField = match {
             variant && index < tables.payload_field_count && index < tables.payload_fields.length -> tables.payload_fields[index],
@@ -1328,8 +1318,7 @@ machine bytes_eq_literal(
         index: u64
     ) -> bool
         requires left.length == right.length && index <= left.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition index < left.length {
             false -> true,
             true -> {
@@ -1545,8 +1534,7 @@ machine peel_callable_machine_type(
     ty: u32,
     fuel: u64
 ) -> u32
-    terminates by fuel
-{
+    terminates by fuel {
     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
     transition {
         ty == |tside|::TYPE_NONE || fuel == 0u64 -> |tside|::TYPE_NONE,
@@ -1607,8 +1595,7 @@ machine push_assembly_registers(
         requires base <= tables.statements.assembly.
         registers.length && remaining <= tables.statements.assembly.
         registers.length - base
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
@@ -1672,8 +1659,7 @@ machine finish_authored_assembly(
         requires offset <= count && base <= tables.statements.assembly.
         registers.length && count <= tables.statements.assembly.
         registers.length - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count || !|lpir|::is_ok(program) {
             true -> added,
             false -> {
@@ -1722,8 +1708,7 @@ machine finish_authored_assembly(
             requires offset <= count && base <= tables.statements.assembly.
             blocks.length && count <= tables.statements.assembly.
             blocks.length - base
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset == count || !|lpir|::is_ok(program) {
                 true -> {},
                 false -> {
@@ -1749,8 +1734,7 @@ machine finish_authored_assembly(
             program: @mutable |lpir|::LoweredProgram
         )
             requires offset <= count && base <= tables.statements.assembly.instructions.length && count <= tables.statements.assembly.instructions.length - base
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset == count || !|lpir|::is_ok(program) {
                 true -> {},
                 false -> {
@@ -1776,8 +1760,7 @@ machine finish_authored_assembly(
             program: @mutable |lpir|::LoweredProgram
         )
             requires offset <= count && base <= tables.statements.assembly.operands.length && count <= tables.statements.assembly.operands.length - base
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset == count || !|lpir|::is_ok(program) {
                 true -> {},
                 false -> {
@@ -1891,8 +1874,7 @@ machine can_zero_declaration(
     ty: u32,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u64 = reference.arena_index as u64;
     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
     let owner: u32 = |tside|::type_data_a(@typed.pool, ty);
@@ -3326,8 +3308,7 @@ machine schedule_captures(
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && |lpir|::is_ok(program) {
         false -> {},
         true -> {
@@ -3349,8 +3330,7 @@ machine reserve_tests(
     program: @mutable |lpir|::LoweredProgram,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1 && |lpir|::is_ok(program) {
         true -> {
             _ = |lpir|::append_block(program);
@@ -3371,8 +3351,7 @@ machine schedule_tests(
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || !|lpir|::is_ok(program) -> {},
         remaining > row.selectors.length || (base as u64) > 4294967295 - remaining -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
@@ -3623,8 +3602,7 @@ machine bind_domain_indices(
     program: @mutable |lpir|::LoweredProgram
 )
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition {
         offset == count || !|lpir|::is_ok(program) -> {},
         first == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -3737,8 +3715,7 @@ machine read_subject(
     fuel: u64,
     program: @mutable |lpir|::LoweredProgram
 ) -> u32
-    terminates by fuel
-{
+    terminates by fuel {
     transition {
         |tside|::type_kind(@typed.pool, type_id) != |tside|::TY_KIND_REFERENCE -> operand,
         fuel == 0 || !|lpir|::is_ok(program) -> {
@@ -3908,8 +3885,7 @@ machine drain_lower_worklist(
     program: @mutable |lpir|::LoweredProgram,
     fuel: u64
 ) -> u32
-    terminates by fuel
-{
+    terminates by fuel {
     transition fuel == 0u64 || stack.len == 0u64 || !|lpir|::is_ok(program) {
         true -> {
             match fuel == 0u64 && stack.len > 0u64 && |lpir|::is_ok(program) {
@@ -4627,8 +4603,7 @@ machine enqueue_nested_lower(
         program: @mutable |lpir|::LoweredProgram
     )
         requires offset <= count && base <= |machines|::MACHINE_PAGE_CAPACITY && count <= |machines|::MACHINE_PAGE_CAPACITY - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && |lpir|::is_ok(program) {
             true -> {
                 // The body walk pops the last sibling first. Push in reverse
@@ -4735,8 +4710,7 @@ machine is_recursive_inductive_type(
             owner: u32,
             slot: u64
         ) -> u32
-            terminates by 18446744073709551615u64 - slot
-        {
+            terminates by 18446744073709551615u64 - slot {
             transition {
                 slot >= resolved.symbol_parent.length || slot >= (resolved.symbol_count as u64) -> 0u32,
                 resolved.symbol_parent[slot] == owner -> (slot + 1u64) as u32,
@@ -4757,8 +4731,7 @@ machine is_recursive_inductive_type(
         incoming: @mutable [u32],
         fuel: u64
     ) -> bool
-        terminates by fuel
-    {
+        terminates by fuel {
         let member: u32 = next_member(resolved, owner, after);
         let owner_slot: u64 = (owner as u64) -| 1u64;
         let slot: u64 = (member as u64) -| 1u64;
@@ -4826,8 +4799,7 @@ machine is_proof_only_inductive_machine(
         count: u64
     ) -> bool
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition {
             offset == count -> false,
             first >= typed.pool.args.length || offset >= typed.pool.args.length - first -> false,
@@ -4883,8 +4855,7 @@ machine lower_single_machine(
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= count && count <= |pside|::MAX_SPECS
-        terminates by count - slot
-    {
+        terminates by count - slot {
         transition slot < count && |lpir|::is_ok(program) {
             false -> {},
             true -> {
@@ -4950,8 +4921,7 @@ public machine closed_instance(
     owner: u64,
     slot: u64
 ) -> bool
-    requires slot < |pside|::MAX_SPECS
-{
+    requires slot < |pside|::MAX_SPECS {
     let start: u64 = prepared.specs.arg_start[slot] as u64;
     let count: u64 = prepared.specs.arg_count[slot] as u64;
     let used: u64 = prepared.specs.type_args_count as u64;
@@ -5024,8 +4994,7 @@ public machine closed_instance(
         count: u64,
         plain_types: bool
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             start >= |pside|::MAX_SPEC_ARGS -> false,
@@ -5112,8 +5081,7 @@ machine same_regions(
     right: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         left == 0 || right == 0 || left > table.lifetime_count || right > table.lifetime_count || left > table.lifetimes.length || right > table.lifetimes.length ->
@@ -5150,8 +5118,7 @@ machine argument_regions(
     right: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         left == 0 || right == 0 || left > table.argument_count || right > table.argument_count || left > table.arguments.length || right > table.arguments.length ->
@@ -5427,8 +5394,7 @@ machine lower_instance(
         parameters: |rel|::PageHandleSpan,
         program: @mutable |lpir|::LoweredProgram
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || !|lpir|::is_ok(program) -> {},
             slot >= page.items.length || slot >= page.used as u64 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
@@ -5553,8 +5519,7 @@ machine lower_instance(
         program: @mutable |lpir|::LoweredProgram
     )
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && |lpir|::is_ok(program) {
             true -> {
                 let ordinary: u64 = span.count as u64;
@@ -5721,8 +5686,7 @@ public machine lower_machine_with_core(
         program: @mutable |lpir|::LoweredProgram,
         fuel: u64
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel == 0u64 || stack.len == 0u64 || !|lpir|::is_ok(program) {
             true -> {
                 match fuel == 0u64 && stack.len > 0u64 && |lpir|::is_ok(program) {

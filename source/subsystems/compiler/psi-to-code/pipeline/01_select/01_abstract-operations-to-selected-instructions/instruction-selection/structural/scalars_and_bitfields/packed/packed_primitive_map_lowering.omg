@@ -1136,8 +1136,7 @@ machine find_shuffle_fast_pattern_loop(
     idx: u64
 ) -> PackedShuffleFastPattern
     requires idx <= 10u64
-    terminates by 10u64 - idx
-{
+    terminates by 10u64 - idx {
     transition idx == 10u64 {
         true -> PackedShuffleFastPattern::None,
         false -> {

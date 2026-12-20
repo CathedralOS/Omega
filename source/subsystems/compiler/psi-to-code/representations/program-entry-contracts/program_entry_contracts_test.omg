@@ -18,25 +18,24 @@ public trait ProgramEntryContractsTests {
 public data ProgramEntryContractsTestFn = machine() crashes? Trap;
 
 public machine run_program_entry_contracts_test<const Test: ProgramEntryContractsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -53,8 +52,7 @@ machine digests_eq(
         i: u64
     ) -> bool
         requires i <= 32
-        terminates by 32 - i
-    {
+        terminates by 32 - i {
         transition i < 32 {
             true ->
                 match x[i] == y[i] {
@@ -68,8 +66,7 @@ machine digests_eq(
 
 public machine test_entry_signature_and_v4_identity()
     satisfies ProgramEntryContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ext: |es|::ExtentValueLayout = |es|::canonical_extent_layout();
     require_true(|es|::validate_extent_value_layout(ext) == |es|::SIG_OK);
     let bad_ext: |es|::ExtentValueLayout = |es|::ExtentValueLayout {
@@ -187,8 +184,7 @@ public machine test_entry_signature_and_v4_identity()
 
 public machine test_physical_receiver_and_storage_binding()
     satisfies ProgramEntryContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Physical contract validation (macOS ARM64: 4 params + 1 result)
     let p_spans: [|es|::TextSpan; 4] = [
         |es|::TextSpan { start: 0, len: 3 },
@@ -271,8 +267,7 @@ public machine test_physical_receiver_and_storage_binding()
 
 public machine test_wired_all_program_entry_contracts_entrypoints()
     satisfies ProgramEntryContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. entry_signature
     require_true(|pece|::pec_is_power_of_two_u16(8u16) && !|pece|::pec_is_power_of_two_u16(0u16));
     let ext: |es|::ExtentValueLayout = |pece|::pec_canonical_extent_layout();

@@ -79,8 +79,7 @@ public machine ev_enc_baseline_push_u8_ok(
     max_bytes: u64,
     value: u8
 ) -> bool
-    requires max_bytes <= 16u64
-{
+    requires max_bytes <= 16u64 {
     mutable buf: |enc_base|::WireBuf = |enc_base|::wire_buf_new(max_bytes);
     |enc_base|::wire_push_u8(@mutable buf, value);
     buf.status == |enc_base|::ENC_OK && buf.len == 1u64
@@ -142,16 +141,14 @@ public machine ev_enc_policy_row_slice_builder_finish(
     rows: @mutable [|enc_rows|::ProjectedRow]
 ) -> u8
     requires b.row_count <= rows.length
-    ensures b.row_count <= rows.length
-{
+    ensures b.row_count <= rows.length {
     |enc_rows|::row_slice_builder_finish(b, rows)
 }
 
 public machine ev_rec_clauses_cursor_finish_ok(
     len: u64
 ) -> bool
-    requires len <= 64u64
-{
+    requires len <= 64u64 {
     mutable bytes: [u8; 64];
     let cursor: |rec_cl|::ByteCursor = |rec_cl|::cursor_new(bytes, len);
     |rec_cl|::cursor_finish(cursor) == |rec_cl|::REC_OK
@@ -167,8 +164,7 @@ public machine ev_rec_clauses_slice_cursor_finish_ok(
 public machine ev_rec_terminal_cursor_finish_ok(
     len: u64
 ) -> bool
-    requires len <= 128u64
-{
+    requires len <= 128u64 {
     mutable bytes: [u8; 128];
     let cursor: |rec_term|::RecCursor = |rec_term|::cursor_new(bytes, len);
     |rec_term|::cursor_finish(cursor) == |rec_term|::REC_OK
@@ -219,8 +215,7 @@ public machine ev_val_provider_normalized_lifetime_partition(
     partition: @[u32],
     count: u64
 ) -> bool
-    requires count <= partition.length
-{
+    requires count <= partition.length {
     |val_prov|::is_normalized_lifetime_partition(partition, count)
 }
 
@@ -229,8 +224,7 @@ public machine ev_val_public_matches_lifetime_partition(
     partition: @[u32],
     entry_count: u64
 ) -> bool
-    requires entry_count <= arguments.length && entry_count <= partition.length
-{
+    requires entry_count <= arguments.length && entry_count <= partition.length {
     |val_pub|::matches_normalized_lifetime_partition(arguments, partition, entry_count)
 }
 
@@ -354,8 +348,7 @@ public machine ev_dir_validate_structural_scalar_with_scratch(
     work_depths: @mutable [u64],
     step_budget: u64
 ) -> u8
-    requires initial_depth <= |dir_rce|::MAX_STRUCTURAL_NESTING
-{
+    requires initial_depth <= |dir_rce|::MAX_STRUCTURAL_NESTING {
     |dir_rce|::validate_structural_scalar_with_scratch(
         scalar_nodes,
         path_segments,
@@ -382,8 +375,7 @@ public machine ev_dir_validate_structural_boolean_with_scratch(
     bool_step_budget: u64,
     scalar_step_budget: u64
 ) -> u8
-    requires initial_depth <= |dir_rce|::MAX_STRUCTURAL_NESTING
-{
+    requires initial_depth <= |dir_rce|::MAX_STRUCTURAL_NESTING {
     |dir_rce|::validate_structural_boolean_with_scratch(
         boolean_nodes,
         scalar_nodes,

@@ -14,8 +14,7 @@ machine require_ok(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -31,8 +30,7 @@ machine put_u32(
 ) -> u64
     requires buffer.length >= 4u64 && cursor <= buffer.length - 4u64
     ensures result == cursor + 4u64 && result <= buffer.length
-    reaches none
-{
+    reaches none {
     buffer[cursor] = (field_value & 255u32) as u8;
     buffer[cursor + 1u64] = ((field_value >> 8u32) & 255u32) as u8;
     buffer[cursor + 2u64] = ((field_value >> 16u32) & 255u32) as u8;
@@ -48,8 +46,7 @@ machine put_zeroes(
     requires byte_count <= buffer.length && cursor <= buffer.length - byte_count
     ensures result == cursor + byte_count && result <= buffer.length
     reaches none
-    terminates by byte_count
-{
+    terminates by byte_count {
     transition byte_count == 0u64 {
         true -> cursor,
         false -> {
@@ -67,8 +64,7 @@ machine put_u32_checked(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(buffer.length >= 4u64 && cursor <= buffer.length - 4u64);
     put_u32(buffer, cursor, field_value)
 }
@@ -81,8 +77,7 @@ machine put_zeroes_checked(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(byte_count <= buffer.length && cursor <= buffer.length - byte_count);
     put_zeroes(buffer, cursor, byte_count)
 }
@@ -96,8 +91,7 @@ machine copy_bytes_at(
     requires index <= source.length && cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     transition index < source.length && cursor < buffer.length {
         false -> cursor,
         true -> {
@@ -115,8 +109,7 @@ machine put_len_bytes(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(buffer.length >= 4u64 && cursor <= buffer.length - 4u64 && payload.length <= 4096u64);
     let after_len: u64 = put_u32(buffer, cursor, payload.length as u32);
     require_ok(payload.length <= buffer.length - after_len);
@@ -133,8 +126,7 @@ machine put_regular_file_snapshot(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     let after_kind: u64 = put_u32_checked(buffer, cursor, |standalone|::SNAPSHOT_REGULAR_FILE);
     let after_path: u64 = put_len_bytes(buffer, after_kind, file_path);
     let after_exec: u64 = put_u32_checked(buffer, after_path, exec_flag);
@@ -149,8 +141,7 @@ machine put_named_workspace_identity(
     requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     let after_name: u64 = put_len_bytes(buffer, cursor, package_name);
     // Lineage payload: family=LINEAGE_WORKSPACE(3), 32-byte digest, length-prefixed path.
     let name_len: u64 = package_name.length;
@@ -182,8 +173,7 @@ machine put_ocreq_header_and_invocation(
     requires buffer.length >= 2048u64 && subject_end >= 16u64 && subject_end <= 1800u64 && target_name.length <= 64u64
     ensures result <= buffer.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     buffer[0u64] = 79u8;
     buffer[1u64] = 67u8;
     buffer[2u64] = 82u8;
@@ -211,8 +201,7 @@ machine build_single_file_ocreq(
     requires buffer.length >= 2048u64 && source_bytes.length <= 512u64 && target_name.length <= 64u64
     ensures result <= buffer.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 1u32);
     let after_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_ANONYMOUS);
     let after_build: u64 = put_u32_checked(buffer, after_owner, |standalone|::BUILD_DEFAULT);
@@ -243,8 +232,7 @@ machine build_two_file_single_pkg_ocreq(
     requires buffer.length >= 2048u64
     ensures result <= buffer.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 1u32);
     let after_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_ANONYMOUS);
     let after_build: u64 = put_u32_checked(buffer, after_owner, |standalone|::BUILD_DEFAULT);
@@ -276,8 +264,7 @@ machine build_two_package_ocreq(
     requires buffer.length >= 2048u64
     ensures result <= buffer.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 2u32);
     // Package 0: named dependency `my-lib` (ROLE_PACKAGE).
     let p0_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_NAMED);
@@ -343,8 +330,7 @@ machine contains_byte(
 ) -> bool
     requires index <= bytes.length
     reaches none
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index == bytes.length {
         true -> false,
         false -> {
@@ -362,8 +348,7 @@ machine check_framing_and_single_file(
     request_buffer: @mutable [u8]
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Malformed prefix ("OCRX"): rejects at offset 3 with OCOUT V1 Reject frame (exit 1).
     let bad_magic: [u8; 4] = [79u8, 67u8, 82u8, 88u8];
     let bad_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@bad_magic[..], false, workspace, response);
@@ -499,8 +484,7 @@ machine check_multi_file_same_package(
     request_buffer: @mutable [u8]
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
-    crashes? Trap
-{
+    crashes? Trap {
     // 8. Positive multi-file same-package twin: `main.omg` imports `helper.omg` and emits an Alpha tape.
     let mf_len: u64 = build_two_file_single_pkg_ocreq(
         request_buffer,
@@ -530,8 +514,7 @@ machine check_cross_package_and_refusals(
     request_buffer: @mutable [u8]
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
-    crashes? Trap
-{
+    crashes? Trap {
     // 10. Positive cross-package + demand-driven deferral + ignored Build edge twin.
     let xp_len: u64 = build_two_package_ocreq(
         request_buffer,
@@ -664,8 +647,7 @@ public data AlphaEntryTestBufs {
 public data AlphaEntryAggregateTestFn = machine(bufs: @mutable AlphaEntryTestBufs) crashes? Trap;
 
 public machine with_alpha_entry_bufs<const Test: AlphaEntryAggregateTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: AlphaEntryTestBufs;
     Test(@mutable bufs);
 }
@@ -682,8 +664,7 @@ machine assert_alpha_tape_compiles(
     source_bytes: @[u8]
 )
     requires source_bytes.length <= 512u64
-    crashes? Trap
-{
+    crashes? Trap {
     let req_len: u64 = build_single_file_ocreq(@mutable bufs.request_buffer[..], true, source_bytes, "alpha_bootstrap");
     let out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
         @bufs.request_buffer[..req_len],
@@ -700,8 +681,7 @@ public machine test_alpha_entry_record_two_word_return(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Records: construction, field read/write, passing & 2-word direct return (R0/R9) -> exit 44.
     assert_alpha_tape_compiles(
         bufs,
@@ -713,8 +693,7 @@ public machine test_alpha_entry_record_three_word_sret(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Records: 3-word indirect sret return (> 16 bytes via R0) -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
@@ -726,8 +705,7 @@ public machine test_alpha_entry_record_mutable_borrow(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mutable record borrow across machine call -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
@@ -739,8 +717,7 @@ public machine test_alpha_entry_tagged_sum_dispatch(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Tagged sum: case construction, match discriminant dispatch, payload reads -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
@@ -752,8 +729,7 @@ public machine test_alpha_entry_fixed_array(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fixed array [u8; 4]: construction, .length, and indexed reads -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
@@ -765,8 +741,7 @@ public machine test_alpha_entry_slice_loop(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Slice @[u8]: view creation, .length, and indexed reads -> exit 42.
     assert_alpha_tape_compiles(
         bufs,
@@ -778,8 +753,7 @@ public machine test_alpha_entry_five_file_import_chain(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Five-file import chain (main -> m1 -> m2 -> m3 -> m4) proves alpha_entry scales
     // beyond the default 3-page MultiFileCompileWorkspace limit.
     mutable c: u64 = 16u64;
@@ -825,8 +799,7 @@ public machine test_alpha_entry_five_file_import_chain(
 
 public machine test_alpha_entry_e2e_compile_and_fail_closed()
     satisfies AlphaEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |entry|::AlphaCompileWorkspace;
     mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
     mutable request_buffer: [u8; 2048];

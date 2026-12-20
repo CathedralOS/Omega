@@ -218,8 +218,7 @@ public machine project_native_callback_arguments(
     occurrences: @[CallbackOccurrence],
     occurrence_count: u64
 ) -> ProjectionResult
-    requires application_count <= applications.length, placement_count <= placements.length, placement_count <= MAX_PLACEMENTS, occurrence_count <= occurrences.length, occurrence_count <= MAX_OCCURRENCES
-{
+    requires application_count <= applications.length, placement_count <= placements.length, placement_count <= MAX_PLACEMENTS, occurrence_count <= occurrences.length, occurrence_count <= MAX_OCCURRENCES {
     mutable out: ProjectionResult;
     transition occurrence_count == 0 {
         true -> {
@@ -261,8 +260,7 @@ public machine project_native_callback_arguments(
         result_state: @mutable ProjectionResult
     )
         requires application_count <= applications.length, placement_count <= placements.length, placement_count <= seen_placements.length, occurrence_count <= occurrences.length, occurrence_count <= MAX_OCCURRENCES, step_index <= occurrence_count
-        terminates by occurrence_count - step_index
-    {
+        terminates by occurrence_count - step_index {
         transition step_index < occurrence_count {
             true -> {
                 let occurrence: CallbackOccurrence = occurrences[step_index];
@@ -427,8 +425,7 @@ public machine prepare_callback_entries(
         slot_index: u64
     )
         requires slot_count <= values.length, slot_index <= slot_count
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             true -> {
                 values[slot_index] = slot_index;
@@ -443,8 +440,7 @@ public machine prepare_callback_entries(
         order: @[u64],
         machine_count: u64
     ) -> bool
-        requires machine_count <= order.length, machine_count <= MAX_MACHINES
-    {
+        requires machine_count <= order.length, machine_count <= MAX_MACHINES {
         match machine_count <= 1 {
             true -> true,
             _ -> check_machine_pair_order(context, order, machine_count, 1)
@@ -457,8 +453,7 @@ public machine prepare_callback_entries(
             item_index: u64
         ) -> bool
             requires machine_count <= order.length, machine_count <= MAX_MACHINES, item_index >= 1, item_index <= machine_count
-            terminates by machine_count - item_index
-        {
+            terminates by machine_count - item_index {
             transition item_index < machine_count {
                 true -> {
                     let previous_slot: u64 = order[item_index - 1];
@@ -480,8 +475,7 @@ public machine prepare_callback_entries(
         item_index: u64
     )
         requires machine_count <= order.length, machine_count <= MAX_MACHINES, item_index >= 1, item_index <= machine_count
-        terminates by machine_count - item_index
-    {
+        terminates by machine_count - item_index {
         transition item_index < machine_count {
             true -> {
                 let key_slot_index: u64 = order[item_index];
@@ -498,8 +492,7 @@ public machine prepare_callback_entries(
             key_slot_index: u64
         )
             requires insert_index < order.length
-            terminates by insert_index
-        {
+            terminates by insert_index {
             transition insert_index > 0 {
                 true -> {
                     let previous_slot: u64 = order[insert_index - 1];
@@ -527,8 +520,7 @@ public machine prepare_callback_entries(
         item_index: u64
     ) -> bool
         requires machine_count <= order.length, machine_count <= MAX_MACHINES, item_index >= 1, item_index <= machine_count
-        terminates by machine_count - item_index
-    {
+        terminates by machine_count - item_index {
         transition item_index < machine_count {
             true -> {
                 let previous_slot: u64 = order[item_index - 1];
@@ -547,8 +539,7 @@ public machine prepare_callback_entries(
         order: @[u64],
         occurrence_count: u64
     ) -> bool
-        requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES
-    {
+        requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES {
         match occurrence_count <= 1 {
             true -> true,
             _ -> check_occurrence_pair_order(context, order, occurrence_count, 1)
@@ -561,8 +552,7 @@ public machine prepare_callback_entries(
             item_index: u64
         ) -> bool
             requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES, item_index >= 1, item_index <= occurrence_count
-            terminates by occurrence_count - item_index
-        {
+            terminates by occurrence_count - item_index {
             transition item_index < occurrence_count {
                 true -> {
                     let previous_slot: u64 = order[item_index - 1];
@@ -584,8 +574,7 @@ public machine prepare_callback_entries(
         item_index: u64
     )
         requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES, item_index >= 1, item_index <= occurrence_count
-        terminates by occurrence_count - item_index
-    {
+        terminates by occurrence_count - item_index {
         transition item_index < occurrence_count {
             true -> {
                 let key_slot_index: u64 = order[item_index];
@@ -602,8 +591,7 @@ public machine prepare_callback_entries(
             key_slot_index: u64
         )
             requires insert_index < order.length
-            terminates by insert_index
-        {
+            terminates by insert_index {
             transition insert_index > 0 {
                 true -> {
                     let previous_slot: u64 = order[insert_index - 1];
@@ -631,8 +619,7 @@ public machine prepare_callback_entries(
         item_index: u64
     ) -> bool
         requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES, item_index >= 1, item_index <= occurrence_count
-        terminates by occurrence_count - item_index
-    {
+        terminates by occurrence_count - item_index {
         transition item_index < occurrence_count {
             true -> {
                 let previous_slot: u64 = order[item_index - 1];
@@ -651,8 +638,7 @@ public machine prepare_callback_entries(
         order: @[u64],
         occurrence_count: u64
     ) -> bool
-        requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES
-    {
+        requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES {
         transition {
             occurrence_count <= 1 -> true,
             occurrence_count == 2 -> {
@@ -679,8 +665,7 @@ public machine prepare_callback_entries(
             item_index: u64
         ) -> bool
             requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES, item_index >= 1, item_index <= occurrence_count
-            terminates by occurrence_count - item_index
-        {
+            terminates by occurrence_count - item_index {
             transition item_index < occurrence_count {
                 true -> {
                     let previous_slot: u64 = order[item_index - 1];
@@ -702,8 +687,7 @@ public machine prepare_callback_entries(
             application_indices: @mutable [u64]
         )
             requires occurrence_count <= order.length, occurrence_count <= application_indices.length, occurrence_count <= MAX_OCCURRENCES, item_index <= occurrence_count
-            terminates by occurrence_count - item_index
-        {
+            terminates by occurrence_count - item_index {
             transition item_index < occurrence_count {
                 true -> {
                     let slot: u64 = order[item_index];
@@ -723,8 +707,7 @@ public machine prepare_callback_entries(
             sort_index: u64
         )
             requires value_count <= items.length, sort_index >= 1, sort_index <= value_count
-            terminates by value_count - sort_index
-        {
+            terminates by value_count - sort_index {
             transition sort_index < value_count {
                 true -> {
                     let key_value: u64 = items[sort_index];
@@ -740,8 +723,7 @@ public machine prepare_callback_entries(
                 key: u64
             )
                 requires insert_index < items.length
-                terminates by insert_index
-            {
+                terminates by insert_index {
                 transition insert_index > 0 {
                     true ->
                         match items[insert_index - 1] > key {
@@ -766,8 +748,7 @@ public machine prepare_callback_entries(
             value_index: u64
         ) -> bool
             requires value_count <= items.length, value_index >= 1, value_index <= value_count
-            terminates by value_count - value_index
-        {
+            terminates by value_count - value_index {
             transition value_index < value_count {
                 true ->
                     match items[value_index - 1] == items[value_index] {
@@ -784,8 +765,7 @@ public machine prepare_callback_entries(
         order: @[u64],
         calling_count: u64
     ) -> bool
-        requires calling_count <= order.length, calling_count <= MAX_CALLING
-    {
+        requires calling_count <= order.length, calling_count <= MAX_CALLING {
         match calling_count <= 1 {
             true -> true,
             _ -> check_calling_pair_order(context, order, calling_count, 1)
@@ -798,8 +778,7 @@ public machine prepare_callback_entries(
             item_index: u64
         ) -> bool
             requires calling_count <= order.length, calling_count <= MAX_CALLING, item_index >= 1, item_index <= calling_count
-            terminates by calling_count - item_index
-        {
+            terminates by calling_count - item_index {
             transition item_index < calling_count {
                 true -> {
                     let previous_slot: u64 = order[item_index - 1];
@@ -824,8 +803,7 @@ public machine prepare_callback_entries(
         item_index: u64
     )
         requires calling_count <= order.length, calling_count <= MAX_CALLING, item_index >= 1, item_index <= calling_count
-        terminates by calling_count - item_index
-    {
+        terminates by calling_count - item_index {
         transition item_index < calling_count {
             true -> {
                 let key_slot_index: u64 = order[item_index];
@@ -842,8 +820,7 @@ public machine prepare_callback_entries(
             key_slot_index: u64
         )
             requires insert_index < order.length
-            terminates by insert_index
-        {
+            terminates by insert_index {
             transition insert_index > 0 {
                 true -> {
                     let previous_slot: u64 = order[insert_index - 1];
@@ -874,8 +851,7 @@ public machine prepare_callback_entries(
         item_index: u64
     ) -> bool
         requires calling_count <= order.length, calling_count <= MAX_CALLING, item_index >= 1, item_index <= calling_count
-        terminates by calling_count - item_index
-    {
+        terminates by calling_count - item_index {
         transition item_index < calling_count {
             true -> {
                 let previous_slot: u64 = order[item_index - 1];
@@ -898,8 +874,7 @@ machine find_occurrence_slot(
     prepared_index: @PreparedEntriesIndex,
     placement_index: u64
 ) -> u64
-    ensures result <= MAX_OCCURRENCES
-{
+    ensures result <= MAX_OCCURRENCES {
     match prepared_index.occurrence_order_count > MAX_OCCURRENCES || context.occurrence_count > MAX_OCCURRENCES {
         true -> MAX_OCCURRENCES,
         _ -> {
@@ -927,8 +902,7 @@ machine find_occurrence_slot(
     ) -> u64
         requires high_index <= MAX_OCCURRENCES, low_index <= high_index
         ensures result <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -953,8 +927,7 @@ machine find_machine_slot(
     prepared_index: @PreparedEntriesIndex,
     machine_id: u64
 ) -> u64
-    ensures result <= MAX_MACHINES
-{
+    ensures result <= MAX_MACHINES {
     match prepared_index.machine_order_count > MAX_MACHINES || context.machine_count > MAX_MACHINES {
         true -> MAX_MACHINES,
         _ -> {
@@ -982,8 +955,7 @@ machine find_machine_slot(
     ) -> u64
         requires high_index <= MAX_MACHINES, low_index <= high_index
         ensures result <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -1021,8 +993,7 @@ machine find_boundary_abi(
         abi_id: u64
     ) -> BoundaryAbiLookup
         requires boundary_abi_count <= 32, binding_index <= boundary_abi_count
-        terminates by boundary_abi_count - binding_index
-    {
+        terminates by boundary_abi_count - binding_index {
         transition binding_index < boundary_abi_count {
             true ->
                 match context.boundary_abis[binding_index].boundary_id == boundary_id {
@@ -1052,8 +1023,7 @@ machine find_calling_slot(
     abi_id: u64,
     owner_id: u64
 ) -> u64
-    ensures result <= MAX_CALLING
-{
+    ensures result <= MAX_CALLING {
     match prepared_index.calling_order_count > MAX_CALLING || context.calling_count > MAX_CALLING {
         true -> MAX_CALLING,
         _ -> {
@@ -1085,8 +1055,7 @@ machine find_calling_slot(
     ) -> u64
         requires high_index <= MAX_CALLING, low_index <= high_index
         ensures result <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -1113,8 +1082,7 @@ machine u64_slices_equal(
     element_index: u64
 ) -> bool
     requires element_count <= left_slice.length, element_count <= right_slice.length, element_index <= element_count
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition element_index < element_count {
         true ->
             match left_slice[element_index] == right_slice[element_index] {
@@ -1132,8 +1100,7 @@ public machine admit_callback_entries(
     proposals: @[ProjectedCallbackArgument],
     proposal_count: u64
 ) -> AdmissionResult
-    requires proposal_count <= proposals.length, proposal_count <= MAX_OCCURRENCES
-{
+    requires proposal_count <= proposals.length, proposal_count <= MAX_OCCURRENCES {
     mutable out: AdmissionResult;
     transition prepared_index.status != STATUS_OK {
         true -> {
@@ -1172,8 +1139,7 @@ public machine admit_callback_entries(
         result_state: @mutable AdmissionResult
     )
         requires proposal_count <= proposals.length, proposal_count <= MAX_OCCURRENCES, MAX_OCCURRENCES <= seen_occ_slots.length, step_index <= proposal_count, context.application_count <= MAX_APPLICATIONS
-        terminates by proposal_count - step_index
-    {
+        terminates by proposal_count - step_index {
         transition step_index < proposal_count {
             true -> {
                 let proposal: ProjectedCallbackArgument = proposals[step_index];
@@ -1335,8 +1301,7 @@ public machine admit_callback_entries(
         formal_count: u64,
         entry_out: @mutable AdmittedCallbackEntry
     ) -> u8
-        requires formal_count <= MAX_FORMALS
-    {
+        requires formal_count <= MAX_FORMALS {
         mutable pairs: [FormalPair; 16];
         let params_ok: bool = collect_formal_pairs(inbound, occurrence, formal_count, 0, @mutable pairs[..]);
         transition !params_ok {
@@ -1380,8 +1345,7 @@ public machine admit_callback_entries(
             pairs: @mutable [FormalPair]
         ) -> bool
             requires formal_count <= pairs.length, formal_count <= MAX_FORMALS, formal_index <= formal_count
-            terminates by formal_count - formal_index
-        {
+            terminates by formal_count - formal_index {
             transition formal_index < formal_count {
                 true -> {
                     let expected_param: EntryParameterSpec = inbound.expected_parameters[formal_index];
@@ -1408,8 +1372,7 @@ public machine admit_callback_entries(
             pairs: @[FormalPair],
             pair_count: u64
         ) -> bool
-            requires pair_count <= pairs.length
-        {
+            requires pair_count <= pairs.length {
             match pair_count <= 1 {
                 true -> true,
                 _ -> check_formal_pair_order(pairs, pair_count, 1)
@@ -1421,8 +1384,7 @@ public machine admit_callback_entries(
                 item_index: u64
             ) -> bool
                 requires item_count <= pairs.length, item_index >= 1, item_index <= item_count
-                terminates by item_count - item_index
-            {
+                terminates by item_count - item_index {
                 transition item_index < item_count {
                     true ->
                         match !formal_pair_less_than(pairs[item_index], pairs[item_index - 1]) {
@@ -1440,8 +1402,7 @@ public machine admit_callback_entries(
             sort_index: u64
         )
             requires pair_count <= pairs.length, sort_index >= 1, sort_index <= pair_count
-            terminates by pair_count - sort_index
-        {
+            terminates by pair_count - sort_index {
             transition sort_index < pair_count {
                 true -> {
                     let key_pair: FormalPair = pairs[sort_index];
@@ -1457,8 +1418,7 @@ public machine admit_callback_entries(
                 key: FormalPair
             )
                 requires insert_index < pairs.length
-                terminates by insert_index
-            {
+                terminates by insert_index {
                 transition insert_index > 0 {
                     true ->
                         match formal_pair_less_than(key, pairs[insert_index - 1]) {
@@ -1483,8 +1443,7 @@ public machine admit_callback_entries(
             pair_index: u64
         ) -> bool
             requires pair_count <= pairs.length, pair_index >= 1, pair_index <= pair_count
-            terminates by pair_count - pair_index
-        {
+            terminates by pair_count - pair_index {
             transition pair_index < pair_count {
                 true ->
                     match pairs[pair_index - 1].formal_ordinal == pairs[pair_index].formal_ordinal {
@@ -1502,8 +1461,7 @@ public machine admit_callback_entries(
             pair_index: u64
         ) -> bool
             requires pair_count <= pairs.length, pair_count <= formals.length, pair_index <= pair_count
-            terminates by pair_count - pair_index
-        {
+            terminates by pair_count - pair_index {
             transition pair_index < pair_count {
                 true ->
                     match pairs[pair_index].formal_ordinal == formals[pair_index] {
@@ -1521,8 +1479,7 @@ public machine admit_callback_entries(
             destination: @mutable [u64]
         )
             requires pair_count <= pairs.length, pair_count <= destination.length, pair_index <= pair_count
-            terminates by pair_count - pair_index
-        {
+            terminates by pair_count - pair_index {
             transition pair_index < pair_count {
                 true -> {
                     destination[pair_index] = pairs[pair_index].native_ordinal;
@@ -1540,8 +1497,7 @@ public machine admit_callback_entries(
             destination: @mutable [u64]
         ) -> bool
             requires pair_count <= pairs.length, pair_count <= formals.length, pair_count <= destination.length, formal_index <= pair_count
-            terminates by pair_count - formal_index
-        {
+            terminates by pair_count - formal_index {
             transition formal_index < pair_count {
                 true -> {
                     let target: u64 = formals[formal_index];
@@ -1565,8 +1521,7 @@ public machine admit_callback_entries(
             ) -> u64
                 requires high_index <= pairs.length, low_index <= high_index
                 ensures result <= high_index
-                terminates by high_index - low_index
-            {
+                terminates by high_index - low_index {
                 transition low_index < high_index {
                     true -> {
                         let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -1662,8 +1617,7 @@ machine zero_u8_slice(
     byte_index: u64
 )
     requires byte_count <= buffer.length && byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     transition byte_index < byte_count {
         true -> {
             buffer[byte_index] = 0u8;
@@ -1679,8 +1633,7 @@ machine initialize_index_sequence_unbounded(
     slot_index: u64
 )
     requires slot_count <= values.length && slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index < slot_count {
         true -> {
             values[slot_index] = slot_index;
@@ -1724,8 +1677,7 @@ machine project_unbounded_step(
     occurrence_index: u64
 ) -> UnboundedProjectionResult
     requires placements.length <= seen_placements.length && occurrences.length <= out_proposals.length && occurrence_index <= occurrences.length
-    terminates by occurrences.length - occurrence_index
-{
+    terminates by occurrences.length - occurrence_index {
     transition occurrence_index < occurrences.length {
         true -> {
             let occurrence: UnboundedCallbackOccurrence = occurrences[occurrence_index];
@@ -1805,8 +1757,7 @@ machine unbounded_machines_are_sorted(
     order_index: u64
 ) -> bool
     requires machine_count <= order.length && order_index <= machine_count
-    terminates by machine_count - order_index
-{
+    terminates by machine_count - order_index {
     transition machine_count > 1u64 && order_index < machine_count - 1u64 {
         true -> {
             let left_slot: u64 = order[order_index];
@@ -1827,8 +1778,7 @@ machine unbounded_sift_down_machines(
     heap_count: u64
 )
     requires heap_count <= order.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -1869,8 +1819,7 @@ machine unbounded_build_machines_heap(
     machine_count: u64
 )
     requires machine_count <= order.length && remaining_roots <= machine_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -1887,8 +1836,7 @@ machine unbounded_drain_machines_heap(
     heap_count: u64
 )
     requires heap_count <= order.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -1909,8 +1857,7 @@ machine unbounded_machines_have_duplicate(
     order_index: u64
 ) -> bool
     requires machine_count <= order.length && order_index <= machine_count
-    terminates by machine_count - order_index
-{
+    terminates by machine_count - order_index {
     transition machine_count > 1u64 && order_index < machine_count - 1u64 {
         true -> {
             let left_slot: u64 = order[order_index];
@@ -1931,8 +1878,7 @@ machine unbounded_occurrences_are_sorted(
     order_index: u64
 ) -> bool
     requires occurrence_count <= order.length && order_index <= occurrence_count
-    terminates by occurrence_count - order_index
-{
+    terminates by occurrence_count - order_index {
     transition occurrence_count > 1u64 && order_index < occurrence_count - 1u64 {
         true -> {
             let left_slot: u64 = order[order_index];
@@ -1953,8 +1899,7 @@ machine unbounded_sift_down_occurrences(
     heap_count: u64
 )
     requires heap_count <= order.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -1995,8 +1940,7 @@ machine unbounded_build_occurrences_heap(
     occurrence_count: u64
 )
     requires occurrence_count <= order.length && remaining_roots <= occurrence_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -2013,8 +1957,7 @@ machine unbounded_drain_occurrences_heap(
     heap_count: u64
 )
     requires heap_count <= order.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -2035,8 +1978,7 @@ machine unbounded_occurrences_have_duplicate(
     order_index: u64
 ) -> bool
     requires occurrence_count <= order.length && order_index <= occurrence_count
-    terminates by occurrence_count - order_index
-{
+    terminates by occurrence_count - order_index {
     transition occurrence_count > 1u64 && order_index < occurrence_count - 1u64 {
         true -> {
             let left_slot: u64 = order[order_index];
@@ -2057,8 +1999,7 @@ machine unbounded_applications_strictly_increasing(
     order_index: u64
 ) -> bool
     requires occurrence_count <= order.length && order_index <= occurrence_count
-    terminates by occurrence_count - order_index
-{
+    terminates by occurrence_count - order_index {
     transition occurrence_count > 1u64 && order_index < occurrence_count - 1u64 {
         true -> {
             let left_slot: u64 = order[order_index];
@@ -2080,8 +2021,7 @@ machine unbounded_collect_applications(
     destination: @mutable [u64]
 )
     requires occurrence_count <= order.length && occurrence_count <= destination.length && order_index <= occurrence_count
-    terminates by occurrence_count - order_index
-{
+    terminates by occurrence_count - order_index {
     transition order_index < occurrence_count {
         true -> {
             let slot: u64 = order[order_index];
@@ -2101,8 +2041,7 @@ machine unbounded_sift_down_u64(
     heap_count: u64
 )
     requires heap_count <= items.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -2138,8 +2077,7 @@ machine unbounded_build_u64_heap(
     item_count: u64
 )
     requires item_count <= items.length && remaining_roots <= item_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -2155,8 +2093,7 @@ machine unbounded_drain_u64_heap(
     heap_count: u64
 )
     requires heap_count <= items.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -2176,8 +2113,7 @@ machine unbounded_u64_has_duplicate(
     value_index: u64
 ) -> bool
     requires value_count <= items.length && value_index <= value_count
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     transition value_count > 1u64 && value_index < value_count - 1u64 {
         true ->
             match items[value_index] == items[value_index + 1u64] {
@@ -2195,8 +2131,7 @@ machine unbounded_calling_are_sorted(
     order_index: u64
 ) -> bool
     requires calling_count <= order.length && order_index <= calling_count
-    terminates by calling_count - order_index
-{
+    terminates by calling_count - order_index {
     transition calling_count > 1u64 && order_index < calling_count - 1u64 {
         true -> {
             let left_slot: u64 = order[order_index];
@@ -2217,8 +2152,7 @@ machine unbounded_sift_down_calling(
     heap_count: u64
 )
     requires heap_count <= order.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -2259,8 +2193,7 @@ machine unbounded_build_calling_heap(
     calling_count: u64
 )
     requires calling_count <= order.length && remaining_roots <= calling_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -2277,8 +2210,7 @@ machine unbounded_drain_calling_heap(
     heap_count: u64
 )
     requires heap_count <= order.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -2299,8 +2231,7 @@ machine unbounded_calling_have_duplicate(
     order_index: u64
 ) -> bool
     requires calling_count <= order.length && order_index <= calling_count
-    terminates by calling_count - order_index
-{
+    terminates by calling_count - order_index {
     transition calling_count > 1u64 && order_index < calling_count - 1u64 {
         true -> {
             let left_slot: u64 = order[order_index];
@@ -2460,8 +2391,7 @@ machine unbounded_binary_search_occurrence(
 ) -> u64
     requires high_index <= order.length && low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -2487,8 +2417,7 @@ machine unbounded_find_occurrence_slot(
     placement_index: u64
 ) -> u64
     requires occurrence_count <= order.length
-    ensures result <= occurrences.length
-{
+    ensures result <= occurrences.length {
     let position_index: u64 = unbounded_binary_search_occurrence(occurrences, order, 0u64, occurrence_count, placement_index);
     match position_index < occurrence_count {
         true -> {
@@ -2511,8 +2440,7 @@ machine unbounded_binary_search_machine(
 ) -> u64
     requires high_index <= order.length && low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -2538,8 +2466,7 @@ machine unbounded_find_machine_slot(
     machine_id: u64
 ) -> u64
     requires machine_count <= order.length
-    ensures result <= machines.length
-{
+    ensures result <= machines.length {
     let position_index: u64 = unbounded_binary_search_machine(machines, order, 0u64, machine_count, machine_id);
     match position_index < machine_count {
         true -> {
@@ -2561,8 +2488,7 @@ machine unbounded_scan_boundary_abis(
     abi_id: u64
 ) -> BoundaryAbiLookup
     requires binding_index <= boundary_abis.length
-    terminates by boundary_abis.length - binding_index
-{
+    terminates by boundary_abis.length - binding_index {
     transition binding_index < boundary_abis.length {
         true ->
             match boundary_abis[binding_index].boundary_id == boundary_id {
@@ -2586,8 +2512,7 @@ machine unbounded_binary_search_calling(
 ) -> u64
     requires high_index <= order.length && low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -2614,8 +2539,7 @@ machine unbounded_find_calling_slot(
     owner_id: u64
 ) -> u64
     requires calling_count <= order.length
-    ensures result <= calling.length
-{
+    ensures result <= calling.length {
     let needle: UnboundedInstalledCalling = UnboundedInstalledCalling {
         abi_id: abi_id,
         owner_id: owner_id,
@@ -2654,8 +2578,7 @@ machine unbounded_u64_ranges_equal(
         && right_start <= right_slice.length
         && element_count <= right_slice.length - right_start
         && element_index <= element_count
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition element_index < element_count {
         true ->
             match left_slice[left_start + element_index] == right_slice[right_start + element_index] {
@@ -2681,8 +2604,7 @@ machine unbounded_collect_formal_pairs(
         && formal_count <= actual_params.length - actual_start
         && formal_count <= pairs.length
         && formal_index <= formal_count
-    terminates by formal_count - formal_index
-{
+    terminates by formal_count - formal_index {
     transition formal_index < formal_count {
         true -> {
             let expected_param: EntryParameterSpec = expected_params[expected_start + formal_index];
@@ -2711,8 +2633,7 @@ machine unbounded_formal_pairs_are_sorted(
     pair_index: u64
 ) -> bool
     requires pair_count <= pairs.length && pair_index <= pair_count
-    terminates by pair_count - pair_index
-{
+    terminates by pair_count - pair_index {
     transition pair_count > 1u64 && pair_index < pair_count - 1u64 {
         true ->
             match !formal_pair_less_than(pairs[pair_index + 1u64], pairs[pair_index]) {
@@ -2729,8 +2650,7 @@ machine unbounded_sift_down_formal_pairs(
     heap_count: u64
 )
     requires heap_count <= pairs.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -2769,8 +2689,7 @@ machine unbounded_build_formal_pairs_heap(
     pair_count: u64
 )
     requires pair_count <= pairs.length && remaining_roots <= pair_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -2786,8 +2705,7 @@ machine unbounded_drain_formal_pairs_heap(
     heap_count: u64
 )
     requires heap_count <= pairs.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -2807,8 +2725,7 @@ machine unbounded_formal_pairs_have_duplicate(
     pair_index: u64
 ) -> bool
     requires pair_count <= pairs.length && pair_index <= pair_count
-    terminates by pair_count - pair_index
-{
+    terminates by pair_count - pair_index {
     transition pair_count > 1u64 && pair_index < pair_count - 1u64 {
         true ->
             match pairs[pair_index].formal_ordinal == pairs[pair_index + 1u64].formal_ordinal {
@@ -2827,8 +2744,7 @@ machine unbounded_formal_pairs_match_body_formals(
     pair_index: u64
 ) -> bool
     requires pair_count <= pairs.length && formal_start <= formals.length && pair_count <= formals.length - formal_start && pair_index <= pair_count
-    terminates by pair_count - pair_index
-{
+    terminates by pair_count - pair_index {
     transition pair_index < pair_count {
         true ->
             match pairs[pair_index].formal_ordinal == formals[formal_start + pair_index] {
@@ -2850,8 +2766,7 @@ machine unbounded_copy_ordinals_in_order(
         && destination_start <= destination.length
         && pair_count <= destination.length - destination_start
         && pair_index <= pair_count
-    terminates by pair_count - pair_index
-{
+    terminates by pair_count - pair_index {
     transition pair_index < pair_count {
         true -> {
             destination[destination_start + pair_index] = pairs[pair_index].native_ordinal;
@@ -2869,8 +2784,7 @@ machine unbounded_binary_search_formal_pair(
 ) -> u64
     requires high_index <= pairs.length && low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -2902,8 +2816,7 @@ machine unbounded_map_ordinals_by_search(
         && destination_start <= destination.length
         && pair_count <= destination.length - destination_start
         && formal_index <= pair_count
-    terminates by pair_count - formal_index
-{
+    terminates by pair_count - formal_index {
     transition formal_index < pair_count {
         true -> {
             let target: u64 = formals[formal_start + formal_index];
@@ -2946,8 +2859,7 @@ machine admit_one_unbounded(
         && calling_count <= calling_order.length
         && entry_index < out_entries.length
         && ordinal_cursor <= out_ordinals.length
-    ensures result.ordinal_count <= out_ordinals.length
-{
+    ensures result.ordinal_count <= out_ordinals.length {
     let identity_ok: bool = callback_application.entry_admitted && callback_application.application_index == occurrence.application_index && callback_application.registrar_operation == occurrence.terminal_operation
         && occurrence.thunk_caller_psi == plan_psi && occurrence.has_thunk_placement_index != 0u64 && occurrence.thunk_placement_index == occurrence.placement_index
         && occurrence.thunk_artifact_psi == plan_psi;
@@ -3251,8 +3163,7 @@ machine admit_unbounded_step(
         && proposals.length <= out_entries.length
         && proposal_index <= proposals.length
         && ordinal_cursor <= out_ordinals.length
-    terminates by proposals.length - proposal_index
-{
+    terminates by proposals.length - proposal_index {
     transition proposal_index < proposals.length {
         true -> {
             let proposal: ProjectedCallbackArgument = proposals[proposal_index];

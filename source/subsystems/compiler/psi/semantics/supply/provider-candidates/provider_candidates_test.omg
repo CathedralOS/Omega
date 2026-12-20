@@ -10,8 +10,7 @@ public trait PsiSemanticsProviderCandidatesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine provider_candidate_selection_and_dedup_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let row: |pc|::QueryRow = |pc|::QueryRow {
         requirement_id: 100u64,
         machine_id: 200u64,
@@ -104,8 +102,7 @@ public machine provider_candidate_selection_and_dedup_test()
 
 public machine provider_candidate_duplicate_and_obligation_failure_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let row: |pc|::QueryRow = |pc|::QueryRow {
         requirement_id: 100u64,
         machine_id: 200u64,
@@ -178,8 +175,7 @@ public machine provider_candidate_duplicate_and_obligation_failure_test()
 
 public machine boundary_slot_surface_membership_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let apps: [|pc|::ReceiverAppRow; 2] = [
         |pc|::ReceiverAppRow { application_id: 10u64, trait_name_id: 100u64 },
         |pc|::ReceiverAppRow { application_id: 20u64, trait_name_id: 200u64 }
@@ -193,8 +189,7 @@ public machine boundary_slot_surface_membership_test()
 
 public machine provider_candidate_multi_row_dedup_fast_paths_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let row: |pc|::QueryRow = |pc|::QueryRow {
         requirement_id: 100u64,
         machine_id: 200u64,

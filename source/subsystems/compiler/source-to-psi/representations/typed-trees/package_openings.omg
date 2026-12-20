@@ -98,8 +98,7 @@ public machine opened_field_eq(
 public machine projection_table_init(
     tbl: @mutable PackageProjectionTable
 )
-    ensures tbl.len == 0u64
-{
+    ensures tbl.len == 0u64 {
     tbl.len = 0u64;
 }
 
@@ -111,8 +110,7 @@ machine bsearch_projection_slice(
 ) -> ProjectionLookup
     requires low <= high && high <= rows.length
     ensures result.position <= high
-    terminates by high - low
-{
+    terminates by high - low {
     transition low < high {
         false -> ProjectionLookup { found: false, position: low },
         true -> {
@@ -148,8 +146,7 @@ public machine find_package_projection_slice(
     expression: HandleKey
 ) -> ProjectionLookup
     requires count <= rows.length
-    ensures result.position <= count
-{
+    ensures result.position <= count {
     transition count == 0u64 {
         true -> ProjectionLookup { found: false, position: 0u64 },
         false -> {
@@ -172,8 +169,7 @@ machine shift_projections_right_slice(
     cursor: u64
 )
     requires pos <= cursor && cursor < rows.length
-    terminates by cursor - pos
-{
+    terminates by cursor - pos {
     transition cursor > pos {
         false -> {},
         true -> {
@@ -224,8 +220,7 @@ machine projections_strictly_sorted(
     index: u64
 ) -> bool
     requires count <= rows.length && 1u64 <= index && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true ->
@@ -242,8 +237,7 @@ machine sift_down_projections(
     root_index: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -279,8 +273,7 @@ machine build_projections_heap(
     remaining_roots: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         false -> {},
         true -> {
@@ -296,8 +289,7 @@ machine drain_projections_heap(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -324,8 +316,7 @@ machine dedup_sorted_projections(
 ) -> CompactProjectionsOutcome
     requires count <= rows.length && 1u64 <= write_count && write_count <= read_index && read_index <= count
     ensures result.count <= count
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     transition read_index < count {
         false -> CompactProjectionsOutcome { status: RETAIN_OK, count: write_count },
         true -> {
@@ -385,8 +376,7 @@ public machine find_package_projection(
     tbl: @PackageProjectionTable,
     expression: HandleKey
 ) -> ProjectionLookup
-    ensures result.position <= TT_MAX_PROJECTIONS
-{
+    ensures result.position <= TT_MAX_PROJECTIONS {
     let n: u64 = match tbl.len <= TT_MAX_PROJECTIONS {
         true -> tbl.len,
         _ -> TT_MAX_PROJECTIONS

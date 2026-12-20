@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_reference_and_native_borrow_validators()
     satisfies StorageFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|sf|::validate_unsigned_result(true, true, 16u16, 16u16) == |sf|::ERR_OK);
     require_true(|sf|::validate_unsigned_result(true, true, 8u16, 16u16) == |sf|::ERR_UNSIGNED_RESULT);
 
@@ -119,8 +117,7 @@ public machine test_reference_and_native_borrow_validators()
 
 public machine test_hardware_loans_and_descriptor_ops()
     satisfies StorageFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let byte10_loan: |sf|::HardwareArrayLoanSpec = |sf|::HardwareArrayLoanSpec {
         has_storage: true,
         has_producer: true,

@@ -68,8 +68,7 @@ machine spans_strictly_sorted_loop(
 ) -> bool
     requires index >= 1u64
     requires index <= spans.length
-    terminates by spans.length - index
-{
+    terminates by spans.length - index {
     match index >= spans.length {
         true -> true,
         false ->
@@ -88,8 +87,7 @@ machine binary_search_span_loop(
 ) -> SearchResult
     requires lo <= spans.length
     requires span <= spans.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> SearchResult { found: false, index: 0u64 },
         false -> {
@@ -136,8 +134,7 @@ machine place_origins_loop(
 ) -> u64
     requires index <= origins.length
     requires origins.length <= out_effects.length
-    terminates by origins.length - index
-{
+    terminates by origins.length - index {
     match index >= origins.length {
         true -> STATUS_OK,
         false -> {
@@ -190,8 +187,7 @@ machine sift_down_effects(
     heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -227,8 +223,7 @@ machine build_effects_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -244,8 +239,7 @@ machine drain_effects_heap(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -263,8 +257,7 @@ machine sort_effects_heapsort(
     rows: @mutable [PlacedPortEffect],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -282,8 +275,7 @@ machine ordinals_strictly_increasing_loop(
     requires count <= rows.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index >= count {
         true -> true,
         false ->
@@ -301,8 +293,7 @@ machine has_dup_instruction_id_loop(
     target_inst: u64
 ) -> bool
     requires limit <= origins.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> false,
         false ->
@@ -320,8 +311,7 @@ machine has_dup_ordinal_inner_loop(
     target_ord: u64
 ) -> bool
     requires limit <= origins.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> false,
         false ->
@@ -337,8 +327,7 @@ machine has_dup_ordinal_loop(
     index: u64
 ) -> bool
     requires index <= origins.length
-    terminates by origins.length - index
-{
+    terminates by origins.length - index {
     match index >= origins.length {
         true -> false,
         false ->
@@ -357,8 +346,7 @@ machine validate_origins_loop(
     index: u64
 ) -> u64
     requires index <= origins.length
-    terminates by origins.length - index
-{
+    terminates by origins.length - index {
     match index >= origins.length {
         true -> STATUS_OK,
         false -> {
@@ -461,8 +449,7 @@ machine any_native_code_layout_loop(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     match index >= rows.length {
         true -> false,
         false ->
@@ -481,8 +468,7 @@ machine filtered_matches_pool_loop(
 ) -> bool
     requires row_idx <= rows.length
     requires pool_idx <= pool_addresses.length
-    terminates by rows.length - row_idx
-{
+    terminates by rows.length - row_idx {
     match row_idx >= rows.length {
         true -> pool_idx == pool_addresses.length,
         false -> {
@@ -550,8 +536,7 @@ public machine port_origins_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= machine_ids.length
-        terminates by machine_ids.length - idx
-    {
+        terminates by machine_ids.length - idx {
         transition idx < machine_ids.length {
             false -> true,
             true ->
@@ -569,8 +554,7 @@ public machine find_machine_origin_range_soa(
     machine_ids: @[u64],
     target_machine: u64
 ) -> OriginRange
-    ensures result.start <= machine_ids.length && result.count <= machine_ids.length - result.start
-{
+    ensures result.start <= machine_ids.length && result.count <= machine_ids.length - result.start {
     let first: u64 = lower_bound(machine_ids, 0u64, machine_ids.length, target_machine);
     let end: u64 = upper_bound(machine_ids, first, machine_ids.length - first, target_machine);
     OriginRange { start: first, count: end - first }
@@ -583,8 +567,7 @@ public machine find_machine_origin_range_soa(
     ) -> u64
         requires lo <= machine_ids.length && len <= machine_ids.length - lo
         ensures result <= machine_ids.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> lo,
             false -> {
@@ -611,8 +594,7 @@ public machine find_machine_origin_range_soa(
     ) -> u64
         requires lo <= machine_ids.length && len <= machine_ids.length - lo
         ensures result >= lo && result <= machine_ids.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> lo,
             false -> {

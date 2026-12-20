@@ -183,8 +183,7 @@ public machine host_capability_from_name(
         capability_tag: u8
     ) -> u8
         requires capability_tag <= 12u8
-        terminates by 12u8 - capability_tag
-    {
+        terminates by 12u8 - capability_tag {
         transition capability_tag <= 11u8 {
             true -> {
                 transition |tp|::bytes_eq(name, host_capability_name(capability_tag)) {
@@ -311,8 +310,7 @@ public machine host_operation_from_name(
         operation_tag: u8
     ) -> u8
         requires operation_tag <= 96u8
-        terminates by 96u8 - operation_tag
-    {
+        terminates by 96u8 - operation_tag {
         transition operation_tag <= 95u8 {
             true -> {
                 transition |tp|::bytes_eq(name, host_operation_name(operation_tag)) {
@@ -363,8 +361,7 @@ public machine interrupt_gate_address(
             && source_lsb + width <= 64u64
             && destination_lsb + width <= 64u64
             && bit_index <= width
-        terminates by width - bit_index
-    {
+        terminates by width - bit_index {
         transition bit_index < width {
             true -> {
                 let source: u64 = source_lsb + bit_index;
@@ -452,8 +449,7 @@ public machine interrupt_gate_address(
         env_min: u64
     ) -> InterruptGateAddressResult
         requires placement_index <= placements.length
-        terminates by placements.length - placement_index
-    {
+        terminates by placements.length - placement_index {
         transition placement_index < placements.length {
             true -> {
                 let p: BitPlacementInput = placements[placement_index];

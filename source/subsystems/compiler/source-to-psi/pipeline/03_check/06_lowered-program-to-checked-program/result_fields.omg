@@ -51,8 +51,7 @@ machine definition(
     value: u64,
     carrier: u32
 ) -> u64
-    terminates by value
-{
+    terminates by value {
     transition value == 0 || value <= start || value > program.insts.length || value >(program.inst_count as u64) {
         true -> 0,
         false -> {
@@ -92,8 +91,7 @@ machine scalar_initializer(
     local: u32,
     carrier: u32
 ) -> u64
-    terminates by before
-{
+    terminates by before {
     transition {
         before <= start || before > program.insts.length -> 0,
         _ -> {
@@ -273,6 +271,7 @@ machine actual_argument(
         }
     }
 }
+
 // Follow only exact integer values inside this return block. A call
 // contributes its written equality, subject to the callee's own verdict.
 machine returns_parameter(
@@ -282,8 +281,7 @@ machine returns_parameter(
     value: u64,
     parameter: u64
 ) -> bool
-    terminates by value
-{
+    terminates by value {
     transition {
         value <= start || value == 0 || value > program.insts.length || parameter == 0 || parameter > program.locals.length -> false,
         _ -> {
@@ -357,8 +355,7 @@ machine alias_of(
     alias: u32,
     target: u32
 ) -> bool
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0 && cursor > start && cursor <= program.insts.length {
         false -> false,
         true -> {
@@ -381,8 +378,7 @@ machine reaching_write(
     record_type: u32,
     goal: |ir|::ResultFieldIdentity
 ) -> bool
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0 && cursor > start && cursor <= program.insts.length {
         false -> false,
         true -> {

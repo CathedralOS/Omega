@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_reach_wire_codec_kinds_dependencies_and_write_frames()
     satisfies ReachAndProofDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Parameter kinds: valid [0, 2, 5], empty [], and invalid kind 6
     let kinds_ok: [u8; 7] = [3u8, 0u8, 0u8, 0u8, 0u8, 2u8, 5u8];
     let kinds_empty: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
@@ -88,8 +86,7 @@ public machine test_reach_wire_codec_kinds_dependencies_and_write_frames()
 
 public machine test_proof_formals_binder_args_and_predicate_telescopes()
     satisfies ReachAndProofDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Two erased proof formals: ValueParameter(0, ty=1) and GenericParameter(0, ty=1)
     let formals_wire: [u8; 22] = [
         2u8,
@@ -176,8 +173,7 @@ public machine test_proof_formals_binder_args_and_predicate_telescopes()
 
 public machine test_reach_and_formals_zero_mutation_on_error()
     satisfies ReachAndProofDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Invalid second reach parameter kind leaves out_kinds[0] untouched and restores offset.
     let bad_second_kind: [u8; 6] = [2u8, 0u8, 0u8, 0u8, 3u8, 9u8];
     mutable out_kinds: [u8; 4] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8];
@@ -217,8 +213,7 @@ public machine test_reach_and_formals_zero_mutation_on_error()
 
 public machine test_wired_reach_and_proof_declarations_entrypoints()
     satisfies ReachAndProofDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::reach_and_proof_is_valid_callable_invocation_tag(1u8));
     require_true(!|ep|::reach_and_proof_is_valid_callable_invocation_tag(9u8));
 

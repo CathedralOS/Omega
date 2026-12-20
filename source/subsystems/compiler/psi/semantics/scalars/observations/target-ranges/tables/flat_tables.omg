@@ -26,8 +26,7 @@ machine visit_key_cmp(
     a: VisitKey,
     b: VisitKey
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a.block_id < b.block_id {
         true -> -1i8,
         false ->
@@ -62,8 +61,7 @@ machine visit_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -95,8 +93,7 @@ machine visit_shift_right_slice(
 )
     requires pos <= cur && cur < entries.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             entries[cur] = entries[cur - 1u64];
@@ -112,8 +109,7 @@ machine is_strictly_sorted_visits(
 ) -> bool
     requires idx >= 1u64 && idx <= xs.length
     reaches none
-    terminates by xs.length - idx
-{
+    terminates by xs.length - idx {
     transition idx < xs.length {
         false -> true,
         true ->
@@ -127,8 +123,7 @@ machine is_strictly_sorted_visits(
 machine visits_sorted(
     xs: @[VisitKey]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match xs.length <= 1u64 {
         true -> true,
         false -> is_strictly_sorted_visits(xs, 1u64)
@@ -142,8 +137,7 @@ public machine visit_table_enter_slices(
     len: u64,
     key: VisitKey
 ) -> VisitEnterSliceResult
-    reaches none
-{
+    reaches none {
     match len <= entries.length {
         false -> VisitEnterSliceResult { status: 2u8, next_len: len },
         true ->
@@ -177,8 +171,7 @@ public machine visit_table_enter(
     tbl: @mutable SortedVisitTable,
     key: VisitKey
 ) -> u8
-    reaches none
-{
+    reaches none {
     let res: VisitEnterSliceResult = visit_table_enter_slices(@mutable tbl.entries[..], tbl.len, key);
     tbl.len = res.next_len;
     res.status
@@ -213,8 +206,7 @@ machine subst_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -240,8 +232,7 @@ machine is_strictly_sorted_substs_step(
 ) -> bool
     requires idx >= 1u64 && idx <= rows.length
     reaches none
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> true,
         true ->
@@ -255,8 +246,7 @@ machine is_strictly_sorted_substs_step(
 machine substs_sorted(
     rows: @[PlaceSubstEntry]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match rows.length <= 1u64 {
         true -> true,
         false -> is_strictly_sorted_substs_step(rows, 1u64)
@@ -270,8 +260,7 @@ machine subst_shift_right_slice(
 )
     requires pos <= cur && cur < entries.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             entries[cur] = entries[cur - 1u64];
@@ -287,8 +276,7 @@ public machine boundary_subst_insert_slices(
     source_id: u64,
     target_id: u64
 ) -> SubstUpdateSliceResult
-    reaches none
-{
+    reaches none {
     transition len <= entries.length {
         false -> SubstUpdateSliceResult { ok: false, next_len: len },
         true -> {
@@ -323,8 +311,7 @@ public machine boundary_subst_insert(
     source_id: u64,
     target_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let res: SubstUpdateSliceResult = boundary_subst_insert_slices(@mutable tbl.entries[..], tbl.len, source_id, target_id);
     tbl.len = res.next_len;
     res.ok
@@ -339,8 +326,7 @@ public machine boundary_subst_append_slices(
     source_id: u64,
     target_id: u64
 ) -> SubstUpdateSliceResult
-    reaches none
-{
+    reaches none {
     match len < entries.length {
         true -> {
             entries[len] = PlaceSubstEntry { source_id: source_id, target_id: target_id };
@@ -355,8 +341,7 @@ public machine boundary_subst_append(
     source_id: u64,
     target_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let res: SubstUpdateSliceResult = boundary_subst_append_slices(@mutable tbl.entries[..], tbl.len, source_id, target_id);
     tbl.len = res.next_len;
     res.ok
@@ -367,8 +352,7 @@ public machine boundary_subst_finalize_slices(
     len: u64
 ) -> u64
     ensures result <= len
-    reaches none
-{
+    reaches none {
     transition len > 1u64 && len <= entries.length {
         false -> len,
         true ->
@@ -388,8 +372,7 @@ public machine boundary_subst_finalize_slices(
     )
         requires slot_index < rows.length
         reaches none
-        terminates by slot_index
-    {
+        terminates by slot_index {
         transition slot_index > 0u64 {
             true -> {
                 let prev_index: u64 = slot_index - 1u64;
@@ -416,8 +399,7 @@ public machine boundary_subst_finalize_slices(
     )
         requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
         reaches none
-        terminates by limit - row_index
-    {
+        terminates by limit - row_index {
         transition row_index < limit {
             true -> {
                 let key: PlaceSubstEntry = rows[row_index];
@@ -437,8 +419,7 @@ public machine boundary_subst_finalize_slices(
         requires write_index >= 1u64 && write_index <= read_index && read_index <= limit && limit <= rows.length
         ensures result <= limit
         reaches none
-        terminates by limit - read_index
-    {
+        terminates by limit - read_index {
         transition read_index < limit {
             false -> write_index,
             true -> {
@@ -461,8 +442,7 @@ public machine boundary_subst_finalize_slices(
 public machine boundary_subst_finalize(
     tbl: @mutable BoundarySubstTable
 )
-    reaches none
-{
+    reaches none {
     tbl.len = boundary_subst_finalize_slices(@mutable tbl.entries[..], tbl.len);
 }
 
@@ -471,8 +451,7 @@ public machine boundary_subst_get_slices(
     len: u64,
     source_id: u64
 ) -> SubstLookup
-    reaches none
-{
+    reaches none {
     match len <= entries.length {
         true ->
             match substs_sorted(@entries[0u64..len]) {
@@ -499,8 +478,7 @@ public machine boundary_subst_get(
     tbl: @BoundarySubstTable,
     source_id: u64
 ) -> SubstLookup
-    reaches none
-{
+    reaches none {
     boundary_subst_get_slices(@tbl.entries[..], tbl.len, source_id)
 }
 
@@ -522,8 +500,7 @@ machine is_strictly_sorted_claims_step(
 ) -> bool
     requires idx >= 1u64 && idx <= xs.length
     reaches none
-    terminates by xs.length - idx
-{
+    terminates by xs.length - idx {
     transition idx < xs.length {
         false -> true,
         true ->
@@ -537,8 +514,7 @@ machine is_strictly_sorted_claims_step(
 machine claims_sorted(
     xs: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match xs.length <= 1u64 {
         true -> true,
         false -> is_strictly_sorted_claims_step(xs, 1u64)
@@ -550,8 +526,7 @@ machine frontier_mask_valid(
     count: u64
 ) -> bool
     requires count <= FT_MAX_ROWS
-    reaches none
-{
+    reaches none {
     (matched & ~((1u64 << count) - 1u64)) == 0u64
 }
 
@@ -563,8 +538,7 @@ machine u64_claim_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -592,8 +566,7 @@ machine frontier_shift_right_slices(
 )
     requires insertion <= cursor && cursor < claims.length && cursor < matched.length
     reaches none
-    terminates by cursor - insertion
-{
+    terminates by cursor - insertion {
     transition cursor > insertion {
         true -> {
             claims[cursor] = claims[cursor - 1u64];
@@ -612,8 +585,7 @@ machine unpack_matched_mask_16(
 )
     requires limit <= 16u64 && limit <= out.length && idx <= limit
     reaches none
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -631,8 +603,7 @@ machine pack_matched_mask_16(
 ) -> u64
     requires limit <= 16u64 && limit <= flags.length && idx <= limit
     reaches none
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> acc,
         true -> {
@@ -652,8 +623,7 @@ machine all_matched_flags_loop(
 ) -> bool
     requires idx <= len && len <= matched.length
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true ->
@@ -672,8 +642,7 @@ public machine frontier_register_claim_slices(
     len: u64,
     claim_id: u64
 ) -> FrontierRegisterSliceResult
-    reaches none
-{
+    reaches none {
     match len < claims.length && len < matched.length {
         false -> FrontierRegisterSliceResult { ok: false, next_len: len },
         true ->
@@ -702,8 +671,7 @@ public machine frontier_consume_claim_slices(
     len: u64,
     claim_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match len <= claims.length && len <= matched.length {
         false -> false,
         true ->
@@ -730,8 +698,7 @@ public machine frontier_all_matched_slices(
     matched: @[bool],
     len: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match len <= claims.length && len <= matched.length {
         false -> false,
         true -> claims_sorted(@claims[..len]) && all_matched_flags_loop(matched, 0u64, len)
@@ -743,8 +710,7 @@ public machine frontier_register_claim(
     frontier: @mutable OwnedFrontierMatcher,
     claim_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let count: u64 = frontier.len;
     match count < FT_MAX_ROWS {
         false -> false,
@@ -772,8 +738,7 @@ public machine frontier_consume_claim(
     frontier: @mutable OwnedFrontierMatcher,
     claim_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let count: u64 = frontier.len;
     match count <= FT_MAX_ROWS {
         false -> false,
@@ -794,8 +759,7 @@ public machine frontier_consume_claim(
 public machine frontier_all_matched(
     frontier: @OwnedFrontierMatcher
 ) -> bool
-    reaches none
-{
+    reaches none {
     let count: u64 = frontier.len;
     match count <= FT_MAX_ROWS {
         false -> false,

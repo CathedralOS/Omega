@@ -35,8 +35,7 @@ public machine has_byte_region_for_identity(
     target_identity: u64
 ) -> bool
     requires anchor_count <= anchors.length
-    reaches none
-{
+    reaches none {
     |brp|::has_byte_region_for_identity(anchors, anchor_count, target_identity)
 }
 
@@ -48,8 +47,7 @@ public machine project_byte_region_scalar_access(
     projected_path_len: u64
 ) -> |brp|::ProjectedByteRegion
     requires anchor_count <= anchors.length
-    reaches none
-{
+    reaches none {
     |brp|::project_byte_region_scalar_access(anchors, anchor_count, view_identity, backing_path_len, projected_path_len)
 }
 

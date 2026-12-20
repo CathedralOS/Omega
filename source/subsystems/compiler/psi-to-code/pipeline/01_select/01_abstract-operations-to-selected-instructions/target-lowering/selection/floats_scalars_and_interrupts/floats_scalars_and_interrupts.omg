@@ -95,8 +95,7 @@ machine find_entry_loop(
     value_id: u64
 ) -> ScalarDefEntry
     requires remaining <= entries.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ScalarDefEntry {
                 value_id: 0u64,
@@ -123,8 +122,7 @@ public data ScalarHomeCounts [copy] {
 
 public machine scalar_home_counts_empty(
 ) -> ScalarHomeCounts
-    ensures result.int_count == 0u64 && result.home_count == 0u64
-{
+    ensures result.int_count == 0u64 && result.home_count == 0u64 {
     ScalarHomeCounts { int_count: 0u64, home_count: 0u64 }
 }
 
@@ -138,8 +136,7 @@ public machine insert_scalar_home_into(
     requires counts.int_count <= integers.length
     requires counts.home_count <= scalar_homes.length
     ensures counts.int_count <= integers.length
-    ensures counts.home_count <= scalar_homes.length
-{
+    ensures counts.home_count <= scalar_homes.length {
     match entry.source_kind == SRC_NONE || entry.source_kind > SRC_FLOAT_IMMEDIATE || entry.scalar_kind > SCALAR_CALLABLE {
         true -> ERR_VALUE_TYPE_MISMATCH,
         _ ->
@@ -186,8 +183,7 @@ public machine insert_scalar_home(
     ensures tables.bool_count <= MAX_ENTRIES
     ensures tables.float_count <= MAX_ENTRIES
     ensures tables.block_param_count <= MAX_ENTRIES
-    ensures tables.fn_param_count <= MAX_ENTRIES
-{
+    ensures tables.fn_param_count <= MAX_ENTRIES {
     mutable counts: ScalarHomeCounts = ScalarHomeCounts { int_count: tables.int_count, home_count: tables.home_count };
     let status: u8 = insert_scalar_home_into(@mutable tables.integers[..], @mutable tables.scalar_homes[..], @mutable counts, entry);
     tables.int_count = counts.int_count;
@@ -220,8 +216,7 @@ public machine resolved_scalar_source_from(
     requires bool_count <= booleans.length
     requires float_count <= floats.length
     requires block_param_count <= block_params.length
-    requires fn_param_count <= fn_params.length
-{
+    requires fn_param_count <= fn_params.length {
     let i_hit: ScalarDefEntry = find_entry_loop(integers, int_count, value_id);
     match i_hit.source_kind != SRC_NONE {
         true -> i_hit,
@@ -262,8 +257,7 @@ public machine resolved_scalar_source(
     requires tables.bool_count <= MAX_ENTRIES
     requires tables.float_count <= MAX_ENTRIES
     requires tables.block_param_count <= MAX_ENTRIES
-    requires tables.fn_param_count <= MAX_ENTRIES
-{
+    requires tables.fn_param_count <= MAX_ENTRIES {
     resolved_scalar_source_from(
         @tables.integers[..],
         tables.int_count,
@@ -310,8 +304,7 @@ machine check_runtime_indices_from_loop(
     requires block_param_count <= block_params.length
     requires fn_param_count <= fn_params.length
     requires remaining <= runs.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
@@ -379,8 +372,7 @@ public machine validate_runtime_indices_from(
     requires bool_count <= booleans.length
     requires float_count <= floats.length
     requires block_param_count <= block_params.length
-    requires fn_param_count <= fn_params.length
-{
+    requires fn_param_count <= fn_params.length {
     // O(1) empty fast path.
     match runs.length == 0u64 {
         true -> ERR_OK,
@@ -413,8 +405,7 @@ public machine validate_runtime_indices(
     requires tables.bool_count <= MAX_ENTRIES
     requires tables.float_count <= MAX_ENTRIES
     requires tables.block_param_count <= MAX_ENTRIES
-    requires tables.fn_param_count <= MAX_ENTRIES
-{
+    requires tables.fn_param_count <= MAX_ENTRIES {
     validate_runtime_indices_from(
         @tables.integers[..],
         tables.int_count,
@@ -481,8 +472,7 @@ machine check_float_args_from_loop(
     requires block_param_count <= block_params.length
     requires fn_param_count <= fn_params.length
     requires remaining <= args.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
@@ -555,8 +545,7 @@ public machine validate_ieee_float_call_into(
     requires block_param_count <= block_params.length
     requires fn_param_count <= fn_params.length
     ensures counts.int_count <= integers.length
-    ensures counts.home_count <= scalar_homes.length
-{
+    ensures counts.home_count <= scalar_homes.length {
     let valid_float_kind: bool = spec.float_scalar_kind == SCALAR_FLOAT32 || spec.float_scalar_kind == SCALAR_FLOAT64;
     match (!valid_float_kind || spec.has_suspension_crossing || !spec.execution_matches || !spec.target_supported || !spec.decl_signature_matches
             || !spec.decl_struct_params_empty || !spec.struct_args_empty || !spec.claims_empty || !spec.receipts_empty) {
@@ -662,8 +651,7 @@ public machine validate_ieee_float_call(
     ensures tables.bool_count <= MAX_ENTRIES
     ensures tables.float_count <= MAX_ENTRIES
     ensures tables.block_param_count <= MAX_ENTRIES
-    ensures tables.fn_param_count <= MAX_ENTRIES
-{
+    ensures tables.fn_param_count <= MAX_ENTRIES {
     mutable counts: ScalarHomeCounts = ScalarHomeCounts { int_count: tables.int_count, home_count: tables.home_count };
     let status: u8 = validate_ieee_float_call_into(
         spec,
@@ -783,8 +771,7 @@ public machine lower_integer_widen_into(
     requires counts.int_count <= integers.length
     requires counts.home_count <= scalar_homes.length
     ensures counts.int_count <= integers.length
-    ensures counts.home_count <= scalar_homes.length
-{
+    ensures counts.home_count <= scalar_homes.length {
     match nonreturning_boundary || !can_widen_int(src_signed, src_bits, dst_signed, dst_bits) || dst_bits > 64u16 {
         true -> ERR_WIDEN_TYPE_MISMATCH,
         _ -> {
@@ -836,8 +823,7 @@ public machine lower_integer_widen(
     ensures tables.bool_count <= MAX_ENTRIES
     ensures tables.float_count <= MAX_ENTRIES
     ensures tables.block_param_count <= MAX_ENTRIES
-    ensures tables.fn_param_count <= MAX_ENTRIES
-{
+    ensures tables.fn_param_count <= MAX_ENTRIES {
     mutable counts: ScalarHomeCounts = ScalarHomeCounts { int_count: tables.int_count, home_count: tables.home_count };
     let status: u8 = lower_integer_widen_into(
         @mutable tables.integers[..],
@@ -871,8 +857,7 @@ public machine lower_integer_constant_u64_into(
     requires counts.int_count <= integers.length
     requires counts.home_count <= scalar_homes.length
     ensures counts.int_count <= integers.length
-    ensures counts.home_count <= scalar_homes.length
-{
+    ensures counts.home_count <= scalar_homes.length {
     match nonreturning_boundary {
         true -> ERR_UNSUPPORTED_IN_UNIT,
         _ ->
@@ -916,8 +901,7 @@ public machine lower_integer_constant_u64(
     ensures tables.bool_count <= MAX_ENTRIES
     ensures tables.float_count <= MAX_ENTRIES
     ensures tables.block_param_count <= MAX_ENTRIES
-    ensures tables.fn_param_count <= MAX_ENTRIES
-{
+    ensures tables.fn_param_count <= MAX_ENTRIES {
     mutable counts: ScalarHomeCounts = ScalarHomeCounts { int_count: tables.int_count, home_count: tables.home_count };
     let status: u8 = lower_integer_constant_u64_into(
         @mutable tables.integers[..],

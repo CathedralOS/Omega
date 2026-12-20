@@ -16,8 +16,7 @@ public trait StructuralEstablishMutateTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine assert_true(
 
 public machine test_establishment_and_host_reference_tree()
     satisfies StructuralEstablishMutateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s0: |est|::PlaceOccupancy = |est|::empty_occupancy();
     let lin: |est|::EstablishOutcome = |est|::establish_structural_local(s0, 1u64, |est|::MULT_LINEAR);
     assert_true(lin.status == |est|::EST_OK && lin.routed_to_linear_home);
@@ -130,8 +128,7 @@ public machine test_establishment_and_host_reference_tree()
 
 public machine test_scalar_store_and_move_validation()
     satisfies StructuralEstablishMutateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|fm|::scalar_store_projection_access(|fm|::ACCESS_OWNED) == |fm|::ACCESS_WRITE_ONLY);
     assert_true(|fm|::scalar_store_projection_access(|fm|::ACCESS_MUTABLE) == |fm|::ACCESS_MUTABLE);
 
@@ -147,8 +144,7 @@ public machine test_scalar_store_and_move_validation()
 
 public machine test_field_move_checks_only_required_memberships()
     satisfies StructuralEstablishMutateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let high_bit: u64 = 9223372036854775808u64;
     assert_true(|fm|::validate_move_field_qualifications(false, true, 3u64, 7u64, 0u64, 0u64) == |fm|::MUT_OK);
     assert_true(|fm|::validate_move_field_qualifications(true, true, 0u64, 0u64, 0u64, 0u64) == |fm|::MUT_UNSUPPORTED_AGGREGATE_VIEW);
@@ -163,8 +159,7 @@ public machine test_field_move_checks_only_required_memberships()
 
 public machine test_enclosing_membership_repair()
     satisfies StructuralEstablishMutateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |fm|::EnclosingOwner = |fm|::EnclosingOwner {
         present: false,
         opaque_identity: 0u64,
@@ -262,8 +257,7 @@ public machine test_enclosing_membership_repair()
 
 public machine test_whole_element_view_replace_and_field_type_match()
     satisfies StructuralEstablishMutateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Identity-scoped byte-region store routing skips byte-region path when no anchor matches.
     assert_true(|sv|::select_scalar_store_route_by_identity(false, false) == |sv|::ROUTE_SCALAR_DIRECT);
     assert_true(|sv|::select_scalar_store_route_by_identity(false, true) == |sv|::ROUTE_SCALAR_BYTE_REGION);
@@ -362,8 +356,7 @@ public machine test_whole_element_view_replace_and_field_type_match()
 
 public machine test_vacant_local_case_roster_and_resident_referent_contracts()
     satisfies StructuralEstablishMutateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Vacant structural local qualification rules across shapes.
     let ref_rows: [|ec|::ProjectedQualificationSummary; 2] = [
         |ec|::ProjectedQualificationSummary { starts_with_referent: true, is_element_membership: false },
@@ -496,8 +489,7 @@ public machine test_vacant_local_case_roster_and_resident_referent_contracts()
 
 public machine test_unified_structural_establish_mutate_entrypoints()
     satisfies StructuralEstablishMutateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // establishment_contracts: sorted reference path set positive + fail-closed unsorted.
     let sorted: [u64; 2] = [10u64, 20u64];
     let unsorted: [u64; 2] = [20u64, 10u64];
@@ -524,8 +516,7 @@ public machine test_unified_structural_establish_mutate_entrypoints()
 
 public machine test_borrowed_window_array_replacement_routing()
     satisfies StructuralEstablishMutateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Borrowed subslice window (no whole structural backing) routes to indexed scalar writes.
     assert_true(|fm|::classify_borrowed_window_array_replacement(true, false, true, false, true, true, true, true, true) == |fm|::WINDOW_ARRAY_STORE_ROUTE_INDEXED);
     // Whole structural backing bypasses the borrowed-window branch.
@@ -544,8 +535,7 @@ machine populate_ref_nodes_12(
     requires node_index <= node_count
     requires node_count == 12u64
     requires nodes.length >= 12u64
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition node_index < node_count {
         false -> {},
         true -> {
@@ -571,8 +561,7 @@ machine populate_enclosing_owners_12(
     requires owner_index <= owner_count
     requires owner_count == 12u64
     requires owners.length >= 12u64
-    terminates by owner_count - owner_index
-{
+    terminates by owner_count - owner_index {
     transition owner_index < owner_count {
         false -> {},
         true -> {
@@ -593,8 +582,7 @@ machine populate_enclosing_owners_12(
 
 public machine test_structural_establish_mutate_unbounded_slices()
     satisfies StructuralEstablishMutateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Place occupancy over 16 places (> legacy MAX_PLACES = 8):
     //    Linear home at place 12, Affine frontier at place 13, byte-sequence literal at place 15.
     mutable places_16: [|est|::PlaceOccupancySlot; 16];
@@ -651,8 +639,7 @@ public machine test_structural_establish_mutate_unbounded_slices()
 
 public machine test_referent_reference_paths_lockstep_and_csr_fallback()
     satisfies StructuralEstablishMutateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build 12 distinct 2-segment paths in `decl_segs` and `off_segs`.
     mutable decl_segs: [|ec|::ReferentPathSegment; 24];
     mutable off_segs: [|ec|::ReferentPathSegment; 24];
@@ -757,8 +744,7 @@ public machine test_referent_reference_paths_lockstep_and_csr_fallback()
         reversed: bool
     )
         requires segs.length == 24u64 && spans.length == 12u64 && idx <= 12u64
-        terminates by 12u64 - idx
-    {
+        terminates by 12u64 - idx {
         transition idx < 12u64 {
             false -> {},
             true -> {

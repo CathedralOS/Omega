@@ -26,8 +26,7 @@ public machine successor_masks_are_acyclic(
     count: u64,
     pending: u64
 ) -> bool
-    requires count <= MAX_BLOCKS && count <= targets.length
-{
+    requires count <= MAX_BLOCKS && count <= targets.length {
     rank_layers(targets, count, pending, count)
 
     machine rank_layers(
@@ -37,8 +36,7 @@ public machine successor_masks_are_acyclic(
         remaining_layers: u64
     ) -> bool
         requires count <= targets.length
-        terminates by remaining_layers
-    {
+        terminates by remaining_layers {
         transition {
             pending == 0 || count == 0 -> true,
             remaining_layers == 0 -> false,
@@ -59,8 +57,7 @@ public machine successor_masks_are_acyclic(
         accumulated: u64
     ) -> u64
         requires remaining <= targets.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             true -> {
                 let node: u64 = remaining - 1;
@@ -83,8 +80,7 @@ public machine masked_subgraph_is_acyclic(
     edges: @[MaskedCfgEdge],
     edge_count: u64
 ) -> bool
-    requires block_count <= MAX_BLOCKS && edge_count <= edges.length
-{
+    requires block_count <= MAX_BLOCKS && edge_count <= edges.length {
     mutable targets: [u64; 64] = zero_value::<[u64; 64]>();
     collect_targets(block_count, reachable_mask, edges, edge_count, @mutable targets[..]);
     successor_masks_are_acyclic(@targets[..], block_count, reachable_mask)
@@ -97,8 +93,7 @@ public machine masked_subgraph_is_acyclic(
         targets: @mutable [u64]
     )
         requires block_count <= targets.length && remaining <= edges.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             true -> {
                 let edge: MaskedCfgEdge = edges[remaining - 1];
@@ -160,8 +155,7 @@ public machine csr_graph_is_acyclic_with_scratch(
         end_pos: u64
     ) -> bool
         requires cursor <= end_pos && end_pos <= succ_targets.length
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         transition cursor < end_pos {
             false -> true,
             true ->
@@ -179,8 +173,7 @@ public machine csr_graph_is_acyclic_with_scratch(
         node: u64
     ) -> bool
         requires node_count <= 1000000u64 && node_count + 1u64 <= succ_offsets.length && node <= node_count
-        terminates by node_count - node
-    {
+        terminates by node_count - node {
         transition node < node_count {
             false -> true,
             true -> {
@@ -204,8 +197,7 @@ public machine csr_graph_is_acyclic_with_scratch(
         idx: u64
     )
         requires node_count <= color.length && idx <= node_count
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx < node_count {
             false -> {},
             true -> {
@@ -233,8 +225,7 @@ public machine csr_graph_is_acyclic_with_scratch(
             && node_count <= stack_node.length
             && node_count <= stack_cursor.length
             && sp <= node_count
-        terminates by budget
-    {
+        terminates by budget {
         transition sp == 0u64 {
             true -> DfsOutcome { acyclic: true, budget: budget },
             false ->
@@ -343,8 +334,7 @@ public machine csr_graph_is_acyclic_with_scratch(
             && node_count <= stack_node.length
             && node_count <= stack_cursor.length
             && root <= node_count
-        terminates by node_count - root
-    {
+        terminates by node_count - root {
         transition root == node_count {
             true -> true,
             false ->
@@ -429,8 +419,7 @@ public machine masked_subgraph_is_acyclic_with_scratch(
         idx: u64
     )
         requires limit <= buf.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -450,8 +439,7 @@ public machine masked_subgraph_is_acyclic_with_scratch(
     ) -> u64
         requires block_count <= 1000000u64 && block_count <= reachable.length && block_count + 1u64 <= succ_offsets.length && idx <= edges.length && acc <= idx
         ensures result <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> acc,
             true -> {
@@ -484,8 +472,7 @@ public machine masked_subgraph_is_acyclic_with_scratch(
         running: u64
     )
         requires block_count <= 1000000u64 && block_count + 1u64 <= succ_offsets.length && block_count <= cursors.length && idx <= block_count
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         transition idx == block_count {
             true -> {
                 succ_offsets[block_count] = running;
@@ -512,8 +499,7 @@ public machine masked_subgraph_is_acyclic_with_scratch(
         idx: u64
     ) -> bool
         requires block_count <= 1000000u64 && block_count <= reachable.length && block_count <= cursors.length && idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx == edges.length {
             true -> true,
             false -> {

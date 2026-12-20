@@ -89,8 +89,7 @@ machine clear_bools(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = false;
@@ -106,8 +105,7 @@ machine clear_u64s(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = 0u64;
@@ -147,8 +145,7 @@ public machine returned_family_valid_slice(
         idx: u64
     ) -> bool
         requires alts == candidates.length && seen.length >= alts && idx <= candidates.length
-        terminates by candidates.length - idx
-    {
+        terminates by candidates.length - idx {
         transition idx < candidates.length {
             false -> true,
             true -> {
@@ -241,8 +238,7 @@ public machine arrivals_grounded_slice(
         requires idx <= node_count
         requires count <= idx
         ensures result <= node_count
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx < node_count {
             false -> count,
             true -> {
@@ -271,8 +267,7 @@ public machine arrivals_grounded_slice(
         requires arrival_to.length >= arrival_count
         requires rev_counts.length >= node_count
         requires e <= arrival_count
-        terminates by arrival_count - e
-    {
+        terminates by arrival_count - e {
         transition e < arrival_count {
             false -> 0u64,
             true -> {
@@ -309,8 +304,7 @@ public machine arrivals_grounded_slice(
         requires n <= node_count
         requires total <= arrival_count
         ensures result <= arrival_count
-        terminates by node_count - n
-    {
+        terminates by node_count - n {
         transition n < node_count {
             false -> total,
             true -> {
@@ -339,8 +333,7 @@ public machine arrivals_grounded_slice(
         requires write_pos.length >= node_count
         requires rev_dependents.length >= arrival_count
         requires e <= arrival_count
-        terminates by arrival_count - e
-    {
+        terminates by arrival_count - e {
         transition e < arrival_count {
             false -> 0u64,
             true -> {
@@ -380,8 +373,7 @@ public machine arrivals_grounded_slice(
         requires end <= rev_dependents.length
         requires work_len <= node_count
         ensures result <= node_count
-        terminates by end - cursor
-    {
+        terminates by end - cursor {
         transition cursor < end {
             false -> work_len,
             true -> {
@@ -424,8 +416,7 @@ public machine arrivals_grounded_slice(
         requires worklist.length >= node_count
         requires head <= work_len
         requires work_len <= node_count
-        terminates by node_count - head
-    {
+        terminates by node_count - head {
         transition head < work_len {
             false -> work_len,
             true -> {
@@ -581,8 +572,7 @@ public machine joined_loan_authority_check_slice(
         acc: ReachSummary
     ) -> ReachSummary
         requires idx <= facts.length
-        terminates by facts.length - idx
-    {
+        terminates by facts.length - idx {
         transition idx < facts.length {
             false -> acc,
             true -> {
@@ -617,8 +607,7 @@ public machine joined_loan_authority_check_slice(
         idx: u64
     ) -> bool
         requires idx <= facts.length
-        terminates by facts.length - idx
-    {
+        terminates by facts.length - idx {
         transition idx < facts.length {
             false -> false,
             true -> {
@@ -642,8 +631,7 @@ public machine joined_loan_authority_check_slice(
         requires handled_from.length >= count
         requires handled_edge.length >= count
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> false,
             true ->
@@ -665,8 +653,7 @@ public machine joined_loan_authority_check_slice(
         acc: MatchSummary
     ) -> MatchSummary
         requires idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> acc,
             true -> {
@@ -701,8 +688,7 @@ public machine joined_loan_authority_check_slice(
         requires node_loc.length >= node_count
         requires idx <= node_count
         ensures result <= node_count
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx < node_count {
             false -> node_count,
             true ->
@@ -745,8 +731,7 @@ public machine joined_loan_authority_check_slice(
         requires handled_count <= max_handled
         requires node_count <= max_nodes
         requires arrival_count <= max_edges
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> ExpandResult {
                     ok: true,
@@ -933,8 +918,7 @@ public machine joined_loan_authority_check_slice(
         requires cur_idx <= node_count
         requires node_count <= max_nodes
         requires arrival_count <= max_edges
-        terminates by max_nodes - cur_idx
-    {
+        terminates by max_nodes - cur_idx {
         transition cur_idx < node_count {
             false -> NodeBuildState {
                     ok: true,

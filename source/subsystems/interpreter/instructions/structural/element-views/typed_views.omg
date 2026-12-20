@@ -72,8 +72,7 @@ machine find_unique_typed_leaf_loop(
 ) -> u64
     requires leaf_count <= MAX_LEAVES && idx <= leaf_count && matched_idx <= MAX_LEAVES && hits <= idx
     ensures result <= MAX_LEAVES
-    terminates by leaf_count - idx
-{
+    terminates by leaf_count - idx {
     transition (idx == leaf_count) {
         true -> {
             transition (hits == 1u64) {
@@ -108,8 +107,7 @@ public machine select_typed_element(
     path_tag: u64,
     scalar_type_tag: u64
 ) -> TypedSelectionResult
-    requires leaf_count <= MAX_LEAVES
-{
+    requires leaf_count <= MAX_LEAVES {
     transition (window_end < window_start) {
         true -> fail_typed_selection(),
         false -> {
@@ -152,8 +150,7 @@ machine find_unique_typed_leaf_slice_loop(
     requires matched_index <= leaf_count
     requires hit_count <= leaf_index
     ensures result <= leaf_count
-    terminates by leaf_count - leaf_index
-{
+    terminates by leaf_count - leaf_index {
     transition (leaf_index == leaf_count) {
         true -> {
             transition (hit_count == 1u64) {

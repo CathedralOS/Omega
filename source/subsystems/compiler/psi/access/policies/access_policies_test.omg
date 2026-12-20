@@ -15,8 +15,7 @@ public trait PsiAccessPoliciesTests {
 public data PsiAccessPoliciesTestFn = machine() crashes? Trap;
 
 public machine run_psi_access_policies_test<const Test: PsiAccessPoliciesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -24,8 +23,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -36,8 +34,7 @@ machine require_true(
 
 public machine test_access_operations_and_polarities()
     satisfies PsiAccessPoliciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rd: |ao|::AccessOperation = |ao|::access_op_simple(|ao|::ACCESS_OP_READ);
     let wr: |ao|::AccessOperation = |ao|::access_op_simple(|ao|::ACCESS_OP_WRITE);
     let tk: |ao|::AccessOperation = |ao|::access_op_simple(|ao|::ACCESS_OP_TAKE);
@@ -70,8 +67,7 @@ public machine test_access_operations_and_polarities()
 
 public machine test_field_permissions_bitmask_and_stored_flags()
     satisfies PsiAccessPoliciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_ap: |fld|::AtomicPermissions = |fld|::atomic_perms_empty();
     let granted_ap: |fld|::AtomicPermissions = |fld|::atomic_perms_from_mask(|fld|::AP_BIT_LOAD | |fld|::AP_BIT_STORE | |fld|::AP_BIT_SWAP);
     let req_ok_ap: |fld|::AtomicPermissions = |fld|::atomic_perms_from_mask(|fld|::AP_BIT_LOAD | |fld|::AP_BIT_SWAP);
@@ -94,8 +90,7 @@ public machine test_field_permissions_bitmask_and_stored_flags()
 // 1:1 port of `observation.rs::tests::stored_domain_observations_preserve_existing_snapshots`
 public machine test_observation_demand_codec_and_canonical_order()
     satisfies PsiAccessPoliciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ext_take_wr: |obs|::ObservationDemand = |obs|::demand_external(|fld|::EXT_READ_TAKE, true);
     let stored: |obs|::StoredObservationPermissions = |obs|::demand_stored_permissions(ext_take_wr);
     let restored: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(stored.tag, stored.flags);
@@ -149,8 +144,7 @@ public machine test_observation_demand_codec_and_canonical_order()
 
 public machine test_boundary_reach_and_resource_capabilities()
     satisfies PsiAccessPoliciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable a: [u64; 3];
     a[0] = 2u64;
     a[1] = 5u64;
@@ -193,8 +187,7 @@ public machine test_boundary_reach_and_resource_capabilities()
 
 public machine test_wired_all_access_policies_entrypoints()
     satisfies PsiAccessPoliciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. access_operations.omg
     let op: |ao|::AtomicAccessOperation = |ape|::ap_atomic_op_single(|ao|::ATOMIC_OP_LOAD, |ao|::MEM_RECEIVE);
     require_true(op.kind == |ao|::ATOMIC_OP_LOAD && op.success == |ao|::MEM_RECEIVE);

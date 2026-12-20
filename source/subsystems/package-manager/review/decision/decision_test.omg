@@ -24,8 +24,7 @@ public trait PackageReviewDecisionTests {
 public data ReviewDecisionTestFn = machine(bufs: @mutable ReviewDecisionTestBufs) crashes? Trap;
 
 public machine with_review_decision_bufs<const Test: ReviewDecisionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ReviewDecisionTestBufs;
     Test(@mutable bufs);
 }
@@ -33,17 +32,17 @@ public machine with_review_decision_bufs<const Test: ReviewDecisionTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -51,8 +50,7 @@ machine require_true(
 machine make_digest(
     tag: u8
 ) -> [u8; 32]
-    reaches none
-{
+    reaches none {
     mutable d: [u8; 32];
     d[0u64] = tag;
     d[31u64] = tag;
@@ -63,8 +61,7 @@ public machine test_resolve_policy_decisions_and_refusals(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.pad = 1u64;
     let fp: [u8; 32] = make_digest(1u8);
     let wrong_fp: [u8; 32] = make_digest(2u8);
@@ -188,8 +185,7 @@ public machine test_compare_rows_replacements_and_budget(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.pad = 1u64;
     let limits: |cmp|::PackagePolicyChangeLimits = |cmp|::default_change_limits();
     mutable budget: |cmp|::ChangeBudget = |cmp|::new_change_budget(limits);
@@ -335,8 +331,7 @@ public machine test_shortest_dependency_paths_and_limits(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.pad = 2u64;
     let limits: |cmp|::PackagePolicyChangeLimits = |cmp|::default_change_limits();
     mutable budget: |cmp|::ChangeBudget = |cmp|::new_change_budget(limits);
@@ -410,8 +405,7 @@ public machine test_recover_review_document_and_tamper_refusals(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.pad = 3u64;
     let fp: [u8; 32] = make_digest(7u8);
     let root_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
@@ -467,8 +461,7 @@ public machine test_streaming_review_document_recovery(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.pad = 4u64;
     let fingerprint: [u8; 32] = make_digest(7u8);
     let root_subject: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
@@ -529,8 +522,7 @@ public machine test_wired_review_decision_subpackages(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.pad = 0u64;
 
     // 1. policy-decisions-and-bindings
@@ -546,8 +538,7 @@ machine test_bytes_eq(
     left: @[u8],
     right: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition left.length == right.length {
         true -> step(left, right, 0u64),
         false -> false
@@ -560,8 +551,7 @@ machine test_bytes_eq(
     ) -> bool
         requires a.length == b.length && byte_index <= a.length
         reaches none
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length {
             true -> {
                 transition a[byte_index] == b[byte_index] {
@@ -578,8 +568,7 @@ machine test_contains_subslice(
     haystack: @[u8],
     needle: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(haystack, needle, 0u64)
 
     machine scan(
@@ -589,8 +578,7 @@ machine test_contains_subslice(
     ) -> bool
         requires offset <= haystack.length
         reaches none
-        terminates by haystack.length - offset
-    {
+        terminates by haystack.length - offset {
         transition needle.length <= haystack.length - offset {
             false -> false,
             true ->
@@ -613,8 +601,7 @@ machine copy_pool_text(
 ) -> |dr|::TextSpan
     requires offset <= pool.length && src.length <= pool.length - offset
     ensures result.offset == offset && result.length == src.length
-    reaches none
-{
+    reaches none {
     step(pool, offset, src, 0u64);
     |dr|::TextSpan { offset: offset, length: src.length }
 
@@ -626,8 +613,7 @@ machine copy_pool_text(
     )
         requires base <= dst.length && bytes.length <= dst.length - base && byte_index <= bytes.length
         reaches none
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
                 dst[base + byte_index] = bytes[byte_index];
@@ -651,8 +637,7 @@ machine replace_pending_in_doc(
     requires src_pos <= src.length && dst_pos <= dst.length
     ensures result <= dst.length
     reaches none
-    terminates by src.length - src_pos
-{
+    terminates by src.length - src_pos {
     transition src_pos < src.length {
         false -> dst_pos,
         true -> {
@@ -734,8 +719,7 @@ public machine test_render_build_lineage_and_build_request(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.pad = 1u64;
     mutable pool: [u8; 512];
     mutable out_buf: [u8; 2048];
@@ -958,8 +942,7 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.pad = 2u64;
     mutable pool: [u8; 512];
     let sp_root: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 0u64, "app");
@@ -1372,8 +1355,7 @@ public machine test_unified_decision_compare_and_paths_entrypoints(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // compare: default limits and context budget charge positive + fail-closed overflow.
     let limits: |cmp|::PackagePolicyChangeLimits = |de|::dec_default_change_limits();
     mutable budget: |cmp|::ChangeBudget = |de|::dec_new_change_budget(limits);
@@ -1407,8 +1389,7 @@ machine fill_chain_edges(
 )
     requires count <= edges.length && count <= 1024u64 && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             edges[idx] = |pth|::DependencyEdge {
@@ -1429,8 +1410,7 @@ public machine test_unbounded_shortest_path_bfs_and_in_place_extraction(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 64-package chain (> MAX_PATH_PACKAGES = 32) plus a self-loop on node 0
     // and a diamond shortcut 0 -> 40 -> ... -> 63 (24 steps vs 63 steps).
     mutable edges: [|pth|::DependencyEdge; 65];
@@ -1546,8 +1526,7 @@ machine fill_unbounded_subjects_and_decisions(
 )
     requires count <= specs.length && count <= decs.length && count <= 200u64 && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             // Insert in descending digest order so sorting + binary-search shifting is exercised.
@@ -1569,8 +1548,7 @@ machine fill_unbounded_acceptance_rows(
 )
     requires count <= baseline.length && count <= candidate.length && count <= 200u64 && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             baseline[idx] = |cmp|::AcceptanceRowSummary {
@@ -1608,8 +1586,7 @@ machine fill_unbounded_bindings(
 )
     requires count <= old_b.length && count <= new_b.length && count <= 200u64 && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             old_b[idx] = |cmp|::BindingSelection {
@@ -1634,8 +1611,7 @@ public machine test_unbounded_decision_and_compare_solvers(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.pad = 2u64;
     let fp: [u8; 32] = make_digest(7u8);
 
@@ -1764,8 +1740,7 @@ public machine test_document_recovery_unbounded_slices(
     _bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable fp: [u8; 32];
     fp[0u64] = 171u8;
     fp[31u64] = 205u8;
@@ -1874,8 +1849,7 @@ public machine test_document_recovery_unbounded_slices(
         i: u64
     )
         requires dst.length == 20u64 && src.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             true -> {
                 dst[i] = src[i];
@@ -1893,8 +1867,7 @@ public machine test_document_recovery_unbounded_slices(
         i: u64
     )
         requires subjects.length == 48u64 && specs.length == 48u64 && tpl.length == 1028u64 && act.length == 980u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             true -> {
                 mutable d: [u8; 32];
@@ -1932,8 +1905,7 @@ public machine test_document_recovery_unbounded_slices(
         i: u64
     )
         requires dst.length == 10u64 && src.length == 10u64 && i <= 10u64
-        terminates by 10u64 - i
-    {
+        terminates by 10u64 - i {
         transition i < 10u64 {
             true -> {
                 dst[i] = src[i];
@@ -1949,8 +1921,7 @@ public machine test_document_recovery_unbounded_slices(
         i: u64
     )
         requires dst.length == 8u64 && src.length == 8u64 && i <= 8u64
-        terminates by 8u64 - i
-    {
+        terminates by 8u64 - i {
         transition i < 8u64 {
             true -> {
                 dst[i] = src[i];
@@ -1966,8 +1937,7 @@ public machine test_document_recovery_unbounded_slices(
         i: u64
     )
         requires dst.length == 7u64 && src.length == 7u64 && i <= 7u64
-        terminates by 7u64 - i
-    {
+        terminates by 7u64 - i {
         transition i < 7u64 {
             true -> {
                 dst[i] = src[i];
@@ -1985,8 +1955,7 @@ public machine test_document_recovery_unbounded_slices(
         i: u64
     )
         requires subjects.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             true -> {
                 mutable pfx: [u8; 13] = "decision s00 ";
@@ -2004,8 +1973,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.pad = 3u64;
     let fp: [u8; 32] = make_digest(42u8);
 
@@ -2116,8 +2084,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         idx: u64
     )
         requires specs.length == 96u64 && decs.length == 64u64 && idx <= 96u64
-        terminates by 96u64 - idx
-    {
+        terminates by 96u64 - idx {
         transition idx < 96u64 {
             false -> {},
             true -> {
@@ -2159,8 +2126,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         idx: u64
     ) -> bool
         requires idx <= decs.length
-        terminates by decs.length - idx
-    {
+        terminates by decs.length - idx {
         transition idx < decs.length {
             false -> true,
             true -> {
@@ -2183,8 +2149,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         idx: u64
     ) -> bool
         requires a.length == b.length && idx <= a.length
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition idx < a.length {
             false -> true,
             true -> {
@@ -2201,8 +2166,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         idx: u64
     )
         requires inputs.length == 60u64 && idx <= 60u64
-        terminates by 60u64 - idx
-    {
+        terminates by 60u64 - idx {
         transition idx < 60u64 {
             false -> {},
             true -> {
@@ -2234,8 +2198,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         idx: u64
     )
         requires idx <= slots.length
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         transition idx < slots.length {
             false -> {},
             true -> {

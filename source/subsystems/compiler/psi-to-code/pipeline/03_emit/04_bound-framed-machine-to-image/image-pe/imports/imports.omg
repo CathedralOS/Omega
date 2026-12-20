@@ -34,8 +34,7 @@ public machine pe_import_name_valid(
         byte_index: u64
     ) -> bool
         requires byte_index <= name.length
-        terminates by name.length - byte_index
-    {
+        terminates by name.length - byte_index {
         transition byte_index < name.length {
             true -> {
                 transition name[byte_index] == 0u8 {
@@ -133,8 +132,7 @@ public machine plan_pe_import_regions(
     machine mul20(
         n: u64
     ) -> u64
-        requires n <= 1000001u64
-    {
+        requires n <= 1000001u64 {
         let n4: u64 = n + n + n + n;
         let n16: u64 = n4 + n4 + n4 + n4;
         n16 + n4
@@ -146,8 +144,7 @@ public machine plan_pe_import_regions(
         acc: u64
     ) -> |sec|::OptU64
         requires library_index <= counts.length
-        terminates by counts.length - library_index
-    {
+        terminates by counts.length - library_index {
         transition library_index < counts.length {
             true -> {
                 let c: u64 = counts[library_index];
@@ -204,8 +201,7 @@ machine span_bytes_eq_loop(
     idx: u64
 ) -> bool
     requires a_off <= pool.length && len <= pool.length - a_off && b_off <= pool.length && len <= pool.length - b_off && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true ->
@@ -236,8 +232,7 @@ machine find_library_group_loop(
 ) -> u64
     requires group_count <= groups.length && idx <= group_count
     ensures result <= group_count
-    terminates by group_count - idx
-{
+    terminates by group_count - idx {
     transition idx < group_count {
         false -> group_count,
         true ->
@@ -254,8 +249,7 @@ machine init_next_links(
     idx: u64
 )
     requires count <= next_in_library.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -272,8 +266,7 @@ machine span_no_nul_loop(
     idx: u64
 ) -> bool
     requires offset <= pool.length && len <= pool.length - offset && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true ->
@@ -303,8 +296,7 @@ machine group_imports_loop(
     group_count: u64
 ) -> |sec|::OptU64
     requires import_libraries.length <= next_in_library.length && idx <= import_libraries.length && group_count <= groups.length
-    terminates by import_libraries.length - idx
-{
+    terminates by import_libraries.length - idx {
     transition idx < import_libraries.length {
         false -> |sec|::OptU64 { some: true, value: group_count },
         true -> {
@@ -360,8 +352,7 @@ machine assign_ilt_offsets_loop(
     cursor: u64
 ) -> |sec|::OptU64
     requires group_count <= groups.length && idx <= group_count
-    terminates by group_count - idx
-{
+    terminates by group_count - idx {
     transition idx < group_count {
         false -> |sec|::OptU64 { some: true, value: cursor },
         true -> {
@@ -390,8 +381,7 @@ machine assign_dll_name_offsets_loop(
     cursor: u64
 ) -> |sec|::OptU64
     requires group_count <= groups.length && idx <= group_count
-    terminates by group_count - idx
-{
+    terminates by group_count - idx {
     transition idx < group_count {
         false -> |sec|::OptU64 { some: true, value: cursor },
         true -> {
@@ -585,8 +575,7 @@ machine zero_u8_range(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -602,8 +591,7 @@ machine zero_u64_range(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -622,8 +610,7 @@ machine copy_pool_span(
     idx: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true -> {
@@ -647,8 +634,7 @@ machine group_import_specs_loop(
     group_count: u64
 ) -> |sec|::OptU64
     requires imports.length <= next_in_library.length && idx <= imports.length && group_count <= groups.length
-    terminates by imports.length - idx
-{
+    terminates by imports.length - idx {
     transition idx < imports.length {
         false -> |sec|::OptU64 { some: true, value: group_count },
         true -> {
@@ -708,8 +694,7 @@ machine assign_hint_name_offsets_loop(
     cursor: u64
 ) -> |sec|::OptU64
     requires imports.length == hint_name_offsets.length && idx <= imports.length
-    terminates by imports.length - idx
-{
+    terminates by imports.length - idx {
     transition idx < imports.length {
         false -> |sec|::OptU64 { some: true, value: cursor },
         true -> {
@@ -753,8 +738,7 @@ machine emit_library_chain_loop(
     remaining: u64
 ) -> u8
     requires next_in_library.length == imports.length && hint_name_offsets.length == imports.length && out_iat_table_offsets.length == imports.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true ->
             match cur_import == NO_NEXT_IMPORT {
@@ -827,8 +811,7 @@ machine emit_library_descriptors_loop(
         && next_in_library.length == imports.length
         && hint_name_offsets.length == imports.length
         && out_iat_table_offsets.length == imports.length
-    terminates by lib_count - lib_idx
-{
+    terminates by lib_count - lib_idx {
     transition lib_idx < lib_count {
         false -> IMPORT_TABLE_OK,
         true -> {
@@ -901,8 +884,7 @@ machine emit_hint_names_loop(
     idx: u64
 ) -> u8
     requires hint_name_offsets.length == imports.length && idx <= imports.length
-    terminates by imports.length - idx
-{
+    terminates by imports.length - idx {
     transition idx < imports.length {
         false -> IMPORT_TABLE_OK,
         true -> {
@@ -1102,8 +1084,7 @@ public data PeImportThunkRecord [copy] {
 machine pe_isa_to_arch(
     isa: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match isa == |hdr|::PE_ISA_X86_64 {
         true -> |tp|::ARCH_X86_64,
         false ->
@@ -1124,8 +1105,7 @@ public machine patch_pe_import_thunks(
     iat_table_offsets: @[u64],
     text: @mutable [u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let arch: u8 = pe_isa_to_arch(isa);
     match arch == 255u8 {
         true -> |thk|::THUNK_ERR_UNSUPPORTED_ARCH,
@@ -1147,8 +1127,7 @@ public machine patch_pe_import_thunks(
     ) -> u8
         requires thunks.length == iat_table_offsets.length && index <= thunks.length
         reaches none
-        terminates by thunks.length - index
-    {
+        terminates by thunks.length - index {
         transition index < thunks.length {
             false -> |thk|::THUNK_OK,
             true -> {
@@ -1181,8 +1160,7 @@ public machine validate_pe_import_thunk_footprints(
     expected_footprint_hash: u64,
     regions: @[|thk|::ThunkRegionRecord]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let arch: u8 = pe_isa_to_arch(isa);
     match arch == 255u8 {
         true -> |thk|::THUNK_ERR_UNSUPPORTED_ARCH,
@@ -1199,8 +1177,7 @@ public machine validate_pe_import_thunk_footprints(
     ) -> u8
         requires index <= thunks.length
         reaches none
-        terminates by thunks.length - index
-    {
+        terminates by thunks.length - index {
         transition index < thunks.length {
             false -> |thk|::THUNK_OK,
             true -> {
@@ -1235,8 +1212,7 @@ public machine install_pe_import_thunks(
     out_thunks: @mutable [PeImportThunkRecord],
     text: @mutable [u8]
 ) -> PeInstallThunksResult
-    reaches none
-{
+    reaches none {
     let arch: u8 = pe_isa_to_arch(isa);
     match arch == 255u8 {
         true -> PeInstallThunksResult {
@@ -1276,8 +1252,7 @@ public machine install_pe_import_thunks(
     )
         requires cursor <= end_offset && end_offset <= buf.length
         reaches none
-        terminates by end_offset - cursor
-    {
+        terminates by end_offset - cursor {
         transition cursor < end_offset {
             false -> {},
             true -> {
@@ -1298,8 +1273,7 @@ public machine install_pe_import_thunks(
     ) -> PeInstallThunksResult
         requires import_count <= out_thunks.length && import_count <= 4294967295u64 && index <= import_count && cursor <= buf.length
         reaches none
-        terminates by import_count - index
-    {
+        terminates by import_count - index {
         transition index < import_count {
             false -> PeInstallThunksResult { status: |thk|::THUNK_OK, new_text_length: cursor },
             true ->
@@ -1359,8 +1333,7 @@ public machine patch_pe_iat_calls(
     iat_table_offsets: @[u64],
     text: @mutable [u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match call_sites.length == 0u64 {
         true -> |thk|::THUNK_OK,
         false ->
@@ -1380,8 +1353,7 @@ public machine patch_pe_iat_calls(
     ) -> u8
         requires index <= call_sites.length
         reaches none
-        terminates by call_sites.length - index
-    {
+        terminates by call_sites.length - index {
         transition index < call_sites.length {
             false -> |thk|::THUNK_OK,
             true -> {
@@ -1448,8 +1420,7 @@ public machine patch_pe_thunk_calls(
     thunks: @[PeImportThunkRecord],
     text: @mutable [u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match call_sites.length == 0u64 {
         true -> |thk|::THUNK_OK,
         false ->
@@ -1471,8 +1442,7 @@ public machine patch_pe_thunk_calls(
     ) -> u8
         requires index <= call_sites.length
         reaches none
-        terminates by call_sites.length - index
-    {
+        terminates by call_sites.length - index {
         transition index < call_sites.length {
             false -> |thk|::THUNK_OK,
             true -> {
@@ -1531,8 +1501,7 @@ public machine patch_pe_thunk_calls(
     ) -> u8
         requires index <= call_sites.length
         reaches none
-        terminates by call_sites.length - index
-    {
+        terminates by call_sites.length - index {
         transition index < call_sites.length {
             false -> |thk|::THUNK_OK,
             true -> {

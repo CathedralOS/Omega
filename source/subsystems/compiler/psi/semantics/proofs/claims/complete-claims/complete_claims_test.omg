@@ -8,8 +8,7 @@ public trait CompleteClaimsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_claim_roster_reachability_and_cycles()
     satisfies CompleteClaimsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 1 (Record) -> child Type 2 (Record) -> child Type 3 (owns linear claim); Type 4 (scalar, no claim).
     let decls: [|cc|::ClaimTypeDecl; 4] = [
         |cc|::ClaimTypeDecl {
@@ -176,8 +174,7 @@ public machine test_claim_roster_reachability_and_cycles()
 
 public machine test_sorted_claim_frontier_validation()
     satisfies CompleteClaimsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable matched: [u64; 1] = [0u64];
     let held_ok: [u64; 3] = [10u64, 20u64, 30u64];
     let expected_ok: [u64; 3] = [20u64, 10u64, 30u64];
@@ -207,8 +204,7 @@ public machine test_sorted_claim_frontier_validation()
 
 public machine test_repeated_leaf_cannot_mask_an_extra_claim()
     satisfies CompleteClaimsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable matched: [u64; 1] = [0u64];
     let held: [u64; 3] = [10u64, 20u64, 30u64];
     let repeated: [u64; 3] = [30u64, 10u64, 30u64];
@@ -221,8 +217,7 @@ public machine test_repeated_leaf_cannot_mask_an_extra_claim()
 
 public machine test_dense_and_sparse_lookup_and_sorted_frontier()
     satisfies CompleteClaimsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense contiguous type IDs (100..=103) hit O(1) dense lookup; out-of-range misses fast.
     let dense_decls: [|cc|::ClaimTypeDecl; 4] = [
         |cc|::ClaimTypeDecl {
@@ -337,8 +332,7 @@ machine fill_frontier(
     slot: u64
 )
     requires slot <= 65u64
-    terminates by 65u64 - slot
-{
+    terminates by 65u64 - slot {
     match slot < 65u64 {
         false -> {},
         true -> {
@@ -351,8 +345,7 @@ machine fill_frontier(
 
 public machine test_shuffled_frontier_spans_two_words()
     satisfies CompleteClaimsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable keys: FrontierKeys = FrontierKeys { .. };
     fill_frontier(@mutable keys, 0u64);
     mutable matched: [u64; 2] = [1u64, 1u64];

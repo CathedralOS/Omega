@@ -76,8 +76,7 @@ public machine from_le_bytes(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<u64, 2>
-    requires source.length >= 16u64 && offset <= source.length - 16u64
-{
+    requires source.length >= 16u64 && offset <= source.length - 16u64 {
     |simd|::Lanes {
         values: [
             |bytes|::load_u64_le(source, offset),
@@ -91,8 +90,7 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<u64, 2>
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64
-{
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
     |bytes|::store_u64_le(destination, offset, value.values[0]);
     |bytes|::store_u64_le(destination, offset + 8u64, value.values[1]);
 }
@@ -174,8 +172,7 @@ asm machine vpsubq(
 public machine shift_left<const Count: u64>(
     source: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2>
-    requires Count < 64u64
-{
+    requires Count < 64u64 {
     mutable values: [u64; 2];
     vpsllq::<Count>(@write values, source);
     |simd|::Lanes { values: values }
@@ -185,8 +182,7 @@ asm machine vpsllq<const Count: u64>(
     destination: @write [u64; 2],
     left: @|simd|::Lanes<u64, 2>
 )
-    requires Count < 64u64
-{
+    requires Count < 64u64 {
     vpsllq $destination, left.values, Count;
     ret;
 }
@@ -194,8 +190,7 @@ asm machine vpsllq<const Count: u64>(
 public machine shift_right<const Count: u64>(
     source: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2>
-    requires Count < 64u64
-{
+    requires Count < 64u64 {
     mutable values: [u64; 2];
     vpsrlq::<Count>(@write values, source);
     |simd|::Lanes { values: values }
@@ -205,8 +200,7 @@ asm machine vpsrlq<const Count: u64>(
     destination: @write [u64; 2],
     left: @|simd|::Lanes<u64, 2>
 )
-    requires Count < 64u64
-{
+    requires Count < 64u64 {
     vpsrlq $destination, left.values, Count;
     ret;
 }
@@ -274,8 +268,7 @@ public machine cmp_eq(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 ) -> |mask|::Mask<u64, 2>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
     mutable out: [u64; 2];
     vpcmpeqq(@write out, left, right);
     |mask|::Mask { lanes: out }
@@ -286,8 +279,7 @@ asm machine vpcmpeqq(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
     vpcmpeqq $destination, left.values, right.values;
     ret;
 }
@@ -296,8 +288,7 @@ public machine cmp_ne(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 ) -> |mask|::Mask<u64, 2>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
     let eq: |mask|::Mask<u64, 2> = cmp_eq(left, right);
     |mask|::not_u64x2(@eq)
 }
@@ -477,8 +468,7 @@ public machine clmul(
     right: u64
 ) -> |simd|::Lanes<u64, 2>
     crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq))
-        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull))
-{
+        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull)) {
     let left_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: [left, 0u64] };
     let right_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: [right, 0u64] };
     let left_bytes: |simd|::Lanes<u8, 16> = to_le_bytes(@left_lanes);
@@ -494,8 +484,7 @@ asm machine vclmul_step(
     right: @|simd|::Lanes<u8, 16>
 )
     crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq))
-        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull))
-{
+        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull)) {
     vclmul_step $destination, left.values, right.values;
     ret;
 }

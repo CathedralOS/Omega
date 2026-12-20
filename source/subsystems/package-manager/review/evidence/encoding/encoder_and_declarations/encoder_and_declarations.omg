@@ -120,8 +120,7 @@ public data ReviewEncoder [copy] {
 public machine slice_encoder_init_bounded(
     maximum_bytes: u64
 ) -> ReviewSliceEncoder
-    ensures result.output_len == 0u64
-{
+    ensures result.output_len == 0u64 {
     ReviewSliceEncoder {
         output_len: 0u64,
         encoded_bytes: 0u64,
@@ -141,8 +140,7 @@ public machine slice_encoder_init_row_measure(
     elements: u64,
     depth: u64
 ) -> ReviewSliceEncoder
-    ensures result.output_len == 0u64
-{
+    ensures result.output_len == 0u64 {
     ReviewSliceEncoder {
         output_len: 0u64,
         encoded_bytes: 0u64,
@@ -162,8 +160,7 @@ public machine slice_encoder_init_row_output(
     elements: u64,
     depth: u64
 ) -> ReviewSliceEncoder
-    ensures result.output_len == 0u64
-{
+    ensures result.output_len == 0u64 {
     ReviewSliceEncoder {
         output_len: 0u64,
         encoded_bytes: 0u64,
@@ -258,8 +255,7 @@ public machine slice_encoder_append_byte(
     v: u8
 )
     requires enc.output_len <= out.length
-    ensures enc.output_len <= out.length
-{
+    ensures enc.output_len <= out.length {
     transition enc.exceeded || enc.membership_error != 0u8 {
         true -> {},
         false -> {
@@ -289,8 +285,7 @@ public machine slice_encoder_u16(
     v: u16
 )
     requires enc.output_len <= out.length
-    ensures enc.output_len <= out.length
-{
+    ensures enc.output_len <= out.length {
     slice_encoder_append_byte(enc, out, (v & 0xffu16) as u8);
     slice_encoder_append_byte(enc, out, ((v >> 8u16) & 0xffu16) as u8);
 }
@@ -301,8 +296,7 @@ public machine slice_encoder_u32(
     v: u32
 )
     requires enc.output_len <= out.length
-    ensures enc.output_len <= out.length
-{
+    ensures enc.output_len <= out.length {
     slice_encoder_append_byte(enc, out, (v & 0xffu32) as u8);
     slice_encoder_append_byte(enc, out, ((v >> 8u32) & 0xffu32) as u8);
     slice_encoder_append_byte(enc, out, ((v >> 16u32) & 0xffu32) as u8);
@@ -315,8 +309,7 @@ public machine slice_encoder_u64(
     v: u64
 )
     requires enc.output_len <= out.length
-    ensures enc.output_len <= out.length
-{
+    ensures enc.output_len <= out.length {
     slice_encoder_u32(enc, out, (v & 0xffffffffu64) as u32);
     slice_encoder_u32(enc, out, ((v >> 32u64) & 0xffffffffu64) as u32);
 }
@@ -327,8 +320,7 @@ public machine slice_encoder_boolean(
     v: bool
 )
     requires enc.output_len <= out.length
-    ensures enc.output_len <= out.length
-{
+    ensures enc.output_len <= out.length {
     let b: u8 = match v {
         true -> 1u8,
         false -> 0u8
@@ -347,8 +339,7 @@ public machine encode_representation_target_slice(
     pointer_alignment: u16
 )
     requires enc.output_len <= out.length
-    ensures enc.output_len <= out.length
-{
+    ensures enc.output_len <= out.length {
     let align_ok: bool = pointer_alignment > 0u16 && (pointer_alignment & (pointer_alignment - 1u16)) == 0u16;
     let valid: bool = profile_tag <= PROF_ALPHA_BOOTSTRAP && arch_tag <= REPR_ARCH_ALPHA && object_format_tag <= OBJ_ALPHA_TAPE && pointer_size > 0u16
         && align_ok;
@@ -374,8 +365,7 @@ public machine encode_machine_register_slice(
     indexed_slot: u8
 )
     requires enc.output_len <= out.length
-    ensures enc.output_len <= out.length
-{
+    ensures enc.output_len <= out.length {
     let valid: bool = match {
         reg_tag <= REG_X86_R15 -> indexed_slot == 0u8,
         reg_tag == REG_X86_XMM -> indexed_slot < 16u8,
@@ -405,8 +395,7 @@ public machine encode_data_properties_slice(
     multiplicity_tag: u8
 )
     requires enc.output_len <= out.length
-    ensures enc.output_len <= out.length
-{
+    ensures enc.output_len <= out.length {
     match multiplicity_tag <= MULT_LINEAR {
         false -> {
             slice_encoder_record_membership_error(enc, 1u8);
@@ -426,8 +415,7 @@ public machine encode_optional_u64_slice(
     value: u64
 )
     requires enc.output_len <= out.length
-    ensures enc.output_len <= out.length
-{
+    ensures enc.output_len <= out.length {
     match has_value {
         false -> {
             slice_encoder_append_byte(enc, out, 0u8);
@@ -442,8 +430,7 @@ public machine encode_optional_u64_slice(
 machine snapshot_slice_encoder(
     enc: @mutable ReviewEncoder
 ) -> ReviewSliceEncoder
-    ensures result.output_len == enc.output_len
-{
+    ensures result.output_len == enc.output_len {
     ReviewSliceEncoder {
         output_len: enc.output_len,
         encoded_bytes: enc.encoded_bytes,
@@ -463,8 +450,7 @@ machine sync_from_slice_encoder(
     src: ReviewSliceEncoder
 )
     requires src.output_len <= MAX_OUT
-    ensures dst.output_len <= MAX_OUT
-{
+    ensures dst.output_len <= MAX_OUT {
     dst.output_len = src.output_len;
     dst.encoded_bytes = src.encoded_bytes;
     dst.exceeded = src.exceeded;
@@ -476,8 +462,7 @@ machine sync_from_slice_encoder(
 public machine encoder_init_bounded(
     maximum_bytes: u64
 ) -> ReviewEncoder
-    ensures result.output_len <= MAX_OUT
-{
+    ensures result.output_len <= MAX_OUT {
     mutable buf: [u8; 128];
     let se: ReviewSliceEncoder = slice_encoder_init_bounded(maximum_bytes);
     ReviewEncoder {
@@ -500,8 +485,7 @@ public machine encoder_init_row_measure(
     elements: u64,
     depth: u64
 ) -> ReviewEncoder
-    ensures result.output_len <= MAX_OUT
-{
+    ensures result.output_len <= MAX_OUT {
     mutable buf: [u8; 128];
     let se: ReviewSliceEncoder = slice_encoder_init_row_measure(maximum_bytes, elements, depth);
     ReviewEncoder {
@@ -524,8 +508,7 @@ public machine encoder_init_row_output(
     elements: u64,
     depth: u64
 ) -> ReviewEncoder
-    ensures result.output_len <= MAX_OUT
-{
+    ensures result.output_len <= MAX_OUT {
     mutable buf: [u8; 128];
     let se: ReviewSliceEncoder = slice_encoder_init_row_output(bytes, elements, depth);
     ReviewEncoder {
@@ -626,8 +609,7 @@ public machine encoder_append_byte(
     v: u8
 )
     requires enc.output_len <= MAX_OUT
-    ensures enc.output_len <= MAX_OUT
-{
+    ensures enc.output_len <= MAX_OUT {
     mutable se: ReviewSliceEncoder = snapshot_slice_encoder(enc);
     slice_encoder_append_byte(@mutable se, @mutable enc.output[..], v);
     sync_from_slice_encoder(enc, se);
@@ -638,8 +620,7 @@ public machine encoder_u16(
     v: u16
 )
     requires enc.output_len <= MAX_OUT
-    ensures enc.output_len <= MAX_OUT
-{
+    ensures enc.output_len <= MAX_OUT {
     mutable se: ReviewSliceEncoder = snapshot_slice_encoder(enc);
     slice_encoder_u16(@mutable se, @mutable enc.output[..], v);
     sync_from_slice_encoder(enc, se);
@@ -650,8 +631,7 @@ public machine encoder_u32(
     v: u32
 )
     requires enc.output_len <= MAX_OUT
-    ensures enc.output_len <= MAX_OUT
-{
+    ensures enc.output_len <= MAX_OUT {
     mutable se: ReviewSliceEncoder = snapshot_slice_encoder(enc);
     slice_encoder_u32(@mutable se, @mutable enc.output[..], v);
     sync_from_slice_encoder(enc, se);
@@ -662,8 +642,7 @@ public machine encoder_u64(
     v: u64
 )
     requires enc.output_len <= MAX_OUT
-    ensures enc.output_len <= MAX_OUT
-{
+    ensures enc.output_len <= MAX_OUT {
     mutable se: ReviewSliceEncoder = snapshot_slice_encoder(enc);
     slice_encoder_u64(@mutable se, @mutable enc.output[..], v);
     sync_from_slice_encoder(enc, se);
@@ -674,8 +653,7 @@ public machine encoder_boolean(
     v: bool
 )
     requires enc.output_len <= MAX_OUT
-    ensures enc.output_len <= MAX_OUT
-{
+    ensures enc.output_len <= MAX_OUT {
     mutable se: ReviewSliceEncoder = snapshot_slice_encoder(enc);
     slice_encoder_boolean(@mutable se, @mutable enc.output[..], v);
     sync_from_slice_encoder(enc, se);
@@ -691,8 +669,7 @@ public machine encode_representation_target(
     pointer_alignment: u16
 )
     requires enc.output_len <= MAX_OUT
-    ensures enc.output_len <= MAX_OUT
-{
+    ensures enc.output_len <= MAX_OUT {
     mutable se: ReviewSliceEncoder = snapshot_slice_encoder(enc);
     encode_representation_target_slice(@mutable se, @mutable enc.output[..], profile_tag, arch_tag, object_format_tag, pointer_size, pointer_alignment);
     sync_from_slice_encoder(enc, se);
@@ -705,8 +682,7 @@ public machine encode_machine_register(
     indexed_slot: u8
 )
     requires enc.output_len <= MAX_OUT
-    ensures enc.output_len <= MAX_OUT
-{
+    ensures enc.output_len <= MAX_OUT {
     mutable se: ReviewSliceEncoder = snapshot_slice_encoder(enc);
     encode_machine_register_slice(@mutable se, @mutable enc.output[..], reg_tag, indexed_slot);
     sync_from_slice_encoder(enc, se);
@@ -718,8 +694,7 @@ public machine encode_data_properties(
     multiplicity_tag: u8
 )
     requires enc.output_len <= MAX_OUT
-    ensures enc.output_len <= MAX_OUT
-{
+    ensures enc.output_len <= MAX_OUT {
     mutable se: ReviewSliceEncoder = snapshot_slice_encoder(enc);
     encode_data_properties_slice(@mutable se, @mutable enc.output[..], multiplicity_tag);
     sync_from_slice_encoder(enc, se);
@@ -732,8 +707,7 @@ public machine encode_optional_u64(
     value: u64
 )
     requires enc.output_len <= MAX_OUT
-    ensures enc.output_len <= MAX_OUT
-{
+    ensures enc.output_len <= MAX_OUT {
     mutable se: ReviewSliceEncoder = snapshot_slice_encoder(enc);
     encode_optional_u64_slice(@mutable se, @mutable enc.output[..], has_value, value);
     sync_from_slice_encoder(enc, se);

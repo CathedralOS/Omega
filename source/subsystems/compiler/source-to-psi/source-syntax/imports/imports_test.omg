@@ -18,8 +18,7 @@ public trait ImportTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -34,8 +33,7 @@ machine parse(
     members: @mutable [|ids|::Identifier],
     used: u32
 ) -> |imports|::ImportResult
-    crashes? Trap
-{
+    crashes? Trap {
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
     check(scan.status == |lexer|::OK);
     let first: |input|::ParserCursor = |input|::cursor_new(stream, 12u32);
@@ -45,8 +43,7 @@ machine parse(
 
 public machine test_rooted_file_and_following_import()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|ids|::Identifier; 3];
     let source: @[u8] = "use {geometry}/vector-math/reader.omg as chosen; use writer.omg;";
@@ -72,8 +69,7 @@ machine accepted(
     start: u64,
     end: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|ids|::Identifier; 3];
     let parsed: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
@@ -84,8 +80,7 @@ machine accepted(
 
 public machine test_explicit_and_inferred_aliases()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     accepted("use reader.omg;", 4, 10);
     accepted("use value-cell.omg as cell;", 22, 26);
     accepted("use writer . omg ;", 4, 10);
@@ -101,8 +96,7 @@ machine refused(
     start: u32,
     end: u32
 ) -> |imports|::ImportStatus
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|ids|::Identifier; 3];
     let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
@@ -114,8 +108,7 @@ machine refused(
 // Each range is the byte diagnostic from Rust omega source parse.
 public machine test_import_refusal_sites()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(refused("use foo-bar.omg;", 15, 16) in |imports|::ImportStatus::ExplicitAliasRequired);
     check(refused("use machine.omg;", 15, 16) in |imports|::ImportStatus::ExplicitAliasRequired);
     check(refused("use dir / f.omg as machine;", 19, 26) in |imports|::ImportStatus::ExpectedAlias);
@@ -133,8 +126,7 @@ public machine test_import_refusal_sites()
 
 public machine test_refused_imports_leave_the_identifier_page_ready_for_the_next_file()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|ids|::Identifier; 3];
     let retained: |imports|::ImportResult = parse("use retained.omg;", @mutable stream, @mutable members[..], 0);
@@ -156,8 +148,7 @@ public machine test_refused_imports_leave_the_identifier_page_ready_for_the_next
 
 public machine test_full_identifier_page()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|ids|::Identifier; 1];
     let result: |imports|::ImportResult = parse("use library/writer.omg;", @mutable stream, @mutable members[..], 0);
@@ -170,8 +161,7 @@ machine file_check(
     source: @[u8],
     generation: u32
 ) -> |imports|::FileImportCheck
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
     check(scan.status == |lexer|::OK);
@@ -193,8 +183,7 @@ machine file_check(
         requires 4 <= items.length
         requires count <= 4
         terminates by 4u64 - count
-        crashes? Trap
-    {
+        crashes? Trap {
         transition {
             cursor.pos == cursor.end -> {
                 mutable starts: [u64; 4];
@@ -226,8 +215,7 @@ machine duplicate(
     first: u64,
     second: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition file_check(source, 42) {
         |imports|::FileImportCheck::Duplicate { conflict } -> {
             check(conflict.first == first && conflict.second == second && conflict.length == 1);
@@ -240,8 +228,7 @@ machine duplicate(
 
 public machine test_parsed_alias_conflicts()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     duplicate("use a.omg; use a.omg;", 4, 15);
     duplicate("use a.omg as x; use b.omg as x;", 13, 29);
     duplicate("use a.omg as z;\nuse b.omg as z;\nuse c.omg as a;use d.omg as a;", 45, 60);
@@ -256,8 +243,7 @@ machine packed(
     start: u64,
     end: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition file_check(source, 42) {
         |imports|::FileImportCheck::PackedContract { site } -> {
             check(site.source_id == 12 && site.span.start == start && site.span.end == end);
@@ -270,8 +256,7 @@ machine packed(
 
 public machine test_parsed_packed_contract_paths()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     packed("use {omega}/language/core/hardware/assembly_packed_integer.omg;", 4, 62);
     packed("use omega/language/core/hardware/assembly_packed_integer.omg as renamed;", 4, 71);
     packed("use {omega}/language /*a*/ /core/hardware/assembly_packed_integer.omg;", 4, 69);
@@ -282,8 +267,7 @@ public machine test_parsed_packed_contract_paths()
 
 public machine test_file_roots_share_one_identifier_page()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let result: |syntax|::ParseResult = |syntax|::parse_text(
         "package graphics.geometry; use math/vector.omg; package layout use layout/point.omg as local;",
@@ -321,8 +305,7 @@ public machine test_file_roots_share_one_identifier_page()
 
 public machine test_type_qualifiers_follow_imports_and_keep_declaration_spans()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public data D { x: | /*c*/ a|::M::T; y: [|z|::U]; w: |a|::W; } use z.omg; use idle.omg; use lib.omg as a; data A = |a|::K; data Q = |A|::T;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -344,8 +327,7 @@ public machine test_type_qualifiers_follow_imports_and_keep_declaration_spans()
 
 public machine test_reusing_file_clears_type_qualifiers()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("use a.omg; data D = |a|::X;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.qualifiers.used == 1);
@@ -357,8 +339,7 @@ public machine test_reusing_file_clears_type_qualifiers()
 
 public machine test_machine_signature_qualifiers_belong_to_machine_name()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use util.omg; machine first(a: |util|::Byte) -> |util|::Word {} machine Box::run(b: |util|::Byte) {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -376,8 +357,7 @@ public machine test_machine_signature_qualifiers_belong_to_machine_name()
 
 public machine test_machine_head_and_signature_share_the_qualified_owner()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public boundary machine [] |lib|::Table::at(x: |lib|::K) -> |lib|::V; use lib.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -396,8 +376,7 @@ public machine test_machine_head_and_signature_share_the_qualified_owner()
 
 public machine test_expression_qualifiers_keep_signature_and_body_uses_in_source_order()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine Box::f(a: [u8; |lib|::N]) -> |lib|::T { | /*x*/ lib | :: T::value + a. |lib|::T::size } use lib.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -415,8 +394,7 @@ public machine test_expression_qualifiers_keep_signature_and_body_uses_in_source
 
 public machine test_expression_qualifiers_group_by_alias_and_rewind()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use lib.omg; public data Row = [u8; |lib|::T::N]; machine g() { |other|::V; |lib|::X } use other.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -436,8 +414,7 @@ public machine test_expression_qualifiers_group_by_alias_and_rewind()
 
 public machine test_constructor_and_field_qualifiers_are_recorded_once()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("use lib.omg; machine build_it() { |lib|::T { | lib | :: Foo::x: |lib|::V } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.qualifiers.used == 3 && file.roots.imports[0].qualifiers.count == 3);
@@ -450,8 +427,7 @@ public machine test_constructor_and_field_qualifiers_are_recorded_once()
 
 public machine test_file_qualifiers_fill_the_import_page_and_rewind()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; |page|::FILE_QUALIFIER_CAPACITY * 8 + 64];
     let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use t.omg; machine f() { ");
@@ -474,8 +450,7 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> start,
             false -> {
@@ -488,8 +463,7 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
 
 public machine test_root_paths_are_product_uses_only_at_their_own_offsets()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f(b: u64) { Build::bind(b, |api|::Slot, | /*c*/ app|::main); |api|::help(); } use main.omg as app; use api.omg; use idle.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -506,8 +480,7 @@ public machine test_root_paths_are_product_uses_only_at_their_own_offsets()
 // selection. Only the first occurrence requires a Build binding.
 public machine test_applied_reflection_preserves_each_file_qualifier_role()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use {omega}/language/core/types/reflect.omg as reflection; use {api}/types.omg as model; machine inspect(input: |model|::Visible) -> |reflection|::FieldInfo { |reflection|::field(|model|::Outcome::<[|model|::Visible; 2]>::Ready::value) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -520,8 +493,7 @@ public machine test_applied_reflection_preserves_each_file_qualifier_role()
 
 public machine test_local_descriptions_defer_to_product_but_supplied_files_remain_visible()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use main.omg as app; use {api}/items.omg; machine f() { _ = | r | :: parameter(|app|::Scheduler::notify::provider); _ = |r|::field(|items|::T::value); _ = |r|::case_of(|app|::Result::Ok); } use {omega}/language/core/types/reflect.omg as r;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -536,8 +508,7 @@ public machine test_local_descriptions_defer_to_product_but_supplied_files_remai
 
 public machine test_reflection_requires_the_installed_file_and_one_symbolic_argument()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use app.omg; use {omega}/language/core/types/reflect.omg as r; use {other}/language/core/types/reflect.omg as fake; machine f() { _ = |fake|::field(|app|::T::x); _ = |r|::field(|app|::get()); _ = |r|::field(|app|::T::x, 0); _ = |r|::other(|app|::T); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -551,8 +522,7 @@ public machine test_reflection_requires_the_installed_file_and_one_symbolic_argu
 
 public machine test_reflected_local_alias_still_loads_for_an_ordinary_call()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use app.omg; use {omega}/language/core/types/reflect.omg; machine f(b: u64) { _ = |reflect|::field(|app|::T::x); _ = Build::service::<|app|::Output>(b); |app|::configure(b); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -565,8 +535,7 @@ public machine test_reflected_local_alias_still_loads_for_an_ordinary_call()
 
 public machine test_root_descriptions_and_invalid_calls_keep_host_imports()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use app.omg; machine f(b: u64) { Build::bind(b, Slot, |app|::describe()); Build::bind(b, 0, |app|::main); _ = Build::bind(b, Slot, |app|::main); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -578,8 +547,7 @@ public machine test_root_descriptions_and_invalid_calls_keep_host_imports()
 
 public machine test_build_record_shadowing_precedes_product_selection()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use app.omg; machine f<const Build: Writer>(b: u64) { Build::bind(b, Slot, |app|::main); } machine g(b: u64) { Build::bind(b, Slot, |app|::main); } trait Writer { machine bind(x: u64); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -593,8 +561,7 @@ public machine test_build_record_shadowing_precedes_product_selection()
 
 public machine test_static_product_roles_cover_nested_arguments_but_not_runtime_uses()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use app.omg; use helper.omg; machine f(b: u64) { Build::select_provider::<|app|::Plan<|app|::T>, |app|::Map>(b, |helper|::choice); _ = b.tests.group::<|app|::Suite::run>(); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -605,8 +572,7 @@ public machine test_static_product_roles_cover_nested_arguments_but_not_runtime_
 
 public machine test_ordinary_generics_and_non_designated_operands_stay_host_uses()
     satisfies ImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use api.omg; machine f(b: u64) { Other::select_provider::<|api|::A>(b); Build::accept_boundary::<|api|::B, |api|::C>(b); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);

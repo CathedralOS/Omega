@@ -143,8 +143,7 @@ machine validate_span_slots_loop(
 ) -> bool
     requires slot_index <= end && end <= generations.length
     requires end <= occupied.length
-    terminates by end - slot_index
-{
+    terminates by end - slot_index {
     match slot_index < end {
         false -> true,
         true ->
@@ -267,8 +266,7 @@ machine batches_prefix_covers_loop(
     requires batch_index <= shorter_len
     requires shorter_len <= longer.length
     requires shorter_len <= shorter.length
-    terminates by shorter_len - batch_index
-{
+    terminates by shorter_len - batch_index {
     match batch_index < shorter_len {
         false -> true,
         true ->
@@ -311,8 +309,7 @@ machine compare_range_slots_loop(
     requires slot_index <= page_end
     requires page_end <= left_values.length
     requires page_end <= right_values.length
-    terminates by page_end - slot_index
-{
+    terminates by page_end - slot_index {
     match slot_index < page_end {
         false -> true,
         true -> {
@@ -343,8 +340,7 @@ machine starts_with_shared_pages_loop(
     requires slot_index <= end
     requires end <= left_values.length
     requires end <= right_values.length
-    terminates by end - slot_index
-{
+    terminates by end - slot_index {
     match slot_index < end {
         false -> true,
         true -> {

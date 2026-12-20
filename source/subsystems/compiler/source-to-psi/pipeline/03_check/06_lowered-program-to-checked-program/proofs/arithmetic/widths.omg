@@ -83,8 +83,7 @@ machine is_width_binder_id_step(
     id: u64
 ) -> bool
     requires pos <= binders.length
-    terminates by binders.length - pos
-{
+    terminates by binders.length - pos {
     match pos < binders.length {
         false -> false,
         true ->
@@ -101,8 +100,7 @@ public machine width_exponent(
     len: u64,
     count: u64
 ) -> u64
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match count < len {
         false -> NO_WIDTH_PARAM,
         true -> {
@@ -132,8 +130,7 @@ machine clear_bool_slice_loop(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -151,8 +148,7 @@ machine push_unvisited_width_node(
     visited: @mutable [bool]
 ) -> u64
     requires len <= visited.length && sp <= stack.length
-    ensures result <= stack.length
-{
+    ensures result <= stack.length {
     match child < len && !visited[child] && sp < stack.length {
         false -> sp,
         true -> {
@@ -178,8 +174,7 @@ machine mentions_parameter_width_step(
     requires len <= nodes.length
     requires len <= visited.length
     requires sp <= stack.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 || steps_remaining == 0u64 {
         true -> false,
         false -> {
@@ -203,8 +198,11 @@ machine mentions_parameter_width_step(
                                         true -> {
                                             let base: WidthTermNode = nodes[n.left];
                                             let exp_id: u64 = width_exponent(nodes, len, n.right);
-                                            match base.kind == WT_LITERAL && base.lit_val == 1i64 && exp_id != NO_WIDTH_PARAM
-                                                    && is_width_binder_id_step(binders, 0u64, exp_id) {
+                                            match base.kind == WT_LITERAL && base.lit_val == 1i64 && exp_id != NO_WIDTH_PARAM && is_width_binder_id_step(
+                                                    binders,
+                                                    0u64,
+                                                    exp_id
+                                                ) {
                                                 true -> true,
                                                 false -> {
                                                     let sp1: u64 = push_unvisited_width_node(len, n.left, stack, top_idx, visited);
@@ -241,8 +239,7 @@ public machine mentions_parameter_width_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [bool]
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match root < len && stack.length >= 1u64 && len <= visited.length {
         false -> false,
         true -> {
@@ -260,8 +257,7 @@ public machine mentions_parameter_width(
     root: u64,
     binders: @[u64]
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     mutable stack: [u64; 64];
     mutable visited: [bool; 128];
     mentions_parameter_width_with_scratch(nodes, len, root, binders, @mutable stack[..], @mutable visited[..])
@@ -272,8 +268,7 @@ machine is_leaf_node(
     len: u64,
     handle: u64
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match handle < len {
         false -> false,
         true -> {
@@ -288,8 +283,7 @@ public machine classify_width_expr(
     len: u64,
     term: u64
 ) -> WidthExprView
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match term < len {
         false -> WidthExprView { kind: EXPR_NONE, first: NO_NODE, second: NO_NODE },
         true -> {
@@ -321,8 +315,7 @@ public machine width_goal_covered_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [bool]
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     let mentions_left: bool = mentions_parameter_width_with_scratch(nodes, len, left, binders, stack, visited);
     let mentions: bool = match mentions_left {
         true -> true,
@@ -340,8 +333,7 @@ public machine width_goal_covered(
     right: u64,
     binders: @[u64]
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     let mentions: bool = mentions_parameter_width(nodes, len, left, binders) || mentions_parameter_width(nodes, len, right, binders);
     let left_expr: WidthExprView = classify_width_expr(nodes, len, left);
     let right_expr: WidthExprView = classify_width_expr(nodes, len, right);
@@ -510,8 +502,7 @@ machine pow2_i64_loop(
 ) -> i64
     requires rem <= 30u64 && acc >= 1i64 && acc <= 1073741824i64
     ensures result >= 1i64 && result <= 1073741824i64
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> acc,
         true ->
@@ -526,8 +517,7 @@ machine pow2_i64_loop(
 machine pow2_lower_bound(
     exp: u64
 ) -> i64
-    ensures result >= 1i64 && result <= 1073741824i64
-{
+    ensures result >= 1i64 && result <= 1073741824i64 {
     let clamped: u64 = match exp <= 30u64 {
         true -> exp,
         false -> 30u64
@@ -600,8 +590,7 @@ machine build_offset_chain_step(
     requires len <= nodes.length
     requires step_count <= steps.length
     requires pos <= step_count
-    terminates by step_count - pos
-{
+    terminates by step_count - pos {
     match pos < step_count {
         false -> OffsetIsolationResult {
                 found: true,
@@ -710,8 +699,7 @@ machine find_offset_step(
     requires len <= nodes.length
     requires len <= visited.length
     requires sp <= stack.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 || steps_remaining == 0u64 {
         true -> OffsetIsolationResult {
                 found: false,
@@ -820,8 +808,7 @@ public machine isolate_offset_from_with_scratch(
     steps: @mutable [OffsetStep],
     visited: @mutable [bool]
 ) -> OffsetIsolationResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match stack.length >= 1u64 && len <= visited.length {
         false -> OffsetIsolationResult {
                 found: false,
@@ -844,8 +831,7 @@ public machine isolate_offset_from(
     term: u64,
     subject: u64
 ) -> OffsetIsolationResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     mutable stack: [FindOffsetFrame; 32];
     mutable steps: [OffsetStep; 32];
     mutable visited: [bool; 128];

@@ -248,8 +248,7 @@ machine copy_u8_loop(
     idx: u64
 ) -> bool
     requires src_off <= src.length && len <= src.length - src_off && dst_off <= dst.length && len <= dst.length - dst_off && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             dst[dst_off + idx] = src[src_off + idx];
@@ -303,8 +302,7 @@ machine validate_operand_list_loop(
     idx: u64
 ) -> bool
     requires operand_indices.length == expected_views.length && idx <= operand_indices.length
-    terminates by operand_indices.length - idx
-{
+    terminates by operand_indices.length - idx {
     transition idx < operand_indices.length {
         true -> {
             let op_idx: u64 = operand_indices[idx] as u64;
@@ -359,8 +357,7 @@ machine find_interned_footprint(
     idx: u64
 ) -> u64
     requires count <= table.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true ->
             match footprint_key_eq(table[idx], key) {
@@ -498,8 +495,7 @@ public machine find_interned_footprint_by_hash(
     key_hash: u64
 ) -> u64
     requires count <= hashes.length && count <= table.length
-    ensures result <= count
-{
+    ensures result <= count {
     scan_hashes(hashes, table, count, key, key_hash, 0u64)
 
     machine scan_hashes(
@@ -512,8 +508,7 @@ public machine find_interned_footprint_by_hash(
     ) -> u64
         requires limit <= h.length && limit <= t.length && idx <= limit
         ensures result <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> limit,
             true ->

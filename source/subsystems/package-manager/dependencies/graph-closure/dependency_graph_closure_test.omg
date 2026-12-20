@@ -24,8 +24,7 @@ public trait DependencyGraphClosureTests {
 public data TestFn = machine(bufs: @mutable ClosureTestBufs) crashes? Trap;
 
 public machine with_closure_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ClosureTestBufs;
     Test(@mutable bufs);
 }
@@ -33,8 +32,7 @@ public machine with_closure_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -48,8 +46,7 @@ public machine test_closure_validation_cycle_and_reachability(
     bufs: @mutable ClosureTestBufs
 )
     satisfies DependencyGraphClosureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid DAG: root(1) -> [Product: 2 (alias 20), Build: 3 (alias 20)], 2 -> [Product: 4]
     // Notice alias 20 repeated across Product & Build is ALLOWED!
     bufs.edges[0u64] = |cg|::ClosureEdge {
@@ -266,8 +263,7 @@ public machine test_git_pins_and_offline_commit_policy(
     bufs: @mutable ClosureTestBufs
 )
     satisfies DependencyGraphClosureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sha1_hex: [u8; 40] = "72bc01f59de8a314c60155e8c3b7474b261490fe";
     let floating: [u8; 6] = "stable";
     let short_hex: [u8; 12] = "72bc01f59de8";
@@ -453,8 +449,7 @@ public machine test_accepted_source_activation_and_mutable_local_match(
     bufs: @mutable ClosureTestBufs
 )
     satisfies DependencyGraphClosureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.locked_a[0u64] = |cg|::LockedPackageEntry {
         key_id: 1u32,
         lineage_id: 10u32,
@@ -576,8 +571,7 @@ public machine test_unsorted_node_reachability_returns_sorted_keys(
     bufs: @mutable ClosureTestBufs
 )
     satisfies DependencyGraphClosureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted node keys: [30, 10, 40, 20], edges: 30 -> 10, 10 -> 20 (40 unreachable)
     bufs.edges[0u64] = |cg|::ClosureEdge {
         purpose: |cg|::PURPOSE_PRODUCT,
@@ -669,8 +663,7 @@ public machine test_long_dependency_chain(
     bufs: @mutable ClosureTestBufs
 )
     satisfies DependencyGraphClosureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     fill(bufs, 0);
     let result: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
         1,
@@ -700,8 +693,7 @@ public machine test_long_dependency_chain(
         index: u64
     )
         requires index <= 65
-        terminates by 65 - index
-    {
+        terminates by 65 - index {
         bufs.nodes[index] = |cg|::ClosureNode {
             key_id: (index + 1) as u32,
             resolution_hash: index,
@@ -728,8 +720,7 @@ public machine test_unbounded_slice_closure_and_reachability(
     bufs: @mutable ClosureTestBufs
 )
     satisfies DependencyGraphClosureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exercise 2100 nodes (> MAX_CLOSURE_NODES = 2048) and a 2101-key cycle (> MAX_CYCLE_KEYS = 2049).
     mutable nodes: [|cg|::ClosureNode; 2100];
     mutable edges: [|cg|::ClosureEdge; 2100];
@@ -825,8 +816,7 @@ public machine test_unbounded_slice_closure_and_reachability(
         node_index: u64
     )
         requires nodes.length >= 2100u64 && edges.length >= 2100u64 && node_index <= 2100u64
-        terminates by 2100u64 - node_index
-    {
+        terminates by 2100u64 - node_index {
         transition node_index < 2100u64 {
             false -> {},
             true -> {

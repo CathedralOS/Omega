@@ -41,8 +41,7 @@ machine bind(
     index: u64
 ) -> bool
     requires index <= bodies.length
-    terminates by bodies.length - index
-{
+    terminates by bodies.length - index {
     transition {
         index == bodies.length -> true,
         index >= tables.boundary_machines.length || counts.machine_count > tables.machines.length || counts.provider_candidate_count > tables.provider_candidates.length ->
@@ -88,8 +87,7 @@ machine choose(
     selected: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> selected,
         counts.provider_selection_count > tables.provider_selections.length -> 0,
@@ -122,8 +120,7 @@ machine owns_application(
     index: u64
 ) -> bool
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         service == 0 || index == count || count > tables.services.length -> false,
         tables.services[index].service_id == service -> tables.services[index].identity == application,
@@ -140,8 +137,7 @@ machine selection(
     found: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index == rows.length {
         true -> found,
         false -> {

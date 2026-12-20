@@ -104,8 +104,7 @@ machine slice_contains_u64_prefix(
     scan_index: u64
 ) -> bool
     requires limit <= keys.length && scan_index <= limit
-    terminates by limit - scan_index
-{
+    terminates by limit - scan_index {
     transition scan_index < limit {
         true -> {
             match keys[scan_index] == needle {
@@ -123,8 +122,7 @@ machine scan_unique_keys_u64(
     strictly_ascending: bool
 ) -> UniqueKeyScanResult
     requires key_index <= keys.length
-    terminates by keys.length - key_index
-{
+    terminates by keys.length - key_index {
     transition key_index < keys.length {
         true -> {
             match key_index == 0u64 {
@@ -167,8 +165,7 @@ machine find_first_class_argument(
     scan_index: u64
 ) -> u32
     requires arguments.length == partition.length && limit <= arguments.length && scan_index <= limit
-    terminates by limit - scan_index
-{
+    terminates by limit - scan_index {
     transition scan_index < limit {
         true -> {
             match partition[scan_index] == target_class {
@@ -187,8 +184,7 @@ machine argument_seen_before(
     scan_index: u64
 ) -> bool
     requires limit <= arguments.length && scan_index <= limit
-    terminates by limit - scan_index
-{
+    terminates by limit - scan_index {
     transition scan_index < limit {
         true -> {
             match arguments[scan_index] == candidate_arg {
@@ -207,8 +203,7 @@ machine check_lifetime_partition_step(
     next_fresh: u64
 ) -> bool
     requires arguments.length == partition.length && arg_index <= arguments.length && next_fresh <= arg_index
-    terminates by arguments.length - arg_index
-{
+    terminates by arguments.length - arg_index {
     transition arg_index < arguments.length {
         true -> {
             let arg_value: u32 = arguments[arg_index];
@@ -255,8 +250,7 @@ machine native_name_seen_before(
     scan_index: u64
 ) -> bool
     requires limit <= native_parameters.length && scan_index <= limit
-    terminates by limit - scan_index
-{
+    terminates by limit - scan_index {
     transition scan_index < limit {
         true -> {
             match native_parameters[scan_index].name_id == name_id {
@@ -274,8 +268,7 @@ machine zero_counts_loop(
     idx: u64
 )
     requires limit <= counts.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -295,8 +288,7 @@ machine validate_native_parameters_step(
 ) -> u32
     requires semantic_parameters.length <= formal_use_counts.length
     requires param_index <= native_parameters.length
-    terminates by native_parameters.length - param_index
-{
+    terminates by native_parameters.length - param_index {
     transition param_index < native_parameters.length {
         true -> {
             let parameter: CallingNativeParameterRow = native_parameters[param_index];
@@ -387,8 +379,7 @@ machine validate_semantic_placements_step(
     requires semantic_parameters.length == shape_parameter_roots.length
     requires semantic_parameters.length <= formal_use_counts.length
     requires formal_index <= semantic_parameters.length
-    terminates by semantic_parameters.length - formal_index
-{
+    terminates by semantic_parameters.length - formal_index {
     transition formal_index < semantic_parameters.length {
         true -> {
             let formal: CallingSemanticFormalRow = semantic_parameters[formal_index];

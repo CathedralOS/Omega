@@ -12,8 +12,7 @@ machine strictly_ascending_claims_loop(
     idx: u64
 ) -> bool
     requires idx <= supplied.length
-    terminates by supplied.length - idx
-{
+    terminates by supplied.length - idx {
     transition (supplied.length <= 1u64 || idx >= supplied.length - 1u64) {
         true -> true,
         false -> {
@@ -32,8 +31,7 @@ machine has_dup_binding_path_inner(
 ) -> bool
     requires idx < supplied.length
     requires prior <= idx
-    terminates by idx - prior
-{
+    terminates by idx - prior {
     transition (prior >= idx) {
         true -> false,
         false -> {
@@ -50,8 +48,7 @@ machine has_dup_binding_path_loop(
     idx: u64
 ) -> bool
     requires idx <= supplied.length
-    terminates by supplied.length - idx
-{
+    terminates by supplied.length - idx {
     transition (idx >= supplied.length) {
         true -> false,
         false -> {
@@ -69,8 +66,7 @@ machine contains_expected_path_loop(
     idx: u64
 ) -> bool
     requires idx <= expected.length
-    terminates by expected.length - idx
-{
+    terminates by expected.length - idx {
     transition (idx >= expected.length) {
         true -> false,
         false -> {
@@ -88,8 +84,7 @@ machine all_supplied_in_expected_loop(
     idx: u64
 ) -> bool
     requires idx <= supplied.length
-    terminates by supplied.length - idx
-{
+    terminates by supplied.length - idx {
     transition (idx >= supplied.length) {
         true -> true,
         false -> {
@@ -206,8 +201,7 @@ machine hits_window_loop(
     idx: u64
 ) -> bool
     requires idx <= windows.length
-    terminates by windows.length - idx
-{
+    terminates by windows.length - idx {
     transition (idx >= windows.length) {
         true -> false,
         false -> {
@@ -226,8 +220,7 @@ machine has_live_identity_loop(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     transition (idx >= claims.length) {
         true -> false,
         false -> {
@@ -246,8 +239,7 @@ machine overlaps_live_at_place_loop(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     transition (idx >= claims.length) {
         true -> false,
         false -> {
@@ -291,8 +283,7 @@ machine splits_intrinsic_claim_loop(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     transition (idx >= claims.length) {
         true -> false,
         false -> {
@@ -314,8 +305,7 @@ machine count_taken_claims_loop(
 ) -> u64
     requires idx <= claims.length
     requires acc <= idx
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     transition (idx >= claims.length) {
         true -> acc,
         false -> {
@@ -366,8 +356,7 @@ machine any_live_claim_loop(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     transition (idx >= claims.length) {
         true -> false,
         false -> {
@@ -406,8 +395,7 @@ machine binary_search_expected_path(
 ) -> bool
     requires low_index <= high_index
     requires high_index <= expected_sorted.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index >= high_index {
         true -> false,
         false -> {
@@ -448,8 +436,7 @@ machine all_supplied_in_sorted_expected_loop(
     entry_index: u64
 ) -> bool
     requires entry_index <= supplied.length
-    terminates by supplied.length - entry_index
-{
+    terminates by supplied.length - entry_index {
     transition entry_index >= supplied.length {
         true -> true,
         false -> {
@@ -466,8 +453,7 @@ machine strictly_ascending_paths_loop(
     entry_index: u64
 ) -> bool
     requires entry_index <= supplied.length
-    terminates by supplied.length - entry_index
-{
+    terminates by supplied.length - entry_index {
     transition supplied.length <= 1u64 || entry_index >= supplied.length - 1u64 {
         true -> true,
         false -> {
@@ -545,8 +531,7 @@ machine search_vacancy_insert_index(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -579,8 +564,7 @@ machine shift_vacancy_windows_right(
 )
     requires insert_index <= cursor
     requires cursor < windows.length
-    terminates by cursor - insert_index
-{
+    terminates by cursor - insert_index {
     transition cursor <= insert_index {
         true -> {},
         false -> {
@@ -596,8 +580,7 @@ public machine insert_vacancy_window_sorted(
     incoming: VacancyWindowRow
 ) -> u64
     requires window_count <= windows.length
-    ensures result <= windows.length
-{
+    ensures result <= windows.length {
     transition window_count >= windows.length {
         true -> window_count,
         false -> {
@@ -659,8 +642,7 @@ machine search_place_claim_insert_index(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -693,8 +675,7 @@ machine shift_place_claims_right(
 )
     requires insert_index <= cursor_index
     requires cursor_index < place_claims.length
-    terminates by cursor_index - insert_index
-{
+    terminates by cursor_index - insert_index {
     transition cursor_index <= insert_index {
         true -> {},
         false -> {
@@ -710,8 +691,7 @@ public machine insert_place_claim_sorted(
     incoming: PlaceClaimSlot
 ) -> u64
     requires live_count <= place_claims.length
-    ensures result <= place_claims.length
-{
+    ensures result <= place_claims.length {
     transition live_count >= place_claims.length {
         true -> live_count,
         false -> {
@@ -751,8 +731,7 @@ machine lower_bound_place_slot(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -787,8 +766,7 @@ machine scan_place_claim_end(
     requires live_count <= place_claims.length
     requires cursor_index <= live_count
     ensures result <= live_count
-    terminates by live_count - cursor_index
-{
+    terminates by live_count - cursor_index {
     transition cursor_index >= live_count {
         true -> cursor_index,
         false -> {
@@ -807,8 +785,7 @@ public machine place_claim_range(
 ) -> PlaceClaimSpan
     requires live_count <= place_claims.length
     ensures result.start_index <= result.end_index
-    ensures result.end_index <= live_count
-{
+    ensures result.end_index <= live_count {
     transition live_count == 0u64 {
         true -> PlaceClaimSpan { start_index: 0u64, end_index: 0u64 },
         false -> {
@@ -834,8 +811,7 @@ machine compact_place_claims_loop(
     requires write_index <= read_index
     requires read_index <= live_count
     ensures result <= live_count
-    terminates by live_count - read_index
-{
+    terminates by live_count - read_index {
     transition read_index >= live_count {
         true -> write_index,
         false -> {
@@ -858,8 +834,7 @@ public machine remove_place_claim_entry(
     remove_claim_slot: u32
 ) -> u64
     requires live_count <= place_claims.length
-    ensures result <= live_count
-{
+    ensures result <= live_count {
     let span: PlaceClaimSpan = place_claim_range(@place_claims[..], live_count, target_place_slot);
     transition span.start_index == span.end_index {
         true -> live_count,

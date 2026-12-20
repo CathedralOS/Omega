@@ -37,8 +37,7 @@ machine out_bytes_loop(
     idx: u64
 )
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx < src.length {
         false -> {},
         true -> {
@@ -76,8 +75,7 @@ machine u64_digits_loop(
     count: u64
 ) -> u64
     requires count <= digits.length
-    terminates by digits.length - count
-{
+    terminates by digits.length - count {
     transition val == 0u64 || count >= digits.length {
         true -> count,
         false -> {
@@ -94,8 +92,7 @@ machine out_u64_rev(
     rem: u64
 )
     requires rem <= digits.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> {},
         false -> {
@@ -132,8 +129,7 @@ machine out_percent_2dp(
     part: u32,
     total: u32
 )
-    terminates?
-{
+    terminates? {
     transition total == 0u32 {
         true -> out_bytes(buf, st, "0.00"),
         false -> {
@@ -228,8 +224,7 @@ machine out_opt_bytes(
     has_val: bool,
     val: u64
 )
-    terminates?
-{
+    terminates? {
     match has_val {
         false -> out_bytes(buf, st, "unknown size"),
         true -> {
@@ -261,8 +256,7 @@ machine out_padding_fields_loop(
     count: u64
 )
     requires start <= pfields.length, count <= pfields.length - start, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -295,8 +289,7 @@ machine out_padding_order_loop(
 )
     requires fstart <= pfields.length, fcount <= pfields.length - fstart
     requires ostart <= porders.length, ocount <= porders.length - ostart, idx <= ocount
-    terminates by ocount - idx
-{
+    terminates by ocount - idx {
     match idx < ocount {
         false -> {},
         true -> {
@@ -327,8 +320,7 @@ machine out_sparse_fields_loop(
     count: u64
 )
     requires start <= sfields.length, count <= sfields.length - start, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -353,8 +345,7 @@ machine render_finding(
     row: @|model|::Finding,
     details: bool
 )
-    terminates?
-{
+    terminates? {
     out_bytes(buf, st, "    #");
     out_u64(buf, st, number);
     out_byte(buf, st, 32u8);
@@ -541,8 +532,7 @@ machine count_rule_findings_loop(
 ) -> u64
     requires total <= findings.length, idx <= total, acc <= idx
     ensures result <= total
-    terminates by total - idx
-{
+    terminates by total - idx {
     match idx < total && findings[idx].rule == rule {
         true -> count_rule_findings_loop(findings, idx + 1u64, total, rule, acc + 1u64),
         false -> acc
@@ -563,8 +553,7 @@ machine render_findings_slice_loop(
     details: bool
 )
     requires start <= findings.length, shown <= findings.length - start, idx <= shown
-    terminates?
-{
+    terminates? {
     match idx < shown {
         false -> {},
         true -> {
@@ -595,8 +584,7 @@ machine render_rule_section(
     view_kind: u8
 ) -> RuleSectionResult
     requires total <= findings.length, start <= total, total <= 1048576u64
-    terminates?
-{
+    terminates? {
     let raw_count: u64 = count_rule_findings_loop(findings, start, total, rule, 0u64);
     let count: u64 = match raw_count <= total - start {
         true -> raw_count,
@@ -673,8 +661,7 @@ public machine render_report(
     view_kind: u8,
     finding_number: u64
 ) -> RenderOutcome
-    terminates?
-{
+    terminates? {
     mutable st: OutBuf = OutBuf { pos: 0u64, overflow: false };
     out_bytes(out_buf, @mutable st, "Omega source analysis   ");
     out_slice(out_buf, @mutable st, pool, report.target);
@@ -821,8 +808,7 @@ machine slice_eq_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length, idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     match idx < a.length {
         false -> true,
         true ->
@@ -849,8 +835,7 @@ machine find_substr_loop(
     idx: u64
 ) -> u64
     requires idx <= hay.length
-    terminates by hay.length - idx
-{
+    terminates by hay.length - idx {
     transition needle.length > hay.length || idx > hay.length - needle.length {
         true -> hay.length,
         false ->
@@ -889,8 +874,7 @@ machine append_unescaped_loop(
     idx: u64
 ) -> |model|::AppendTextOutcome
     requires pos <= pool.length, idx <= raw.length
-    terminates by raw.length - idx
-{
+    terminates by raw.length - idx {
     transition idx >= raw.length {
         true -> {
             let s64: u64 = start as u64;
@@ -941,8 +925,7 @@ machine find_unescaped_close_paren(
     depth: u64
 ) -> u64
     requires idx <= text.length
-    terminates by text.length - idx
-{
+    terminates by text.length - idx {
     transition idx >= text.length {
         true -> text.length,
         false -> {
@@ -966,8 +949,7 @@ machine find_last_double_colon_loop(
 ) -> u64
     requires idx <= text.length, last_after <= text.length
     ensures result <= text.length
-    terminates by text.length - idx
-{
+    terminates by text.length - idx {
     transition text.length < 2u64 || idx >= text.length - 1u64 {
         true -> last_after,
         false -> {
@@ -987,8 +969,7 @@ machine find_byte_loop(
 ) -> u64
     requires idx <= text.length
     ensures result <= text.length
-    terminates by text.length - idx
-{
+    terminates by text.length - idx {
     transition idx >= text.length {
         true -> text.length,
         false ->
@@ -1007,8 +988,7 @@ machine copy_unescaped_to_stage_loop(
 ) -> u64
     requires pos <= stage.length, idx <= src.length
     ensures result <= stage.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx >= src.length || pos >= stage.length {
         true -> pos,
         false -> {
@@ -1044,8 +1024,7 @@ machine copy_bytes_into_pool_loop(
     len: u64
 )
     requires dst <= pool.length, len <= pool.length - dst, len <= src.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> {},
         false -> {
@@ -1300,8 +1279,7 @@ machine shift_unescaped_in_place(
     src: u64,
     len: u64
 ) -> |model|::AppendTextOutcome
-    requires dst <= src, src <= pool.length, len <= pool.length - src
-{
+    requires dst <= src, src <= pool.length, len <= pool.length - src {
     let written: u64 = shift_unescaped_loop(pool, dst, src, 0u64, len, 0u64);
     transition written <= len && written <= 4294967295u64 && (dst_u32 as u64) + written <= 4294967295u64 {
         true -> {
@@ -1330,8 +1308,7 @@ machine shift_unescaped_loop(
 ) -> u64
     requires dst <= src, src <= pool.length, len <= pool.length - src, idx <= len, written <= idx
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> written,
         false -> {

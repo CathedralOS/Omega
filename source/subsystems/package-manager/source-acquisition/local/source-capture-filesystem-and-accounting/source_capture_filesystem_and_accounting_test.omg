@@ -9,8 +9,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -34,8 +32,7 @@ machine assert_true(
 
 public machine test_capture_root_validation_and_exact_mounts()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_desc: |scfa|::CaptureRootDescriptor = |scfa|::CaptureRootDescriptor {
         is_absolute: true,
         has_cur_or_parent: false,
@@ -109,8 +106,7 @@ public machine test_capture_root_validation_and_exact_mounts()
 
 public machine test_capture_routing_deepest_mount_and_escape_refusal()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_m: |scfa|::MountedCapture = |scfa|::MountedCapture {
         root_id: 0u64,
         root_depth: 0u64,
@@ -209,8 +205,7 @@ public machine test_capture_routing_deepest_mount_and_escape_refusal()
 
 public machine test_read_accounting_monotonic_counter()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s0: |scfa|::ReadAccountingState = |scfa|::ReadAccountingState { read_count: 0u64, total_bytes: 0u64 };
     let s1: |scfa|::ReadAccountingState = |scfa|::record_source_file_read(s0, 11u64);
     let s2: |scfa|::ReadAccountingState = |scfa|::record_source_file_read(s1, 29u64);
@@ -224,8 +219,7 @@ public machine test_read_accounting_monotonic_counter()
 
 public machine test_sorted_capture_join_merge_and_atomic_conflict_refusal()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_entry: |scfa|::SortedCaptureEntry = |scfa|::SortedCaptureEntry { root_id: 0u64, tree_hash: 0u64 };
     let existing: [|scfa|::SortedCaptureEntry; 8] = [
         |scfa|::SortedCaptureEntry { root_id: 10u64, tree_hash: 111u64 },
@@ -372,8 +366,7 @@ machine assert_bool_eq(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -384,8 +377,7 @@ machine assert_bool_eq(
 
 public machine test_canonical_unix_absolute_capture_root_scan()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/"), true);
     assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/Users/workspace/pkg"), true);
     assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/a/.hidden/..dots"), true);
@@ -403,8 +395,7 @@ machine fill_mounts_32_loop(
     idx: u64
 )
     requires mounts.length == 32u64 && idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition (idx >= 32u64) {
         true -> {},
         false -> {
@@ -425,8 +416,7 @@ machine fill_path_steps_48_loop(
     idx: u64
 )
     requires steps.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition (idx >= 48u64) {
         true -> {},
         false -> {
@@ -446,8 +436,7 @@ machine fill_existing_32_loop(
     idx: u64
 )
     requires existing.length == 32u64 && idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition (idx >= 32u64) {
         true -> {},
         false -> {
@@ -463,8 +452,7 @@ machine fill_supplied_32_loop(
     idx: u64
 )
     requires supplied.length == 32u64 && idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition (idx >= 32u64) {
         true -> {},
         false -> {
@@ -477,8 +465,7 @@ machine fill_supplied_32_loop(
 
 public machine test_unbounded_slice_mounts_routing_and_sorted_join_48()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_desc: |scfa|::CaptureRootDescriptor = |scfa|::CaptureRootDescriptor {
         is_absolute: true,
         has_cur_or_parent: false,
@@ -551,8 +538,7 @@ machine make_obs_meta(
 
 public machine test_source_reads_observed_inventory_lookup_and_budgets()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable inv: |scfa|::SourceReadsInventoryState = |scfa|::source_reads_inventory_new();
     mutable files: [|scfa|::ObservedFileRow; 8];
     mutable by_path: [u32; 8];

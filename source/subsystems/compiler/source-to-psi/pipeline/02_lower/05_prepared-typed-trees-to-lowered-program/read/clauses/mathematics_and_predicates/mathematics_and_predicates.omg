@@ -37,8 +37,7 @@ public machine collect_ancestor_domains(
     chain_scratch: @mutable [u64],
     ancestors_out: @mutable [u64]
 ) -> |preds|::AncestorResult
-    ensures result.out_len <= ancestors_out.length
-{
+    ensures result.out_len <= ancestors_out.length {
     |preds|::collect_ancestor_domains(defs, members, chain_scratch, ancestors_out)
 }
 
@@ -60,8 +59,7 @@ public machine collect_domain_one(
     requires out_len <= out_facts.length
     ensures result.out_len <= out_facts.length
     ensures result.expanded_len <= expanded_dom.length
-    ensures result.expanded_len <= expanded_nested.length
-{
+    ensures result.expanded_len <= expanded_nested.length {
     |preds|::collect_domain_one(defs, facts, dom, nested, frames, expanded_dom, expanded_nested, exp_len, out_facts, out_len)
 }
 
@@ -83,8 +81,7 @@ public machine sort_level_into(
     state: @mutable [u64]
 ) -> |math|::LevelValue
     requires work_idx.length == work_phase.length
-    requires vals.length == exprs.length
-{
+    requires vals.length == exprs.length {
     |math|::sort_level_into(exprs, binders, is_named_arg, arg_symbol_or_expr, work_idx, work_phase, vals, state)
 }
 
@@ -100,8 +97,7 @@ public machine type_reference_sort_with_levels_into(
     state: @mutable [u64]
 ) -> u64
     requires work_idx.length == work_phase.length
-    requires vals.length == exprs.length
-{
+    requires vals.length == exprs.length {
     |math|::type_reference_sort_with_levels_into(exprs, level_binders, sort_kind, is_named_arg, arg_symbol_or_expr, work_idx, work_phase, vals, state)
 }
 

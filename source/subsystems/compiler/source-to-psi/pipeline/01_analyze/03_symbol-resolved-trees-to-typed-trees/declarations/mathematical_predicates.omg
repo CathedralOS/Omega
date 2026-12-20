@@ -57,6 +57,7 @@ public machine strict_sort(
                 _ -> 0
             }
     }
+
     machine strict_reference(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -102,6 +103,7 @@ public machine strict_sort(
                 }
         }
     }
+
     machine level_zero(
         tables: @|trees|::SyntaxTreeTables,
         slot: u64
@@ -183,8 +185,7 @@ machine check_predicate_work(
     fuel: u64
 ) -> bool
     requires top <= work.length
-    terminates by fuel
-{
+    terminates by fuel {
     transition {
         top == 0u64 -> true,
         fuel == 0u64 -> false,
@@ -284,8 +285,7 @@ machine check_predicate_call(
         typed: @mutable |side|::TypedSyntaxSideTable
     ) -> bool
         requires offset <= args.count
-        terminates by args.count - offset
-    {
+        terminates by args.count - offset {
         let formal: u32 = |symbols|::find_child_by_decl_and_kind(resolved, callee, offset, |symbols|::KIND_PARAMETER);
         let at: u64 = (args.start.arena_index as u64) + (offset as u64);
         let slot: u64 = match at > 0 {
@@ -381,8 +381,7 @@ machine walk(
     fuel: u64
 ) -> bool
     requires top <= work.length
-    terminates by fuel
-{
+    terminates by fuel {
     transition {
         top == 0 -> true,
         fuel == 0 -> false,
@@ -418,8 +417,7 @@ machine visit_integer(
     work: @mutable [u32],
     top: u64
 ) -> u64
-    requires top > 0 && top <= work.length
-{
+    requires top > 0 && top <= work.length {
     transition node {
         |exprs|::ExpressionNode::Integer { .. } -> top - 1,
         |exprs|::ExpressionNode::Name { application,.. } -> {

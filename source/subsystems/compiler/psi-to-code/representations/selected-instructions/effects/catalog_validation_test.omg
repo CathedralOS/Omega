@@ -21,8 +21,7 @@ public trait CatalogValidationTests {
 public data CatalogValidationTestFn = machine(bufs: @mutable CatalogValidationTestBufs) crashes? Trap;
 
 public machine with_catalog_validation_bufs<const Test: CatalogValidationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CatalogValidationTestBufs;
     Test(@mutable bufs);
 }
@@ -30,17 +29,17 @@ public machine with_catalog_validation_bufs<const Test: CatalogValidationTestFn>
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -58,8 +57,7 @@ public machine test_catalog_validation_applicability_size_and_declarations(
     bufs: @mutable CatalogValidationTestBufs
 )
     satisfies CatalogValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. CopyI64 with EncoderResolved(min=0, max=Some(4)) passes; non-copy fails closed.
     reset_cv_bufs(bufs);
     bufs.constraint.operand_count = 2u64;
@@ -207,8 +205,7 @@ public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_ke
     bufs: @mutable CatalogValidationTestBufs
 )
     satisfies CatalogValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AtomicFence positive & negative twin (non-empty clobber fails closed with BARRIER_MISMATCH).
     reset_cv_bufs(bufs);
     bufs.decl.semantic = |cv|::SEM_ATOMIC_FENCE;
@@ -336,8 +333,7 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
     bufs: @mutable CatalogValidationTestBufs
 )
     satisfies CatalogValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_cv_bufs(bufs);
     // 1. validate_applicability_slice over 48 operands (> CAT_MAX_OPERANDS = 16).
     mutable operands: [|cv|::RegisterOperandConstraint; 48];
@@ -419,8 +415,7 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
         i: u64
     )
         requires i <= ops.length && ops.length <= 1024u64
-        terminates by ops.length - i
-    {
+        terminates by ops.length - i {
         transition i < ops.length {
             true -> {
                 ops[i] = |cv|::RegisterOperandConstraint {
@@ -448,8 +443,7 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
         i: u64
     )
         requires i <= dst.length && dst.length <= 1024u64 && base <= 100000u32
-        terminates by dst.length - i
-    {
+        terminates by dst.length - i {
         transition i < dst.length {
             true -> {
                 dst[i] = base + (i as u32);

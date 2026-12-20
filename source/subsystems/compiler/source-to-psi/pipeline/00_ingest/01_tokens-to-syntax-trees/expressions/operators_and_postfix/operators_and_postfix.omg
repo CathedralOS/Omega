@@ -78,8 +78,7 @@ public machine scan_operator_spelling(
         count: u64
     ) -> OperatorSliceResult
         requires count <= codes.length, codes.length < offsets.length, start <= end, end <= source.length
-        terminates by codes.length - count
-    {
+        terminates by codes.length - count {
         let code: u8 = |tokens|::code_at(codes, count);
         let symbol: @[u8] = @source[start..end];
         transition count < codes.length && continues_operator(code, symbol) {

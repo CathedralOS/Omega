@@ -64,8 +64,7 @@ public machine digest32_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -89,8 +88,7 @@ machine digest32_lt(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -170,8 +168,7 @@ public machine components_sorted_by_lookup_key(
         component_index: u64
     ) -> bool
         requires 1u64 <= component_index && component_index <= comps.length
-        terminates by comps.length - component_index
-    {
+        terminates by comps.length - component_index {
         transition component_index < comps.length {
             true -> {
                 let prev: RuntimeComponentView = comps[component_index - 1u64];
@@ -221,8 +218,7 @@ machine find_component_match_linear(
         found_index: u64
     ) -> SelectIndicesResult
         requires component_index <= comps.length
-        terminates by comps.length - component_index
-    {
+        terminates by comps.length - component_index {
         transition component_index < comps.length {
             true ->
                 match component_matches_call(receiver_psi, call, comps[component_index]) {
@@ -260,8 +256,7 @@ machine find_component_match_sorted(
     ) -> u64
         requires low_index <= comps.length && remaining_span <= comps.length - low_index
         ensures result <= comps.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -304,8 +299,7 @@ machine find_component_match_sorted(
         found_index: u64
     ) -> SelectIndicesResult
         requires component_index <= comps.length
-        terminates by comps.length - component_index
-    {
+        terminates by comps.length - component_index {
         transition component_index < comps.length {
             true -> {
                 let comp: RuntimeComponentView = comps[component_index];
@@ -368,8 +362,7 @@ machine select_component_indices_core(
         call_index: u64
     ) -> SelectIndicesResult
         requires call_index <= calls.length
-        terminates by calls.length - call_index
-    {
+        terminates by calls.length - call_index {
         transition call_index < calls.length {
             true -> {
                 let match_result: SelectIndicesResult = match comps_sorted {
@@ -407,8 +400,7 @@ machine select_component_indices_core(
     )
         requires call_index <= calls.length
         requires calls.length <= out.length
-        terminates by calls.length - call_index
-    {
+        terminates by calls.length - call_index {
         transition call_index < calls.length {
             true -> {
                 let match_result: SelectIndicesResult = match comps_sorted {
@@ -432,8 +424,7 @@ machine select_component_indices_core(
         idx: u64
     ) -> bool
         requires limit <= calls.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> false,
             true -> {
@@ -474,8 +465,7 @@ public machine select_component_indices_indexed(
     out_indices: @mutable [u64]
 ) -> SelectIndicesResult
     requires components.length <= seen_marks.length
-    requires seen_generation != 0u32
-{
+    requires seen_generation != 0u32 {
     match calls.length == 0u64 {
         true -> SelectIndicesResult { status: ROSTER_OK, count: 0u64 },
         _ ->
@@ -509,8 +499,7 @@ public machine select_component_indices_indexed(
     ) -> SelectIndicesResult
         requires call_index <= calls.length
         requires comps.length <= marks.length
-        terminates by calls.length - call_index
-    {
+        terminates by calls.length - call_index {
         transition call_index < calls.length {
             true -> {
                 let match_result: SelectIndicesResult = match comps_sorted {
@@ -548,8 +537,7 @@ public machine select_component_indices_indexed(
         idx: u64
     )
         requires comp_count <= marks.length && idx <= comp_count
-        terminates by comp_count - idx
-    {
+        terminates by comp_count - idx {
         transition idx < comp_count {
             true -> {
                 match marks[idx] == mark_generation {
@@ -574,8 +562,7 @@ public machine select_component_indices_indexed(
     )
         requires call_index <= calls.length
         requires calls.length <= out.length
-        terminates by calls.length - call_index
-    {
+        terminates by calls.length - call_index {
         transition call_index < calls.length {
             true -> {
                 let match_result: SelectIndicesResult = match comps_sorted {
@@ -603,8 +590,7 @@ public machine validate_component_roster(
     children_scratch: @mutable [u64]
 ) -> u8
     requires components.length <= states.length
-    requires stack_idx.length == stack_ret.length
-{
+    requires stack_idx.length == stack_ret.length {
     let comps_sorted: bool = components.length > 4u64 && components_sorted_by_lookup_key(components);
     let root_sel: SelectIndicesResult = select_component_indices_core(root_psi, root_calls, components, comps_sorted, children_scratch);
     match root_sel.status != ROSTER_OK {
@@ -654,8 +640,7 @@ public machine validate_component_roster(
     )
         requires len <= visit_states.length
         requires state_index <= len
-        terminates by len - state_index
-    {
+        terminates by len - state_index {
         transition state_index < len {
             true -> {
                 visit_states[state_index] = STATE_UNVISITED;
@@ -677,8 +662,7 @@ public machine validate_component_roster(
         requires stack_indices.length == stack_returns.length
         requires child_index <= count
         requires stack_depth <= stack_indices.length
-        terminates by count - child_index
-    {
+        terminates by count - child_index {
         transition child_index < count {
             true ->
                 match stack_depth < stack_indices.length {
@@ -709,8 +693,7 @@ public machine validate_component_roster(
         requires stack_depth <= stack_indices.length
         requires stack_indices.length <= 1048576u64
         requires remaining_unvisited <= 1048576u64
-        terminates by 1048577u64 * remaining_unvisited + stack_depth
-    {
+        terminates by 1048577u64 * remaining_unvisited + stack_depth {
         transition stack_depth > 0u64 {
             true -> {
                 let top: u64 = stack_depth - 1u64;
@@ -794,8 +777,7 @@ public machine validate_component_roster(
     ) -> bool
         requires len <= visit_states.length
         requires state_index <= len
-        terminates by len - state_index
-    {
+        terminates by len - state_index {
         transition state_index < len {
             true ->
                 match visit_states[state_index] == STATE_CHECKED {
@@ -822,8 +804,7 @@ machine select_component_indices_with_marks_fast(
     out_indices: @mutable [u64]
 ) -> SelectIndicesResult
     requires components.length <= seen_marks.length
-    requires seen_generation != 0u32
-{
+    requires seen_generation != 0u32 {
     match calls.length == 0u64 {
         true -> SelectIndicesResult { status: ROSTER_OK, count: 0u64 },
         _ ->
@@ -846,8 +827,7 @@ machine select_component_indices_with_marks_fast(
         requires call_index <= calls.length
         requires calls.length <= out.length
         requires comps.length <= marks.length
-        terminates by calls.length - call_index
-    {
+        terminates by calls.length - call_index {
         transition call_index < calls.length {
             true -> {
                 let match_result: SelectIndicesResult = match comps_sorted {
@@ -896,8 +876,7 @@ public machine validate_component_roster_indexed(
 ) -> u8
     requires components.length <= states.length
     requires components.length <= seen_marks.length
-    requires stack_idx.length == stack_ret.length
-{
+    requires stack_idx.length == stack_ret.length {
     transition components.length <= 1048576u64 {
         false -> ROSTER_ERR_SCRATCH_SMALL,
         true -> {
@@ -961,8 +940,7 @@ public machine validate_component_roster_indexed(
         mark_index: u64
     )
         requires len <= marks.length && mark_index <= len
-        terminates by len - mark_index
-    {
+        terminates by len - mark_index {
         transition mark_index < len {
             true -> {
                 marks[mark_index] = 0u32;
@@ -978,8 +956,7 @@ public machine validate_component_roster_indexed(
         state_index: u64
     )
         requires len <= visit_states.length && state_index <= len
-        terminates by len - state_index
-    {
+        terminates by len - state_index {
         transition state_index < len {
             true -> {
                 visit_states[state_index] = STATE_UNVISITED;
@@ -1001,8 +978,7 @@ public machine validate_component_roster_indexed(
         requires stack_indices.length == stack_returns.length
         requires child_index <= count
         requires stack_depth <= stack_indices.length
-        terminates by count - child_index
-    {
+        terminates by count - child_index {
         transition child_index < count {
             true ->
                 match stack_depth < stack_indices.length {
@@ -1036,8 +1012,7 @@ public machine validate_component_roster_indexed(
         requires stack_depth <= stack_indices.length
         requires stack_indices.length <= 1048576u64
         requires remaining_unvisited <= 1048576u64
-        terminates by 1048577u64 * remaining_unvisited + stack_depth
-    {
+        terminates by 1048577u64 * remaining_unvisited + stack_depth {
         transition stack_depth > 0u64 {
             true -> {
                 let top: u64 = stack_depth - 1u64;
@@ -1147,8 +1122,7 @@ public machine validate_component_roster_indexed(
         state_index: u64
     ) -> bool
         requires len <= visit_states.length && state_index <= len
-        terminates by len - state_index
-    {
+        terminates by len - state_index {
         transition state_index < len {
             true ->
                 match visit_states[state_index] == STATE_CHECKED {

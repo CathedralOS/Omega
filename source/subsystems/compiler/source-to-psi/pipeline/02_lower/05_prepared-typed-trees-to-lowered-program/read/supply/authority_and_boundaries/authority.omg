@@ -230,8 +230,7 @@ machine zero_bool_slice(
 )
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -249,8 +248,7 @@ machine authorized_domains_loop(
     domain_table: @[DomainInfo]
 ) -> u64
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     match idx < count && idx < domains.length {
         true -> {
             let d: u64 = domains[idx];
@@ -295,8 +293,7 @@ machine push_fields_rep_loop(
     sp: @mutable u64
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     match idx < count && idx < fields.length {
         true -> {
             let cur: u64 = $sp;
@@ -370,8 +367,7 @@ machine rep_read_loop(
     requires records.length <= visited.length
     requires cur_sp <= pending.length
     requires rem_unvisited <= records.length
-    terminates by AUTH_MEASURE_STRIDE * rem_unvisited + cur_sp
-{
+    terminates by AUTH_MEASURE_STRIDE * rem_unvisited + cur_sp {
     match cur_sp == 0u64 {
         true -> auth_ok(),
         false -> {
@@ -456,8 +452,7 @@ machine check_zero_domains_loop(
     domain_table: @[DomainInfo]
 ) -> u64
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     match idx < count && idx < domains.length {
         true -> {
             let d: u64 = domains[idx];
@@ -498,8 +493,7 @@ machine any_field_fails_empty_bytes_loop(
     idx: u64
 ) -> bool
     requires idx <= flags.length
-    terminates by flags.length - idx
-{
+    terminates by flags.length - idx {
     match idx < count && idx < flags.length {
         true ->
             match !flags[idx] {
@@ -517,8 +511,7 @@ machine any_domain_fails_empty_bytes_loop(
     domain_table: @[DomainInfo]
 ) -> bool
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     match idx < count && idx < domains.length {
         true -> {
             let d: u64 = domains[idx];
@@ -543,8 +536,7 @@ machine push_zero_fields_loop(
     sp: @mutable u64
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     match idx < count && idx < fields.length {
         true -> {
             let cur: u64 = $sp;
@@ -658,8 +650,7 @@ machine missing_zero_loop(
     requires records.length * 2u64 <= visited.length
     requires cur_sp <= pending.length
     requires rem_unvisited <= records.length * 2u64
-    terminates by AUTH_MEASURE_STRIDE * rem_unvisited + cur_sp
-{
+    terminates by AUTH_MEASURE_STRIDE * rem_unvisited + cur_sp {
     match cur_sp == 0u64 {
         true -> auth_ok(),
         false -> {
@@ -781,8 +772,7 @@ machine domain_needs_field_construction_loop(
     domain_table: @[DomainInfo]
 ) -> bool
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     match idx < count && idx < domains.length {
         true -> {
             let d: u64 = domains[idx];
@@ -843,8 +833,7 @@ machine any_field_needs_construction_loop(
     domain_table: @[DomainInfo]
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     match idx < count && idx < fields.length {
         true -> {
             let f: ValueDesc = fields[idx];

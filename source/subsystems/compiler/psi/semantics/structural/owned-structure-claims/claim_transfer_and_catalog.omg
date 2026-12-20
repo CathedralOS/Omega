@@ -8,8 +8,7 @@ public data ClaimPath4 [copy] {
 
 public machine path_empty(
 ) -> ClaimPath4
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     ClaimPath4 { len: 0u64, segs: [0u64, 0u64, 0u64, 0u64], has_case: false }
 }
 
@@ -17,8 +16,7 @@ public machine path_1(
     s0: u64,
     has_case: bool
 ) -> ClaimPath4
-    ensures result.len == 1u64
-{
+    ensures result.len == 1u64 {
     ClaimPath4 { len: 1u64, segs: [s0, 0u64, 0u64, 0u64], has_case: has_case }
 }
 
@@ -27,8 +25,7 @@ public machine path_2(
     s1: u64,
     has_case: bool
 ) -> ClaimPath4
-    ensures result.len == 2u64
-{
+    ensures result.len == 2u64 {
     ClaimPath4 { len: 2u64, segs: [s0, s1, 0u64, 0u64], has_case: has_case }
 }
 
@@ -39,8 +36,7 @@ machine prefix_eq_slice_loop(
 ) -> bool
     requires b.length <= a.length
     requires idx <= b.length
-    terminates by b.length - idx
-{
+    terminates by b.length - idx {
     transition (idx < b.length) {
         false -> true,
         true -> {
@@ -74,8 +70,7 @@ public machine path_starts_with(
     prefix: ClaimPath4
 ) -> bool
     requires full.len <= 4u64
-    requires prefix.len <= 4u64
-{
+    requires prefix.len <= 4u64 {
     path_starts_with_slice(@full.segs[0u64..full.len], @prefix.segs[0u64..prefix.len])
 }
 
@@ -84,8 +79,7 @@ public machine claim_paths_may_overlap(
     b: ClaimPath4
 ) -> bool
     requires a.len <= 4u64
-    requires b.len <= 4u64
-{
+    requires b.len <= 4u64 {
     claim_paths_may_overlap_slice(@a.segs[0u64..a.len], @b.segs[0u64..b.len])
 }
 
@@ -112,8 +106,7 @@ machine complete_ordered_return(
 ) -> bool
     requires catalogue.length == bindings.length
     requires index <= bindings.length
-    terminates by bindings.length - index
-{
+    terminates by bindings.length - index {
     transition {
         index == bindings.length -> true,
         catalogue[index].path_id != bindings[index].path_id -> false,
@@ -130,8 +123,7 @@ machine catalogue_slot(
 ) -> u64
     requires slot <= catalogue.length
     ensures result <= catalogue.length
-    terminates by catalogue.length - slot
-{
+    terminates by catalogue.length - slot {
     transition {
         slot == catalogue.length -> slot,
         catalogue[slot].path_id == path_id -> slot,
@@ -146,8 +138,7 @@ machine clear_seen_slice_loop(
 )
     requires count <= seen.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -162,8 +153,7 @@ machine catalogue_paths_unique_loop(
     slot: u64
 ) -> bool
     requires slot <= catalogue.length
-    terminates by catalogue.length - slot
-{
+    terminates by catalogue.length - slot {
     transition slot == catalogue.length {
         true -> true,
         false ->
@@ -182,8 +172,7 @@ machine mark_bindings_slice_loop(
 ) -> bool
     requires catalogue.length <= seen.length
     requires index <= bindings.length
-    terminates by bindings.length - index
-{
+    terminates by bindings.length - index {
     transition {
         index == bindings.length -> true,
         index > 0u64 && bindings[index - 1u64].claim_id >= bindings[index].claim_id -> false,
@@ -211,8 +200,7 @@ machine all_unconditional_seen_loop(
 ) -> bool
     requires catalogue.length <= seen.length
     requires slot <= catalogue.length
-    terminates by catalogue.length - slot
-{
+    terminates by catalogue.length - slot {
     transition slot == catalogue.length {
         true -> true,
         false ->
@@ -253,8 +241,7 @@ public machine return_matches_catalog(
     catalogue: @[CatalogEntry],
     bindings: @[ReturnBinding]
 ) -> bool
-    requires catalogue.length <= 64u64
-{
+    requires catalogue.length <= 64u64 {
     mutable seen: [u8; 64];
     return_matches_catalog_slice(catalogue, bindings, @mutable seen[..])
 }

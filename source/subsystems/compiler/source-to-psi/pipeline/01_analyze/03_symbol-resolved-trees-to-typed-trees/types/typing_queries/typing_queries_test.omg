@@ -12,8 +12,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -39,8 +37,7 @@ machine assert_equal_bool(
 // 1. Call target parameter owner selection respects precedence and index-gated trait signatures.
 public machine test_call_target_parameter_owner_selection()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unindexed_trait_miss: |call_and_field_queries|::CallTargetLookupFlags = |call_and_field_queries|::CallTargetLookupFlags {
         target_valid: true,
         has_closed_requirement: false,
@@ -78,8 +75,7 @@ public machine test_call_target_parameter_owner_selection()
 
 public machine test_byte_literal_constraint_depth_uses_the_carrier_table()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable carriers: [|call_and_field_queries|::ByteArrayCarrierNode; 42];
     carriers[0] = |call_and_field_queries|::ByteArrayCarrierNode {
         node_kind: |call_and_field_queries|::TYPE_CARRIER_PRIMITIVE_U8,
@@ -120,8 +116,7 @@ public machine test_byte_literal_constraint_depth_uses_the_carrier_table()
         index: u64
     )
         requires index >= 2 && index <= carriers.length && carriers.length <= 4294967295
-        terminates by carriers.length - index
-    {
+        terminates by carriers.length - index {
         transition index < carriers.length {
             true -> {
                 carriers[index] = |call_and_field_queries|::ByteArrayCarrierNode {
@@ -139,8 +134,7 @@ public machine test_byte_literal_constraint_depth_uses_the_carrier_table()
 // 2. Fixed byte-array literal landing peels constraints and checks u8 element and exact width.
 public machine test_byte_array_literal_landing_and_scoped_names()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Carrier 0: Constrained -> Carrier 1: FixedArray(width 4) -> Carrier 2: u8
     // Carrier 3: FixedArray(width 4) -> Carrier 4: Other (not u8)
     mutable carriers: [|call_and_field_queries|::ByteArrayCarrierNode; 5];
@@ -214,8 +208,7 @@ public machine test_byte_array_literal_landing_and_scoped_names()
 // 3. Projection spine replays Dereference -> Member -> Indexed in exact outer-to-inner order.
 public machine test_projection_spine_replay_through_deref_member_and_index()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 0: Reference -> Type 1: Record(field 500 -> Type 2)
     // Type 2: Collection -> Type 3: Leaf
     mutable type_nodes: [|projection_spine_and_fields|::ProjectionTypeNode; 4];
@@ -290,8 +283,7 @@ public machine test_projection_spine_replay_through_deref_member_and_index()
 // 4. Unique projection field selection rejects ambiguous names and mismatched symbols; owner kind dispatches cleanly.
 public machine test_unique_field_selection_and_owner_role_dispatch()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable fields: [|projection_spine_and_fields|::ProjectionFieldRow; 2];
     fields[0u64] = |projection_spine_and_fields|::ProjectionFieldRow {
         field_name_hash: 700u64,
@@ -327,8 +319,7 @@ public machine test_unique_field_selection_and_owner_role_dispatch()
 // 5. Expression result-type routing, call substitution fast paths, and inline single-match conformance requirement lookup.
 public machine test_result_type_routing_and_conformance_requirement_lookup()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let len_member: |result_types|::ExprResultFlags = |result_types|::ExprResultFlags {
         expr_kind: |result_types|::EXPR_KIND_MEMBER,
         saved_has_pattern_head: false,
@@ -411,8 +402,7 @@ public machine test_result_type_routing_and_conformance_requirement_lookup()
 // 6. Iterative declared type-argument inference peels constraints/references/generics with first-write-wins binding.
 public machine test_iterative_declared_type_argument_inference()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: Reference -> Node 1 (Generic base 500, args [2, 2])
     // Node 2: Named(param symbol 10)
     // Node 3: Reference -> Node 4 (Constrained -> Node 5: Generic base 500, args [6, 7])
@@ -509,8 +499,7 @@ public machine test_iterative_declared_type_argument_inference()
 // 7. Boundary-slot SymbolKind dispatch and static conformance requirement leaf-trait planning.
 public machine test_boundary_slot_probe_and_conformance_requirement_plan()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(|result_types|::classify_boundary_slot_symbol_probe(false, |result_types|::RC_SYM_TRAIT), |result_types|::SLOT_PROBE_NONE);
     assert_equal_u32(|result_types|::classify_boundary_slot_symbol_probe(true, |result_types|::RC_SYM_TRAIT), |result_types|::SLOT_PROBE_TRAIT);
     assert_equal_u32(|result_types|::classify_boundary_slot_symbol_probe(true, |result_types|::RC_SYM_CONST), |result_types|::SLOT_PROBE_CONST);
@@ -537,8 +526,7 @@ public machine test_boundary_slot_probe_and_conformance_requirement_plan()
 // 8. Domain-subject owner guard and SymbolKind-first call-target probe routing.
 public machine test_domain_subject_owner_and_call_target_probe_dispatch()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|call_and_field_queries|::should_probe_domain_subject_owner(false, |call_and_field_queries|::SYMBOL_KIND_DOMAIN), false);
     assert_equal_bool(|call_and_field_queries|::should_probe_domain_subject_owner(true, |call_and_field_queries|::SYMBOL_KIND_MACHINE), false);
     assert_equal_bool(|call_and_field_queries|::should_probe_domain_subject_owner(true, |call_and_field_queries|::SYMBOL_KIND_DOMAIN), true);
@@ -567,8 +555,7 @@ public machine test_domain_subject_owner_and_call_target_probe_dispatch()
 
 public machine test_wired_all_typing_queries_entrypoints()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         match |entry|::typing_queries_is_static_namespace_symbol_kind(0u32) {
             true -> 1u32,
@@ -588,8 +575,7 @@ machine fill_deep_infer_chain(
     i: u64
 )
     requires nodes.length == 146u64 && i <= 72u64
-    terminates by 72u64 - i
-{
+    terminates by 72u64 - i {
     transition i == 72u64 {
         true -> {},
         false -> {
@@ -618,8 +604,7 @@ machine fill_deep_infer_chain(
 // 9. Scratch-backed type argument inference lifts the 64-pair seen-set cap while preserving cycle safety.
 public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
     satisfies Stage03TypingQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|result_types|::InferTypeNode; 146];
     fill_deep_infer_chain(@mutable nodes[..], 0u64);
     nodes[72u64] = |result_types|::InferTypeNode {

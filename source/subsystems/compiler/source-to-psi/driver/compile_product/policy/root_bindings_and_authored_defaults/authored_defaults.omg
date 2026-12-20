@@ -51,8 +51,7 @@ public data HarvestedDefaultsOutcome [copy] {
 public machine validate_authored_default_statement(
     statement: AuthoredDefaultStatement
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !statement.is_call_statement || !statement.target_is_select_provider || statement.target_resolved_to_machine {
         true -> DEFAULT_NOT_SELECT_PROVIDER_CALL,
         false ->
@@ -79,8 +78,7 @@ public machine harvest_authored_defaults_into(
     statements: @[AuthoredDefaultStatement],
     rows: @mutable [HarvestedDefaultRow]
 ) -> HarvestedDefaultsOutcome
-    reaches none
-{
+    reaches none {
     walk_statements(statements, 0u64, rows, 0u64)
 
     machine has_conflict_in_slice(
@@ -91,8 +89,7 @@ public machine harvest_authored_defaults_into(
     ) -> bool
         reaches none
         requires remaining <= rows.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> false,
             false -> {
@@ -115,8 +112,7 @@ public machine harvest_authored_defaults_into(
         reaches none
         requires statement_index <= statements.length
         requires count <= rows.length
-        terminates by statements.length - statement_index
-    {
+        terminates by statements.length - statement_index {
         match statement_index == statements.length {
             true -> HarvestedDefaultsOutcome { status: DEFAULT_OK, count: count },
             false -> {
@@ -149,8 +145,7 @@ public machine harvest_authored_defaults(
     statements: @[AuthoredDefaultStatement],
     output: @mutable HarvestedDefaultTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: HarvestedDefaultsOutcome = harvest_authored_defaults_into(statements, @mutable output.rows[..]);
     output.status = outcome.status;
     output.count = outcome.count;

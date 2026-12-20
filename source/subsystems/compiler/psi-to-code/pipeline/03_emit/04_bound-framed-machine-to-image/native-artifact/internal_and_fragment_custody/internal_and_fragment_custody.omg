@@ -118,8 +118,7 @@ machine any_owner_matches_loop(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     match index >= rows.length {
         true -> false,
         false -> {
@@ -168,8 +167,7 @@ machine find_sole_origin_loop(
     found_block: u64
 ) -> OriginMatch
     requires index <= origins.length
-    terminates by origins.length - index
-{
+    terminates by origins.length - index {
     match found_count >= 2u64 || index >= origins.length {
         true -> OriginMatch {
                 ok: found_count == 1u64 && found_ok,
@@ -217,8 +215,7 @@ machine find_sole_resolution_loop(
     found_ok: bool
 ) -> bool
     requires index <= resolutions.length
-    terminates by resolutions.length - index
-{
+    terminates by resolutions.length - index {
     match found_count >= 2u64 || index >= resolutions.length {
         true -> found_count == 1u64 && found_ok,
         false -> {
@@ -304,8 +301,7 @@ machine claim_transfers_match_loop(
     index: u64
 ) -> bool
     requires transfers.length == receipts.length && index <= transfers.length
-    terminates by transfers.length - index
-{
+    terminates by transfers.length - index {
     match index >= transfers.length {
         true -> true,
         false -> {
@@ -337,8 +333,7 @@ machine count_plan_dest_matches_loop(
     matches: u64
 ) -> u64
     requires index <= plan_dests.length
-    terminates by plan_dests.length - index
-{
+    terminates by plan_dests.length - index {
     match matches >= 2u64 || index >= plan_dests.length {
         true -> matches,
         false -> {
@@ -389,8 +384,7 @@ machine callback_dest_seen_before_loop(
     index: u64
 ) -> bool
     requires limit <= callbacks.length && index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index >= limit {
         true -> false,
         false -> {
@@ -410,8 +404,7 @@ machine callback_rejoin_loop(
     index: u64
 ) -> bool
     requires callbacks.length == materializations.length && index <= callbacks.length
-    terminates by callbacks.length - index
-{
+    terminates by callbacks.length - index {
     match index >= callbacks.length {
         true -> true,
         false -> {

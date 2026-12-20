@@ -483,8 +483,7 @@ machine segments_equal_step(
     requires left_offset <= segment_pool.length && segment_count <= segment_pool.length - left_offset
     requires right_offset <= segment_pool.length && segment_count <= segment_pool.length - right_offset
     requires step_index <= segment_count
-    terminates by segment_count - step_index
-{
+    terminates by segment_count - step_index {
     match step_index < segment_count {
         false -> true,
         true -> {
@@ -535,8 +534,7 @@ machine segments_contains_kind_step(
 ) -> bool
     requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
     requires step_index <= segment_count
-    terminates by segment_count - step_index
-{
+    terminates by segment_count - step_index {
     match step_index < segment_count {
         false -> false,
         true ->
@@ -570,8 +568,7 @@ machine last_referent_boundary_step(
 ) -> u64
     requires segment_offset <= segment_pool.length && remaining_count <= segment_pool.length - segment_offset
     ensures result <= remaining_count
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     match remaining_count == 0u64 {
         true -> 0u64,
         false -> {
@@ -753,8 +750,7 @@ machine first_difference_step(
     requires left_offset <= segment_pool.length && shared_count <= segment_pool.length - left_offset
     requires right_offset <= segment_pool.length && shared_count <= segment_pool.length - right_offset
     requires step_index <= shared_count
-    terminates by shared_count - step_index
-{
+    terminates by shared_count - step_index {
     match step_index < shared_count {
         false -> ABSENT_INDEX,
         true -> {
@@ -776,8 +772,7 @@ machine all_field_or_fixed_index_step(
 ) -> bool
     requires segment_offset <= segment_pool.length && limit_count <= segment_pool.length - segment_offset
     requires step_index <= limit_count
-    terminates by limit_count - step_index
-{
+    terminates by limit_count - step_index {
     match step_index < limit_count {
         false -> true,
         true -> {
@@ -798,8 +793,7 @@ machine all_fields_from_step(
 ) -> bool
     requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
     requires start_index <= segment_count
-    terminates by segment_count - start_index
-{
+    terminates by segment_count - start_index {
     match start_index < segment_count {
         false -> true,
         true ->
@@ -915,8 +909,7 @@ machine all_deterministic_base_step(
 ) -> bool
     requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
     requires step_index <= segment_count
-    terminates by segment_count - step_index
-{
+    terminates by segment_count - step_index {
     match step_index < segment_count {
         false -> true,
         true -> {
@@ -1076,8 +1069,7 @@ machine backing_has_runtime_index_step(
 ) -> bool
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
-    terminates by region_count - step_index
-{
+    terminates by region_count - step_index {
     match step_index < region_count {
         false -> false,
         true -> {
@@ -1110,8 +1102,7 @@ machine all_direct_captured_arguments_step(
 ) -> bool
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
-    terminates by region_count - step_index
-{
+    terminates by region_count - step_index {
     match step_index < region_count {
         false -> true,
         true -> {
@@ -1147,8 +1138,7 @@ machine covers_native_address_bound_step(
 ) -> bool
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
-    terminates by region_count - step_index
-{
+    terminates by region_count - step_index {
     match step_index < region_count {
         false -> false,
         true -> {
@@ -1237,8 +1227,7 @@ machine no_runtime_or_referent_from_step(
 ) -> bool
     requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
     requires start_index <= segment_count
-    terminates by segment_count - start_index
-{
+    terminates by segment_count - start_index {
     match start_index < segment_count {
         false -> true,
         true -> {
@@ -1316,8 +1305,7 @@ machine next_runtime_index_position(
     requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
     requires start_index <= segment_count
     ensures result >= start_index && result <= segment_count
-    terminates by segment_count - start_index
-{
+    terminates by segment_count - start_index {
     match start_index < segment_count {
         false -> segment_count,
         true ->
@@ -1340,8 +1328,7 @@ machine retains_runtime_indices_step(
     requires address_offset <= segment_pool.length && address_count <= segment_pool.length - address_offset
     requires physical_offset <= segment_pool.length && physical_count <= segment_pool.length - physical_offset
     requires address_cursor <= address_count && physical_cursor <= physical_count
-    terminates by address_count - address_cursor
-{
+    terminates by address_count - address_cursor {
     let next_address: u64 = next_runtime_index_position(segment_pool, address_offset, address_count, address_cursor);
     let next_physical: u64 = next_runtime_index_position(segment_pool, physical_offset, physical_count, physical_cursor);
     match next_address == address_count && next_physical == physical_count {
@@ -1410,8 +1397,7 @@ machine backing_needs_index_capture_step(
     requires region_offset <= regions.length
     requires region_count <= regions.length - region_offset
     requires step_index <= region_count
-    terminates by region_count - step_index
-{
+    terminates by region_count - step_index {
     match step_index == region_count {
         true -> true,
         false ->
@@ -1562,8 +1548,7 @@ machine any_region_non_exact_step(
 ) -> bool
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
-    terminates by region_count - step_index
-{
+    terminates by region_count - step_index {
     match step_index < region_count {
         false -> false,
         true ->
@@ -1585,8 +1570,7 @@ machine all_pairs_region_contains_children_step(
 ) -> bool
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires child_index <= child_count
-    terminates by child_count - child_index
-{
+    terminates by child_count - child_index {
     match child_index < child_count {
         false -> true,
         true ->
@@ -1619,8 +1603,7 @@ machine all_pairs_region_contains_parents_step(
     requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires parent_index <= parent_count
-    terminates by parent_count - parent_index
-{
+    terminates by parent_count - parent_index {
     match parent_index < parent_count {
         false -> true,
         true ->
@@ -1659,8 +1642,7 @@ machine deepest_region_index_step(
     requires region_count > 0u64 && region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count && best_index < region_count
     ensures result < region_count
-    terminates by region_count - step_index
-{
+    terminates by region_count - step_index {
     match step_index < region_count {
         false -> best_index,
         true -> {
@@ -1684,8 +1666,7 @@ machine all_parents_prefix_of_deepest_step(
 ) -> bool
     requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
     requires step_index <= parent_count
-    terminates by parent_count - step_index
-{
+    terminates by parent_count - step_index {
     match step_index < parent_count {
         false -> true,
         true -> {
@@ -1717,8 +1698,7 @@ machine all_children_under_deepest_step(
 ) -> bool
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires step_index <= child_count
-    terminates by child_count - step_index
-{
+    terminates by child_count - step_index {
     match step_index < child_count {
         false -> true,
         true -> {
@@ -1834,8 +1814,7 @@ machine max_segment_count_step(
 ) -> u64
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
-    terminates by region_count - step_index
-{
+    terminates by region_count - step_index {
     match step_index < region_count {
         false -> current_maximum,
         true -> {
@@ -1858,8 +1837,7 @@ machine min_segment_count_step(
 ) -> u64
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
-    terminates by region_count - step_index
-{
+    terminates by region_count - step_index {
     match step_index < region_count {
         false -> current_minimum,
         true -> {
@@ -1902,8 +1880,7 @@ machine covers_whole_children_step(
 ) -> bool
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires step_index <= child_count
-    terminates by child_count - step_index
-{
+    terminates by child_count - step_index {
     match step_index < child_count {
         false -> true,
         true -> {
@@ -1935,8 +1912,7 @@ machine covers_whole_parents_step(
     requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires step_index <= parent_count
-    terminates by parent_count - step_index
-{
+    terminates by parent_count - step_index {
     match step_index < parent_count {
         false -> true,
         true -> {
@@ -1996,8 +1972,7 @@ machine expanded_segment_match_step(
     requires parent_offset <= segment_pool.length && segment_count <= segment_pool.length - parent_offset
     requires child_offset <= segment_pool.length && segment_count <= segment_pool.length - child_offset
     requires step_index <= segment_count
-    terminates by segment_count - step_index
-{
+    terminates by segment_count - step_index {
     match step_index < segment_count {
         false -> true,
         true -> {
@@ -2046,8 +2021,7 @@ machine expanded_indexed_children_step(
 ) -> bool
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires step_index <= child_count
-    terminates by child_count - step_index
-{
+    terminates by child_count - step_index {
     match step_index < child_count {
         false -> true,
         true ->
@@ -2091,8 +2065,7 @@ machine any_owner_region_contains_child_step(
 ) -> bool
     requires owner_offset <= regions.length && owner_count <= regions.length - owner_offset
     requires step_index <= owner_count
-    terminates by owner_count - step_index
-{
+    terminates by owner_count - step_index {
     match step_index < owner_count {
         false -> false,
         true ->
@@ -2135,8 +2108,7 @@ machine some_owner_projects_child_step(
     owner_index: u64
 ) -> bool
     requires owner_index <= owners.length
-    terminates by owners.length - owner_index
-{
+    terminates by owners.length - owner_index {
     match owner_index < owners.length {
         false -> false,
         true ->
@@ -2157,8 +2129,7 @@ machine all_children_projected_from_owners_step(
 ) -> bool
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires child_index <= child_count
-    terminates by child_count - child_index
-{
+    terminates by child_count - child_index {
     match child_index < child_count {
         false -> true,
         true ->
@@ -2179,8 +2150,7 @@ machine owner_projects_some_child_step(
 ) -> bool
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires child_index <= child_count
-    terminates by child_count - child_index
-{
+    terminates by child_count - child_index {
     match child_index < child_count {
         false -> false,
         true ->
@@ -2201,8 +2171,7 @@ machine all_owners_project_some_child_step(
 ) -> bool
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires owner_index <= owners.length
-    terminates by owners.length - owner_index
-{
+    terminates by owners.length - owner_index {
     match owner_index < owners.length {
         false -> true,
         true ->
@@ -2266,8 +2235,7 @@ machine collect_fixed_array_element_mask_step(
     requires array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS
     requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
     requires parent_index <= parent_count
-    terminates by parent_count - parent_index
-{
+    terminates by parent_count - parent_index {
     match parent_index < parent_count {
         false -> covered_mask,
         true -> {
@@ -2322,8 +2290,7 @@ machine covers_complete_fixed_array_children_step(
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires child_count <= child_fixed_array_lengths.length
     requires child_index <= child_count
-    terminates by child_count - child_index
-{
+    terminates by child_count - child_index {
     match child_index < child_count {
         false -> true,
         true -> {
@@ -2428,8 +2395,7 @@ machine all_access_formation_step(
 ) -> bool
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
-    terminates by region_count - step_index
-{
+    terminates by region_count - step_index {
     match step_index < region_count {
         false -> true,
         true -> {
@@ -2820,8 +2786,7 @@ machine payload_backing_exists_step(
     step_index: u64
 ) -> bool
     requires written_count <= output_backings.length && step_index <= written_count
-    terminates by written_count - step_index
-{
+    terminates by written_count - step_index {
     match step_index < written_count {
         false -> false,
         true -> {
@@ -2841,8 +2806,7 @@ machine append_unique_payload_backing(
     place_id: u64
 ) -> PayloadBackingResolutionResult
     requires written_count <= output_backings.length
-    ensures result.backing_count <= output_backings.length
-{
+    ensures result.backing_count <= output_backings.length {
     match place_id == 0u64 {
         true -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_FOREIGN, backing_count: written_count },
         false ->
@@ -2878,8 +2842,7 @@ machine append_region_backings_step(
     requires region_start <= region_descriptors.length && region_count <= region_descriptors.length - region_start
     requires step_index <= region_count && written_count <= output_backings.length
     ensures result.backing_count <= output_backings.length
-    terminates by region_count - step_index
-{
+    terminates by region_count - step_index {
     match step_index < region_count {
         false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: written_count },
         true -> {
@@ -2921,8 +2884,7 @@ machine enqueue_provider_debts_step(
     requires debt_start <= debt_origin_indices.length && debt_count <= debt_origin_indices.length - debt_start
     requires step_index <= debt_count && worklist_count <= worklist.length
     ensures result.backing_count <= worklist.length
-    terminates by debt_count - step_index
-{
+    terminates by debt_count - step_index {
     match step_index < debt_count {
         false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: worklist_count },
         true -> {
@@ -2969,8 +2931,7 @@ machine seed_initial_origins_step(
 ) -> PayloadBackingResolutionResult
     requires step_index <= initial_origin_indices.length && worklist_count <= worklist.length
     ensures result.backing_count <= worklist.length
-    terminates by initial_origin_indices.length - step_index
-{
+    terminates by initial_origin_indices.length - step_index {
     match step_index < initial_origin_indices.length {
         false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: worklist_count },
         true -> {
@@ -3009,8 +2970,7 @@ machine payload_backings_worklist_step(
 ) -> PayloadBackingResolutionResult
     requires worklist_count <= worklist.length && written_count <= output_backings.length
     ensures result.backing_count <= output_backings.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match worklist_count == 0u64 {
         true -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: written_count },
         false ->
@@ -3278,8 +3238,7 @@ public machine resolve_payload_backings(
     output_backings: @mutable [ResolvedPayloadBacking],
     step_budget: u64
 ) -> PayloadBackingResolutionResult
-    ensures result.backing_count <= output_backings.length
-{
+    ensures result.backing_count <= output_backings.length {
     match !has_exact_descriptor_locations {
         true -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_UNSUPPORTED, backing_count: 0u64 },
         false ->
@@ -3387,8 +3346,7 @@ machine path_crosses_shared_reference_step(
     step_index: u64
 ) -> bool
     requires path_segments.length == prefix_is_shared_reference.length && step_index <= path_segments.length
-    terminates by path_segments.length - step_index
-{
+    terminates by path_segments.length - step_index {
     match step_index < path_segments.length {
         false -> false,
         true ->
@@ -3533,8 +3491,7 @@ machine zero_bool_slice_step(
     step_index: u64
 ) -> u64
     requires limit_count <= flags.length && step_index <= limit_count
-    terminates by limit_count - step_index
-{
+    terminates by limit_count - step_index {
     match step_index < limit_count {
         false -> step_index,
         true -> {
@@ -3559,8 +3516,7 @@ machine seed_relevant_indices_step(
 ) -> FlowPushResult
     requires flow_count <= relevant.length && step_index <= seed_indices.length && pending_count <= pending_stack.length
     ensures result.len <= pending_stack.length
-    terminates by seed_indices.length - step_index
-{
+    terminates by seed_indices.length - step_index {
     match step_index < seed_indices.length {
         false -> FlowPushResult { ok: true, len: pending_count },
         true -> {
@@ -3598,8 +3554,7 @@ machine push_predecessor_neighbors_step(
     requires edge_start <= edge_end && edge_end <= predecessor_sources.length && edge_cursor <= edge_end
     requires flow_count <= relevant.length && pending_count <= pending_stack.length
     ensures result.len <= pending_stack.length
-    terminates by edge_end - edge_cursor
-{
+    terminates by edge_end - edge_cursor {
     match edge_cursor < edge_end {
         false -> FlowPushResult { ok: true, len: pending_count },
         true -> {
@@ -3654,8 +3609,7 @@ machine mark_relevant_backward_step(
 ) -> u64
     requires flow_count <= relevant.length && flow_count < predecessor_offsets.length
     requires pending_count <= pending_stack.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match pending_count == 0u64 || steps_remaining == 0u64 {
         true -> pending_count,
         false -> {
@@ -3711,8 +3665,7 @@ public machine mark_relevant_flow_positions(
     relevant: @mutable [bool],
     pending_stack: @mutable [u64]
 ) -> u64
-    requires flow_count <= relevant.length && flow_count < predecessor_offsets.length
-{
+    requires flow_count <= relevant.length && flow_count < predecessor_offsets.length {
     let _cleared: u64 = zero_bool_slice_step(relevant, flow_count, 0u64);
     let seeded_targets: FlowPushResult = seed_relevant_indices_step(target_flow_indices, flow_count, 0u64, relevant, pending_stack, 0u64);
     match seeded_targets.ok {
@@ -3746,8 +3699,7 @@ machine seed_propagation_indices_step(
 ) -> EscapingPropagationResult
     requires step_index <= seed_positions.length && pending_count <= pending_stack.length
     ensures result.emitted_count <= pending_stack.length
-    terminates by seed_positions.length - step_index
-{
+    terminates by seed_positions.length - step_index {
     match step_index < seed_positions.length {
         false -> EscapingPropagationResult { status: PAYLOAD_STATUS_OK, emitted_count: pending_count },
         true -> {
@@ -3785,8 +3737,7 @@ machine push_successor_edges_step(
     requires edge_start <= edge_end && edge_end <= successor_edges.length && edge_cursor <= edge_end
     requires flow_count <= relevant.length && flow_count <= visited_stamp.length && pending_count <= pending_stack.length
     ensures result.emitted_count <= pending_stack.length
-    terminates by edge_end - edge_cursor
-{
+    terminates by edge_end - edge_cursor {
     match edge_cursor < edge_end {
         false -> EscapingPropagationResult { status: PAYLOAD_STATUS_OK, emitted_count: pending_count },
         true -> {
@@ -3859,8 +3810,7 @@ machine append_exposed_alias_write(
     lineage_id: u64
 ) -> EscapingPropagationResult
     requires emitted_count <= output_writes.length
-    ensures result.emitted_count <= output_writes.length
-{
+    ensures result.emitted_count <= output_writes.length {
     match slot_value != ABSENT_INDEX {
         false -> EscapingPropagationResult { status: PAYLOAD_STATUS_OK, emitted_count: emitted_count },
         true ->
@@ -3898,8 +3848,7 @@ machine propagate_exposed_backing_step(
     requires flow_count <= relevant.length && flow_count <= target_slots.length && flow_count <= visited_stamp.length
     requires flow_count < successor_offsets.length && pending_count <= pending_stack.length && emitted_count <= output_writes.length
     ensures result.emitted_count <= output_writes.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match pending_count == 0u64 {
         true -> EscapingPropagationResult { status: PAYLOAD_STATUS_OK, emitted_count: emitted_count },
         false ->
@@ -4014,8 +3963,7 @@ public machine propagate_exposed_backing_to_targets(
 ) -> EscapingPropagationResult
     requires flow_count <= relevant.length && flow_count <= target_slots.length && flow_count <= visited_stamp.length
     requires flow_count < successor_offsets.length && initial_emitted_count <= output_writes.length
-    ensures result.emitted_count <= output_writes.length
-{
+    ensures result.emitted_count <= output_writes.length {
     let seeded: EscapingPropagationResult = seed_propagation_indices_step(seed_positions, flow_count, 0u64, pending_stack, 0u64);
     match seeded.status == PAYLOAD_STATUS_OK {
         false -> EscapingPropagationResult { status: seeded.status, emitted_count: initial_emitted_count },

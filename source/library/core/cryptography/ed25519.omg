@@ -95,8 +95,7 @@ machine pniels_or_four(
     col: u64,
     digit: i64
 )
-    requires col <= 28u64 && digit >= 0i64 && digit <= 32i64
-{
+    requires col <= 28u64 && digit >= 0i64 && digit <= 32i64 {
     let m0: i64 = ct_eq_i64_mask(digit, (col + 1u64) as i64);
     let m1: i64 = ct_eq_i64_mask(digit, (col + 2u64) as i64);
     let m2: i64 = ct_eq_i64_mask(digit, (col + 3u64) as i64);
@@ -179,8 +178,7 @@ machine ct_eq_i64_mask(
     a: i64,
     b: i64
 ) -> i64
-    requires a >= 0i64 && a <= 32i64 && b >= 0i64 && b <= 32i64
-{
+    requires a >= 0i64 && a <= 32i64 && b >= 0i64 && b <= 32i64 {
     // The XOR is in 0..63. Subtracting one sets the sign bit only for zero.
     let diff: i64 in |np|::Wrapping = ((a ^ b) as + |np|::Wrapping);
     (((diff - (1i64 as + |np|::Wrapping)) >>(63i64 as + |np|::Wrapping)) as - |np|::Wrapping)
@@ -193,8 +191,7 @@ public machine select_niels(
     abs_b: i64,
     out: @mutable |table|::PackedNiels
 )
-    requires row < 43u64
-{
+    requires row < 43u64 {
     let ab: i64 = bounded_magnitude(abs_b);
     pniels_masked_identity(out, ct_eq_i64_mask(ab, 0i64));
     transition row {
@@ -251,8 +248,7 @@ machine scan_row(
     col: u64
 )
     requires ab >= 0i64 && ab <= 32i64 && col <= 32u64
-    terminates by 32u64 - col
-{
+    terminates by 32u64 - col {
     transition (col <= 28u64) {
         true -> {
             pniels_or_four(out, points, col, ab);
@@ -265,8 +261,7 @@ machine scan_row(
 machine bounded_magnitude(
     x: i64
 ) -> i64
-    ensures result >= 0i64 && result <= 32i64
-{
+    ensures result >= 0i64 && result <= 32i64 {
     transition (x >= 0i64 && x <= 32i64) {
         true -> x,
         false -> 0i64
@@ -289,8 +284,7 @@ public machine ed_scalarmult_base_comb(
         i: u64
     )
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition (i < 32u64) {
             true -> {
                 dst[i] = s[i];
@@ -310,8 +304,7 @@ public machine ed_scalarmult_base_comb(
         carry: i64
     )
         requires i <= 43u64 && carry >= 0i64 && carry <= 1i64
-        terminates by 43u64 - i
-    {
+        terminates by 43u64 - i {
         transition (i < 43u64) {
             true -> {
                 let off: u64 = i * 6u64 / 8u64;
@@ -364,8 +357,7 @@ machine sc_load3(
     b: @[u8],
     off: u64
 ) -> i64
-    requires b.length >= 3u64 && off <= b.length - 3u64
-{
+    requires b.length >= 3u64 && off <= b.length - 3u64 {
     (b[off] as i64) | ((b[off + 1u64] as i64) << 8i64) | ((b[off + 2u64] as i64) << 16i64)
 }
 
@@ -373,8 +365,7 @@ machine sc_load4(
     b: @[u8],
     off: u64
 ) -> i64
-    requires b.length >= 4u64 && off <= b.length - 4u64
-{
+    requires b.length >= 4u64 && off <= b.length - 4u64 {
     (b[off] as i64) | ((b[off + 1u64] as i64) << 8i64) | ((b[off + 2u64] as i64) << 16i64) | ((b[off + 3u64] as i64) << 24i64)
 }
 
@@ -429,8 +420,7 @@ machine sc_reduce_26(
         end: u64
     )
         requires end <= 25u64 && i <= end
-        terminates by end - i
-    {
+        terminates by end - i {
         transition (i < end) {
             true -> {
                 let si: i64 in |np|::Wrapping = s[i] as + |np|::Wrapping;
@@ -451,8 +441,7 @@ machine sc_reduce_26(
         k: u64
     )
         requires base <= 20u64 && k <= 6u64
-        terminates by 6u64 - k
-    {
+        terminates by 6u64 - k {
         transition (k < 6u64) {
             true -> {
                 let prod: i64 in |np|::Wrapping = v * (c[k] as + |np|::Wrapping);
@@ -469,8 +458,7 @@ machine sc_reduce_26(
         hi: u64
     )
         requires hi <= 24u64
-        terminates by hi
-    {
+        terminates by hi {
         transition (hi >= 12u64) {
             true -> {
                 let v: i64 in |np|::Wrapping = s[hi] as + |np|::Wrapping;
@@ -487,8 +475,7 @@ machine sc_reduce_26(
         i: u64
     )
         requires i <= 12u64
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition (i < 12u64) {
             true -> {
                 let si: i64 in |np|::Wrapping = s[i] as + |np|::Wrapping;
@@ -517,8 +504,7 @@ machine sc_reduce_26(
         i: u64
     )
         requires i <= 13u64
-        terminates by 13u64 - i
-    {
+        terminates by 13u64 - i {
         transition (i < 13u64) {
             true -> {
                 t[i] = s[i];
@@ -534,8 +520,7 @@ machine sc_reduce_26(
         k: u64
     )
         requires k <= 6u64
-        terminates by 6u64 - k
-    {
+        terminates by 6u64 - k {
         transition (k < 6u64) {
             true -> {
                 t[k] = (((t[k] as + |np|::Wrapping) - (c[k] as + |np|::Wrapping)) as - |np|::Wrapping);
@@ -550,8 +535,7 @@ machine sc_reduce_26(
         i: u64
     )
         requires i <= 12u64
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition (i < 12u64) {
             true -> {
                 let ti: i64 in |np|::Wrapping = t[i] as + |np|::Wrapping;
@@ -571,8 +555,7 @@ machine sc_reduce_26(
         i: u64
     )
         requires i <= 13u64
-        terminates by 13u64 - i
-    {
+        terminates by 13u64 - i {
         transition (i < 13u64) {
             true -> {
                 let cur: i64 in |np|::Wrapping = s[i] as + |np|::Wrapping;
@@ -717,8 +700,7 @@ public machine sc_muladd_32(
         i: u64
     )
         requires i <= 12u64
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition (i < 12u64) {
             true -> {
                 s[i] = ra[i];
@@ -735,8 +717,7 @@ public machine sc_muladd_32(
         i: u64
     )
         requires i <= 12u64
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition (i < 12u64) {
             true -> {
                 mul_inner(ka[i] as + |np|::Wrapping, aa, s, i, 0u64);
@@ -754,8 +735,7 @@ public machine sc_muladd_32(
         j: u64
     )
         requires i < 12u64 && j <= 12u64
-        terminates by 12u64 - j
-    {
+        terminates by 12u64 - j {
         transition (j < 12u64) {
             true -> {
                 let prod: i64 in |np|::Wrapping = ki * (aa[j] as + |np|::Wrapping);
@@ -766,6 +746,7 @@ public machine sc_muladd_32(
         }
     }
 }
+
 public data Ed25519ExpandedKey [copy] {
     a_scalar: [u8; 32];
     prefix: [u8; 32];
@@ -802,8 +783,7 @@ public machine ed25519_init_lazy(
         i: u64
     )
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition (i < 32u64) {
             true -> {
                 dst[i] = src[i];
@@ -818,8 +798,7 @@ public machine ed25519_expand_seed(
     seed: @[u8; 32],
     out: @mutable Ed25519Keypair
 )
-    ensures out.ready
-{
+    ensures out.ready {
     ed25519_expand_key(seed, @mutable out.key);
     out.ready = true;
 }
@@ -850,8 +829,7 @@ public machine ed25519_expand_key(
         i: u64
     )
         requires i <= 12u64
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition (i < 12u64) {
             true -> {
                 dst[i] = src[i];
@@ -868,8 +846,7 @@ public machine ed25519_expand_key(
         i: u64
     )
         requires off <= 32u64 && i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition (i < 32u64) {
             true -> {
                 dst[i] = src[off + i];
@@ -883,8 +860,7 @@ public machine ed25519_expand_key(
 public machine ed25519_ensure_ready(
     kp: @mutable Ed25519Keypair
 )
-    ensures kp.ready
-{
+    ensures kp.ready {
     transition (kp.ready) {
         true -> ed25519_done(),
         false -> {
@@ -899,8 +875,7 @@ public machine ed25519_sign_expanded(
     msg: @[u8],
     sig_out: @mutable [u8; 64]
 )
-    requires msg.length <= 1048576u64
-{
+    requires msg.length <= 1048576u64 {
     ed25519_ensure_ready(kp);
     ed25519_sign_with_key(@kp.key, msg, sig_out);
 }
@@ -910,8 +885,7 @@ public machine ed25519_sign_with_key(
     msg: @[u8],
     sig_out: @mutable [u8; 64]
 )
-    requires msg.length <= 1048576u64
-{
+    requires msg.length <= 1048576u64 {
     let empty: [u8; 0] = [];
 
     // r = SHA512(prefix || msg) mod L
@@ -932,8 +906,7 @@ machine finish_sign(
     r_enc: @[u8; 32],
     sig_out: @mutable [u8; 64]
 )
-    requires msg.length <= 1048576u64
-{
+    requires msg.length <= 1048576u64 {
     // k = SHA512(R || A || msg) mod L
     let k_words: [u64; 8] = |sha|::sha512_3(@r_enc[..], @kp.pub_key[..], msg);
     mutable k_scalar: [u8; 32];
@@ -952,8 +925,7 @@ machine finish_sign(
         i: u64
     )
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition (i < 32u64) {
             true -> {
                 out[i] = r[i];
@@ -979,8 +951,7 @@ public machine ed25519_pubkey(
         i: u64
     )
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition (i < 32u64) {
             true -> {
                 dst[i] = src[i];
@@ -996,8 +967,7 @@ public machine ed25519_sign(
     msg: @[u8],
     sig_out: @mutable [u8; 64]
 )
-    requires msg.length <= 1048576u64
-{
+    requires msg.length <= 1048576u64 {
     mutable kp: Ed25519Keypair;
     ed25519_expand_seed(seed, @mutable kp);
     ed25519_sign_expanded(@mutable kp, msg, sig_out);

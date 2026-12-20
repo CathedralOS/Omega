@@ -267,8 +267,7 @@ machine walk_calls(
 ) -> CallWalk
     requires specs.length <= reached.length
     requires index <= calls.length
-    terminates by calls.length - index
-{
+    terminates by calls.length - index {
     transition index == calls.length || !effects.completes_normally {
         true -> CallWalk { effects: effects, error_code: SETTLE_OK },
         false -> {
@@ -322,8 +321,7 @@ machine visit_machine(
     requires node_count <= specs.length
     requires node_count <= reached.length
     requires member < node_count
-    requires call_count <= calls.length
-{
+    requires call_count <= calls.length {
     let spec: MachineOutcomeSpec = specs[member];
     let start: u64 = spec.call_start as u64;
     let end: u64 = spec.call_end as u64;
@@ -379,8 +377,7 @@ machine publish_step(
     requires node_count <= reached.length
     requires node_count <= out_outcomes.length
     requires idx <= node_count
-    terminates by node_count - idx
-{
+    terminates by node_count - idx {
     transition idx == node_count {
         true -> SettleSummary { error_code: 0u8, refused_node: 0u32, visit_count: 0u64 },
         false -> {
@@ -422,8 +419,7 @@ public machine publish_outcomes(
 ) -> SettleSummary
     requires node_count <= specs.length
     requires node_count <= reached.length
-    requires node_count <= out_outcomes.length
-{
+    requires node_count <= out_outcomes.length {
     publish_step(node_count, 0u64, specs, reached, out_outcomes)
 }
 
@@ -455,8 +451,7 @@ machine reset_rows(
     states: @mutable [u8]
 )
     requires remaining <= reached.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -483,8 +478,7 @@ machine queue_callers(
     pending: u64
 ) -> u64
     requires index <= callers.length
-    terminates by callers.length - index
-{
+    terminates by callers.length - index {
     transition index == callers.length {
         true -> pending,
         false -> {
@@ -544,8 +538,7 @@ machine sweep_members(
     requires index <= members.length
     requires specs.length <= reached.length && specs.length <= component_of.length
     requires specs.length < reverse_offsets.length
-    terminates by members.length - index
-{
+    terminates by members.length - index {
     transition index == members.length || progress.pending == 0u64 {
         true -> progress,
         false -> {
@@ -615,8 +608,7 @@ machine settle_component(
 ) -> SettleSummary
     requires specs.length <= reached.length && specs.length <= component_of.length
     requires specs.length < reverse_offsets.length
-    terminates by budget
-{
+    terminates by budget {
     transition {
         progress.pending == 0u64 -> progress.summary,
         budget == 0u64 -> incomplete_settlement(progress.summary.visit_count),
@@ -644,8 +636,7 @@ machine settle_components(
     requires specs.length <= reached.length && specs.length <= component_of.length
     requires specs.length < reverse_offsets.length
     requires remaining < offsets.length && remaining <= cyclic.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 || summary.error_code == SETTLE_ERR_INCOMPLETE {
         true -> summary,
         false -> {
@@ -697,8 +688,7 @@ public machine settle_outcomes_scc(
     requires node_count <= specs.length && node_count <= component_of.length
     requires node_count < reverse_offsets.length && node_count <= reached.length
     requires node_count <= out_outcomes.length && call_count <= calls.length
-    requires component_count < offsets.length && component_count <= cyclic.length
-{
+    requires component_count < offsets.length && component_count <= cyclic.length {
     reset_rows(node_count, reached, states);
     let settled: SettleSummary = settle_components(
         component_count,
@@ -725,8 +715,7 @@ machine finish_settlement(
     settled: SettleSummary
 ) -> SettleSummary
     requires node_count <= specs.length && node_count <= reached.length
-    requires node_count <= out_outcomes.length
-{
+    requires node_count <= out_outcomes.length {
     transition settled.error_code == SETTLE_OK {
         false -> settled,
         true -> {
@@ -748,8 +737,7 @@ machine visit_round(
     progress: RoundState
 ) -> RoundState
     requires specs.length <= reached.length && index <= specs.length
-    terminates by specs.length - index
-{
+    terminates by specs.length - index {
     transition index == specs.length || progress.summary.error_code != SETTLE_OK {
         true -> progress,
         false -> {
@@ -772,8 +760,7 @@ machine settle_rounds(
     summary: SettleSummary
 ) -> SettleSummary
     requires specs.length <= reached.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 {
         true -> incomplete_settlement(summary.visit_count),
         false -> {
@@ -798,8 +785,7 @@ public machine settle_outcomes_by_rounds(
     requires node_count <= specs.length
     requires node_count <= reached.length
     requires node_count <= out_outcomes.length
-    requires call_count <= calls.length
-{
+    requires call_count <= calls.length {
     mutable empty: [u8; 1];
     reset_rows(node_count, reached, @mutable empty[0u64..0u64]);
     let settled: SettleSummary = settle_rounds(

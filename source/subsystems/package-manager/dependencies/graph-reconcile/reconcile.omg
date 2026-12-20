@@ -125,8 +125,7 @@ machine find_prior_alias_loop(
 ) -> u64
     requires limit <= inputs.length && limit <= selected_names.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx >= limit {
         true -> NONE_IDX,
         false ->
@@ -145,8 +144,7 @@ machine validate_aliases_loop(
 ) -> AliasValidationResult
     requires count <= inputs.length && count <= selected_names.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> AliasValidationResult {
                 status: ALIAS_OK,
@@ -177,8 +175,7 @@ public machine validate_alias_uniqueness(
     selected_count: u64
 ) -> AliasValidationResult
     requires input_count <= inputs.length
-    requires selected_count <= selected_names.length
-{
+    requires selected_count <= selected_names.length {
     match input_count != selected_count {
         true ->
             AliasValidationResult {
@@ -217,8 +214,7 @@ machine binary_search_package_order_loop(
 ) -> PackageOrderSearch
     requires low_index <= package_order.length
     requires span <= package_order.length - low_index
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> PackageOrderSearch { found: false, slot_index: low_index, node_index: NONE_IDX },
         false -> {
@@ -266,8 +262,7 @@ machine lookup_package_order(
     count: u64,
     target_key_id: u32
 ) -> PackageOrderSearch
-    requires count <= package_order.length
-{
+    requires count <= package_order.length {
     match count == 0u64 {
         true -> PackageOrderSearch { found: false, slot_index: 0u64, node_index: NONE_IDX },
         false -> {
@@ -301,8 +296,7 @@ machine insert_package_order_shift_loop(
     cursor_index: u64
 )
     requires cursor_index < package_order.length
-    terminates by cursor_index
-{
+    terminates by cursor_index {
     transition cursor_index <= insert_index {
         true -> {},
         false -> {
@@ -319,8 +313,7 @@ machine find_node_by_key_loop(
     key_id: u32
 ) -> u64
     requires count <= nodes.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> NONE_IDX,
         false ->
@@ -338,8 +331,7 @@ machine find_conflict_in_package_order_loop(
     count: u64
 ) -> u64
     requires count <= nodes.length && count <= package_order.length && order_index <= count
-    terminates by count - order_index
-{
+    terminates by count - order_index {
     transition order_index >= count {
         true -> NONE_IDX,
         false -> {
@@ -357,8 +349,7 @@ machine resolve_edge_target_node_index(
     pkg_count: u64,
     edge: ResolvedEdge
 ) -> u64
-    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
-{
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES {
     match edge.target_node_index < pkg_count && nodes[edge.target_node_index].key_id == edge.target_key {
         true -> edge.target_node_index,
         false -> find_node_by_key_loop(nodes, 0u64, pkg_count, edge.target_key)
@@ -379,8 +370,7 @@ machine resolve_targets_and_indegrees_loop(
 ) -> bool
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires edge_count <= edges.length && edge_count <= MAX_RECONCILED_EDGES && edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> true,
         false -> {
@@ -404,8 +394,7 @@ machine node_edge_slices_in_bounds_loop(
     edge_count: u64
 ) -> bool
     requires pkg_count <= nodes.length && node_index <= pkg_count
-    terminates by pkg_count - node_index
-{
+    terminates by pkg_count - node_index {
     transition node_index >= pkg_count {
         true -> true,
         false -> {
@@ -426,8 +415,7 @@ machine seed_zero_indegree_queue_loop(
     queue_tail: u64
 ) -> u64
     requires pkg_count <= MAX_RECONCILED_PACKAGES && node_index <= pkg_count && queue_tail <= MAX_RECONCILED_PACKAGES
-    terminates by pkg_count - node_index
-{
+    terminates by pkg_count - node_index {
     transition node_index >= pkg_count {
         true -> queue_tail,
         false ->
@@ -454,8 +442,7 @@ machine decrement_kahn_neighbors_loop(
     requires pkg_count <= MAX_RECONCILED_PACKAGES
     requires edge_start <= MAX_RECONCILED_EDGES && edge_length <= MAX_RECONCILED_EDGES - edge_start && edge_offset <= edge_length
     requires queue_tail <= MAX_RECONCILED_PACKAGES
-    terminates by edge_length - edge_offset
-{
+    terminates by edge_length - edge_offset {
     transition edge_offset >= edge_length {
         true -> queue_tail,
         false -> {
@@ -520,8 +507,7 @@ machine kahn_queue_loop(
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires edge_count <= MAX_RECONCILED_EDGES
     requires queue_head <= MAX_RECONCILED_PACKAGES && queue_tail <= MAX_RECONCILED_PACKAGES
-    terminates by MAX_RECONCILED_PACKAGES - queue_head
-{
+    terminates by MAX_RECONCILED_PACKAGES - queue_head {
     transition queue_head >= queue_tail || queue_head >= MAX_RECONCILED_PACKAGES {
         true -> queue_head,
         false -> {
@@ -573,8 +559,7 @@ public machine closure_has_cycle(
     edge_count: u64
 ) -> bool
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     match edge_count > MAX_RECONCILED_EDGES || !node_edge_slices_in_bounds_loop(nodes, 0u64, pkg_count, edge_count) {
         true -> true,
         false -> {
@@ -616,8 +601,7 @@ machine find_dup_edge_alias_prior_loop(
     alias_id: u32
 ) -> u64
     requires start <= edges.length && limit <= edges.length - start && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx >= limit {
         true -> NONE_IDX,
         false -> {
@@ -637,8 +621,7 @@ machine check_requester_aliases_loop(
     len: u64
 ) -> AliasValidationResult
     requires start <= edges.length && len <= edges.length - start && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> AliasValidationResult {
                 status: ALIAS_OK,
@@ -699,8 +682,7 @@ machine process_requester_edges_loop(
     requires nodes.length <= package_order.length && nodes.length <= node_custody_index.length && nodes.length <= queue.length
     requires step_state.pkg_count <= nodes.length && step_state.edge_count <= out_edges.length && step_state.q_tail <= nodes.length
     ensures result.pkg_count <= nodes.length && result.edge_count <= out_edges.length && result.q_tail <= nodes.length
-    terminates by input_length - input_offset
-{
+    terminates by input_length - input_offset {
     transition input_offset >= input_length {
         true -> step_state,
         false -> {
@@ -931,8 +913,7 @@ machine bfs_reconcile_loop(
     requires queue_head <= nodes.length
     requires step_state.pkg_count <= nodes.length && step_state.edge_count <= out_edges.length && step_state.q_tail <= nodes.length
     ensures result.pkg_count <= nodes.length && result.edge_count <= out_edges.length
-    terminates by nodes.length - queue_head
-{
+    terminates by nodes.length - queue_head {
     transition queue_head >= step_state.q_tail || queue_head >= nodes.length {
         true -> step_state,
         false -> {
@@ -1061,8 +1042,7 @@ public machine reconcile_source_closure_slices(
 ) -> ReconcileResult
     requires nodes.length <= package_order_scratch.length && nodes.length <= node_custody_index_scratch.length && nodes.length <= queue_scratch.length
     requires nodes.length <= indegrees_scratch.length && nodes.length <= zero_indegree_queue_scratch.length
-    requires out_edges.length <= edge_target_indices_scratch.length
-{
+    requires out_edges.length <= edge_target_indices_scratch.length {
     match limits.max_packages == 0u64 || nodes.length == 0u64 {
         true ->
             ReconcileResult {
@@ -1232,8 +1212,7 @@ machine clear_preds_loop(
     idx: u64
 )
     requires idx <= MAX_RECONCILED_PACKAGES
-    terminates by MAX_RECONCILED_PACKAGES - idx
-{
+    terminates by MAX_RECONCILED_PACKAGES - idx {
     transition idx >= MAX_RECONCILED_PACKAGES {
         true -> {},
         false -> {
@@ -1266,8 +1245,7 @@ machine expand_node_edges_loop(
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires e_start <= edges.length && e_len <= edges.length - e_start && e_idx <= e_len
     requires st.q_tail <= MAX_RECONCILED_PACKAGES
-    terminates by e_len - e_idx
-{
+    terminates by e_len - e_idx {
     transition e_idx >= e_len || st.stopped {
         true -> st,
         false -> {
@@ -1325,8 +1303,7 @@ machine build_preds_bfs_loop(
 )
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires q_head <= MAX_RECONCILED_PACKAGES && st.q_tail <= MAX_RECONCILED_PACKAGES
-    terminates by MAX_RECONCILED_PACKAGES - q_head
-{
+    terminates by MAX_RECONCILED_PACKAGES - q_head {
     transition q_head >= st.q_tail || q_head >= MAX_RECONCILED_PACKAGES || st.stopped {
         true -> {},
         false -> {
@@ -1359,8 +1336,7 @@ public machine build_dependency_request_paths(
     stop_key: u32,
     preds: @mutable [PredecessorEntry; MAX_RECONCILED_PACKAGES]
 ) -> bool
-    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
-{
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES {
     clear_preds_loop(preds, 0u64);
     let root_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
     match root_pos >= pkg_count || root_pos >= MAX_RECONCILED_PACKAGES {
@@ -1402,8 +1378,7 @@ machine walk_pred_chain_loop(
     step_count: u64
 ) -> PathExtractResult
     requires step_count <= MAX_RECONCILED_PACKAGES
-    terminates by MAX_RECONCILED_PACKAGES - step_count
-{
+    terminates by MAX_RECONCILED_PACKAGES - step_count {
     transition cur == root_pos {
         true -> PathExtractResult { found: true, step_count: step_count },
         false ->
@@ -1431,8 +1406,7 @@ machine reverse_path_steps_loop(
     out_steps: @mutable [ResolvedEdge; MAX_RECONCILED_PACKAGES]
 ) -> bool
     requires count <= MAX_RECONCILED_PACKAGES && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false -> {
@@ -1456,8 +1430,7 @@ public machine extract_dependency_path_at(
     target_position: u64,
     out_steps: @mutable [ResolvedEdge; MAX_RECONCILED_PACKAGES]
 ) -> PathExtractResult
-    requires pkg_count <= MAX_RECONCILED_PACKAGES
-{
+    requires pkg_count <= MAX_RECONCILED_PACKAGES {
     match root_position >= pkg_count || target_position >= pkg_count {
         true -> PathExtractResult { found: false, step_count: 0u64 },
         false -> {
@@ -1484,8 +1457,7 @@ public machine extract_dependency_path(
     target_key: u32,
     out_steps: @mutable [ResolvedEdge; MAX_RECONCILED_PACKAGES]
 ) -> PathExtractResult
-    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
-{
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES {
     let root_position: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
     let target_position: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, target_key);
     extract_dependency_path_at(pkg_count, edges, preds, root_position, target_position, out_steps)
@@ -1502,8 +1474,7 @@ machine zero_u32_slice_loop(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -1518,8 +1489,7 @@ machine resolve_edge_target_unbounded(
     pkg_count: u64,
     edge: ResolvedEdge
 ) -> u64
-    requires pkg_count <= nodes.length
-{
+    requires pkg_count <= nodes.length {
     transition edge.target_node_index < pkg_count && nodes[edge.target_node_index].key_id == edge.target_key {
         true -> edge.target_node_index,
         false -> find_node_by_key_loop(nodes, 0u64, pkg_count, edge.target_key)
@@ -1538,8 +1508,7 @@ machine resolve_targets_and_indegrees_u32_loop(
     requires pkg_count <= nodes.length && pkg_count <= indegrees.length && pkg_count <= 4294967295u64
     requires edge_count <= edges.length && edge_count <= edge_target_indices.length && edge_count <= 4294967295u64
     requires edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> true,
         false -> {
@@ -1572,8 +1541,7 @@ machine seed_zero_indegree_u32_loop(
     requires pkg_count <= indegrees.length && pkg_count <= zero_indegree_queue.length && pkg_count <= 4294967295u64
     requires node_index <= pkg_count && queue_tail <= node_index
     ensures result <= pkg_count
-    terminates by pkg_count - node_index
-{
+    terminates by pkg_count - node_index {
     transition node_index >= pkg_count {
         true -> queue_tail,
         false -> {
@@ -1602,8 +1570,7 @@ machine decrement_kahn_neighbors_u32_loop(
     requires edge_start <= edge_target_indices.length && edge_length <= edge_target_indices.length - edge_start
     requires edge_offset <= edge_length && queue_tail <= pkg_count
     ensures result <= pkg_count
-    terminates by edge_length - edge_offset
-{
+    terminates by edge_length - edge_offset {
     transition edge_offset >= edge_length {
         true -> queue_tail,
         false -> {
@@ -1686,8 +1653,7 @@ machine kahn_queue_u32_loop(
     requires pkg_count <= 4294967295u64 && edge_count <= edge_target_indices.length
     requires queue_head <= pkg_count && queue_tail <= pkg_count
     ensures result <= pkg_count
-    terminates by pkg_count - queue_head
-{
+    terminates by pkg_count - queue_head {
     transition queue_head >= queue_tail || queue_head >= pkg_count {
         true -> queue_head,
         false -> {
@@ -1788,8 +1754,7 @@ machine clear_compact_preds_loop(
     idx: u64
 )
     requires pkg_count <= preds.length && idx <= pkg_count
-    terminates by pkg_count - idx
-{
+    terminates by pkg_count - idx {
     transition idx >= pkg_count {
         true -> {},
         false -> {
@@ -1823,8 +1788,7 @@ machine expand_node_edges_u32_loop(
     requires e_start <= edges.length && e_len <= edges.length - e_start && e_idx <= e_len
     requires st.q_tail <= pkg_count
     ensures result.q_tail <= pkg_count
-    terminates by e_len - e_idx
-{
+    terminates by e_len - e_idx {
     transition e_idx >= e_len || !st.ok || st.stopped {
         true -> st,
         false -> {
@@ -1901,8 +1865,7 @@ machine build_preds_bfs_u32_loop(
     requires pkg_count <= nodes.length && pkg_count <= preds.length && pkg_count <= pending.length
     requires pkg_count < 4294967295u64 && edges.length < 4294967295u64 && root_pos < pkg_count
     requires q_head <= pkg_count && st.q_tail <= pkg_count
-    terminates by pkg_count - q_head
-{
+    terminates by pkg_count - q_head {
     transition !st.ok {
         true -> false,
         false -> {
@@ -2006,8 +1969,7 @@ machine walk_pred_chain_u32_loop(
     requires pkg_count <= preds.length && pkg_count <= rev_edge_indices.length
     requires step_count <= pkg_count
     ensures result.step_count <= pkg_count
-    terminates by pkg_count - step_count
-{
+    terminates by pkg_count - step_count {
     transition cur == root_pos {
         true -> PathExtractResult { found: true, step_count: step_count },
         false -> {
@@ -2036,8 +1998,7 @@ machine reverse_path_steps_u32_loop(
     out_steps: @mutable [ResolvedEdge]
 ) -> bool
     requires count <= rev_edge_indices.length && count <= out_steps.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false -> {

@@ -79,8 +79,7 @@ public machine select_unique_field_in_slice(
         matched_slot: u64,
         match_count: u32
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || offset >= fields.length {
             true ->
                 match match_count == 1u32 {
@@ -107,8 +106,7 @@ machine peel_unconstrained_type(
     current_type: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u32 || (current_type as u64) >= type_nodes.length {
         true -> PROJECTION_ABSENT,
         false -> {
@@ -126,8 +124,7 @@ machine peel_reference_and_constrained(
     current_type: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u32 || (current_type as u64) >= type_nodes.length {
         true -> PROJECTION_ABSENT,
         false -> {
@@ -159,8 +156,7 @@ public machine resolve_projection_spine_type(
         stack_depth: u64,
         current_type: u32
     ) -> u32
-        terminates by stack_depth
-    {
+        terminates by stack_depth {
         transition stack_depth == 0u64 {
             true -> current_type,
             false -> {
@@ -246,8 +242,7 @@ public machine resolve_projection_spine_type(
         stack_depth: u64,
         remaining_budget: u64
     ) -> u32
-        terminates by remaining_budget
-    {
+        terminates by remaining_budget {
         let cursor_slot: u64 = cursor_expression as u64;
         transition remaining_budget == 0u64 || cursor_slot >= expressions.length {
             true -> PROJECTION_ABSENT,

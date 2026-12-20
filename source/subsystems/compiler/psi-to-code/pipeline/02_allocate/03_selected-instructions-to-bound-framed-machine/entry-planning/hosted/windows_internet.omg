@@ -147,8 +147,7 @@ machine accumulate_aux_effects_step(
 ) -> |he|::StateEffectsMask
     requires end <= steps.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> acc,
         true -> {

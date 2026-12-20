@@ -78,8 +78,7 @@ const WORD_NOP: u32 = 3573751839u32; // 0xd503_201f
 machine fail_at(
     position: u64
 ) -> |io|::AppendBytesResult
-    ensures result.next_len == position
-{
+    ensures result.next_len == position {
     |io|::AppendBytesResult { ok: false, next_len: position }
 }
 
@@ -89,8 +88,7 @@ machine push_word(
     word: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match output.length >= 4u64 && position <= output.length - 4u64 {
         true -> {
             let bytes: [u8; 4] = |cb|::u32_to_le_bytes(word);
@@ -111,8 +109,7 @@ machine push_word_2(
     word1: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let step0: |io|::AppendBytesResult = push_word(output, position, word0);
     match step0.ok && step0.next_len <= output.length {
         true -> push_word(output, step0.next_len, word1),
@@ -128,8 +125,7 @@ machine push_word_3(
     word2: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let step0: |io|::AppendBytesResult = push_word_2(output, position, word0, word1);
     match step0.ok && step0.next_len <= output.length {
         true -> push_word(output, step0.next_len, word2),
@@ -146,8 +142,7 @@ machine push_word_4(
     word3: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let step0: |io|::AppendBytesResult = push_word_2(output, position, word0, word1);
     match step0.ok && step0.next_len <= output.length {
         true -> push_word_2(output, step0.next_len, word2, word3),
@@ -165,8 +160,7 @@ machine push_word_5(
     word4: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let step0: |io|::AppendBytesResult = push_word_4(output, position, word0, word1, word2, word3);
     match step0.ok && step0.next_len <= output.length {
         true -> push_word(output, step0.next_len, word4),
@@ -178,8 +172,7 @@ machine ldr_q(
     vec_reg: u32,
     base_gpr: u8
 ) -> u32
-    requires vec_reg < 32u32 && base_gpr <= 30u8
-{
+    requires vec_reg < 32u32 && base_gpr <= 30u8 {
     WORD_LDR_Q0 | ((base_gpr as u32) << 5u32) | vec_reg
 }
 
@@ -187,8 +180,7 @@ machine str_q(
     vec_reg: u32,
     base_gpr: u8
 ) -> u32
-    requires vec_reg < 32u32 && base_gpr <= 30u8
-{
+    requires vec_reg < 32u32 && base_gpr <= 30u8 {
     WORD_STR_Q0 | ((base_gpr as u32) << 5u32) | vec_reg
 }
 
@@ -203,8 +195,7 @@ public machine encode_packed_mem_align_right_bytes(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match byte_count < 16u8 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
         true ->
             |pn|::encode_packed_mem_binary_16(
@@ -229,8 +220,7 @@ public machine encode_packed_mem_movemask(
     scratch_gpr: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match lane_kind <= |pn|::MOVEMASK_U64X2 && source_pointer <= 30u8 && destination_pointer <= 30u8 && scratch_gpr <= 30u8 {
         true -> {
             let scratch: u32 = scratch_gpr as u32;
@@ -347,8 +337,7 @@ public machine encode_packed_mem_ternary_16(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match operation_kind <= MEM_TERNARY_BIT_SELECT_F32X4 && pointer_a <= 30u8 && pointer_b <= 30u8 && pointer_c <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             transition {
@@ -409,8 +398,7 @@ public machine encode_packed_mem_binary_multi(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match operation_kind <= MEM_BINARY_CLMUL_STEP_U64X2 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             transition {
@@ -540,8 +528,7 @@ public machine encode_packed_mem_interleave(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match operation_kind <= MEM_INTERLEAVE_INTERLEAVE_4_U8X8 && source_pointer <= 30u8 && destination_pointer <= 30u8 {
         true ->
             push_word_2(
@@ -578,8 +565,7 @@ public machine append_mixed_dot_words(
         && scratch_high < 32u8
         && scratch_signed < 32u8
         && position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let s0: |io|::AppendBytesResult = push_word_4(
         output,
         position,
@@ -622,8 +608,7 @@ public machine encode_packed_mem_dot_add(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match dot_kind <= MEM_DOT_ADD_MIXED_UNSIGNED_SIGNED && pointer_a <= 30u8 && pointer_b <= 30u8 && pointer_acc <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             transition {
@@ -721,8 +706,7 @@ public machine encode_packed_mem_shuffle_fast_i16x8(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match pattern <= |pn|::FAST_HI_PAIR_DUP_HI && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             let s0: |io|::AppendBytesResult = push_word_2(output, 0u64, ldr_q(0u32, left_pointer), ldr_q(1u32, right_pointer));
@@ -749,8 +733,7 @@ machine append_mem_shuffle_general_loop(
 ) -> |io|::AppendBytesResult
     requires lanes.length >= 8u64 && lane_index <= 8u64 && position <= output.length
     ensures result.next_len <= output.length
-    terminates by 8u64 - lane_index
-{
+    terminates by 8u64 - lane_index {
     match lane_index < 8u64 {
         false -> |io|::AppendBytesResult { ok: true, next_len: position },
         true -> {
@@ -784,10 +767,9 @@ public machine encode_packed_mem_shuffle_general_i16x8(
     scratch_gpr: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
-    let gprs_valid: bool = lanes.length == 8u64 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 && scratch_gpr <= 30u8 && scratch_gpr != left_pointer
-        && scratch_gpr != right_pointer && scratch_gpr != destination_pointer;
+    ensures result.next_len <= output.length {
+    let gprs_valid: bool = lanes.length == 8u64 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 && scratch_gpr <= 30u8
+        && scratch_gpr != left_pointer && scratch_gpr != right_pointer && scratch_gpr != destination_pointer;
     match gprs_valid {
         true -> {
             let s0: |io|::AppendBytesResult = push_word_2(output, 0u64, ldr_q(0u32, left_pointer), ldr_q(1u32, right_pointer));
@@ -814,8 +796,7 @@ machine append_shuffle_u32x4_at(
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
     requires destination_vec < 32u8 && source_vec < 32u8 && position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let lane0: u32 = (control & 3u8) as u32;
     let lane1: u32 = ((control >> 2u8) & 3u8) as u32;
     let lane2: u32 = ((control >> 4u8) & 3u8) as u32;
@@ -848,8 +829,7 @@ public machine encode_packed_mem_shuffle_u32x4(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match source_pointer <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             let s0: |io|::AppendBytesResult = push_word(output, 0u64, ldr_q(0u32, source_pointer));
@@ -1026,8 +1006,7 @@ public machine encode_packed_mem_unary(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match source_pointer <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             let spec: UnaryMemSpec = resolve_unary_mem_spec(operation_kind, shift_count);
@@ -1055,8 +1034,7 @@ public machine encode_packed_mem_shift_bytes(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match byte_count < 16u8 && source_pointer <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             let vn: u32 = match is_left && byte_count > 0u8 {

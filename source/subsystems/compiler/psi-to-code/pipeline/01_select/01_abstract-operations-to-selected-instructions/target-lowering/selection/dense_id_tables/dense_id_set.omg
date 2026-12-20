@@ -40,8 +40,7 @@ machine trim_trailing_zero_words_loop(
 ) -> u64
     requires remaining_words <= words.length
     ensures result <= remaining_words
-    terminates by remaining_words
-{
+    terminates by remaining_words {
     match remaining_words == 0u64 {
         true -> 0u64,
         false -> {
@@ -72,8 +71,7 @@ public machine dense_id_set_trim(
     word_count: u64,
     words: @[u64]
 ) -> DenseIdSetHeader
-    requires word_count <= words.length
-{
+    requires word_count <= words.length {
     match dense_id_set_words_valid(word_count, words) {
         false -> DenseIdSetHeader { word_count: 0u64 },
         true -> DenseIdSetHeader { word_count: trim_trailing_zero_words_loop(word_count, words) }
@@ -86,8 +84,7 @@ machine zero_word_range(
     end_index: u64
 )
     requires cursor_index <= end_index && end_index <= words.length
-    terminates by end_index - cursor_index
-{
+    terminates by end_index - cursor_index {
     match cursor_index == end_index {
         true -> {},
         false -> {
@@ -239,8 +236,7 @@ machine intersect_words_loop(
 )
     requires word_index <= common_word_count
     requires common_word_count <= left_words.length && common_word_count <= right_words.length
-    terminates by common_word_count - word_index
-{
+    terminates by common_word_count - word_index {
     match word_index == common_word_count {
         true -> {},
         false -> {
@@ -287,8 +283,7 @@ machine union_words_loop(
 )
     requires word_index <= right_word_count
     requires right_word_count <= left_words.length && right_word_count <= right_words.length
-    terminates by right_word_count - word_index
-{
+    terminates by right_word_count - word_index {
     match word_index == right_word_count {
         true -> {},
         false -> {
@@ -345,8 +340,7 @@ machine compare_word_slices_loop(
     word_index: u64
 ) -> bool
     requires word_index <= word_count && word_count <= left_words.length && word_count <= right_words.length
-    terminates by word_count - word_index
-{
+    terminates by word_count - word_index {
     match word_index == word_count {
         true -> true,
         false ->
@@ -387,8 +381,7 @@ machine count_word_bits_within_loop(
 ) -> |map_table|::DenseIdExportResult
     requires bit_position <= 64u64 && counted <= output_capacity
     ensures result.exported_count <= output_capacity
-    terminates by 64u64 - bit_position
-{
+    terminates by 64u64 - bit_position {
     match bit_position == 64u64 || word_bits == 0u64 {
         true -> |map_table|::DenseIdExportResult {
                 status: |map_table|::TABLE_STATUS_SUCCESS,
@@ -422,8 +415,7 @@ machine preflight_export_set_words_loop(
 ) -> u8
     requires word_index <= word_count && word_count <= words.length
     requires counted <= output_capacity
-    terminates by word_count - word_index
-{
+    terminates by word_count - word_index {
     match word_index == word_count {
         true -> |map_table|::TABLE_STATUS_SUCCESS,
         false -> {
@@ -456,8 +448,7 @@ machine export_word_bits_loop(
     requires word_index <= MAXIMUM_WORD_INDEX_FOR_U64
     requires bit_position <= 64u64
     requires written_count <= output_identities.length
-    terminates by 64u64 - bit_position
-{
+    terminates by 64u64 - bit_position {
     match bit_position == 64u64 || word_bits == 0u64 {
         true -> |map_table|::DenseIdExportResult {
                 status: |map_table|::TABLE_STATUS_SUCCESS,
@@ -499,8 +490,7 @@ machine export_set_words_loop(
 ) -> |map_table|::DenseIdExportResult
     requires word_index <= word_count && word_count <= words.length
     requires written_count <= output_identities.length
-    terminates by word_count - word_index
-{
+    terminates by word_count - word_index {
     match word_index == word_count {
         true -> |map_table|::DenseIdExportResult {
                 status: |map_table|::TABLE_STATUS_SUCCESS,

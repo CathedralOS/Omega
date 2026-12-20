@@ -107,8 +107,7 @@ public machine collect(
 ) -> Result
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     blocks? collect_range(host, 0, host.registrations.count, profile, expected, workspace)
 }
 
@@ -125,8 +124,7 @@ public machine collect_one(
 ) -> Result
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     blocks? collect_range(host, slot, slot +| 1, profile, expected, workspace)
 }
 
@@ -140,8 +138,7 @@ machine collect_range(
 ) -> Result
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     workspace.batch.count = 0;
     workspace.batch.used = 0;
     let count: u64 = host.registrations.count;
@@ -203,8 +200,7 @@ machine all_bundled(
     index: u64
 ) -> bool
     requires index <= dependencies.length
-    terminates by dependencies.length - index
-{
+    terminates by dependencies.length - index {
     transition {
         index == dependencies.length -> true,
         !(dependencies[index].source in |requests|::Source::Bundled) -> false,
@@ -225,8 +221,7 @@ machine stage(
     start: u64
 ) -> Result
     requires index <= total
-    terminates by total - index
-{
+    terminates by total - index {
     let request: u64 = first +| index;
     transition {
         start > batch.members.length -> Result::Capacity,

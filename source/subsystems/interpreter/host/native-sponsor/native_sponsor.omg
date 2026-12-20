@@ -119,8 +119,7 @@ machine digest_equals_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     match byte_index < 32u64 {
         false -> true,
         true ->
@@ -152,8 +151,7 @@ machine lookup_adapter_loop(
     entry_index: u64
 ) -> RosterLookupResult
     requires entry_index <= roster.length
-    terminates by roster.length - entry_index
-{
+    terminates by roster.length - entry_index {
     match entry_index < roster.length {
         false -> RosterLookupResult { found: false, roster_index: 0u64 },
         true ->
@@ -196,8 +194,7 @@ machine append_raw_bytes_loop(
     byte_index: u64
 )
     requires byte_index <= source.length && source.length <= destination.length
-    terminates by source.length - byte_index
-{
+    terminates by source.length - byte_index {
     match byte_index < source.length {
         false -> {},
         true -> {

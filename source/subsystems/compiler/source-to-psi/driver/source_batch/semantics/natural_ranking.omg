@@ -79,6 +79,7 @@ machine valid_header(
         !named_u64(source, @roots.tables.type_references, declaration.return_type, generation) -> false,
         _ -> parameters(source, roots, generation, first - 1, arity)
     }
+
     machine parameters(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
@@ -86,8 +87,7 @@ machine valid_header(
         slot: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             slot < (roots.parameters.used as u64) && slot < roots.parameters.items.length -> {
@@ -117,6 +117,7 @@ machine named_u64(
                 _ -> false
             }
     }
+
     machine u64_path(
         source: @[u8],
         table: @|types|::TypeReferenceTable,

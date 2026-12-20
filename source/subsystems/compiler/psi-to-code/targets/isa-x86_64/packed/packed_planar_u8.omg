@@ -28,8 +28,7 @@ machine append_fixed_10(
     bytes: [u8; 10]
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     copy_loop(output, position, @bytes[..], 0u64)
 
     machine copy_loop(
@@ -42,8 +41,7 @@ machine append_fixed_10(
         requires source.length == 10u64
         requires byte_index <= 10u64
         ensures result.next_len <= output.length
-        terminates by 10u64 - byte_index
-    {
+        terminates by 10u64 - byte_index {
         transition byte_index < 10u64 {
             false -> |sfe|::AppendResult { ok: true, next_len: position },
             true -> {
@@ -70,8 +68,7 @@ machine append_vex_sequence(
     requires spec_index <= spec_count
     requires spec_count <= specs.length
     ensures result.next_len <= output.length
-    terminates by spec_count - spec_index
-{
+    terminates by spec_count - spec_index {
     transition spec_index < spec_count {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
@@ -174,8 +171,7 @@ public machine encode_load_xmm_const_via_gpr(
     position: u64
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition scratch_gpr < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: position },
         true -> {
@@ -223,8 +219,7 @@ public machine encode_concat_u8x8(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_gpr < 16u8 && right_gpr < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -253,8 +248,7 @@ public machine encode_widen_add_u8_to_i16x8(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_gpr < 16u8 && right_gpr < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -316,8 +310,7 @@ public machine encode_deinterleave3_channels(
     position: u64
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition p0 < 16u8 && p1 < 16u8 && p2 < 16u8 && o0 < 16u8 && o1 < 16u8 && o2 < 16u8 && scratch_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: position },
         true -> {
@@ -365,8 +358,7 @@ machine encode_interleave3_prepend(
     position: u64
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition start_offset <= suffix_bytes && suffix_bytes < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: position },
         true -> {
@@ -415,8 +407,7 @@ public machine encode_interleave3_chunk(
     position: u64
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition first_xmm < 16u8 && middle_xmm < 16u8 && last_xmm < 16u8 && interleave_mask_xmm < 16u8 && accumulator_xmm < 16u8 && scratch_xmm < 16u8
             && last_start < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: position },
@@ -489,8 +480,7 @@ machine pick_next_scratch_excluding_4(
 ) -> u8
     requires start_reg <= limit_reg
     requires limit_reg <= 16u8
-    terminates by limit_reg - start_reg
-{
+    terminates by limit_reg - start_reg {
     transition start_reg < limit_reg {
         false -> limit_reg,
         true ->
@@ -510,8 +500,7 @@ public machine encode_deinterleave4_mem_to_regs(
     o3: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let distinct: bool = o0 != o1 && o0 != o2 && o0 != o3 && o1 != o2 && o1 != o3 && o2 != o3;
     transition base_gpr < 16u8 && o0 < 16u8 && o1 < 16u8 && o2 < 16u8 && o3 < 16u8 && distinct {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
@@ -567,8 +556,7 @@ public machine encode_interleave4_regs_to_mem(
     a: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition base_gpr < 16u8 && r < 16u8 && g < 16u8 && b < 16u8 && a < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {

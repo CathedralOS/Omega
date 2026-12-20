@@ -152,8 +152,7 @@ public machine resume(
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
-    terminates?
-{
+    terminates? {
     let start: u64 = vm.waiting.summary.sections.semantic_start;
     let len: u64 = vm.waiting.summary.sections.semantic_len;
     let count: u64 = vm.waiting.summary.counts.structural_type_count;

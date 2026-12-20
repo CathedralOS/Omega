@@ -54,8 +54,7 @@ machine sift_down_entries(
     root_index: u64
 )
     requires heap_len <= entries.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -91,8 +90,7 @@ machine build_entries_heap(
     remaining: u64
 )
     requires len <= entries.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -108,8 +106,7 @@ machine extract_entries_heap(
     heap_len: u64
 )
     requires heap_len <= entries.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -127,8 +124,7 @@ machine sort_entries_heapsort(
     entries: @mutable [|sl|::SurvivingEntry],
     len: u64
 )
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -146,8 +142,7 @@ machine dedup_entries_loop(
 ) -> u64
     requires len <= entries.length && read_idx <= len && write_idx <= len
     ensures result <= len
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx >= len || write_idx >= len {
         true -> write_idx,
         false -> {
@@ -172,8 +167,7 @@ public machine finalize_surviving_entries(
     len: u64
 ) -> u64
     requires len <= entries.length
-    ensures result <= len
-{
+    ensures result <= len {
     match len <= 1u64 {
         true -> len,
         false -> {
@@ -192,8 +186,7 @@ machine partition_point_loop(
     span: u64
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -220,8 +213,7 @@ machine scan_range_end(
     idx: u64
 ) -> u64
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     match idx == entries.length {
         true -> idx,
         false ->
@@ -266,8 +258,7 @@ machine transported_loop(
     idx: u64
 ) -> bool
     requires idx <= derivations.length
-    terminates by derivations.length - idx
-{
+    terminates by derivations.length - idx {
     match idx == derivations.length {
         true -> false,
         false -> {

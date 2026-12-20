@@ -90,8 +90,7 @@ machine walk_gs_ops(
 ) -> OpsWalkResult
     requires op_end <= ops.length
     requires op_idx <= op_end
-    terminates by op_end - op_idx
-{
+    terminates by op_end - op_idx {
     transition op_idx == op_end {
         true -> OpsWalkResult {
                 regime: regime,
@@ -147,8 +146,7 @@ machine propagate_gs_succs(
     requires block_count <= entry_states.length
     requires w_len <= worklist.length
     ensures result.len <= worklist.length
-    terminates by s_end - s_idx
-{
+    terminates by s_end - s_idx {
     transition s_idx == s_end {
         true -> GsPushResult { ok: true, len: w_len },
         false -> {
@@ -184,8 +182,7 @@ machine clear_gs_states(
 ) -> u64
     requires count <= buf.length
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i == count {
         true -> count,
         false -> {
@@ -210,8 +207,7 @@ machine gs_worklist_loop(
     blocks.length
     requires block_count <= entry_states.length
     requires w_len <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition w_len == 0u64 {
         true -> GsCheckResult { error_code: GS_OK, site_id: 0u32 },
         false ->
@@ -387,8 +383,7 @@ machine has_swapgs_op(
     op_index: u64
 ) -> bool
     requires op_index <= ops.length
-    terminates by ops.length - op_index
-{
+    terminates by ops.length - op_index {
     transition op_index == ops.length {
         true -> false,
         false ->
@@ -412,8 +407,7 @@ public machine validate_gs_regime(
     requires block_count <=
     blocks.length
     requires block_count <= entry_states.length
-    requires worklist.length > 0u64
-{
+    requires worklist.length > 0u64 {
     match !enters_with_user_gs && !has_swapgs_op(ops, 0u64) {
         true -> GsCheckResult { error_code: GS_OK, site_id: 0u32 },
         false -> {

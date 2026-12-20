@@ -215,8 +215,7 @@ machine find_existing_node_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= node_count
-    terminates by node_count - slot_index
-{
+    terminates by node_count - slot_index {
     match slot_index < node_count && slot_index < nodes.length {
         false -> node_count,
         true -> {
@@ -542,8 +541,7 @@ machine find_state_reg_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= state_count
-    terminates by state_count - slot_index
-{
+    terminates by state_count - slot_index {
     match slot_index < state_count && slot_index < regs.length {
         false -> state_count,
         true ->
@@ -563,8 +561,7 @@ machine copy_state_loop(
     slot_index: u64
 )
     requires slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index < count && slot_index < src_regs.length && slot_index < src_words.length && slot_index < dst_regs.length && slot_index < dst_words.length {
         true -> {
             dst_regs[slot_index] = src_regs[slot_index];
@@ -586,8 +583,7 @@ machine evaluate_into_state_loop(
     inst_index: u64
 ) -> u8
     requires inst_index <= instructions.length
-    terminates by instructions.length - inst_index
-{
+    terminates by instructions.length - inst_index {
     match inst_index < instructions.length {
         false -> GROUP_STATUS_OK,
         true -> {
@@ -657,8 +653,7 @@ machine orig_defines_reg_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true ->
@@ -675,8 +670,7 @@ machine find_premise_literal_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= premises.length
-    terminates by premises.length - slot_index
-{
+    terminates by premises.length - slot_index {
     match slot_index < premises.length {
         false -> premises.length,
         true ->
@@ -726,8 +720,7 @@ machine discover_inputs_loop(
     input_count: @mutable u64
 ) -> u8
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> GROUP_STATUS_OK,
         true -> {
@@ -760,8 +753,7 @@ machine word_seen_before_loop(
     slot_index: u64
 ) -> bool
     requires slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     match slot_index < limit && slot_index < words.length {
         false -> false,
         true ->
@@ -780,8 +772,7 @@ machine count_word_matches_loop(
     acc: u64
 ) -> u64
     requires slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     match slot_index < count && slot_index < words.length {
         false -> acc,
         true -> {
@@ -804,8 +795,7 @@ machine collect_group_members_loop(
     member_count: @mutable u64
 ) -> u8
     requires slot_index <= input_count
-    terminates by input_count - slot_index
-{
+    terminates by input_count - slot_index {
     match slot_index < input_count && slot_index < input_regs.length && slot_index < input_words.length {
         false -> GROUP_STATUS_OK,
         true ->
@@ -840,8 +830,7 @@ machine is_seeded_before_first_member_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true -> {
@@ -865,8 +854,7 @@ machine is_direct_constant_match_loop(
     slot_index: u64
 ) -> bool
     requires slot_index <= premises.length
-    terminates by premises.length - slot_index
-{
+    terminates by premises.length - slot_index {
     match slot_index < premises.length {
         false -> false,
         true -> {
@@ -890,8 +878,7 @@ machine stable_partition_direct_step(
     pos: u64
 )
     requires start <= pos
-    terminates by pos - start
-{
+    terminates by pos - start {
     transition pos > start && pos < members.length {
         true -> {
             let prev_reg: u32 = members[pos - 1u64];
@@ -926,8 +913,7 @@ machine stable_partition_direct_loop(
     slot_index: u64
 )
     requires start <= slot_index && slot_index <= member_count
-    terminates by member_count - slot_index
-{
+    terminates by member_count - slot_index {
     transition slot_index < member_count && slot_index < members.length {
         true -> {
             let key_reg: u32 = members[slot_index];
@@ -948,8 +934,7 @@ machine find_unique_shared_group_loop(
     out_bits: @mutable u64
 ) -> u8
     requires slot_index <= input_count
-    terminates by input_count - slot_index
-{
+    terminates by input_count - slot_index {
     match slot_index < input_count && slot_index < input_words.length {
         false ->
             match found_any {
@@ -988,8 +973,7 @@ machine member_contains_loop(
     slot_index: u64
 ) -> bool
     requires slot_index <= member_count
-    terminates by member_count - slot_index
-{
+    terminates by member_count - slot_index {
     match slot_index < member_count && slot_index < members.length {
         false -> false,
         true ->
@@ -1005,8 +989,7 @@ machine any_exact_row_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true ->
@@ -1024,8 +1007,7 @@ machine any_mask_reading_member_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true -> {
@@ -1045,8 +1027,7 @@ machine all_tail_copies_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> true,
         true ->
@@ -1065,8 +1046,7 @@ machine first_read_in_members_loop(
     found_reg: @mutable u32
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true -> {
@@ -1158,8 +1138,7 @@ machine count_internal_reads_loop(
     acc: u32
 ) -> u32
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> acc,
         true -> {
@@ -1188,8 +1167,7 @@ machine collect_demands_loop(
     demand_count: @mutable u64
 ) -> u8
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> GROUP_STATUS_OK,
         true -> {
@@ -1239,8 +1217,7 @@ machine verify_demands_match_placed_loop(
     demand_index: u64
 ) -> u8
     requires demand_index <= demand_count
-    terminates by demand_count - demand_index
-{
+    terminates by demand_count - demand_index {
     match demand_index < demand_count && demand_index < demand_regs.length && demand_index < demand_words.length {
         false -> GROUP_STATUS_OK,
         true -> {
@@ -1278,8 +1255,7 @@ machine collect_group_outputs_loop(
     group_output_count: @mutable u64
 ) -> u8
     requires demand_index <= demand_count
-    terminates by demand_count - demand_index
-{
+    terminates by demand_count - demand_index {
     match demand_index < demand_count && demand_index < demand_regs.length && demand_index < demand_words.length {
         false -> GROUP_STATUS_OK,
         true ->
@@ -1315,8 +1291,7 @@ machine last_read_pos_loop(
     best_pos: u64
 ) -> u64
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> best_pos,
         true -> {
@@ -1338,8 +1313,7 @@ machine count_demands_before_loop(
     acc: u64
 ) -> u64
     requires inst_index <= limit_pos
-    terminates by limit_pos - inst_index
-{
+    terminates by limit_pos - inst_index {
     match inst_index < limit_pos && inst_index < original.length {
         false -> acc,
         true -> {
@@ -1368,8 +1342,7 @@ machine find_unique_latest_winner_loop(
     out_reg: @mutable u32
 ) -> bool
     requires slot_index <= member_count
-    terminates by member_count - slot_index
-{
+    terminates by member_count - slot_index {
     match slot_index < member_count && slot_index < members.length {
         false ->
             match has_best && !tied {
@@ -1440,8 +1413,7 @@ machine exact_row_present_in_original_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true -> {
@@ -1550,8 +1522,7 @@ machine check_retained_rows_loop(
     group_output_count: u64
 ) -> u8
     requires inst_index <= retained.length
-    terminates by retained.length - inst_index
-{
+    terminates by retained.length - inst_index {
     match inst_index < retained.length {
         false ->
             match $select_pending {
@@ -1817,8 +1788,7 @@ machine any_applicable_anchor_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true -> {
@@ -1838,8 +1808,7 @@ machine any_retained_nonzero_uses_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= retained.length
-    terminates by retained.length - inst_index
-{
+    terminates by retained.length - inst_index {
     match inst_index < retained.length {
         false -> false,
         true ->

@@ -10,8 +10,7 @@ public trait PsiSemanticsStorageDependenciesTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine expect(
 
 public machine inline_storage_extent_dependencies_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 1 (Record) -> live structural field type 2 (FixedArray, app 50) + erased field type 4 (FixedArray, app 99)
     // Type 2 (FixedArray, app 50) -> element type 3 (FixedArray, app 20) -> element type 1 (cycle back to 1!)
     let fields: [|sd|::FieldChildEdge; 2] = [
@@ -89,8 +87,7 @@ public machine inline_storage_extent_dependencies_test()
 
 public machine vacant_structural_local_validation_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|sd|::StructuralTypeNode; 6] = [
         |sd|::StructuralTypeNode {
             id: 1u64,
@@ -246,8 +243,7 @@ public machine vacant_structural_local_validation_test()
 
 public machine storage_operand_and_zero_valid_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|sd|::StructuralTypeNode; 3] = [
         |sd|::StructuralTypeNode {
             id: 10u64,
@@ -293,8 +289,7 @@ public machine storage_operand_and_zero_valid_test()
 
 public machine dense_and_ascending_extent_dependencies_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sparse type IDs (10 -> 20 -> 30 -> 40) with ascending and duplicate extent apps (5, 10, 10, 25).
     let fields: [|sd|::FieldChildEdge; 0] = [];
     let types: [|sd|::StructuralTypeNode; 4] = [
@@ -344,8 +339,7 @@ public machine dense_and_ascending_extent_dependencies_test()
 
 public machine last_field_after_repeated_edges_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable fields: [|sd|::FieldChildEdge; 33];
     mutable roots: [u64; 33];
     fill(@mutable fields[..], @mutable roots[..], 0);
@@ -383,8 +377,7 @@ public machine last_field_after_repeated_edges_test()
         index: u64
     )
         requires index <= fields.length && fields.length == roots.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         match index < fields.length {
             false -> {},
             true -> {
@@ -399,8 +392,7 @@ public machine last_field_after_repeated_edges_test()
 
 public machine long_extent_cycle_and_output_capacity_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|sd|::StructuralTypeNode; 300];
     fill(@mutable types[..], 0);
     let fields: [|sd|::FieldChildEdge; 0] = [];
@@ -422,8 +414,7 @@ public machine long_extent_cycle_and_output_capacity_test()
         index: u64
     )
         requires index <= types.length && types.length == 300u64
-        terminates by types.length - index
-    {
+        terminates by types.length - index {
         match index < types.length {
             false -> {},
             true -> {
@@ -446,8 +437,7 @@ public machine long_extent_cycle_and_output_capacity_test()
 
 public machine fail_closed_duplicates_unknown_shapes_and_no_partial_mutation_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fields: [|sd|::FieldChildEdge; 0] = [];
     // 1. Duplicate target_id rejects in inline_storage_extent_dependencies and element_view_carrier.
     let dup_types: [|sd|::StructuralTypeNode; 2] = [
@@ -558,8 +548,7 @@ public machine fail_closed_duplicates_unknown_shapes_and_no_partial_mutation_tes
 
 public machine test_storage_dependencies_entrypoints_wiring()
     satisfies PsiSemanticsStorageDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|sd|::StructuralTypeNode; 2] = [
         |sd|::StructuralTypeNode {
             id: 1u64,

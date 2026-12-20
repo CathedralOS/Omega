@@ -13,8 +13,7 @@ public trait Stage01PatternBindingsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -27,15 +26,13 @@ machine assert_handle(
     actual: |relocation|::PageHandle,
     expected: |relocation|::PageHandle
 )
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(actual.arena_index == expected.arena_index && actual.generation == expected.generation);
 }
 
 public machine test_capture_lookup_respects_active_and_pending_scopes()
     satisfies Stage01PatternBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let target: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 };
     let other_page: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 };
     let outer: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 20u32, generation: 7u32 };
@@ -61,8 +58,7 @@ public machine test_capture_lookup_respects_active_and_pending_scopes()
 
 public machine test_single_pass_name_rewrite()
     satisfies Stage01PatternBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "aa ab aa ab ac";
     let member: |cm|::TokenSpan = |cm|::TokenSpan { start: 6u32, end: 8u32 };
     let whole: |cm|::TokenSpan = |cm|::TokenSpan { start: 9u32, end: 11u32 };
@@ -105,8 +101,7 @@ public machine test_single_pass_name_rewrite()
 
 public machine test_positional_rewrite_keeps_zero_based_positions()
     satisfies Stage01PatternBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "left right left right";
     let subject: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 4u32 };
     let fields: [|pb|::BoundFieldDescriptor; 2] = [
@@ -135,8 +130,7 @@ public machine test_positional_rewrite_keeps_zero_based_positions()
 
 public machine test_copy_on_write_shadow_filtering()
     satisfies Stage01PatternBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "aa ab ac ad ae aa ab ac ad ae ax";
     let fields: [|pb|::BoundFieldDescriptor; 5] = [
         field(0u32, 1u32),
@@ -228,8 +222,7 @@ public machine test_copy_on_write_shadow_filtering()
         start: u32,
         member: u32
     ) -> |pb|::BoundFieldDescriptor
-        requires start <= 12u32
-    {
+        requires start <= 12u32 {
         |pb|::BoundFieldDescriptor {
             subject_expression: |relocation|::PageHandle { arena_index: 10u32, generation: 3u32 },
             binding: |cm|::TokenSpan { start: start, end: start + 2u32 },

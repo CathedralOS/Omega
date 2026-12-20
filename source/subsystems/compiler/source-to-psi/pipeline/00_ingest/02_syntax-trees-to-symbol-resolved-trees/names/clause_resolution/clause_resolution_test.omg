@@ -15,8 +15,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -42,8 +40,7 @@ machine assert_equal_bool(
 // 1. Zero-folding over fields, collection measures, and binary comparisons drives conservative zero gates.
 public machine test_zero_fold_and_data_zero_gate_evaluation()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: field symbol 10 (folds to 0)
     // Node 1: collection measure on node 0 (folds to 0)
     // Node 2: integer literal 0
@@ -156,8 +153,7 @@ public machine test_zero_fold_and_data_zero_gate_evaluation()
 // 2. Guarded case payload selection rejects conflicting variants and lexical subjects preserve ambiguity.
 public machine test_guarded_case_selection_and_lexical_subject_ambiguity()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable selections: [|domain_zero_gates|::GuardedCaseSelectionRow; 2];
     selections[0u64] = |domain_zero_gates|::GuardedCaseSelectionRow { subject_storage_hash: 500u64, variant_symbol: 20u32 };
     selections[1u64] = |domain_zero_gates|::GuardedCaseSelectionRow { subject_storage_hash: 500u64, variant_symbol: 20u32 };
@@ -199,8 +195,7 @@ public machine test_guarded_case_selection_and_lexical_subject_ambiguity()
 // 3. Local arrow binder collection visits arrow -> domain -> codomain in deterministic stack order.
 public machine test_local_arrow_binder_collection_order()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: Arrow (has_binder=true, domain=1, codomain=2)
     // Node 1: Arrow (has_binder=true, domain=3, codomain=3)
     // Node 2: Application (callee=4)
@@ -257,8 +252,7 @@ public machine test_local_arrow_binder_collection_order()
 // 4. Sort-level binding resolves innermost shadowed level binder and max/succ builtins, plus fast-skip decisions.
 public machine test_sort_level_binder_shadowing_and_fast_skip_predicates()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Innermost binder `u` (symbol 61) shadows outer `u` (symbol 60).
     mutable binders: [|mathematical_binders_and_clauses|::LevelBinderRow; 2];
     binders[0u64] = |mathematical_binders_and_clauses|::LevelBinderRow { name_hash: 100u64, symbol: 60u32 };
@@ -325,8 +319,7 @@ public machine test_sort_level_binder_shadowing_and_fast_skip_predicates()
 
 public machine test_guarded_case_selection_and_subject_identity()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: Name(head=10, sym=10, path=1) — `x`
     // 1: Member(member=20, receiver=0) — `x.field`
     // 2: Name(head=10, sym=10, path=1) — another occurrence of `x`
@@ -483,8 +476,7 @@ public machine test_guarded_case_selection_and_subject_identity()
 
 public machine test_lexical_subject_and_contract_result_rules()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let locals: [|contract_and_case_guards|::LocalSymbolRow; 3] = [
         |contract_and_case_guards|::LocalSymbolRow { name_hash: 100u64, symbol: 7u32 },
         |contract_and_case_guards|::LocalSymbolRow { name_hash: 200u64, symbol: 8u32 },
@@ -542,8 +534,7 @@ public machine test_lexical_subject_and_contract_result_rules()
 // 7. Proposition match resolution distinguishes PatternHead from Value roles and honors lexical shadowing.
 public machine test_proposition_match_roles_and_shadowing()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: u32 = |proposition_and_math_scope|::PROP_ABSENT;
     let empty_node: |proposition_and_math_scope|::PropExprNode = |proposition_and_math_scope|::PropExprNode {
         kind: |proposition_and_math_scope|::PROP_EXPR_LITERAL,
@@ -703,8 +694,7 @@ public machine test_proposition_match_roles_and_shadowing()
 // 8. Proposition Call trait-state resolution and Foundation Box/Squash argument traversal.
 public machine test_proposition_call_trait_state_and_foundation_app()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: u32 = |proposition_and_math_scope|::PROP_ABSENT;
     let empty_node: |proposition_and_math_scope|::PropExprNode = |proposition_and_math_scope|::PropExprNode {
         kind: |proposition_and_math_scope|::PROP_EXPR_LITERAL,
@@ -808,8 +798,7 @@ public machine test_proposition_call_trait_state_and_foundation_app()
 // 9. Mathematical arrow Enter/Leave scoping isolates domain from arrow binder and restores outer scope.
 public machine test_mathematical_type_enter_leave_arrow_scoping()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: u32 = |proposition_and_math_scope|::PROP_ABSENT;
     // Outer scope has x -> 10.
     // Type 0: Arrow (no binder): domain = Type 1, codomain = Type 4
@@ -940,8 +929,7 @@ public machine test_mathematical_type_enter_leave_arrow_scoping()
 // Type-reference value-resolution fast path skips Unit, Callable, and plain Named references.
 public machine test_type_reference_needs_value_resolution_and_callable_gates()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_UNIT, false), false);
     assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_CALLABLE, true), false);
     assert_equal_bool(|contract_value_symbols|::type_reference_needs_value_resolution(|contract_value_symbols|::TYPE_REF_NAMED, false), false);
@@ -961,8 +949,7 @@ public machine test_type_reference_needs_value_resolution_and_callable_gates()
 // Contract expression traversal action classification and zero-clone call handling.
 public machine test_contract_expr_action_and_unresolved_call_classification()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |contract_value_symbols|::classify_contract_expr_action(|contract_value_symbols|::EXPR_LITERAL_OR_BLOCK) as u32,
         |contract_value_symbols|::ACTION_DONE as u32
@@ -998,8 +985,7 @@ public machine test_contract_expr_action_and_unresolved_call_classification()
 // Reserved `result` binding in contract expressions requires a single-segment name and unshadowed signature.
 public machine test_contract_reserved_result_marking()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(1u64, true, true), true);
     assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(2u64, true, true), false);
     assert_equal_bool(|contract_value_symbols|::should_mark_reserved_result(1u64, false, true), false);
@@ -1009,8 +995,7 @@ public machine test_contract_reserved_result_marking()
 // Logical self.field rewrite requires logical data subject, bare `self` receiver, and unique Field local.
 public machine test_logical_self_member_rewrite_gating()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let locals: [|domain_fact_expressions|::ProofLocalEntry; 4] = [
         |domain_fact_expressions|::ProofLocalEntry {
             name_hash: 10u64,
@@ -1066,8 +1051,7 @@ public machine test_logical_self_member_rewrite_gating()
 // Proof free-call resolution distinguishes local shadowing (unserved/ambiguous) from global call targets.
 public machine test_proof_free_call_target_classification()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let locals: [|domain_fact_expressions|::ProofLocalEntry; 3] = [
         |domain_fact_expressions|::ProofLocalEntry {
             name_hash: 10u64,
@@ -1107,8 +1091,7 @@ public machine test_proof_free_call_target_classification()
 // Proof membership clears competing case symbols only when a domain symbol resolves, and data scope fast-skips empty facts.
 public machine test_proof_membership_and_data_fact_scope_gates()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let resolved: |domain_fact_expressions|::ProofMembershipOutcome = |domain_fact_expressions|::classify_proof_membership_outcome(42u32);
     assert_equal_u32(resolved.domain_symbol, 42u32);
     assert_equal_bool(resolved.clear_case_symbols, true);
@@ -1124,8 +1107,7 @@ public machine test_proof_membership_and_data_fact_scope_gates()
 // Ordinary math types skip arrow-binder worklists and single-scope ordering avoids body scope clones.
 public machine test_math_single_scope_order_and_ordinary_skip()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|mathematical_binders_and_clauses|::math_type_needs_arrow_binder_walk(true), false);
     assert_equal_bool(|mathematical_binders_and_clauses|::math_type_needs_arrow_binder_walk(false), true);
 
@@ -1145,8 +1127,7 @@ public machine test_math_single_scope_order_and_ordinary_skip()
 // Backward math-field cutoff skips declarations without math fields and stops pushing trailing fields.
 public machine test_math_field_last_index_cutoff()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let none_math: [bool; 3] = [false, false, false];
     let c_none: |mathematical_binders_and_clauses|::MathFieldCutoff = |mathematical_binders_and_clauses|::find_last_math_field_cutoff(@none_math[..]);
     assert_equal_bool(c_none.has_any, false);
@@ -1165,8 +1146,7 @@ public machine test_math_field_last_index_cutoff()
 // Descriptor parameter filter skips allocation when no TypeParameterKind::Value parameter exists.
 public machine test_domain_fact_descriptor_param_filter_gate()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_flags: [bool; 0] = [];
     assert_equal_bool(|domain_fact_expressions|::should_build_descriptor_param_filter(@empty_flags[..]), false);
 
@@ -1180,8 +1160,7 @@ public machine test_domain_fact_descriptor_param_filter_gate()
 // In-place data zero-gate evaluation short-circuits before scanning memberships when decided early.
 public machine test_in_place_data_zero_gate_short_circuit()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let variant_gated: |domain_fact_expressions|::ZeroGatePlan = |domain_fact_expressions|::evaluate_data_zero_gate_short_circuit(true, false, true, true, true);
     assert_equal_bool(variant_gated.zero_gated, true);
     assert_equal_bool(variant_gated.evaluated_memberships, false);
@@ -1217,8 +1196,7 @@ public machine test_in_place_data_zero_gate_short_circuit()
 
 public machine test_wired_all_clause_resolution_entrypoints()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. contract_and_case_guards.omg
     let empty_exprs: [|contract_and_case_guards|::ClauseExprNode; 0] = [];
     assert_equal_bool(|cre|::cr_same_case_subject(@empty_exprs[..], 0u64, 1u64), false);
@@ -1276,8 +1254,7 @@ machine fill_40_deep_add_chain(
     i: u64
 )
     requires nodes.length == 42u64 && i >= 2u64 && i <= 42u64
-    terminates by 42u64 - i
-{
+    terminates by 42u64 - i {
     match i == 42u64 {
         true -> {},
         false -> {
@@ -1301,8 +1278,7 @@ machine fill_40_deep_add_chain(
 
 public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
     satisfies Stage02ClauseResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40-deep left-nested addition chain: field(10) + 1 + 1 + ... + 1 => 0 + 40 = 40.
     // Exceeds both legacy 32-frame stack caps and the 32-step zero-gate cap.
     mutable nodes: [|domain_zero_gates|::ZeroFoldExpressionNode; 42];

@@ -37,8 +37,7 @@ machine snapshots_strictly_ascending(
 ) -> bool
     requires count <= pkgs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -61,8 +60,7 @@ machine same_subject_rows_match(
 ) -> bool
     requires count <= old_pkgs.length && count <= new_pkgs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true -> {
@@ -92,8 +90,7 @@ machine count_shared_loop(
     requires oi <= old_count && ni <= new_count
     requires shared <= oi && shared <= ni && comps <= oi + ni
     ensures result.shared_count <= old_count && result.shared_count <= new_count
-    terminates by old_count - oi + new_count - ni
-{
+    terminates by old_count - oi + new_count - ni {
     transition (oi < old_count && ni < new_count) {
         true -> {
             let ok: u64 = old_pkgs[oi].key_id;
@@ -225,8 +222,7 @@ machine assemble_union_loop(
     requires old_count <= old_pkgs.length && new_count <= new_pkgs.length
     requires old_count <= 1000000000u64 && new_count <= 1000000000u64
     requires oi <= old_count && ni <= new_count && out_idx <= out.length
-    terminates by old_count - oi + new_count - ni
-{
+    terminates by old_count - oi + new_count - ni {
     transition (out_idx < out.length) {
         true -> {
             let has_old: bool = oi < old_count;
@@ -290,8 +286,7 @@ machine assemble_same_subject_loop(
 ) -> u64
     requires package_count <= old_pkgs.length && package_count <= new_pkgs.length && package_count <= out.length
     requires package_index <= package_count
-    terminates by package_count - package_index
-{
+    terminates by package_count - package_index {
     transition (package_index < package_count) {
         true -> {
             let old_package: PackageSnapshotRow = old_pkgs[package_index];

@@ -120,8 +120,7 @@ public data DeferredResolutionOutcome [copy] {
 public machine can_drop_frontend_before_check(
     policy: FrontendDropPolicyInput
 ) -> bool
-    reaches none
-{
+    reaches none {
     let cheap_guards_ok: bool = policy.check_only && policy.optimizations_empty && !policy.used_mutable_stubs && policy.native_export_machine_count == 0u64
         && policy.callback_binding_count == 0u64 && policy.has_roster && policy.roster_exported_data_count == 0u64;
     match cheap_guards_ok {
@@ -140,8 +139,7 @@ public machine decide_admit_dependency_uses_action(
     has_unsafe_atom_reach: bool,
     deployment_count: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match reach_edge_count == 0u64 && !has_unsafe_atom_reach {
         true -> DEPENDENCY_USE_ACTION_SKIP,
         false ->
@@ -159,8 +157,7 @@ public machine decide_lowered_provider_step(
     work_kind: u64,
     has_unprepared_fallback: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match lowering_failed {
         true ->
             match predicted {
@@ -210,8 +207,7 @@ public machine decide_lowered_provider_step(
 public machine decide_confirmed_provider_step(
     confirm_work_kind: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match confirm_work_kind == PROVIDER_WORK_COMPLETE {
         true -> CONFIRM_LOOP_ACCEPT_JUDGED,
         false ->
@@ -229,8 +225,7 @@ public machine retain_package_review_bindings_into(
     target_id: u64,
     out_supply_ids: @mutable [u64]
 ) -> RetainedNativeSuppliesOutcome
-    reaches none
-{
+    reaches none {
     let same_package_fast_path: bool = all_target_supplies_owned_by_package(supplies, review_package_id, target_id, 0u64);
     collect_target_supplies(supplies, declared_requirements, review_package_id, target_id, same_package_fast_path, 0u64, out_supply_ids, 0u64)
 
@@ -242,8 +237,7 @@ public machine retain_package_review_bindings_into(
     ) -> bool
         reaches none
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> true,
             true -> {
@@ -265,8 +259,7 @@ public machine retain_package_review_bindings_into(
     ) -> bool
         reaches none
         requires requirement_index <= requirements.length
-        terminates by requirements.length - requirement_index
-    {
+        terminates by requirements.length - requirement_index {
         match requirement_index < requirements.length {
             false -> false,
             true -> {
@@ -292,8 +285,7 @@ public machine retain_package_review_bindings_into(
         reaches none
         requires entry_index <= entries.length
         requires supply_count <= out_supply_ids.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> RetainedNativeSuppliesOutcome {
                     status: COLLECTION_OK,
@@ -357,8 +349,7 @@ public machine retain_package_review_bindings(
     target_id: u64,
     output: @mutable RetainedNativeSupplies
 )
-    reaches none
-{
+    reaches none {
     let outcome: RetainedNativeSuppliesOutcome = retain_package_review_bindings_into(
         supplies,
         declared_requirements,
@@ -377,8 +368,7 @@ public machine collect_demanded_selection_into(
     inspection_root: u64,
     out_symbols: @mutable [u64]
 ) -> SelectedSymbolOutcome
-    reaches none
-{
+    reaches none {
     let after_initial: SelectedSymbolOutcome = copy_initial_selected(roster_selected, 0u64, out_symbols, 0u64);
     match after_initial.status != COLLECTION_OK || after_initial.symbol_count > out_symbols.length {
         true -> after_initial,
@@ -417,8 +407,7 @@ public machine collect_demanded_selection_into(
         reaches none
         requires count <= symbols.length
         requires symbol_index <= count
-        terminates by count - symbol_index
-    {
+        terminates by count - symbol_index {
         match symbol_index < count {
             false -> false,
             true ->
@@ -438,8 +427,7 @@ public machine collect_demanded_selection_into(
         reaches none
         requires entry_index <= entries.length
         requires count <= out_symbols.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> SelectedSymbolOutcome { status: COLLECTION_OK, symbol_count: count },
             true ->
@@ -462,8 +450,7 @@ public machine collect_demanded_selection_into(
         reaches none
         requires entry_index <= entries.length
         requires count <= out_symbols.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> SelectedSymbolOutcome { status: COLLECTION_OK, symbol_count: count },
             true -> {
@@ -491,8 +478,7 @@ public machine collect_demanded_selection(
     inspection_root: u64,
     output: @mutable SelectedSymbolList
 )
-    reaches none
-{
+    reaches none {
     let outcome: SelectedSymbolOutcome = collect_demanded_selection_into(
         roster_selected,
         exported_machines,
@@ -517,8 +503,7 @@ public machine resolve_deferred_services(
     resolved_identities: @mutable [u64]
 ) -> DeferredResolutionOutcome
     reaches none
-    ensures result.resolved_edge_count <= resolved_edges.length, result.identity_count <= resolved_identities.length
-{
+    ensures result.resolved_edge_count <= resolved_edges.length, result.identity_count <= resolved_identities.length {
     walk_edges(root_package_id, edges, path_ids, resolutions, identities, resolved_edges, resolved_identities, 0, 0, 0)
 
     machine walk_edges(
@@ -535,8 +520,7 @@ public machine resolve_deferred_services(
     ) -> DeferredResolutionOutcome
         requires edge_index <= edges.length, changed <= resolved_edges.length, written <= resolved_identities.length
         ensures result.resolved_edge_count <= resolved_edges.length, result.identity_count <= resolved_identities.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false ->
                 match changed == 0 {
@@ -613,8 +597,7 @@ public machine resolve_deferred_services(
         edge_index: u64,
         path_id: u64
     ) -> DeferredResolutionOutcome
-        ensures result.resolved_edge_count == 0, result.identity_count == 0
-    {
+        ensures result.resolved_edge_count == 0, result.identity_count == 0 {
         DeferredResolutionOutcome {
             status: status,
             failing_edge_index: edge_index,
@@ -635,8 +618,7 @@ public machine resolve_deferred_services(
     ) -> DeferredResolutionOutcome
         requires index <= paths.length, start <= output.length, ceiling.identity_count <= output.length, ceiling.resolved_edge_count == 0
         ensures result.identity_count <= output.length, result.resolved_edge_count == 0
-        terminates by paths.length - index
-    {
+        terminates by paths.length - index {
         transition index < paths.length && ceiling.status in DeferredResolutionStatus::Resolved {
             false -> ceiling,
             true -> {
@@ -668,8 +650,7 @@ public machine resolve_deferred_services(
         path_id: u64
     ) -> DeferredResolutionOutcome
         requires start <= output.length, written <= output.length
-        ensures result.identity_count <= output.length, result.resolved_edge_count == 0
-    {
+        ensures result.identity_count <= output.length, result.resolved_edge_count == 0 {
         match span.start <= span.end && span.end <= identities.length && start <= written {
             false -> failure(DeferredResolutionStatus::InvalidSpan, edge_index, path_id),
             true -> insert_all(identities[span.start..span.end], 0, output, start, written, edge_index, path_id)
@@ -689,8 +670,7 @@ public machine resolve_deferred_services(
     ) -> DeferredResolutionOutcome
         requires index <= incoming.length, start <= written, written <= output.length
         ensures result.identity_count <= output.length, result.resolved_edge_count == 0
-        terminates by incoming.length - index
-    {
+        terminates by incoming.length - index {
         transition index < incoming.length {
             false -> DeferredResolutionOutcome {
                     status: DeferredResolutionStatus::Resolved,
@@ -722,8 +702,7 @@ public machine resolve_deferred_services(
     ) -> u64
         requires start <= end, end <= values.length
         ensures start <= result, result <= end
-        terminates by end - start
-    {
+        terminates by end - start {
         transition start < end {
             false -> start,
             true -> {
@@ -746,8 +725,7 @@ public machine resolve_deferred_services(
         end: u64
     )
         requires position <= end, end < output.length
-        terminates by end - position
-    {
+        terminates by end - position {
         transition position < end {
             false -> {},
             true -> {

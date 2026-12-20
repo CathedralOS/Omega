@@ -75,8 +75,7 @@ public machine region_fits(
 machine mul8(
     x: u64
 ) -> u64
-    requires x <= U64_MAX_DIV8
-{
+    requires x <= U64_MAX_DIV8 {
     let x2: u64 = x + x;
     let x4: u64 = x2 + x2;
     x4 + x4
@@ -101,8 +100,7 @@ machine check_coverage_loop(
     end_bit: u64
 ) -> bool
     requires count <= MAX_FRAGS && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> {
             covered == end_bit
@@ -131,8 +129,7 @@ public machine verify_fragment_coverage(
     byte_offset: u64,
     byte_length: u64
 ) -> bool
-    requires count <= MAX_FRAGS
-{
+    requires count <= MAX_FRAGS {
     transition (byte_offset > U64_MAX_AV - byte_length) {
         true -> false,
         false -> {
@@ -163,8 +160,7 @@ public machine translate_aggregate_view_path(
     frags: [ScalarFragment; 8],
     frag_count: u64
 ) -> TranslatedViewTip
-    requires frag_count <= MAX_FRAGS
-{
+    requires frag_count <= MAX_FRAGS {
     transition (!region_fits(view, view_type_size, backing_type_size)) {
         true -> no_tip(),
         false -> {
@@ -257,8 +253,7 @@ machine check_coverage_slice_loop(
 ) -> bool
     requires fragment_count <= fragments.length
     requires fragment_index <= fragment_count
-    terminates by fragment_count - fragment_index
-{
+    terminates by fragment_count - fragment_index {
     transition (fragment_index == fragment_count) {
         true -> covered_bit == end_bit,
         false -> {

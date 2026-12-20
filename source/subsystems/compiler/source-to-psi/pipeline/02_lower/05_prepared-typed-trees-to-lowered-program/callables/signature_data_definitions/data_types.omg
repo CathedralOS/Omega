@@ -130,8 +130,7 @@ machine in_list_u64_loop(
     target: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx < count && idx < arr.length {
         true ->
             match arr[idx] == target {
@@ -149,8 +148,7 @@ machine find_pos_u64_loop(
     target: u64
 ) -> u64
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx < count && idx < arr.length {
         true ->
             match arr[idx] == target {
@@ -170,8 +168,7 @@ machine push_edges_loop(
     reached_count: @mutable u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx < edge_count && idx < edges.length {
         true -> {
             let dst: u64 = edges[idx];
@@ -205,8 +202,7 @@ machine bfs_reached_loop(
     reached_count: @mutable u64
 ) -> bool
     requires at <= reached.length
-    terminates by reached.length - at
-{
+    terminates by reached.length - at {
     let cur_cnt: u64 = $reached_count;
     match at >= cur_cnt || at >= reached.length {
         true -> true,
@@ -240,8 +236,7 @@ machine insert_u64_sorted_loop(
     pos: u64,
     val: u64
 ) -> bool
-    terminates by pos
-{
+    terminates by pos {
     match pos == 0u64 {
         true -> {
             match 0u64 < arr.length {
@@ -282,8 +277,7 @@ machine filter_mutual_block_loop(
     block_count: @mutable u64
 ) -> bool
     requires idx <= reached.length
-    terminates by reached.length - idx
-{
+    terminates by reached.length - idx {
     match idx < reached_count && idx < reached.length {
         true -> {
             let other: u64 = reached[idx];
@@ -408,8 +402,7 @@ machine zero_bool_prefix_dt(
 )
     requires idx <= limit
     requires limit <= buf.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -430,8 +423,7 @@ machine push_edges_into_loop(
 ) -> bool
     requires graph.length <= visited.length
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx < edge_count && idx < edges.length {
         true -> {
             let dst: u64 = edges[idx];
@@ -468,8 +460,7 @@ machine bfs_reached_into_loop(
 ) -> bool
     requires graph.length <= visited.length
     requires at <= out_reached.length
-    terminates by out_reached.length - at
-{
+    terminates by out_reached.length - at {
     let cur_cnt: u64 = $reached_count;
     match at >= cur_cnt || at >= out_reached.length {
         true -> true,
@@ -528,8 +519,7 @@ machine sift_down_u64_dt(
     root_index: u64
 )
     requires heap_count <= arr.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -565,8 +555,7 @@ machine build_heap_u64_dt(
     cursor: u64
 )
     requires heap_count <= arr.length && cursor <= heap_count
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
@@ -582,8 +571,7 @@ machine drain_heap_u64_dt(
     remaining: u64
 )
     requires remaining <= arr.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         true -> {
             let last: u64 = remaining - 1u64;
@@ -610,8 +598,7 @@ machine filter_mutual_block_into_loop(
 ) -> bool
     requires graph.length <= visited_back.length
     requires idx <= reached.length
-    terminates by reached.length - idx
-{
+    terminates by reached.length - idx {
     match idx < reached_count && idx < reached.length {
         false -> true,
         true -> {
@@ -751,8 +738,7 @@ machine check_generic_fields_slice_loop(
 ) -> u64
     requires field_count <= fields.length
     requires idx <= field_count
-    terminates by field_count - idx
-{
+    terminates by field_count - idx {
     match idx < field_count {
         true -> {
             let f: GenericAppField = fields[idx];
@@ -793,8 +779,7 @@ machine all_params_bound_loop(
     idx: u64
 ) -> bool
     requires idx <= bound_present.length
-    terminates by bound_present.length - idx
-{
+    terminates by bound_present.length - idx {
     match idx < param_count && idx < bound_present.length {
         true ->
             match !bound_present[idx] {

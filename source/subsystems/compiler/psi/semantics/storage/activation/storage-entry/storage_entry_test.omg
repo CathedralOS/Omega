@@ -11,8 +11,7 @@ public trait PsiSemanticsStorageEntryTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine expect(
 
 public machine program_storage_grant_and_extent_validation_test()
     satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable carriers: [|pse|::ExtentCarrierRow; 1];
     carriers[0u64] = |pse|::ExtentCarrierRow {
         type_id: 10u32,
@@ -92,8 +90,7 @@ public machine program_storage_grant_and_extent_validation_test()
 
 public machine foreign_extent_deps_and_callback_slots_test()
     satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // T1: scalar
     // T2: FixedArray(T1, app=9)
     // T3: FixedArray(T2, app=4)
@@ -217,8 +214,7 @@ data SharedCallbackRanges {
 
 public machine shared_callback_ranges_test()
     satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: SharedCallbackRanges = SharedCallbackRanges { .. };
     fill(@mutable table.types[..], 1u64, 2u32);
     table.types[0u64] = |cs|::CallingTypeRow {
@@ -258,8 +254,7 @@ public machine shared_callback_ranges_test()
         identity: u32
     )
         requires position <= types.length
-        terminates by types.length - position
-    {
+        terminates by types.length - position {
         transition position == types.length {
             true -> {},
             false -> {
@@ -282,8 +277,7 @@ data BoundaryFields {
 
 public machine wide_record_dependencies_test()
     satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|cs|::CallingTypeRow; 4] = [
         |cs|::CallingTypeRow {
             type_id: 91u32,
@@ -339,8 +333,7 @@ public machine wide_record_dependencies_test()
         position: u64
     )
         requires position <= fields.length
-        terminates by fields.length - position
-    {
+        terminates by fields.length - position {
         transition position < fields.length {
             true -> {
                 fields[position] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 50u32, .. };
@@ -357,8 +350,7 @@ data BoundaryCatalog {
 
 public machine full_depth_extent_dependencies_test()
     satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable catalog: BoundaryCatalog = BoundaryCatalog { .. };
     chain(@mutable catalog.rows[..63u64], 0u64, 1u32);
     catalog.rows[63u64] = |cs|::CallingTypeRow { type_id: 64u32, shape: |cs|::CS_SHAPE_SCALAR_OR_REF, .. };
@@ -410,8 +402,7 @@ public machine full_depth_extent_dependencies_test()
         identity: u32
     )
         requires position <= rows.length
-        terminates by rows.length - position
-    {
+        terminates by rows.length - position {
         transition position < rows.length {
             true -> {
                 let next: u32 = identity +% 1u32;
@@ -432,8 +423,7 @@ public machine full_depth_extent_dependencies_test()
 
 public machine run_custody_contracts_and_zero_initializable_test()
     satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // T1: plain f32 scalar -> OK
     // T2: callable scalar -> ZERO_ERR_SCALAR
     // T3: FixedArray(T1) -> OK
@@ -658,8 +648,7 @@ public machine run_custody_contracts_and_zero_initializable_test()
 
 public machine test_wired_storage_entry_entrypoints()
     satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_ct: [|cs|::CallingTypeRow; 0] = [];
     let empty_cf: [|cs|::CallingFieldRow; 0] = [];
     expect(|see|::se_callback_storage_has_slots(@empty_ct[..], 0u64, @empty_cf[..], 0u32) != 0u8);
@@ -692,8 +681,7 @@ machine fill_dirty_u8(
     dirty_value: u8
 )
     requires slot_cursor <= values.length
-    terminates by values.length - slot_cursor
-{
+    terminates by values.length - slot_cursor {
     transition slot_cursor == values.length {
         true -> {},
         false -> {
@@ -709,8 +697,7 @@ machine build_deep_extent_chain(
     type_id: u32
 )
     requires slot_cursor <= types.length
-    terminates by types.length - slot_cursor
-{
+    terminates by types.length - slot_cursor {
     transition slot_cursor == types.length {
         true -> {},
         false -> {
@@ -736,8 +723,7 @@ machine build_deep_callback_chain(
 )
     requires slot_cursor <= types.length
     requires types.length <= fields.length
-    terminates by types.length - slot_cursor
-{
+    terminates by types.length - slot_cursor {
     transition slot_cursor == types.length {
         true -> {},
         false -> {
@@ -763,8 +749,7 @@ machine build_deep_zero_chain(
 )
     requires slot_cursor <= types.length
     requires types.length <= fields.length
-    terminates by types.length - slot_cursor
-{
+    terminates by types.length - slot_cursor {
     transition slot_cursor == types.length {
         true -> {},
         false -> {
@@ -790,8 +775,7 @@ machine build_deep_zero_chain(
 
 public machine test_storage_entry_unbounded_scratch_past_64_cap()
     satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable catalog: DeepStorageEntryCatalog = DeepStorageEntryCatalog { .. };
 
     // 1. calling_storage extent dependencies: 80-type chain emitting 79 distinct apps (> 64 cap).

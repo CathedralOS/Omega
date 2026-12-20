@@ -8,8 +8,7 @@ public trait NativeDriverInputsAndSuppliersTests {
 public data NativeDriverInputsAndSuppliersTestFn = machine() crashes? Trap;
 
 public machine run_inputs_and_suppliers_test<const Test: NativeDriverInputsAndSuppliersTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -17,8 +16,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -29,8 +27,7 @@ machine require_true(
 
 public machine test_installation_assumptions_and_supplier_dag()
     satisfies NativeDriverInputsAndSuppliersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let callbacks: [u64; 1] = [20u64];
     let installations: [u64; 2] = [100u64, 101u64];
     let valid_rows: [|inputs_mod|::InstallationAssumptionRow; 2] = [
@@ -190,8 +187,7 @@ public machine test_installation_assumptions_and_supplier_dag()
         idx: u64
     )
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx < rows.length {
             false -> {},
             true -> {
@@ -213,8 +209,7 @@ public machine test_installation_assumptions_and_supplier_dag()
         idx: u64
     )
         requires idx <= nodes.length
-        terminates by nodes.length - idx
-    {
+        terminates by nodes.length - idx {
         match idx < nodes.length {
             false -> {},
             true -> {
@@ -242,8 +237,7 @@ public machine test_installation_assumptions_and_supplier_dag()
 
 public machine test_scalars_description_mode_and_shared_library_anchors()
     satisfies NativeDriverInputsAndSuppliersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(!|inputs_mod|::should_complete_scalars(0u64, 0u64));
     require_true(|inputs_mod|::should_complete_scalars(1u64, 0u64));
     require_true(|inputs_mod|::should_complete_scalars(0u64, 1u64));
@@ -289,8 +283,7 @@ public machine test_scalars_description_mode_and_shared_library_anchors()
 
 public machine test_side_table_provider_demand_and_review_twins()
     satisfies NativeDriverInputsAndSuppliersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Entry root preference: target contract overrides module entry; fallback to module entry; else none.
     let target_root: |inputs_mod|::SideTableEntryRootSummary = |inputs_mod|::select_side_table_entry_root(true, 42u64, true, 7u64);
     require_true(target_root.has_root && target_root.entry_machine_id == 42u64);
@@ -379,8 +372,7 @@ machine fill_unbounded_assumptions(
     rows: @mutable [|inputs_mod|::InstallationAssumptionRow]
 )
     requires idx <= count && count <= installations.length && count <= rows.length && count <= 1000u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -406,8 +398,7 @@ machine fill_csr_supplier_chain(
     dep_targets: @mutable [u64]
 )
     requires idx <= count && count <= catalog.length && count <= dep_targets.length && count >= 1u64 && count <= 1000u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -442,8 +433,7 @@ machine fill_side_table_providers(
     rows: @mutable [|inputs_mod|::SideTableProviderChoiceRow]
 )
     requires idx <= count && count <= rows.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -461,8 +451,7 @@ machine fill_side_table_providers(
 
 public machine test_unbounded_assumptions_csr_supplier_dag_and_side_table_demand()
     satisfies NativeDriverInputsAndSuppliersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 24 distinct bootstrap assumptions (> legacy 16-entry cap).
     let callbacks: [u64; 1] = [20u64];
     mutable installations: [u64; 24];

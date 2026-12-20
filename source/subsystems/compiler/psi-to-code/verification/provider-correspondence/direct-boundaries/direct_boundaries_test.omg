@@ -20,8 +20,7 @@ public trait DirectBoundariesTests {
 public data DirectBoundariesTestFn = machine(bufs: @mutable DirectBoundariesTestBufs) crashes? Trap;
 
 public machine with_direct_boundaries_bufs<const Test: DirectBoundariesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: DirectBoundariesTestBufs;
     Test(@mutable bufs);
 }
@@ -29,8 +28,7 @@ public machine with_direct_boundaries_bufs<const Test: DirectBoundariesTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -44,8 +42,7 @@ public machine test_direct_binding_source_refuses_compiler_operations(
     bufs: @mutable DirectBoundariesTestBufs
 )
     satisfies DirectBoundariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_PROVIDER) == |bnd|::SOURCE_PROVIDER);
     require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_HOSTED_PRIMITIVE) == |bnd|::SOURCE_COMPILER_CATALOG);
     require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_NUMERIC_PRIMITIVE) == |bnd|::SOURCE_COMPILER_CATALOG);
@@ -59,8 +56,7 @@ public machine test_scoped_selection_nominees_and_receipt_custody(
     bufs: @mutable DirectBoundariesTestBufs
 )
     satisfies DirectBoundariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let matches: [bool; 4] = [false, true, false, true];
     let ok_nom: [u64; 2] = [1u64, 3u64];
     let st_ok: u8 = |sc|::check_nominees(@ok_nom[..], @matches[..]);
@@ -160,8 +156,7 @@ public machine test_compiler_primitive_schemas(
     bufs: @mutable DirectBoundariesTestBufs
 )
     satisfies DirectBoundariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let services: [|sch|::ServiceDeclInput; 2] = [
         |sch|::ServiceDeclInput { id: 1u64, identity_id: 500u64, parents_len: 0u64 },
         |sch|::ServiceDeclInput { id: 2u64, identity_id: 501u64, parents_len: 1u64 }
@@ -332,8 +327,7 @@ public machine test_direct_leaf_custody_binding_and_plain_execution(
     bufs: @mutable DirectBoundariesTestBufs
 )
     satisfies DirectBoundariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let services: [|sch|::ServiceDeclInput; 1] = [|sch|::ServiceDeclInput { id: 1u64, identity_id: 500u64, parents_len: 0u64 }];
     let param_types: [u64; 1] = [601u64];
     let empty_u64: [u64; 0] = [];
@@ -758,8 +752,7 @@ public machine test_wired_all_direct_boundaries_entrypoints(
     bufs: @mutable DirectBoundariesTestBufs
 )
     satisfies DirectBoundariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. bindings
     require_true(|dbe|::db_direct_binding_source_from_execution(|sch|::EXEC_PROVIDER) == |bnd|::SOURCE_PROVIDER);
     require_true(|dbe|::db_direct_binding_source_from_execution(|sch|::EXEC_HOSTED_PRIMITIVE) == |bnd|::SOURCE_COMPILER_CATALOG);
@@ -787,8 +780,7 @@ machine fill_even_odd_ordinals_48(
     i: u64
 )
     requires operands.length == 24u64 && cb_formals.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i
-{
+    terminates by 24u64 - i {
     transition i < 24u64 {
         true -> {
             // Reversed order to ensure order independence of bitmask coverage.
@@ -807,8 +799,7 @@ machine fill_services_32_and_ceilings_64(
     i: u64
 )
     requires services.length == 32u64 && ceilings.length == 64u64 && i <= 32u64
-    terminates by 32u64 - i
-{
+    terminates by 32u64 - i {
     transition i < 32u64 {
         true -> {
             let sid: u64 = i + 1u64;
@@ -829,8 +820,7 @@ machine verify_sorted_reach_32(
 )
     requires arr.length >= 32u64 && i <= 32u64
     terminates by 32u64 - i
-    crashes? Trap
-{
+    crashes? Trap {
     transition i < 32u64 {
         true -> {
             require_true(arr[i] == 1001u64 + i);
@@ -845,8 +835,7 @@ machine fill_rev_dup_u64_48(
     i: u64
 )
     requires arr.length == 48u64 && i <= 48u64
-    terminates by 48u64 - i
-{
+    terminates by 48u64 - i {
     transition i < 48u64 {
         true -> {
             arr[i] = 24u64 - (i % 24u64);
@@ -862,8 +851,7 @@ machine verify_sorted_u64_24(
 )
     requires arr.length >= 24u64 && i <= 24u64
     terminates by 24u64 - i
-    crashes? Trap
-{
+    crashes? Trap {
     transition i < 24u64 {
         true -> {
             require_true(arr[i] == i + 1u64);
@@ -877,8 +865,7 @@ public machine test_heapsort_bitmask_abi_and_sorted_scoped_selection_48(
     bufs: @mutable DirectBoundariesTestBufs
 )
     satisfies DirectBoundariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Single-pass u64 bitmask operand coverage for 48 method args (24 operands + 24 callbacks).
     mutable ops_24: [u64; 24];
     mutable cbs_24: [u64; 24];

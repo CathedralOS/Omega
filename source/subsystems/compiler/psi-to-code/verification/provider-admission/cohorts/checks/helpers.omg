@@ -100,8 +100,7 @@ public machine sort_helpers_by_site(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= xs.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -137,8 +136,7 @@ public machine sort_helpers_by_site(
         remaining: u64
     )
         requires heap_size <= xs.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
@@ -154,8 +152,7 @@ public machine sort_helpers_by_site(
         heap_size: u64
     )
         requires heap_size <= xs.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -190,8 +187,7 @@ public machine sort_scopes_by_site(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= xs.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -227,8 +223,7 @@ public machine sort_scopes_by_site(
         remaining: u64
     )
         requires heap_size <= xs.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
@@ -244,8 +239,7 @@ public machine sort_scopes_by_site(
         heap_size: u64
     )
         requires heap_size <= xs.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -280,8 +274,7 @@ public machine sort_entries_by_key(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= xs.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -317,8 +310,7 @@ public machine sort_entries_by_key(
         remaining: u64
     )
         requires heap_size <= xs.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
@@ -334,8 +326,7 @@ public machine sort_entries_by_key(
         heap_size: u64
     )
         requires heap_size <= xs.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -354,8 +345,7 @@ machine sort_entry_keys_heapsort(
     keys: @mutable [EntryKey],
     n: u64
 )
-    requires n <= keys.length
-{
+    requires n <= keys.length {
     match n <= 1u64 {
         true -> {},
         _ -> {
@@ -370,8 +360,7 @@ machine sort_entry_keys_heapsort(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= xs.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -407,8 +396,7 @@ machine sort_entry_keys_heapsort(
         remaining: u64
     )
         requires heap_size <= xs.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
@@ -424,8 +412,7 @@ machine sort_entry_keys_heapsort(
         heap_size: u64
     )
         requires heap_size <= xs.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -447,8 +434,7 @@ machine copy_helper_roots_loop(
     n: u64
 )
     requires i <= n && n <= group.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = helper_root_key(group[i]);
@@ -464,8 +450,7 @@ machine entry_keys_has_dup_sorted(
     n: u64
 ) -> bool
     requires i >= 1u64 && i <= n && n <= keys.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match entry_key_eq(keys[i - 1u64], keys[i]) {
@@ -489,8 +474,7 @@ machine scopes_sorted_by_site(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true ->
@@ -515,8 +499,7 @@ machine entries_sorted_by_key(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true ->
@@ -541,8 +524,7 @@ machine answers_strictly_sorted_by_site(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true ->
@@ -567,8 +549,7 @@ machine helpers_sorted_by_site(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true ->
@@ -612,8 +593,7 @@ machine check_helper_scope_verified(
     ) -> u64
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -659,8 +639,7 @@ machine check_helper_entry_verified(
     ) -> u64
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -693,8 +672,7 @@ machine scan_group_kind_and_order(
     saw_unsorted: bool
 ) -> u8
     requires helper_index <= g.length
-    terminates by g.length - helper_index
-{
+    terminates by g.length - helper_index {
     transition helper_index < g.length {
         true ->
             match g[helper_index].kind != expected_kind || !|co|::site_eq(helper_site(g[helper_index]), expected_site) {
@@ -728,8 +706,7 @@ machine group_has_dup_root_linear(
     helper_index: u64
 ) -> bool
     requires helper_index <= g.length
-    terminates by g.length - helper_index
-{
+    terminates by g.length - helper_index {
     transition helper_index < g.length {
         true ->
             match has_dup_after(g, helper_root_key(g[helper_index]), helper_index + 1u64) {
@@ -745,8 +722,7 @@ machine group_has_dup_root_linear(
         j: u64
     ) -> bool
         requires j <= xs.length
-        terminates by xs.length - j
-    {
+        terminates by xs.length - j {
         transition j < xs.length {
             true ->
                 match entry_key_eq(helper_root_key(xs[j]), key) {
@@ -767,8 +743,7 @@ machine check_group_scopes_and_entries(
     i: u64
 ) -> u8
     requires i <= g.length
-    terminates by g.length - i
-{
+    terminates by g.length - i {
     transition i < g.length {
         true ->
             match scopes_sorted {
@@ -935,8 +910,7 @@ public machine require_answer(
     ) -> u8
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -971,8 +945,7 @@ machine find_helper_group_end(
     j: u64
 ) -> u64
     requires j <= hs.length
-    terminates by hs.length - j
-{
+    terminates by hs.length - j {
     transition j < hs.length {
         true ->
             match |co|::site_eq(helper_site(hs[j]), site) {
@@ -990,8 +963,7 @@ machine count_helper_groups(
 ) -> u64
     requires i <= hs.length
     requires acc <= i
-    terminates by hs.length - i
-{
+    terminates by hs.length - i {
     transition i < hs.length {
         true -> {
             let site: |co|::OperationSite = helper_site(hs[i]);
@@ -1011,8 +983,7 @@ machine helper_groups_scratch_fits(
     scratch_cap: u64
 ) -> bool
     requires i <= hs.length
-    terminates by hs.length - i
-{
+    terminates by hs.length - i {
     transition i < hs.length {
         true -> {
             let site: |co|::OperationSite = helper_site(hs[i]);
@@ -1071,8 +1042,7 @@ public machine checked_helpers(
     ) -> u64
         requires i <= hs.length
         requires written <= out.length
-        terminates by hs.length - i
-    {
+        terminates by hs.length - i {
         transition i < hs.length {
             true -> {
                 let site: |co|::OperationSite = helper_site(hs[i]);
@@ -1136,8 +1106,7 @@ public machine checked_helpers_into(
     ) -> u64
         requires i <= hs.length
         requires written <= out.length
-        terminates by hs.length - i
-    {
+        terminates by hs.length - i {
         transition i < hs.length {
             true -> {
                 let site: |co|::OperationSite = helper_site(hs[i]);

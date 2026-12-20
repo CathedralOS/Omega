@@ -25,8 +25,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -38,8 +37,7 @@ machine require_true(
 machine make_fp(
     seed: u8
 ) -> [u8; 32]
-    requires seed <= 200u8
-{
+    requires seed <= 200u8 {
     mutable out: [u8; 32] = |wire|::bytes32_zero();
     fill(@mutable out, seed, 0u64);
     out
@@ -50,8 +48,7 @@ machine make_fp(
         byte_index: u64
     )
         requires seed <= 200u8 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 out[byte_index] = seed + (byte_index as u8);
@@ -64,8 +61,7 @@ machine make_fp(
 
 public machine test_load_account_and_preparation_units()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dflt: |wire|::PsiLoadLimits = |wire|::psi_load_limits_default();
     require_true(!dflt.has_max_input_bytes && dflt.work_units == |wire|::DEFAULT_LOAD_WORK_UNITS);
 
@@ -99,8 +95,7 @@ public machine test_load_account_and_preparation_units()
 
 public machine test_optimization_execution_record_roundtrip_and_errors()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let sem_a: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
@@ -178,8 +173,7 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
 
 public machine test_artifact_manifest_and_publication_sensitivity()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
@@ -267,8 +261,7 @@ public machine test_artifact_manifest_and_publication_sensitivity()
 
 public machine test_debug_map_validation_and_package_event_tags()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let src_a: [u8; 5] = "alpha";
     let src_b: [u8; 5] = "alphb";
@@ -319,8 +312,7 @@ public machine test_debug_map_validation_and_package_event_tags()
 
 public machine test_observation_profile_header_ordering_and_validation()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: |obs|::OBS_VOCABULARY_MARKER_CURRENT,
         program_fingerprint: make_fp(30u8)
@@ -424,8 +416,7 @@ public machine test_observation_profile_header_ordering_and_validation()
 
 public machine test_wire_verification_seals_citations_and_identity_rows()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Obligation evidence seal fingerprinting and tamper sensitivity.
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let parts_a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
@@ -530,8 +521,7 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
 
 public machine test_semantic_prefix()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Boundary(5), then the empty identity and two distinct names with the same initial bucket.
     // The final byte belongs to the following table and must remain unread.
     mutable encoded: [u8; 41] = "PSITERM\0E\x01\x8F\0\x01\x02\x05\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0A\x01\0\0\0O!";
@@ -726,8 +716,7 @@ machine same_prefix(
     byte_index: u64
 ) -> bool
     requires byte_index <= actual.length
-    terminates by actual.length - byte_index
-{
+    terminates by actual.length - byte_index {
     transition {
         byte_index == actual.length -> true,
         byte_index >= expected.length || actual[byte_index] != expected[byte_index] -> false,
@@ -759,8 +748,7 @@ machine matches_header(
 
 public machine test_toolchain_callable_header()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Counted name "x", declaration 1, callable 2, absent package.
     mutable row: [u8; 48];
     row[0] = 1;
@@ -835,8 +823,7 @@ public machine test_toolchain_callable_header()
 
 public machine test_evaluation_services_follow_identity_across_different_orders()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Text order A, B. Service IDs 1, 2 name B, A respectively.
     mutable bytes: [u8; 36];
     bytes[0] = 65;
@@ -871,8 +858,7 @@ public machine test_evaluation_services_follow_identity_across_different_orders(
 
 public machine test_package_callable_header()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The package key occurs twice, once in the header and once in custody.
     mutable row: [u8; 113];
     row[0] = 1;
@@ -934,8 +920,7 @@ public machine test_package_callable_header()
 
 public machine test_declaration_graph_obligation_owners()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable data: [u8; 349];
     // Empty identity sentinel, "x", empty prelude and one checked declaration.
@@ -1054,8 +1039,7 @@ machine check_call_location(
     graph: @mutable |scalar_scope|::ScalarGraph
 )
     requires proof.length == 317
-    crashes? Trap
-{
+    crashes? Trap {
     mutable raw: [u8; 343];
     require_true(|bytes|::write_bytes(@mutable raw[..], 0, proof).ok);
     raw[318] = 1; // block
@@ -1124,8 +1108,7 @@ machine check_call_location(
 
 public machine test_scalar_type_identity_and_trailing_catalogs()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boolean: [u8; 46] = "\x2A\0\0\0named(name(compiler-type\\(atom\\(bool\\)\\)))";
     mutable retained: [|scalar_values|::ScalarType; 1];
     let names: [|prefix|::IdentitySlot; 1] = [|prefix|::IdentitySlot { start: 4, end: 46 }];
@@ -1171,8 +1154,7 @@ machine check_boundary_scope(
     graph: @mutable |scalar_scope|::ScalarGraph
 )
     requires source.length == 301
-    crashes? Trap
-{
+    crashes? Trap {
     mutable data: [u8; 417];
     require_true(|bytes|::write_bytes(@mutable data [..], 0, @source[..166]).ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 166, @source[106..166]).ok);
@@ -1234,8 +1216,7 @@ machine check_boundary_scope(
 
 public machine test_selected_boundary_declarations_keep_their_wire_coordinates()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|access|::BoundaryMachineRow; 2];
     mutable slots: [|ccat|::OptionalEnvelopeRow; 3];
     rows[0] = |access|::BoundaryMachineRow {
@@ -1279,8 +1260,7 @@ public machine test_selected_boundary_declarations_keep_their_wire_coordinates()
 
 public machine test_dense_and_sparse_wire_lookups()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dense_callables: [u64; 3] = [1u64, 2u64, 3u64];
     require_true(|ver|::closed_callable_contains(@dense_callables[..], 1u64));
     require_true(|ver|::closed_callable_contains(@dense_callables[..], 2u64));
@@ -1366,25 +1346,32 @@ public machine test_dense_and_sparse_wire_lookups()
 // selected program starts in the middle and its call graph has a cycle.
 public machine test_scalar_entry_closure()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable machines: [|catalog|::MachineEntryRow; 4];
     mutable descriptors: [|ccat|::MachineDescriptorRow; 1];
     graph.count = 4;
     graph.call_count = 3;
     graph.rows[0].decl.
+
     machine = 1;
+
     graph.rows[0].entry_requires = true;
     graph.rows[1].decl.
+
     machine = 2;
+
     graph.rows[1].first_call = 0;
     graph.rows[1].call_count = 1;
     graph.rows[2].decl.
+
     machine = 3;
+
     graph.rows[2].owns_obligations = true;
     graph.rows[3].decl.
+
     machine = 4;
+
     graph.rows[3].first_call = 1;
     graph.rows[3].call_count = 2;
     graph.sites[0].callee = 4;
@@ -1422,8 +1409,7 @@ public machine test_scalar_entry_closure()
 
 public machine test_selection_keeps_only_live_descriptor_targets()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable machines: [|catalog|::MachineEntryRow; 4];
     mutable descriptors: [|ccat|::MachineDescriptorRow; 65];
@@ -1432,13 +1418,21 @@ public machine test_selection_keeps_only_live_descriptor_targets()
     graph.count = 4;
     graph.call_count = 1;
     graph.rows[0].decl.
+
     machine = 1;
+
     graph.rows[1].decl.
+
     machine = 2;
+
     graph.rows[2].decl.
+
     machine = 3;
+
     graph.rows[3].decl.
+
     machine = 4;
+
     // Entry 1 selects descriptor 65. Its target 4 calls 2, which
     // selects 4 again. Only the unreachable owner 3 selects 3.
     machines[0].body.selected.limit = 65;
@@ -1464,20 +1458,23 @@ public machine test_selection_keeps_only_live_descriptor_targets()
 
 public machine test_scalar_closure_preserves_high_catalog_ids()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable machines: [|catalog|::MachineEntryRow; 512];
     mutable descriptors: [|ccat|::MachineDescriptorRow; 1];
     graph.count = 512;
     graph.call_count = 2;
     graph.rows[128].decl.
+
     machine = 129;
+
     graph.rows[128].first_call = 0;
     graph.rows[128].call_count = 1;
     graph.rows[128].owns_obligations = true;
     graph.rows[511].decl.
+
     machine = 512;
+
     graph.rows[511].first_call = 1;
     graph.rows[511].call_count = 1;
     graph.sites[0].callee = 512;
@@ -1502,8 +1499,7 @@ public machine test_scalar_closure_preserves_high_catalog_ids()
 // sentinel. Fill the remaining names with distinct printable ASCII pairs.
 public machine test_large_identity_index()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable encoded: [u8; 49173];
     mutable slots: [|prefix|::IdentitySlot; 16386];
     mutable work: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 10000000 };
@@ -1527,8 +1523,7 @@ public machine test_large_identity_index()
         i: u64
     )
         requires i <= 8192 && output.length == 49173
-        terminates by 8192 - i
-    {
+        terminates by 8192 - i {
         transition i < 8192 {
             true -> {
                 let pos: u64 = 21 + i * 6;

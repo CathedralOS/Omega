@@ -34,8 +34,7 @@ machine add(
         count: u64,
         owner: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 || count > defs.length -> false,
             defs[count - 1].id == owner -> true,
@@ -52,8 +51,7 @@ machine add_subjects(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     n: u64
 ) -> bool
-    terminates by n
-{
+    terminates by n {
     transition {
         n == 0 || resolved.build_plan != |symbols|::SYMBOL_NONE -> true,
         n > resolved.symbol_kind.length -> false,
@@ -75,8 +73,7 @@ machine add_rows(
     rows: @|ir|::ServiceRows,
     n: u64
 ) -> bool
-    terminates by n
-{
+    terminates by n {
     transition {
         n == 0 -> true,
         n > rows.counts.length -> false,
@@ -90,8 +87,7 @@ machine add_rows(
         at: u64,
         n: u64
     ) -> bool
-        terminates by n
-    {
+        terminates by n {
         transition {
             n == 0 -> true,
             n > |ir|::MAX_SERVICE_REACH || at >= row.length -> false,
@@ -107,8 +103,7 @@ machine add_calls(
     insts: @[|ir|::LoweredInst],
     n: u64
 ) -> bool
-    terminates by n
-{
+    terminates by n {
     transition {
         n == 0 -> true,
         n > insts.length -> false,
@@ -164,8 +159,7 @@ machine expand(
     at: u64
 ) -> bool
     requires at <= |ir|::MAX_SERVICE_REACH
-    terminates by |ir|::MAX_SERVICE_REACH - at
-{
+    terminates by |ir|::MAX_SERVICE_REACH - at {
     transition {
         at == graph.count -> true,
         at >= graph.defs.length -> false,
@@ -192,8 +186,7 @@ machine append_parents(
     owner: u64,
     n: u64
 ) -> bool
-    terminates by n
-{
+    terminates by n {
     let at: u64 = graph.used;
     transition {
         n == 0 -> true,
@@ -243,8 +236,7 @@ machine retain(
     rows: @mutable [|ir|::ServiceClosure],
     n: u64
 ) -> bool
-    terminates by n
-{
+    terminates by n {
     transition {
         n == 0 -> true,
         n > rows.length || n > graph.defs.length -> false,
@@ -267,8 +259,7 @@ machine close_rows(
     rows: @mutable |ir|::ServiceRows,
     n: u64
 ) -> bool
-    terminates by n
-{
+    terminates by n {
     transition {
         n == 0 -> true,
         n > rows.counts.length -> false,
@@ -299,8 +290,7 @@ machine close_rows(
         n: u64
     )
         requires n <= src.length && n <= dest.length
-        terminates by n
-    {
+        terminates by n {
         transition {
             n == 0 -> {},
             _ -> {

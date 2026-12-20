@@ -85,8 +85,7 @@ public machine verify_checked_default_application(
     slot: |targets|::EntrySlotInfo,
     workspace: @mutable Workspace
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         !check_default_application(checked, slot) -> false,
         _ -> {
@@ -110,8 +109,7 @@ public machine verify_checked_bound_application(
     expected: u64,
     workspace: @mutable Workspace
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     let published: |frontend|::ApplicationPublication = publish_bound_application(
         checked,
         slot,
@@ -155,8 +153,7 @@ public machine emit_default_application(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         !admits_slot(checked, slot) -> Outcome::UnsupportedEntry,
         _ -> {
@@ -182,8 +179,7 @@ public machine publish_bound_application(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         expected == 0 || name.length == 0 || !slot.exists || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
             |frontend|::ApplicationPublication { ok: false, .. },
@@ -206,8 +202,7 @@ public machine emit_bound_application(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
-    crashes? Trap
-{
+    crashes? Trap {
     let published: |frontend|::ApplicationPublication = publish_bound_application(
         checked,
         slot,
@@ -226,8 +221,7 @@ machine finish_application(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
-    crashes? Trap
-{
+    crashes? Trap {
     // The native reader installs provider candidates against the selected
     // entry contract. Give it the same sealed policy as a saved application.
     let application: |frontend|::ApplicationPublication = match portable || workspace.publication.publication.input.candidate_count != 0 {
@@ -305,8 +299,7 @@ machine copy_artifact(
     index: u64
 )
     requires destination.length == source.length, index <= source.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     transition index < source.length {
         true -> {
             destination[index] = source[index];
@@ -498,8 +491,7 @@ public machine format_native_failure(
     code: u32,
     site: u64
 ) -> u64
-    ensures result <= message.length
-{
+    ensures result <= message.length {
     let label: @[u8] = match stage {
         |psiart_bridge|::BRIDGE_STAGE_DECODE -> "decode",
         |canonical_native|::STAGE_ADMIT -> "admission",

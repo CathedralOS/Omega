@@ -25,8 +25,7 @@ public machine release(
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in Placement>(move buffer.storage);
     |vm|::VirtualMemoryHost::deallocate(move retired);
 }
@@ -38,8 +37,7 @@ machine copy_prefix(
 )
     requires src.length <= dst.length
     requires pos <= src.length
-    terminates by src.length - pos
-{
+    terminates by src.length - pos {
     transition pos < src.length {
         true -> {
             dst[pos] = src[pos];
@@ -60,8 +58,7 @@ public machine allocate(
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |vm|::VirtualMemoryHost::try_allocate(size) {
         |vm|::VirtualMemoryResult::Ok { extent } -> {
             let live: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
@@ -80,8 +77,7 @@ machine fill(
 ) -> |fs|::IoResult
     reaches |auth|::FilesystemContentRead
     blocks?
-    terminates?
-{
+    terminates? {
     transition {
         pos > output.length -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         pos == output.length || pos >= stop -> |fs|::IoResult::Ok { count: pos },
@@ -139,8 +135,7 @@ public machine read_to_end(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable buffer: Buffer = move owned;
     let capacity: u64 = buffer.storage.count;
     let got: |fs|::IoResult = blocks? fill(file, |run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable buffer.storage), start, stop);
@@ -186,8 +181,7 @@ machine open(
 ) -> |fs|::OpenResult
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         false -> |fs|::OpenResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> blocks? open_path(path)
@@ -199,8 +193,7 @@ machine open(
         requires |bytes|::no_nul(path)
         reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
         blocks?
-        terminates?
-    {
+        terminates? {
         blocks? |fs|::Filesystem::open(path as + |paths|::Path)
     }
 }
@@ -212,8 +205,7 @@ machine read_open(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition allocate(8192) {
         Allocation::Ready { buffer } -> blocks? read_to_end(file, move buffer, 0, 18446744073709551615u64),
         Allocation::Failed -> Result::OutOfMemory
@@ -227,8 +219,7 @@ machine read_and_close(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let result: Result = blocks? read_open(file);
     _ = blocks? |fs|::Filesystem::close(file);
     result
@@ -241,8 +232,7 @@ public machine read(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? open(path) {
         |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
         |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file)
@@ -259,8 +249,7 @@ public machine read_source(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? open(path) {
         |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
         |fs|::OpenResult::Ok { file } -> {

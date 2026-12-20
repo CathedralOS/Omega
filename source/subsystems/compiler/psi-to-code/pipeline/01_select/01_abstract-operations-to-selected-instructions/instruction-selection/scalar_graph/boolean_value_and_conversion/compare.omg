@@ -65,8 +65,7 @@ machine mixed_integer(
     signed_left: bool,
     zero: u64
 ) -> bool
-    requires zero <= |selected|::MAX_SELECTED_VREGS - 3
-{
+    requires zero <= |selected|::MAX_SELECTED_VREGS - 3 {
     let sign: u64 = zero + 1;
     let raw: u64 = zero + 2;
     let signed: u64 = match signed_left {
@@ -108,8 +107,7 @@ machine mixed_integer(
 
 public machine
     registers(program: @mutable |selected|::SelectedInstructionProgram, result: u64, left: u64, right: u64, pred: u64, signed: bool)
-    -> bool
-{
+    -> bool {
     compare(program, |selected|::SEL_OP_CMP_RR, result, left, right, 0, |boolean|::materialize_comparison(pred, signed))
 }
 

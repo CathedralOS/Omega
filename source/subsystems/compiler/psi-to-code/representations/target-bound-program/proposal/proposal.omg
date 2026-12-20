@@ -35,8 +35,7 @@ public machine prop_settle_boundary_applications(
         && demand_count <= out_provider_ops.length
         && binding_count <= bindings.length
         && binding_count <= 1000000u64
-        && calling_count <= calling.length
-{
+        && calling_count <= calling.length {
     |bas|::settle_boundary_applications(
         demands_terminal_psi,
         artifact_semantic_psi,
@@ -73,8 +72,7 @@ public machine prop_settle_native_callback_placements_with_scratch(
     table_scratch: @mutable [|cb|::RequestedCallbackOp],
     out: @mutable [|cb|::NativeCallbackPlacement]
 ) -> |cb|::CallbackPlacementOutcome
-    requires app_count <= apps.length && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length
-{
+    requires app_count <= apps.length && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length {
     |cb|::settle_native_callback_placements_with_scratch(
         apps,
         app_count,
@@ -111,8 +109,7 @@ public machine prop_settle_callback_registrar_imports_with_scratch(
         && op_count <= ops.length
         && sel_count <= selections.length
         && calling_count <= calling.length
-        && row_count <= rows.length
-{
+        && row_count <= rows.length {
     |cb|::settle_callback_registrar_imports_with_scratch(
         placements,
         placement_count,
@@ -137,8 +134,7 @@ public machine prop_validate_comparison_scope(
     scope_machines: @[u64],
     scope_len: u64
 ) -> bool
-    requires mod_len <= module_machines.length && scope_len <= scope_machines.length
-{
+    requires mod_len <= module_machines.length && scope_len <= scope_machines.length {
     |cmp|::validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
 }
 
@@ -154,8 +150,7 @@ public machine prop_sort_authority_permissions(
     rows: @mutable [|np|::AuthorityPermissionRow],
     len: u64
 )
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |np|::sort_authority_permissions(rows, len);
 }
 

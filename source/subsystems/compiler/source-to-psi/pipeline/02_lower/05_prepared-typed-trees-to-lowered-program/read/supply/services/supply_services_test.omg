@@ -16,8 +16,7 @@ public trait Stage05SupplyServicesTests {
 machine expect_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine expect_true(
 
 public machine test_known_axes_and_operational_ceiling_relaxation()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let open_reach: |pol|::PolicyAxes = |pol|::PolicyAxes {
         has_reach: false,
         has_invokes: true,
@@ -59,8 +57,7 @@ public machine test_known_axes_and_operational_ceiling_relaxation()
 
 public machine test_sorted_union_empty_single_and_multi_paths()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable row: [u64; 6] = [2u64, 5u64, 9u64, 0u64, 0u64, 0u64];
     let existing: [u64; 1] = [5u64];
     let empty: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], 3u64, @existing[..], 0u64);
@@ -84,8 +81,7 @@ public machine test_sorted_union_empty_single_and_multi_paths()
 
 public machine test_short_policy_row_preserves_prior_services()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable row: [u64; 3] = [2u64, 5u64, 0u64];
     let incoming: [u64; 3] = [1u64, 2u64, 6u64];
     let short: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], 2u64, @incoming[..], 3u64);
@@ -100,8 +96,7 @@ public machine test_short_policy_row_preserves_prior_services()
 
 public machine test_policy_union_interleaves_missing_members()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable row: [u64; 7] = [2u64, 4u64, 6u64, 0u64, 0u64, 0u64, 0u64];
     let source: [u64; 6] = [1u64, 2u64, 3u64, 5u64, 6u64, 7u64];
     let merged: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], 3u64, @source[..], 6u64);
@@ -112,8 +107,7 @@ public machine test_policy_union_interleaves_missing_members()
 
 public machine test_tarjan_reaches_unranked_cycle_matches_rust_oracle()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact 7-node oracle from envelopes.rs::tests:
     // 0 -> 1 (unranked cycle: 1 <-> 2)
     // 3 -> 4 (ranked self-loop: 4 -> 4, is_unranked[4] = 0)
@@ -156,8 +150,7 @@ public machine test_tarjan_reaches_unranked_cycle_matches_rust_oracle()
 
 public machine test_cycle_reach_reuses_scratch_and_reads_settled_callees()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // A ranked pair reaches an unranked self-loop twice. A second
     // pair is isolated. The last output slot is outside the graph.
     let unranked: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 0u8];
@@ -231,8 +224,7 @@ machine forward_binder(
 
 public machine test_absent_static_callback_downgrades_its_binder()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let binders: [u8; 2] = [1u8, 1u8];
     let authored: [u8; 2] = [1u8, 1u8];
     let edges: [|env|::CallbackCallEdge; 2] = [forward_binder(0u64, 1u64), static_call(1u64, 2u64)];
@@ -256,8 +248,7 @@ public machine test_absent_static_callback_downgrades_its_binder()
 
 public machine test_callback_termination_downgrade_propagation()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0 (binder) forwards binder to 1 (binder) which calls static binding 2 (silent).
     // 3 (binder) calls static binding 4 (terminates).
     let has_binder: [u8; 5] = [1u8, 1u8, 0u8, 1u8, 0u8];
@@ -291,8 +282,7 @@ public machine test_callback_termination_downgrade_propagation()
 
 public machine test_callback_downgrades_propagate_only_through_dependent_binders()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0 and 1 form a cycle. A missing selection on 2 reaches both of them.
     // 3 and 4 only forward, 5 has no binder, and 6 makes an ordinary call.
     let binders: [u8; 7] = [1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 1u8];
@@ -368,8 +358,7 @@ public machine test_callback_downgrades_propagate_only_through_dependent_binders
 
 public machine test_binder_depends_and_service_envelopes_csr_worklists()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Binder dependency propagation:
     //   2 has suspend on binder 0 (mask 1) and trap on binder 0 (mask 1)
     //   1 forwards its binder 2 -> 2's binder 0 (allowed suspend + trap on binder 2)
@@ -493,8 +482,7 @@ public machine test_binder_depends_and_service_envelopes_csr_worklists()
 
 public machine test_envelopes_worklists_fail_closed_on_bad_csr_and_oob_targets()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let allowed: [|env|::BinderAxisMasks; 2] = [
         |env|::BinderAxisMasks {
             suspend_mask: 1u64,
@@ -597,8 +585,7 @@ public machine test_envelopes_worklists_fail_closed_on_bad_csr_and_oob_targets()
 
 public machine test_wired_all_services_entrypoints()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // envelopes.omg through facade
     let is_unranked: [u8; 2] = [1u8, 0u8];
     let has_self_loop: [u8; 2] = [1u8, 0u8];
@@ -634,8 +621,7 @@ public machine test_wired_all_services_entrypoints()
 
 public machine test_boundary_service_fact_authored_domain_memberships_twins()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive: collects access-policy and Content::project memberships for Input, NormalInput,
     // and NormalResult (with field projection), skips plain predicate-only domains and
     // ProgressProfile requires premises, and returns sorted unique rows.
@@ -727,8 +713,7 @@ public machine test_boundary_service_fact_authored_domain_memberships_twins()
 
 public machine test_service_memberships_heapsort_compaction_and_capacity()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 160 reverse-ordered governed clauses (two interleaved waves of 80 distinct rows)
     // into an exact-capacity 80-slot buffer exercises mid-stream heapsort compaction + dedup at capacity.
     mutable clauses: [|mem|::AuthoredMembershipClauseRow; 161];
@@ -760,8 +745,7 @@ public machine test_service_memberships_heapsort_compaction_and_capacity()
         pos_desc: u32
     )
         requires buf.length >= 160u64 && idx <= 80u64 && pos_desc <= 80u32
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 && pos_desc > 0u32 {
             false -> {},
             true -> {
@@ -790,8 +774,7 @@ public machine test_service_memberships_heapsort_compaction_and_capacity()
     )
         requires rows.length >= 80u64 && idx <= 80u64 && expected_pos <= 81u32
         terminates by 80u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 80u64 && expected_pos <= 80u32 {
             false -> {},
             true -> {
@@ -804,8 +787,7 @@ public machine test_service_memberships_heapsort_compaction_and_capacity()
 
 public machine test_policy_union_heapsort_compaction_and_rollback()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Seed 40 sorted even values [2, 4, ..., 80] inside an 80-slot buffer.
     mutable row: [u64; 80];
     fill_evens(@mutable row[..], 0u64);
@@ -837,8 +819,7 @@ public machine test_policy_union_heapsort_compaction_and_rollback()
         idx: u64
     )
         requires dst.length == 80u64 && idx <= 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         transition idx < 40u64 {
             false -> {},
             true -> {
@@ -853,8 +834,7 @@ public machine test_policy_union_heapsort_compaction_and_rollback()
         pair_idx: u64
     )
         requires dst.length == 80u64 && pair_idx <= 40u64
-        terminates by 40u64 - pair_idx
-    {
+        terminates by 40u64 - pair_idx {
         transition pair_idx < 40u64 {
             false -> {},
             true -> {
@@ -873,8 +853,7 @@ public machine test_policy_union_heapsort_compaction_and_rollback()
     )
         requires vals.length == 80u64 && idx <= 80u64
         terminates by 80u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -899,8 +878,7 @@ data LargeSupplyServicesScratch {
 
 public machine test_lifted_envelopes_worklists_400_machines_and_fail_closed()
     satisfies Stage05SupplyServicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeSupplyServicesScratch;
     init_400_chain(
         @mutable scratch.reverse_offsets[..],
@@ -992,8 +970,7 @@ public machine test_lifted_envelopes_worklists_400_machines_and_fail_closed()
         requires reverse_callers.length == 399u64
         requires rows.length == 400u64
         requires machine_index <= 400u64
-        terminates by 400u64 - machine_index
-    {
+        terminates by 400u64 - machine_index {
         transition machine_index < 400u64 {
             false -> {},
             true -> {

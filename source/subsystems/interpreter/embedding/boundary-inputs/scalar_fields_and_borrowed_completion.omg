@@ -54,8 +54,7 @@ machine binary_search_type_requirement_loop(
     requires count <= sorted_table.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> TypeRequirementLookup { found: false, requires_contents: true },
         false -> {
@@ -88,8 +87,7 @@ machine probe_type_requirement_at(
 ) -> TypeRequirementLookup
     requires last_index < sorted_table.length
     requires 1u64 <= last_index
-    requires probe_index < last_index
-{
+    requires probe_index < last_index {
     let entry: TypeRequirementEntry = sorted_table[probe_index];
     match entry.structural_type_id == target_type_id {
         true -> TypeRequirementLookup { found: true, requires_contents: entry.requires_contents },
@@ -102,8 +100,7 @@ machine lookup_type_requirement(
     count: u64,
     target_type_id: u64
 ) -> TypeRequirementLookup
-    requires count <= sorted_table.length
-{
+    requires count <= sorted_table.length {
     let missing: TypeRequirementLookup = TypeRequirementLookup { found: false, requires_contents: true };
     match count == 0u64 {
         true -> missing,
@@ -155,8 +152,7 @@ public machine fixed_array_requires_element_walk(
     element_type_id: u64,
     array_length: u64
 ) -> bool
-    requires table_count <= sorted_table.length
-{
+    requires table_count <= sorted_table.length {
     match array_length == 0u64 {
         true -> false,
         false -> {
@@ -219,8 +215,7 @@ machine lower_bound_parent_key_loop(
     requires low_index <= count
     requires span <= count - low_index
     ensures result <= count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> low_index,
         false -> {
@@ -253,8 +248,7 @@ machine extract_contiguous_bytes_loop(
     requires value_index <= value_count
     requires array_length <= output_bytes.length
     requires expected_element_index <= array_length
-    terminates by array_length - expected_element_index
-{
+    terminates by array_length - expected_element_index {
     match expected_element_index < array_length {
         false -> COMPLETION_STATUS_OK,
         true ->
@@ -307,8 +301,7 @@ public machine extract_contiguous_byte_array_elements(
     output_bytes: @mutable [u8]
 ) -> u8
     requires value_count <= sorted_values.length
-    requires array_length <= output_bytes.length
-{
+    requires array_length <= output_bytes.length {
     match array_length == 0u64 {
         true -> COMPLETION_STATUS_OK,
         false ->
@@ -380,8 +373,7 @@ machine has_admitted_capture_for_region_loop(
 ) -> bool
     requires capture_count <= captures.length
     requires capture_index <= capture_count
-    terminates by capture_count - capture_index
-{
+    terminates by capture_count - capture_index {
     match capture_index < capture_count {
         false -> false,
         true -> {
@@ -404,8 +396,7 @@ machine verify_result_captures_loop(
     requires region_count <= regions.length
     requires region_index <= region_count
     requires capture_count <= captures.length
-    terminates by region_count - region_index
-{
+    terminates by region_count - region_index {
     match region_index < region_count {
         false -> REF_RESULT_OK,
         true -> {
@@ -431,8 +422,7 @@ public machine require_reference_result_captures(
     capture_count: u64
 ) -> u8
     requires region_count <= regions.length
-    requires capture_count <= captures.length
-{
+    requires capture_count <= captures.length {
     verify_result_captures_loop(regions, region_count, 0u64, captures, capture_count)
 }
 
@@ -445,8 +435,7 @@ machine selection_matches_any_region_loop(
 ) -> bool
     requires region_count <= regions.length
     requires region_index <= region_count
-    terminates by region_count - region_index
-{
+    terminates by region_count - region_index {
     match region_index < region_count {
         false -> false,
         true -> {
@@ -468,8 +457,7 @@ public machine validate_reference_result_selection(
     selection_access: u8,
     result_access: u8
 ) -> u8
-    requires region_count <= regions.length
-{
+    requires region_count <= regions.length {
     match selection_access != result_access || !reference_access_covers(selected_capture_access, result_access) {
         true -> REF_RESULT_ACCESS_MISMATCH,
         false ->
@@ -498,8 +486,7 @@ machine advance_sorted_leaf_cursor(
     requires leaf_count <= sorted_leaves.length
     requires cursor_index <= leaf_count
     ensures result <= leaf_count
-    terminates by leaf_count - cursor_index
-{
+    terminates by leaf_count - cursor_index {
     match cursor_index < leaf_count {
         false -> cursor_index,
         true ->
@@ -537,8 +524,7 @@ machine scan_completion_leaves_loop(
     requires index <= leaves.length
     requires visible_count <= index
     requires cursor <= original.length
-    terminates by leaves.length - index
-{
+    terminates by leaves.length - index {
     match index < leaves.length {
         false -> CompletionLeafScan {
                 count_matches: visible_count == value_count,
@@ -581,8 +567,7 @@ machine verify_old_leaves_retained_loop(
     requires old_index <= old_count
     requires new_count <= new_leaves.length
     requires new_cursor_index <= new_count
-    terminates by old_count - old_index
-{
+    terminates by old_count - old_index {
     match old_index < old_count {
         false -> COMPLETION_STATUS_OK,
         true -> {
@@ -619,8 +604,7 @@ machine verify_new_leaves_existed_loop(
     requires new_index <= new_count
     requires old_count <= old_leaves.length
     requires old_cursor_index <= old_count
-    terminates by new_count - new_index
-{
+    terminates by new_count - new_index {
     match new_index < new_count {
         false -> COMPLETION_STATUS_OK,
         true -> {
@@ -656,8 +640,7 @@ public machine validate_case_replacement_leaf_preservation(
     new_count: u64
 ) -> u8
     requires old_count <= old_leaves.length
-    requires new_count <= new_leaves.length
-{
+    requires new_count <= new_leaves.length {
     let retained_status: u8 = verify_old_leaves_retained_loop(old_leaves, old_count, 0u64, new_leaves, new_count, 0u64);
     match retained_status != COMPLETION_STATUS_OK {
         true -> retained_status,
@@ -689,8 +672,7 @@ public machine type_contents_lookup_slice(
     requiring_words: @[u64],
     type_id: u64
 ) -> TypeContentsLookup
-    requires known_words.length == requiring_words.length
-{
+    requires known_words.length == requiring_words.length {
     let word_index: u64 = type_id >> 6u64;
     match word_index < known_words.length {
         false -> TypeContentsLookup { known: false, required: false },
@@ -714,8 +696,7 @@ public machine type_contents_record_slice(
     type_id: u64,
     required: bool
 )
-    requires known_words.length == requiring_words.length
-{
+    requires known_words.length == requiring_words.length {
     let word_index: u64 = type_id >> 6u64;
     transition word_index < known_words.length {
         false -> {},
@@ -737,8 +718,7 @@ machine clear_u64_words_loop(
     idx: u64
 )
     requires idx <= words.length
-    terminates by words.length - idx
-{
+    terminates by words.length - idx {
     match idx < words.length {
         false -> {},
         true -> {
@@ -777,8 +757,7 @@ machine or_u64_words_loop(
 )
     requires dst.length == src.length
     requires idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     match idx < dst.length {
         false -> {},
         true -> {
@@ -792,8 +771,7 @@ public machine type_contents_mark_non_requiring_slice(
     known_words: @mutable [u64],
     visited_words: @[u64]
 )
-    requires known_words.length == visited_words.length
-{
+    requires known_words.length == visited_words.length {
     or_u64_words_loop(known_words, visited_words, 0u64)
 }
 
@@ -823,8 +801,7 @@ public machine type_contents_visit(
     requirements: @mutable TypeContentsRequirements,
     type_id: u64
 ) -> bool
-    requires type_id < CONTENTS_BITSET_LIMIT
-{
+    requires type_id < CONTENTS_BITSET_LIMIT {
     type_contents_visit_slice(@mutable requirements.visited_words[..], type_id)
 }
 
@@ -918,8 +895,7 @@ machine find_scalar_req_decl(
     requires decl_count <= decls.length
     requires index <= decl_count
     ensures !result.found || result.decl_index < decl_count
-    terminates by decl_count - index
-{
+    terminates by decl_count - index {
     match index < decl_count {
         false -> ReqDeclLookup { found: false, decl_index: 0u64 },
         true ->
@@ -948,8 +924,7 @@ machine inspect_fields_requirement_loop(
     requires offset <= field_count
     requires pending_len <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by field_count - offset
-{
+    terminates by field_count - offset {
     match offset < field_count {
         false -> InspectReqResult { required: false, pending_len: pending_len },
         true -> {
@@ -987,8 +962,7 @@ machine inspect_type_contents_requirement(
 ) -> InspectReqResult
     requires decl_count <= decls.length
     requires pending_len <= pending.length
-    ensures result.pending_len <= pending.length
-{
+    ensures result.pending_len <= pending.length {
     let found: ReqDeclLookup = find_scalar_req_decl(decls, decl_count, current_type_id, 0u64);
     match found.found {
         false -> InspectReqResult { required: true, pending_len: pending_len },
@@ -1052,8 +1026,7 @@ machine type_contents_walk_slice_loop(
     requires known_words.length == visited_words.length
     requires decl_count <= decls.length
     requires pending_len <= pending.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match pending_len == 0u64 {
         true -> {
             type_contents_mark_non_requiring_slice(known_words, @visited_words[..]);
@@ -1162,8 +1135,7 @@ public machine type_contents_requires_contents_with_scratch(
 ) -> bool
     requires known_words.length == requiring_words.length
     requires known_words.length == visited_words.length
-    requires decl_count <= decls.length
-{
+    requires decl_count <= decls.length {
     let cached: TypeContentsLookup = type_contents_lookup_slice(@known_words[..], @requiring_words[..], root_type_id);
     match cached.known {
         true -> cached.required,
@@ -1207,8 +1179,7 @@ public machine type_contents_requires_contents(
     fields: @[ScalarReqFieldDecl],
     root_type_id: u64
 ) -> bool
-    requires decl_count <= decls.length
-{
+    requires decl_count <= decls.length {
     mutable pending: [u64; 128] = zero_value::<[u64; 128]>();
     type_contents_requires_contents_with_scratch(
         @mutable requirements.known_words[..],
@@ -1245,8 +1216,7 @@ machine u64_active_contains(
 ) -> bool
     requires active_len <= active.length
     requires index <= active_len
-    terminates by active_len - index
-{
+    terminates by active_len - index {
     match index < active_len {
         false -> false,
         true ->
@@ -1265,8 +1235,7 @@ machine u32_slice_contains(
 ) -> bool
     requires count <= values.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> false,
         true ->
@@ -1288,8 +1257,7 @@ machine path_matches_evidence_loop(
     requires ev_start <= evidence_segs.length
     requires len <= evidence_segs.length - ev_start
     requires index <= len
-    terminates by len - index
-{
+    terminates by len - index {
     match index < len {
         false -> true,
         true -> {
@@ -1316,8 +1284,7 @@ machine has_satisfying_scalar_evidence(
     requires evidence_count <= evidence.length
     requires path_len <= path_stack.length
     requires index <= evidence_count
-    terminates by evidence_count - index
-{
+    terminates by evidence_count - index {
     match index < evidence_count {
         false -> false,
         true -> {
@@ -1350,8 +1317,7 @@ machine push_record_fields_to_val_reverse(
     requires field_start <= cursor && cursor <= fields.length
     requires stack_len <= stack.length
     ensures result.stack_len <= stack.length
-    terminates by cursor - field_start
-{
+    terminates by cursor - field_start {
     match cursor == field_start {
         true -> ValPushResult { ok: true, stack_len: stack_len },
         false -> {
@@ -1406,8 +1372,7 @@ machine validate_required_type_loop(
     requires stack_len <= stack.length
     requires active_len <= active.length
     requires path_len <= path_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack_len == 0u64 {
         true -> ScalarFieldValidateResult {
                 status: SCALAR_FIELD_OK,
@@ -1948,8 +1913,7 @@ machine copy_root_path_segs(
     requires count <= src.length - src_start
     requires count <= dst.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -1989,8 +1953,7 @@ machine validate_entry_scalar_fields_loop(
     requires param_index <= param_count
     requires zero_init_count <= zero_initialized_args.length
     requires evidence_count <= evidence.length
-    terminates by param_count - param_index
-{
+    terminates by param_count - param_index {
     match param_index < param_count {
         false -> ScalarFieldValidateResult {
                 status: SCALAR_FIELD_OK,
@@ -2171,8 +2134,7 @@ public machine validate_entry_scalar_fields_with_scratch(
     requires decl_count <= decls.length
     requires param_count <= params.length
     requires zero_init_count <= zero_initialized_args.length
-    requires evidence_count <= evidence.length
-{
+    requires evidence_count <= evidence.length {
     clear_u64_words_loop(known_words, 0u64);
     clear_u64_words_loop(requiring_words, 0u64);
     clear_u64_words_loop(visited_words, 0u64);
@@ -2217,8 +2179,7 @@ public machine validate_entry_scalar_fields(
     requires decl_count <= decls.length
     requires param_count <= params.length
     requires zero_init_count <= zero_initialized_args.length
-    requires evidence_count <= evidence.length
-{
+    requires evidence_count <= evidence.length {
     mutable known_words: [u64; 4] = zero_value::<[u64; 4]>();
     mutable requiring_words: [u64; 4] = zero_value::<[u64; 4]>();
     mutable visited_words: [u64; 4] = zero_value::<[u64; 4]>();

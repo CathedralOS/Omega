@@ -34,8 +34,7 @@ machine contains_call_site(
     site_index: u64
 ) -> bool
     requires site_index <= call_sites.length
-    terminates by (call_sites.length - site_index) -> |nat|::Nat::Descending
-{
+    terminates by (call_sites.length - site_index) -> |nat|::Nat::Descending {
     transition site_index >= call_sites.length {
         true -> {
             false
@@ -63,8 +62,7 @@ machine count_retained_settlements(
 ) -> u64
     requires settlement_index <= settlements.length
     requires retained_count <= settlement_index
-    terminates by (settlements.length - settlement_index) -> |nat|::Nat::Descending
-{
+    terminates by (settlements.length - settlement_index) -> |nat|::Nat::Descending {
     transition settlement_index >= settlements.length {
         true -> {
             retained_count
@@ -105,8 +103,7 @@ machine scope_callbacks_loop(
     requires callback_index <= callbacks.length
     requires retained_callback_count <= callback_index
     requires module_fallback_lookup_count <= callback_index
-    terminates by (callbacks.length - callback_index) -> |nat|::Nat::Descending
-{
+    terminates by (callbacks.length - callback_index) -> |nat|::Nat::Descending {
     transition callback_index >= callbacks.length {
         true -> {
             CallbackScopeResult {

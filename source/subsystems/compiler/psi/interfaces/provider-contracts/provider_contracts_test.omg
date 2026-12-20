@@ -15,8 +15,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition condition {
         true -> {},
         _ -> {
@@ -29,8 +28,7 @@ machine require_true(
 // and `scoped_demands_sort_unique_operations_and_bind_their_terminal_identity`.
 public machine exact_application_and_scoped_demands_test()
     satisfies PsiInterfacesProviderContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable args: [|app|::BoundaryApplicationArg; 2];
     args[0u64] = |app|::arg_type(1u32, 4u32);
     let bad_empty: bool = !|app|::boundary_application_exact_valid(@args[..], 0u64);
@@ -117,8 +115,7 @@ public machine exact_application_and_scoped_demands_test()
 // Mirrors `conformances.rs::family_tuple_enters_row_commitment_and_report_fingerprint`.
 public machine family_tuple_fingerprint_test()
     satisfies PsiInterfacesProviderContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 8];
     pool[0u64] = 65u8; // "A"
     pool[1u64] = 66u8; // "B"
@@ -187,8 +184,7 @@ public machine family_tuple_fingerprint_test()
 
 public machine external_provider_and_numeric_intrinsic_test()
     satisfies PsiInterfacesProviderContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable p: |ext|::ExternalProviderSummary = |ext|::ExternalProviderSummary {
         has_sealed_intrinsic: false,
         has_numeric_intrinsic: true,
@@ -243,8 +239,7 @@ public machine external_provider_and_numeric_intrinsic_test()
 // Primitive, Boolean, and FloatClass results plus negative parameter/result twins.
 public machine numeric_intrinsic_signature_validation_test()
     satisfies PsiInterfacesProviderContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f64_ty: |ni|::ScalarTypeTag = |ni|::ScalarTypeTag {
         kind: |ni|::ScalarTypeKind::IeeeFloat,
         signed: true,
@@ -344,8 +339,7 @@ public machine numeric_intrinsic_signature_validation_test()
 // `RequiredProviderInstance` and `ProviderParameterRefinement`.
 public machine provider_records_and_ordering_test()
     satisfies PsiInterfacesProviderContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_sig: |prov|::ProviderSignature = |prov|::provider_signature_empty();
     let empty_ref: |prov|::ProviderRefinement = |prov|::provider_refinement_empty();
     let nonempty_sig: |prov|::ProviderSignature = |prov|::ProviderSignature { params_start: 0u64, params_len: 1u64 };
@@ -390,8 +384,7 @@ public machine provider_records_and_ordering_test()
 
 public machine test_wired_all_provider_contracts_entrypoints()
     satisfies PsiInterfacesProviderContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. applications + application_demands
     let ok_req: |app|::BoundaryOperatorRequirement = |app|::BoundaryOperatorRequirement {
         declaration_identity: 1u32,
@@ -496,8 +489,7 @@ machine fill_descending_demands(
 )
     requires idx <= count
     requires count <= rows.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -520,8 +512,7 @@ machine check_ascending_demands(
 ) -> bool
     requires idx <= count
     requires count <= rows.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -535,8 +526,7 @@ machine check_ascending_demands(
 
 public machine build_scoped_demands_into_beyond_16_test()
     satisfies PsiInterfacesProviderContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req: |app|::BoundaryOperatorRequirement = |app|::BoundaryOperatorRequirement {
         declaration_identity: 1u32,
         overload_len: 4u64,

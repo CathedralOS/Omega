@@ -131,8 +131,7 @@ machine all_hex_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition (idx == buf.length) {
         true -> true,
         false -> {
@@ -174,8 +173,7 @@ machine eq_ignore_ascii_case_slice_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition (idx == a.length) {
         true -> true,
         false -> {
@@ -239,8 +237,7 @@ machine find_newline_slice_loop(
 ) -> u64
     requires idx <= payload.length
     ensures result <= payload.length
-    terminates by payload.length - idx
-{
+    terminates by payload.length - idx {
     transition (idx >= payload.length) {
         true -> payload.length,
         false -> {
@@ -274,8 +271,7 @@ machine eq_exact_slice_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition (idx == a.length) {
         true -> true,
         false -> {
@@ -553,8 +549,7 @@ machine lower_bound_slice_loop(
 ) -> u64
     requires lo <= hi && hi <= slots.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (lo >= hi) {
         true -> lo,
         false -> {
@@ -591,8 +586,7 @@ machine shift_right_slice_loop(
     cur: u64
 )
     requires pos <= cur && cur < slots.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition (cur > pos) {
         true -> {
             let prev: u64 = cur - 1u64;
@@ -609,8 +603,7 @@ machine directory_slots_valid_slice_step(
     idx: u64
 ) -> bool
     requires len <= slots.length && idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true -> {
@@ -826,8 +819,7 @@ public machine build_directory_entries_sorted_in_slice(
     slots: @mutable [DirectorySlot],
     count: u64
 ) -> SliceInsertOutcome
-    requires count <= slots.length
-{
+    requires count <= slots.length {
     let empty_hdr: DirectoryTableHeader = empty_directory_header();
     match has_empty_key(@slots[..], count, 0u64) {
         true -> SliceInsertOutcome {
@@ -880,8 +872,7 @@ public machine build_directory_entries_sorted_in_slice(
         idx: u64
     ) -> bool
         requires n <= arr.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition (idx < n) {
             false -> false,
             true ->
@@ -898,8 +889,7 @@ public machine build_directory_entries_sorted_in_slice(
         idx: u64
     ) -> bool
         requires n <= arr.length && idx >= 1u64 && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition (idx < n) {
             false -> true,
             true ->
@@ -916,8 +906,7 @@ public machine build_directory_entries_sorted_in_slice(
         heap_size: u64
     )
         requires heap_size <= slots.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -953,8 +942,7 @@ public machine build_directory_entries_sorted_in_slice(
         slot_count: u64
     )
         requires slot_count <= slots.length && remaining_roots <= slot_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             false -> {},
             true -> {
@@ -970,8 +958,7 @@ public machine build_directory_entries_sorted_in_slice(
         heap_size: u64
     )
         requires heap_size <= slots.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -992,8 +979,7 @@ public machine build_directory_entries_sorted_in_slice(
     ) -> u64
         requires n <= arr.length && idx >= 1u64 && idx <= n
         ensures result <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition (idx < n) {
             false -> n,
             true ->
@@ -1012,8 +998,7 @@ public machine resolve_parent_directory_in_slice_trusted(
     header: DirectoryTableHeader,
     parent_key: u64
 ) -> SliceInsertOutcome
-    ensures result.err != AUTH_OK || result.found_index < slots.length
-{
+    ensures result.err != AUTH_OK || result.found_index < slots.length {
     match header.len > slots.length {
         true -> SliceInsertOutcome {
                 err: INSERT_ERR_CAPACITY_FULL,
@@ -1078,8 +1063,7 @@ public machine resolve_parent_directory_in_slice(
     header: DirectoryTableHeader,
     parent_key: u64
 ) -> SliceInsertOutcome
-    ensures result.err != AUTH_OK || result.found_index < slots.length
-{
+    ensures result.err != AUTH_OK || result.found_index < slots.length {
     match header.len > slots.length {
         true -> SliceInsertOutcome {
                 err: INSERT_ERR_CAPACITY_FULL,

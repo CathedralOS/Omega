@@ -43,8 +43,7 @@ machine clear_bools(
 ) -> u64
     requires count <= buf.length
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i == count {
         true -> count,
         false -> {
@@ -73,8 +72,7 @@ machine push_unvisited_succs(
     requires block_count <= reachable.length
     requires s_len <= stack.length
     ensures result.len <= stack.length
-    terminates by s_end - s_idx
-{
+    terminates by s_end - s_idx {
     transition s_idx == s_end {
         true -> WorklistPushResult { ok: true, len: s_len },
         false -> {
@@ -113,8 +111,7 @@ machine dfs_normal_return(
     blocks.length
     requires block_count <= reachable.length
     requires s_len <= stack.length
-    terminates by budget
-{
+    terminates by budget {
     transition s_len == 0u64 {
         true -> false,
         false ->
@@ -165,8 +162,7 @@ public machine has_reachable_normal_return(
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length
-    requires stack.length > 0u64
-{
+    requires stack.length > 0u64 {
     match entry_idx < block_count && entry_idx < reachable.length && entry_idx <= 4294967295u64 {
         false -> true,
         true ->
@@ -194,8 +190,7 @@ machine any_block_has_must_effect(
     requires block_index <= block_count
     requires block_count <=
     blocks.length
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index == block_count {
         true -> false,
         false -> {
@@ -219,8 +214,7 @@ machine init_must_arrays(
     requires count <= in_must.length
     requires count <= in_worklist.length
     requires block_index <= count
-    terminates by count - block_index
-{
+    terminates by count - block_index {
     transition block_index == count {
         true -> count,
         false -> {
@@ -251,8 +245,7 @@ machine propagate_must_succs_worklist(
     requires block_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by successor_end - successor_index
-{
+    terminates by successor_end - successor_index {
     transition successor_index == successor_end {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
@@ -335,8 +328,7 @@ machine must_worklist_loop(
     requires block_count <= in_must.length
     requires block_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition worklist_length == 0u64 {
         true -> true,
         false ->
@@ -415,8 +407,7 @@ machine intersect_returns_step(
     requires block_count <= reachable.length
     requires block_count <= in_must.length
     requires idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx == block_count {
         true -> acc,
         false ->
@@ -457,8 +448,7 @@ public machine compute_machine_must(
     requires block_count <= in_must.length
     requires block_count <= in_worklist.length
     requires block_count <= worklist.length
-    requires block_count <= 4096u64
-{
+    requires block_count <= 4096u64 {
     match entry_idx < block_count && entry_idx < reachable.length && entry_idx < in_must.length && entry_idx < in_worklist.length && worklist.length > 0u64
             && entry_idx <= 4294967295u64 {
         false -> 0u8,
@@ -510,8 +500,7 @@ machine init_inferred_operational_worklist(
     requires machine_position <= machine_count
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by machine_count - machine_position
-{
+    terminates by machine_count - machine_position {
     transition machine_position == machine_count {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
@@ -566,8 +555,7 @@ machine propagate_inferred_callers_step(
     requires machine_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by caller_edge_end - caller_edge_index
-{
+    terminates by caller_edge_end - caller_edge_index {
     transition caller_edge_index == caller_edge_end {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
@@ -653,8 +641,7 @@ machine inferred_operational_worklist_loop(
     requires machine_count <= inferred_masks.length
     requires machine_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition worklist_length == 0u64 || budget == 0u64 {
         true -> worklist_length,
         false -> {
@@ -722,8 +709,7 @@ public machine propagate_inferred_operational_worklist(
     requires machine_count <= inferred_masks.length
     requires machine_count <= in_worklist.length
     requires machine_count <= worklist.length
-    requires machine_count <= 4096u64
-{
+    requires machine_count <= 4096u64 {
     let seeded: WorklistPushResult = init_inferred_operational_worklist(0u64, machine_count, specs, inferred_masks, in_worklist, worklist, 0u64);
     match seeded.ok {
         false -> 1u64,
@@ -754,8 +740,7 @@ machine bsearch_u64(
     requires count <= arr.length
     requires lo <= hi
     requires hi <= count
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo >= hi {
         true -> false,
         false -> {
@@ -788,8 +773,7 @@ machine find_service_decl(
     requires decl_count <= decls.length
     requires idx <= decl_count
     ensures result <= decl_count
-    terminates by decl_count - idx
-{
+    terminates by decl_count - idx {
     transition idx == decl_count {
         true -> decl_count,
         false ->
@@ -810,8 +794,7 @@ machine check_parents_present(
     requires p_end <= parent_ids.length
     requires p_idx <= p_end
     requires row_len <= row.length
-    terminates by p_end - p_idx
-{
+    terminates by p_end - p_idx {
     transition p_idx == p_end {
         true -> true,
         false ->
@@ -830,8 +813,7 @@ machine check_row_strictly_increasing(
     requires row_len <= row.length
     requires row_len < 18446744073709551615u64
     requires idx <= row_len
-    terminates by row_len - idx
-{
+    terminates by row_len - idx {
     transition idx + 1u64 >= row_len {
         true -> true,
         false ->
@@ -854,8 +836,7 @@ machine check_row_services_step(
     requires row_len <= row.length
     requires decl_count <= decls.length
     requires idx <= row_len
-    terminates by row_len - idx
-{
+    terminates by row_len - idx {
     transition idx == row_len {
         true -> 0u8,
         false -> {
@@ -895,8 +876,7 @@ public machine validate_service_row(
 ) -> u8
     requires row_len <= row.length
     requires decl_count <= decls.length
-    requires row_len < 18446744073709551615u64
-{
+    requires row_len < 18446744073709551615u64 {
     match check_row_strictly_increasing(0u64, row_len, row) {
         false -> 1u8,
         true -> check_row_services_step(0u64, row_len, row, decls, decl_count, parent_ids, check_parents)

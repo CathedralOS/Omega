@@ -101,8 +101,7 @@ public machine publish_function_body_pipeline(
     residence_profile: u64,
     object_target: u64
 ) -> BodyPublicationPipelineResult
-    requires selected_roster.length == layout_roster.length && selected_roster.length == protocol_roster.length
-{
+    requires selected_roster.length == layout_roster.length && selected_roster.length == protocol_roster.length {
     let bound_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_bound_form(form_kind, sealed_by_binder);
     match bound_route.accepted && bound_route.output_kind == |resolve_views|::ENCODED_BODY {
         false ->

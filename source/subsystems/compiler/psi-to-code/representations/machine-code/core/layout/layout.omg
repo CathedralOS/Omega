@@ -98,6 +98,7 @@ public data ResolvedSelectedBlockLayout [copy] {
 
 public data ResolvedSelectedFunctionLayout [copy] {
     machine: u64;
+
     byte_count: u64;
     blocks: SliceRange;
 }
@@ -188,7 +189,9 @@ public machine resolved_layout_function(
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
             let idx: u64 =
+
             machine -1u64;
+
             match functions[idx].machine == machine {
                 true -> OptIndex { found: true, index: idx },
                 _ -> walk(functions, machine, 0u64)
@@ -203,8 +206,7 @@ public machine resolved_layout_function(
         i: u64
     ) -> OptIndex
         requires i <= functions.length
-        terminates by functions.length - i
-    {
+        terminates by functions.length - i {
         transition i < functions.length {
             true ->
                 match functions[i].machine == machine {
@@ -229,8 +231,7 @@ public machine count_layout_blocks(
         acc: u64
     ) -> u64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let r: SliceRange = rows[i].blocks;

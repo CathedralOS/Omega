@@ -162,8 +162,7 @@ public machine diagnostic_attribute_stage_batch(
         idx: u64
     )
         requires idx <= diagnostics.length
-        terminates by diagnostics.length - idx
-    {
+        terminates by diagnostics.length - idx {
         transition idx < diagnostics.length {
             true -> {
                 diagnostics[idx] = diagnostic_attribute_stage(diagnostics[idx], stage);

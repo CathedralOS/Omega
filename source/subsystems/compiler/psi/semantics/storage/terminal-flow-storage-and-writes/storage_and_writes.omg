@@ -94,8 +94,7 @@ machine count_consumed_call_args_loop(
 ) -> u64
     requires idx <= pairs.length
     requires consumed <= idx
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     match idx < pairs.length {
         false -> consumed,
         true -> {

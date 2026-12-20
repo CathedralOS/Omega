@@ -9,14 +9,12 @@ public machine admits_host_observations(
     target: u8,
     contained: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     !contained && host != |targets|::PROFILE_NONE && target == host
 }
 
 public machine capture(
 ) -> |cpu|::CpuFeatureSet
-    reaches none
-{
+    reaches none {
     |native_cpu|::HostCpu::capture()
 }

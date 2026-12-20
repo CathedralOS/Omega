@@ -24,8 +24,7 @@ public trait IeeeOrderDivSqrtNarrowTests {
 public data IeeeProofTestFn = machine(buffers: @mutable IeeeProofTestBufs) crashes? Trap;
 
 public machine with_ieee_proof_bufs<const Test: IeeeProofTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: IeeeProofTestBufs;
     Test(@mutable buffers);
 }
@@ -34,8 +33,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -48,8 +46,7 @@ public machine test_ieee_order_narrow_and_div_sqrt_proof_layers_zero_assumptions
     buffers: @mutable IeeeProofTestBufs
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ionp|::ieee_arena_init(@mutable buffers.arena);
     |ionp|::ieee_theory_reset(@mutable buffers.theory);
 
@@ -114,8 +111,7 @@ public machine test_ieee_order_laws_and_bitlist_roundtrip_semantics(
     buffers: @mutable IeeeProofTestBufs
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ionp|::ieee_arena_init(@mutable buffers.arena);
 
     let nan_val: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(9221120237041090560u64);
@@ -151,8 +147,7 @@ public machine test_ieee_div_and_sqrt_match_ieee754_with_witness_verification(
     buffers: @mutable IeeeProofTestBufs
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ionp|::ieee_arena_init(@mutable buffers.arena);
 
     let pos_zero_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(0u64);
@@ -247,8 +242,7 @@ public machine test_wired_all_ieee_order_div_sqrt_and_narrow_entrypoints(
     buffers: @mutable IeeeProofTestBufs
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let w: |idse|::Uint128 = |entrypoints|::ieee_div_sqrt_narrow_u128_from_u64(42u64);
     require_true(w.low_word == 42u64 && w.high_word == 0u64);
     require_true(|entrypoints|::ieee_div_sqrt_narrow_verify_bitlist_roundtrip(305419896u64, 16u8));
@@ -262,8 +256,7 @@ public machine test_ieee_proof_arena_unbounded_scratch_and_pi_peel(
     buffers: @mutable IeeeProofTestBufs
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ionp|::ieee_arena_init(@mutable buffers.arena);
     |ionp|::ieee_theory_reset(@mutable buffers.theory);
     let type0: u32 = |ionp|::iterm_sort(@mutable buffers.arena, 0u32);
@@ -381,8 +374,7 @@ public machine test_ieee_proof_arena_unbounded_scratch_and_pi_peel(
         cur: u32,
         rem: u64
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> cur,
             false -> {
@@ -398,8 +390,7 @@ public machine test_ieee_proof_arena_unbounded_scratch_and_pi_peel(
         cur: u32,
         rem: u64
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> cur,
             false -> {

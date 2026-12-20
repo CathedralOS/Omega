@@ -14,8 +14,7 @@ public trait Stage01PrimaryExpressionsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 
 public machine test_fixed_array_and_lifetime_reference_lookahead()
     satisfies Stage01PrimaryExpressionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // `[u8; 4]` -> fixed array type
     let simple_array_type: [u8; 5] = [
         |delimiters|::LEFT_BRACKET,
@@ -118,8 +116,7 @@ public machine test_fixed_array_and_lifetime_reference_lookahead()
 
 public machine test_generic_type_operand_and_proof_fact_acceptance()
     satisfies Stage01PrimaryExpressionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|primary|::should_probe_path_application(true, true, false));
     assert_true(|primary|::should_probe_path_application(true, false, true));
     assert_true(!|primary|::should_probe_path_application(false, true, true));
@@ -141,8 +138,7 @@ public machine test_generic_type_operand_and_proof_fact_acceptance()
 
 public machine test_generic_type_operand_delimiters()
     satisfies Stage01PrimaryExpressionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_punctuation(|punctuation|::PUNCT_ARROW, true);
     check_punctuation(|punctuation|::PUNCT_EQUAL_EQUAL, true);
     check_punctuation(|punctuation|::PUNCT_EXCLAMATION_EQUAL, true);
@@ -175,8 +171,7 @@ public machine test_generic_type_operand_delimiters()
         kind: u8,
         expected: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let remaining: [u8; 2] = [
             |tokens|::KIND_WHITESPACE,
             |tokens|::compact_encode_punctuation(kind)
@@ -187,8 +182,7 @@ public machine test_generic_type_operand_delimiters()
 
 public machine test_single_dispatch_primary()
     satisfies Stage01PrimaryExpressionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let path: [u8; 3] = [
         |tokens|::KIND_IDENTIFIER,
         |tokens|::KIND_COMMENT_BLOCK,
@@ -217,8 +211,7 @@ public machine test_single_dispatch_primary()
         code: u8,
         expected: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let kinds: [u8; 1] = [code];
         assert_true(|primary|::classify_primary_head(@kinds[..], false, false) == expected);
     }

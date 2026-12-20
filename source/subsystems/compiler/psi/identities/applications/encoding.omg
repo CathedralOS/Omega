@@ -62,8 +62,7 @@ public machine atom(
         offset: u64
     )
         requires offset <= value.length
-        terminates by value.length - offset
-    {
+        terminates by value.length - offset {
         transition offset < value.length && writer.ok {
             true -> {
                 let byte: u8 = value[offset];
@@ -95,8 +94,7 @@ public machine decimal(
         end: u64
     )
         requires end <= digits.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 0 {
             true -> {
                 let position: u64 = end - 1;

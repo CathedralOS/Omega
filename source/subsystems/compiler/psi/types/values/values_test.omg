@@ -12,8 +12,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -31,8 +30,7 @@ machine check_ordering_inner(
     requires left_index < item_count
     requires right_index <= item_count
     requires item_count <= items.length
-    terminates by item_count - right_index
-{
+    terminates by item_count - right_index {
     transition right_index == item_count {
         true -> true,
         false -> {
@@ -61,8 +59,7 @@ machine check_ordering_outer(
 ) -> bool
     requires left_index <= item_count
     requires item_count <= items.length
-    terminates by item_count - left_index
-{
+    terminates by item_count - left_index {
     transition left_index == item_count {
         true -> true,
         false -> {
@@ -77,8 +74,7 @@ machine check_ordering_outer(
 // Mirrors `values.rs::resolved_structural_path_segment_ordering_and_equality` (all 18 segments, 18x18 matrix).
 public machine resolved_segment_ordering_test()
     satisfies PsiTypesValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ordered: [|pl|::ResolvedSegment; 18];
     ordered[0u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIELD, a: 1u64, b: 0u64, has_b: false };
     ordered[1u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIELD, a: 2u64, b: 0u64, has_b: false };
@@ -121,8 +117,7 @@ public machine resolved_segment_ordering_test()
 // and `static_store_paths_compose_fields_and_literal_indices`.
 public machine path_predicates_and_runtime_indexes_test()
     satisfies PsiTypesValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable p_static: [|pl|::StructuralPathSeg; 3];
     p_static[0u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 1u64, b: 0u64 };
     p_static[1u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIXED_INDEX, a: 2u64, b: 0u64 };
@@ -151,8 +146,7 @@ public machine path_predicates_and_runtime_indexes_test()
 
 public machine signatures_and_opaque_storage_roundtrip_test()
     satisfies PsiTypesValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable params: [|sig|::StructuralParamDecl; 2];
     params[0u64] = |sig|::StructuralParamDecl {
         place: 10u64,
@@ -296,8 +290,7 @@ public machine signatures_and_opaque_storage_roundtrip_test()
 
 public machine test_wired_all_values_entrypoints()
     satisfies PsiTypesValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable no_types: [|opq|::StructuralTypeRow; 0] = [];
     let no_ids: [u64; 0] = [];
     let saved: |opq|::SavedOpaqueShapes = |entry|::psi_types_values_take_opaque_storage_shapes(@mutable no_types[..], 0u64, @no_ids[..], 0u64);
@@ -320,8 +313,7 @@ machine fill_opaque_fixture(
     requires idx <= count
     requires count <= types.length
     requires count <= ids.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -353,8 +345,7 @@ machine fill_bool_true(
 )
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -371,8 +362,7 @@ machine all_types_opaque(
 ) -> bool
     requires idx <= count
     requires count <= types.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -391,8 +381,7 @@ machine all_types_restored(
 ) -> bool
     requires idx <= count
     requires count <= types.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -415,8 +404,7 @@ machine all_types_restored(
 
 public machine opaque_storage_into_beyond_16_and_linear_restore_test()
     satisfies PsiTypesValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types_24: [|opq|::StructuralTypeRow; 24];
     mutable ids_24: [u64; 24];
     fill_opaque_fixture(@mutable types_24[..], @mutable ids_24[..], 0u64, 24u64);

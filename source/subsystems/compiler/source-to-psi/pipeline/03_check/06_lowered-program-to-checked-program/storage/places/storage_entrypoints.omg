@@ -138,8 +138,7 @@ public machine places_inline_array_element(
     elem_type: u64,
     memo: @mutable [u8]
 ) -> |lf|::InlineCheckResult
-    requires decls.length <= memo.length
-{
+    requires decls.length <= memo.length {
     |lf|::inline_array_element(decls, fields, cases, elem_type, memo)
 }
 
@@ -151,8 +150,7 @@ public machine places_inline_array_element_into(
     memo: @mutable [u8],
     stack: @mutable [|lf|::InlineFrame]
 ) -> |lf|::InlineCheckResult
-    requires decls.length <= memo.length
-{
+    requires decls.length <= memo.length {
     |lf|::inline_array_element_into(decls, fields, cases, elem_type, memo, stack)
 }
 
@@ -176,8 +174,7 @@ public machine places_walk_any_leaf_into(
     requires initial_len <= path_buf.length
     requires decls.length <= memo.length
     requires est_count < est_offsets.length
-    requires target_count < target_offsets.length
-{
+    requires target_count < target_offsets.length {
     |lf|::walk_any_leaf_into(
         decls,
         fields,
@@ -210,8 +207,7 @@ public machine places_propagate_origin_graph_worklist(
     requires node_count + 1u64 <= edge_offsets.length
     requires node_count <= node_origin_masks.length
     requires node_count <= in_worklist.length
-    requires node_count <= worklist.length
-{
+    requires node_count <= worklist.length {
     |pc|::propagate_origin_graph_worklist(node_count, edge_offsets, edge_targets, node_origin_masks, in_worklist, worklist)
 }
 
@@ -240,8 +236,7 @@ public machine places_collect_backward_live_positions_bfs(
     requires block_count <= block_flat_offsets.length
     requires block_count + 1u64 <= pred_offsets.length
     requires use_count <= use_blocks.length
-    requires use_count <= use_positions.length
-{
+    requires use_count <= use_positions.length {
     |pc|::collect_backward_live_positions_bfs(
         block_count,
         total_positions,
@@ -273,8 +268,7 @@ public machine places_merge_sorted_origin_sets(
     requires destination_count <= 4294967295u64
     requires source_count <= 4294967295u64
     requires destination_count <= destination_items.length
-    requires source_count <= source_items.length
-{
+    requires source_count <= source_items.length {
     |pc|::merge_sorted_origin_sets(destination_count, destination_items, source_count, source_items, output_items)
 }
 

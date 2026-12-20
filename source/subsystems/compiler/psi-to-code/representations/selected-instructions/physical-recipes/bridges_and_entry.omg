@@ -154,8 +154,7 @@ public machine build_native_entry_parameters(
     entry_scalar_codecs: @[EntryScalarCodecOpt],
     out_params: @mutable [NativeEntryParameter]
 ) -> u8
-    requires out_params.length >= inbound_ordinals.length
-{
+    requires out_params.length >= inbound_ordinals.length {
     match inbound_ordinals.length != internal_param_count || inbound_param_count != internal_param_count {
         true -> ENTRY_REQ_ERR_FORMAL_COUNT,
         _ ->
@@ -172,8 +171,7 @@ machine clear_seen_flags(
     i: u64
 )
     requires count <= seen.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         true -> {
@@ -196,8 +194,7 @@ public machine build_native_entry_parameters_with_scratch(
     seen_scratch: @mutable [bool],
     out_params: @mutable [NativeEntryParameter]
 ) -> u8
-    requires out_params.length >= inbound_ordinals.length
-{
+    requires out_params.length >= inbound_ordinals.length {
     match inbound_ordinals.length != internal_param_count || inbound_param_count != internal_param_count {
         true -> ENTRY_REQ_ERR_FORMAL_COUNT,
         _ ->
@@ -223,8 +220,7 @@ public machine build_native_entry_parameters_with_scratch(
         i: u64
     ) -> u8
         requires inbound_param_count <= seen_scratch.length && out_params.length >= inbound_ordinals.length && i <= inbound_ordinals.length
-        terminates by inbound_ordinals.length - i
-    {
+        terminates by inbound_ordinals.length - i {
         transition i < inbound_ordinals.length {
             false -> ENTRY_REQ_OK,
             true -> {
@@ -280,8 +276,7 @@ machine has_earlier_ordinal_u32(
     scan: u64
 ) -> bool
     requires limit <= ordinals.length && scan <= limit
-    terminates by limit - scan
-{
+    terminates by limit - scan {
     transition scan < limit {
         false -> false,
         true ->
@@ -301,8 +296,7 @@ machine build_entry_params_loop(
     i: u64
 ) -> u8
     requires out_params.length >= inbound_ordinals.length && i <= inbound_ordinals.length
-    terminates by inbound_ordinals.length - i
-{
+    terminates by inbound_ordinals.length - i {
     match i < inbound_ordinals.length {
         false -> ENTRY_REQ_OK,
         _ -> {
@@ -391,8 +385,7 @@ public machine identity_transport_with_scratch(
             && inbound_params.length == entry_params.length
             && inbound_params.length <= seen_scratch.length
             && i <= internal_params.length
-        terminates by internal_params.length - i
-    {
+        terminates by internal_params.length - i {
         transition i < internal_params.length {
             false -> true,
             true -> {
@@ -425,8 +418,7 @@ machine has_earlier_inbound_ordinal(
     scan: u64
 ) -> bool
     requires limit <= entry_params.length && scan <= limit
-    terminates by limit - scan
-{
+    terminates by limit - scan {
     match scan < limit {
         false -> false,
         _ ->
@@ -445,8 +437,7 @@ machine identity_transport_loop(
     i: u64
 ) -> bool
     requires internal_params.length == entry_params.length && inbound_params.length == entry_params.length && i <= internal_params.length
-    terminates by internal_params.length - i
-{
+    terminates by internal_params.length - i {
     match i < internal_params.length {
         false -> true,
         _ -> {
@@ -486,8 +477,7 @@ machine bytes_eq_loop(
     i: u64
 ) -> bool
     requires a.length == b.length && i <= a.length
-    terminates by a.length - i
-{
+    terminates by a.length - i {
     match i < a.length {
         false -> true,
         _ ->
@@ -505,8 +495,7 @@ machine check_unique_body_fixup_loop(
     seen: bool
 ) -> bool
     requires i <= fixups.length
-    terminates by fixups.length - i
-{
+    terminates by fixups.length - i {
     match i < fixups.length {
         false -> seen,
         _ ->

@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_add_reassociation_cancellation_and_exact_shl()
     satisfies EqualityClosedEvalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable a: |ece|::EvalArena;
     |ece|::eval_arena_init(@mutable a);
 
@@ -50,8 +48,7 @@ public machine test_add_reassociation_cancellation_and_exact_shl()
 
 public machine test_clamp_wrap_div_floor_and_ieee_orientation()
     satisfies EqualityClosedEvalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable a: |ece|::EvalArena;
     |ece|::eval_arena_init(@mutable a);
 
@@ -84,8 +81,7 @@ public machine test_clamp_wrap_div_floor_and_ieee_orientation()
 
 public machine test_zero_alloc_bitwise_eval_and_mask_bounds()
     satisfies EqualityClosedEvalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify zero-alloc bit-index bitwise decomposition agrees with native & and |
     let s_and: |ece|::BitwiseStepSummary = |ece|::summarize_closed_nonneg_bitwise(true, 173u64, 90u64);
     require_true(s_and.result == (173u64 & 90u64));
@@ -161,8 +157,7 @@ machine intern_dummy_atoms_loop(
     count: u32
 )
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -180,8 +175,7 @@ machine build_left_clamp_chain_loop(
     x_id: u32,
     rem: u32
 ) -> u32
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u32 {
         true -> cur,
         false -> {
@@ -197,8 +191,7 @@ machine dirty_u64_loop(
     idx: u64
 )
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx >= arr.length {
         true -> {},
         false -> {
@@ -210,8 +203,7 @@ machine dirty_u64_loop(
 
 public machine test_equality_closed_eval_unbounded_slices()
     satisfies EqualityClosedEvalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Fail-closed header init on undersized term slice (< 2 builtins).
     mutable tiny_h: |ece|::EvalArenaHeader;
     mutable tiny_terms: [|ece|::EvalTerm; 1];
@@ -338,8 +330,7 @@ machine verify_ece_bit_length_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     match bit < 64u64 {
         false -> {},
         true -> {
@@ -353,8 +344,7 @@ machine verify_ece_bit_length_loop(
 
 public machine test_equality_closed_eval_binary_search_bit_length()
     satisfies EqualityClosedEvalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ece|::bit_length_u64(0u64) == 0u32);
     require_true(|ece|::bit_length_u64(18446744073709551615u64) == 64u32);
     verify_ece_bit_length_loop(0u64);

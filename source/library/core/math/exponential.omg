@@ -5,8 +5,7 @@ public machine exp_q8_billionths(
     index: u64
 ) -> u64
     requires index <= 512
-    ensures result >= 1000000000, result <= 9000000000
-{
+    ensures result >= 1000000000, result <= 9000000000 {
     // Evaluate the degree-16 Taylor polynomial at index / 512.
     let stage17: u64 = 1000000000000000;
     let stage16: u64 = 1000000000000000 + stage17 * index / 8192;

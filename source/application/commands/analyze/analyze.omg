@@ -191,8 +191,7 @@ machine chunk_len(
     cap: u64
 ) -> u64
     requires rem > 0u64, cap > 0u64
-    ensures result > 0u64, result <= rem, result <= cap
-{
+    ensures result > 0u64, result <= rem, result <= cap {
     transition rem > cap {
         true -> cap,
         false -> rem
@@ -207,8 +206,7 @@ machine write_file_loop(
     reaches |fsauth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires pos <= data.length
-{
+    requires pos <= data.length {
     transition pos == data.length {
         true -> true,
         false -> {
@@ -235,8 +233,7 @@ machine write_new_file(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? |fs|::Filesystem::create_new(path as + |fshost|::Path) {
         |fs|::OpenResult::Error { kind } ->
             match kind {
@@ -263,8 +260,7 @@ machine create_new_file(
 ) -> FileCreateOutcome
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         false -> FileCreateOutcome::InvalidPath,
         true -> blocks? write_new_file(path, data)
@@ -277,8 +273,7 @@ machine write_stdout_chunked(
 )
     reaches |process|::StandardOutput
     terminates?
-    requires pos <= data.length
-{
+    requires pos <= data.length {
     transition pos == data.length {
         true -> {},
         false -> {
@@ -340,8 +335,7 @@ machine append_identity_raw(
     pool: @mutable [u8],
     used: u32
 ) -> |model|::AppendTextOutcome
-    terminates?
-{
+    terminates? {
     let idx: u64 = id_idx as u64;
     transition idx >= identities.length {
         true -> |model|::AppendTextOutcome {
@@ -387,8 +381,7 @@ machine append_u64_text(
     prefix_bytes: @[u8],
     val: u64
 ) -> |model|::AppendTextOutcome
-    terminates?
-{
+    terminates? {
     let start: u32 = used;
     let p_res: |model|::AppendTextOutcome = |model|::append_text_bytes(pool, used, prefix_bytes);
     transition !p_res.ok {
@@ -433,8 +426,7 @@ machine u64_to_rev_digits(
     count: u64
 ) -> u64
     requires count <= digits.length
-    terminates by digits.length - count
-{
+    terminates by digits.length - count {
     transition val == 0u64 || count >= digits.length {
         true -> count,
         false -> {
@@ -451,8 +443,7 @@ machine reverse_digits(
     count: u64
 )
     requires count <= src.length, count <= dst.length, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -531,8 +522,7 @@ machine find_type_index_loop(
     type_id: u64
 ) -> u64
     requires count <= rows.length, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true ->
@@ -549,8 +539,7 @@ machine lookup_field_type_shape(
     type_count: u64,
     shapes: @[TypeShape]
 ) -> ShapeResult
-    requires type_count <= rows.length, type_count <= shapes.length
-{
+    requires type_count <= rows.length, type_count <= shapes.length {
     match ft {
         |sfield|::FieldType::Scalar { value } -> scalar_wire_shape(value),
         |sfield|::FieldType::Atomic { value } -> scalar_wire_shape(value),
@@ -589,8 +578,7 @@ machine resolve_packed_record_fields_loop(
     cur_align: u32
 ) -> ShapeResult
     requires type_count <= rows.length, type_count <= shapes.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {
             let aligned: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(cur_size, cur_align);
@@ -672,8 +660,7 @@ machine resolve_sum_fields_loop(
     first_nonzero_ref: bool
 ) -> SumPayloadResult
     requires type_count <= rows.length, type_count <= shapes.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true ->
             SumPayloadResult {
@@ -809,8 +796,7 @@ machine resolve_sum_cases_loop(
     c1_align: u32
 ) -> ShapeResult
     requires type_count <= rows.length, type_count <= shapes.length, case_idx <= case_count
-    terminates by case_count - case_idx
-{
+    terminates by case_count - case_idx {
     transition case_idx == case_count {
         true -> {
             transition common_live == 0u64 && case_count == 2u64 && c0_empty && c1_single_ref {
@@ -937,8 +923,7 @@ machine compute_type_shape_tag(
     type_count: u64,
     shapes: @[TypeShape]
 ) -> ShapeResult
-    requires type_count <= rows.length, type_count <= shapes.length
-{
+    requires type_count <= rows.length, type_count <= shapes.length {
     let tag: u8 = row.header.shape.shape_tag;
     transition {
         tag == |stype|::TAG_PRIMITIVE_SCALAR || tag == |stype|::TAG_PRIMITIVE_RESTRICTED -> {
@@ -1128,8 +1113,7 @@ machine resolve_shapes_pass_loop(
     progress: bool
 ) -> bool
     requires type_count <= rows.length, type_count <= shapes.length, idx <= type_count
-    terminates by type_count - idx
-{
+    terminates by type_count - idx {
     transition idx >= type_count {
         true -> progress,
         false -> {
@@ -1160,8 +1144,7 @@ machine resolve_shapes_fixed_point(
     shapes: @mutable [TypeShape]
 )
     requires type_count <= rows.length, type_count <= shapes.length
-    terminates by rem_passes
-{
+    terminates by rem_passes {
     transition rem_passes == 0u64 {
         true -> {},
         false -> {
@@ -1181,8 +1164,7 @@ machine resolve_all_shapes_loop(
     rows: @[|structural|::StructuralRow],
     shapes: @mutable [TypeShape]
 )
-    requires type_count <= MAX_TYPES, type_count <= rows.length, type_count <= shapes.length, idx <= type_count
-{
+    requires type_count <= MAX_TYPES, type_count <= rows.length, type_count <= shapes.length, idx <= type_count {
     resolve_shapes_fixed_point(type_count + 1u64, type_count, semantic, rows, shapes)
 }
 
@@ -1218,8 +1200,7 @@ machine extract_case_field_refs_loop(
     scratch: @mutable AnalyzeScratch,
     st: @mutable ExtractState
 )
-    terminates?
-{
+    terminates? {
     transition remaining_cases == 0u64 {
         true -> {},
         false -> {
@@ -1251,8 +1232,7 @@ machine extract_case_fields_only_loop(
     scratch: @mutable AnalyzeScratch,
     st: @mutable ExtractState
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition remaining == 0u64 {
         true -> offset,
         false -> {
@@ -1292,8 +1272,7 @@ machine extract_decl_fields_for_row(
     st: @mutable ExtractState
 )
     requires type_count <= MAX_TYPES, id_count <= 16384u64
-    terminates?
-{
+    terminates? {
     transition {
         tag == |stype|::TAG_RECORD_PACKED || tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT || tag == |stype|::TAG_RECORD_ACCESS_VIEW || tag == |stype|::TAG_RECORD_ACCESSOR -> {
             mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
@@ -1340,8 +1319,7 @@ machine build_decl_specs_loop(
     st: @mutable ExtractState
 )
     requires type_count <= MAX_TYPES, id_count <= 16384u64, idx <= type_count
-    terminates?
-{
+    terminates? {
     transition idx >= type_count {
         true -> {},
         false -> {
@@ -1431,8 +1409,7 @@ machine extract_record_fields_scratch(
     st: @mutable ExtractState
 )
     requires type_count <= MAX_TYPES, id_count <= 16384u64, ordinal <= total_fields
-    terminates?
-{
+    terminates? {
     transition ordinal >= total_fields {
         true -> {},
         false -> {
@@ -1533,8 +1510,7 @@ machine push_seed(
     type_id: u64
 ) -> u64
     requires count <= seeds.length
-    ensures result <= seeds.length
-{
+    ensures result <= seeds.length {
     match type_id != 0u64 && count < seeds.length {
         true -> {
             seeds[count] = type_id;
@@ -1548,8 +1524,7 @@ machine collect_external_seeds(
     counts: |catalog|::ModuleSectionCounts,
     scratch: @mutable AnalyzeScratch
 ) -> u64
-    terminates?
-{
+    terminates? {
     mutable n: u64 = 0u64;
     n = seed_boundary_loop(0u64, counts.boundary_machine_count, scratch, n);
     n = seed_abi_loop(0u64, counts.calling_abi_signature_count, scratch, n);
@@ -1567,8 +1542,7 @@ machine seed_boundary_loop(
     scratch: @mutable AnalyzeScratch,
     n: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
         true -> n,
         false -> {
@@ -1589,8 +1563,7 @@ machine seed_abi_loop(
     scratch: @mutable AnalyzeScratch,
     n: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
         true -> n,
         false -> {
@@ -1611,8 +1584,7 @@ machine seed_tla_loop(
     scratch: @mutable AnalyzeScratch,
     n: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
         true -> n,
         false -> {
@@ -1631,8 +1603,7 @@ machine seed_native_layout_loop(
     scratch: @mutable AnalyzeScratch,
     n: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
         true -> n,
         false -> {
@@ -1653,8 +1624,7 @@ machine seed_access_view_loop(
     scratch: @mutable AnalyzeScratch,
     n: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition idx >= count || idx >= 256u64 || n > MAX_SEEDS {
         true -> n,
         false -> {
@@ -1673,8 +1643,7 @@ machine seed_access_lifecycle_loop(
     scratch: @mutable AnalyzeScratch,
     n: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition idx >= count || idx >= 256u64 || n > MAX_SEEDS {
         true -> n,
         false -> {
@@ -1691,8 +1660,7 @@ machine seed_opaque_loop(
     scratch: @mutable AnalyzeScratch,
     n: u64
 ) -> u64
-    terminates?
-{
+    terminates? {
     transition idx >= count || idx >= 256u64 || n > MAX_SEEDS {
         true -> n,
         false -> {
@@ -1716,8 +1684,7 @@ machine populate_machine_names_loop(
     text_used: u32
 ) -> u32
     requires mcount <= 512u64, id_count <= 16384u64, idx <= mcount
-    terminates?
-{
+    terminates? {
     transition idx >= mcount {
         true -> text_used,
         false -> {
@@ -1836,8 +1803,7 @@ machine skip_n_ops(
     semantic: @[u8],
     rem: u64
 ) -> u8
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1895,8 +1861,7 @@ machine read_case_targets_loop(
     ecount: u64
 ) -> u64
     requires ecount <= edge_targets.length
-    terminates?
-{
+    terminates? {
     transition rem == 0u64 {
         true -> ecount,
         false -> {
@@ -1952,8 +1917,7 @@ machine decode_terminator_edges(
     ecount: u64
 ) -> TermEdgeResult
     requires ecount <= edge_targets.length
-    terminates?
-{
+    terminates? {
     transition {
         ttag == 14u8 -> {
             let er: EdgeTargetRead = read_successor_edge_target(reader, semantic);
@@ -2058,8 +2022,7 @@ machine scan_machine_blocks_loop(
     scratch: @mutable AnalyzeScratch
 ) -> MachineGraphResult
     requires bcount <= MAX_BLOCKS, idx <= bcount, ecount <= MAX_EDGES
-    terminates?
-{
+    terminates? {
     transition idx == bcount {
         true -> {
             scratch.edge_offsets[bcount] = ecount;
@@ -2177,8 +2140,7 @@ machine find_block_slot_loop(
     target_id: u64
 ) -> u64
     requires bcount <= blk_ids.length, idx <= bcount
-    terminates by bcount - idx
-{
+    terminates by bcount - idx {
     match idx < bcount {
         false -> bcount,
         true ->
@@ -2196,8 +2158,7 @@ machine resolve_edge_targets_to_slots(
     scratch: @mutable AnalyzeScratch
 )
     requires ecount <= MAX_EDGES, bcount <= MAX_BLOCKS, idx <= ecount
-    terminates by ecount - idx
-{
+    terminates by ecount - idx {
     match idx < ecount {
         false -> {},
         true -> {
@@ -2220,8 +2181,7 @@ machine run_kosaraju_dfs(
     scratch: @mutable AnalyzeScratch
 ) -> DfsOutcome
     requires bcount <= MAX_BLOCKS, entry_idx < bcount
-    terminates?
-{
+    terminates? {
     clear_u8_loop(@mutable scratch.dfs_state[..], 0u64, bcount);
     scratch.dfs_state[entry_idx] = 1u8;
     scratch.dfs_stack_node[0u64] = entry_idx;
@@ -2235,8 +2195,7 @@ machine clear_u8_loop(
     count: u64
 )
     requires count <= buf.length, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -2252,8 +2211,7 @@ machine clear_u64_loop(
     count: u64
 )
     requires count <= buf.length, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -2269,8 +2227,7 @@ machine clear_bool_loop(
     count: u64
 )
     requires count <= buf.length, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -2288,8 +2245,7 @@ machine kosaraju_dfs_loop(
     scratch: @mutable AnalyzeScratch
 ) -> DfsOutcome
     requires bcount <= MAX_BLOCKS, sp <= MAX_BLOCKS
-    terminates?
-{
+    terminates? {
     transition sp == 0u64 {
         true -> DfsOutcome { finished_count: fin_count, has_back_edge: has_back },
         false -> {
@@ -2345,8 +2301,7 @@ machine build_reverse_edges(
     scratch: @mutable AnalyzeScratch
 )
     requires bcount <= MAX_BLOCKS, ecount <= MAX_EDGES
-    terminates?
-{
+    terminates? {
     clear_u64_loop(@mutable scratch.in_offsets[..], 0u64, bcount + 1u64);
     count_in_degrees_loop(0u64, ecount, bcount, scratch);
     prefix_sum_in_offsets_loop(0u64, bcount, scratch);
@@ -2361,8 +2316,7 @@ machine count_in_degrees_loop(
     scratch: @mutable AnalyzeScratch
 )
     requires ecount <= MAX_EDGES, bcount <= MAX_BLOCKS, idx <= ecount
-    terminates by ecount - idx
-{
+    terminates by ecount - idx {
     match idx < ecount {
         false -> {},
         true -> {
@@ -2390,8 +2344,7 @@ machine prefix_sum_in_offsets_loop(
     scratch: @mutable AnalyzeScratch
 )
     requires bcount <= MAX_BLOCKS, idx <= bcount
-    terminates by bcount - idx
-{
+    terminates by bcount - idx {
     match idx < bcount {
         false -> {},
         true -> {
@@ -2414,8 +2367,7 @@ machine copy_in_cursors_loop(
     scratch: @mutable AnalyzeScratch
 )
     requires bcount <= MAX_BLOCKS, idx <= bcount
-    terminates by bcount - idx
-{
+    terminates by bcount - idx {
     match idx < bcount {
         false -> {},
         true -> {
@@ -2433,8 +2385,7 @@ machine fill_in_sources_edge_loop(
     scratch: @mutable AnalyzeScratch
 )
     requires end_pos <= MAX_EDGES, pos <= end_pos, bcount <= MAX_BLOCKS
-    terminates by end_pos - pos
-{
+    terminates by end_pos - pos {
     match pos < end_pos {
         false -> {},
         true -> {
@@ -2463,8 +2414,7 @@ machine fill_in_sources_block_loop(
     scratch: @mutable AnalyzeScratch
 )
     requires bcount <= MAX_BLOCKS, src <= bcount
-    terminates?
-{
+    terminates? {
     match src < bcount {
         false -> {},
         true -> {
@@ -2486,8 +2436,7 @@ machine has_self_loop(
     scratch: @AnalyzeScratch
 ) -> bool
     requires end_pos <= MAX_EDGES, pos <= end_pos
-    terminates by end_pos - pos
-{
+    terminates by end_pos - pos {
     match pos < end_pos {
         false -> false,
         true ->
@@ -2507,8 +2456,7 @@ machine drain_scc_preds_loop(
     scratch: @mutable AnalyzeScratch
 ) -> u64
     requires end_pos <= MAX_EDGES, pos <= end_pos, bcount <= MAX_BLOCKS
-    terminates by end_pos - pos
-{
+    terminates by end_pos - pos {
     match pos < end_pos {
         false -> q_len,
         true -> {
@@ -2533,8 +2481,7 @@ machine expand_scc_bfs_loop(
     scratch: @mutable AnalyzeScratch
 ) -> u64
     requires bcount <= MAX_BLOCKS
-    terminates?
-{
+    terminates? {
     transition head >= tail || head >= MAX_BLOCKS {
         true -> tail,
         false -> {
@@ -2565,8 +2512,7 @@ machine fnv1a_hash_loop(
     hash: u64
 ) -> u64
     requires idx <= data.length
-    terminates by data.length - idx
-{
+    terminates by data.length - idx {
     transition idx >= data.length {
         true -> hash,
         false -> {
@@ -2588,8 +2534,7 @@ machine skip_u32_count_loop(
     semantic: @[u8],
     rem: u64
 ) -> u8
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2670,8 +2615,7 @@ machine read_param_value_ids_loop(
 ) -> u64
     requires count <= out_ids.length
     ensures result <= out_ids.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> count,
         false -> {
@@ -2706,8 +2650,7 @@ machine read_machine_scalar_param_ids(
     params_offset: u64,
     out_ids: @mutable [u64]
 ) -> u64
-    ensures result <= out_ids.length
-{
+    ensures result <= out_ids.length {
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: params_offset };
     let cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 17u64);
     transition cnt.status != |codec|::CODEC_OK {
@@ -2728,8 +2671,7 @@ machine find_param_ordinal_loop(
     target: u64
 ) -> ParamLookup
     requires count <= ids.length, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> ParamLookup { found: false, ordinal: 0u64 },
         false ->
@@ -2898,8 +2840,7 @@ machine scan_block_literals_loop(
 ) -> u64
     requires lit_count <= lits.length
     ensures result <= lits.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> lit_count,
         false -> {
@@ -2936,8 +2877,7 @@ machine collect_machine_literals_blocks_loop(
 ) -> u64
     requires bcount <= MAX_BLOCKS, bidx <= bcount, lit_count <= 2048u64
     ensures result <= 2048u64
-    terminates by bcount - bidx
-{
+    terminates by bcount - bidx {
     transition bidx >= bcount {
         true -> lit_count,
         false -> {
@@ -2962,8 +2902,7 @@ machine scan_block_claims_loop(
 ) -> u64
     requires param_count <= param_ids.length, lit_count <= 2048u64, claim_count <= 512u64
     ensures result <= 512u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> claim_count,
         false -> {
@@ -3016,8 +2955,7 @@ machine collect_machine_claims_blocks_loop(
 ) -> u64
     requires bcount <= MAX_BLOCKS, bidx <= bcount, param_count <= param_ids.length, lit_count <= 2048u64, claim_count <= 512u64
     ensures result <= 512u64
-    terminates by bcount - bidx
-{
+    terminates by bcount - bidx {
     transition bidx >= bcount {
         true -> claim_count,
         false -> {
@@ -3048,8 +2986,7 @@ machine collect_all_activation_claims_loop(
 ) -> u64
     requires mcount <= 512u64, midx <= mcount, claim_count <= 512u64
     ensures result <= 512u64
-    terminates?
-{
+    terminates? {
     transition midx >= mcount {
         true -> claim_count,
         false -> {
@@ -3107,8 +3044,7 @@ machine insert_u64_asc(
     val: u64
 )
     requires slot < buf.length
-    terminates by slot
-{
+    terminates by slot {
     transition slot == 0u64 {
         true -> {
             buf[0u64] = val;
@@ -3134,8 +3070,7 @@ machine sort_u64_asc_loop(
     count: u64
 )
     requires count <= buf.length, cur <= count
-    terminates by count - cur
-{
+    terminates by count - cur {
     transition cur >= count {
         true -> {},
         false -> {
@@ -3153,8 +3088,7 @@ machine copy_comp_block_ids_loop(
     scratch: @mutable AnalyzeScratch
 )
     requires comp_size <= MAX_BLOCKS, idx <= comp_size, bcount <= MAX_BLOCKS
-    terminates by comp_size - idx
-{
+    terminates by comp_size - idx {
     transition idx >= comp_size {
         true -> {},
         false -> {
@@ -3181,8 +3115,7 @@ machine read_call_scalar_args_loop(
 ) -> u64
     requires used <= args_buf.length
     ensures result <= args_buf.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> used,
         false -> {
@@ -3222,8 +3155,7 @@ machine peek_call_op(
     args_used: u64
 ) -> CallPeek
     requires args_used <= args_buf.length
-    ensures result.next_args_used <= args_buf.length
-{
+    ensures result.next_args_used <= args_buf.length {
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: payload_off };
     let cid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
     transition cid.status != |codec|::CODEC_OK {
@@ -3376,8 +3308,7 @@ machine find_machine_index_by_id(
     target_id: u64
 ) -> u64
     requires mcount <= machines.length, idx <= mcount
-    terminates by mcount - idx
-{
+    terminates by mcount - idx {
     transition idx >= mcount {
         true -> mcount,
         false ->
@@ -3395,8 +3326,7 @@ machine find_boundary_index_by_id(
     target_id: u64
 ) -> u64
     requires bcount <= boundaries.length, idx <= bcount
-    terminates by bcount - idx
-{
+    terminates by bcount - idx {
     transition idx >= bcount {
         true -> bcount,
         false ->
@@ -3417,8 +3347,7 @@ machine resolve_call_declared_path(
     text_used: u32,
     scratch: @mutable AnalyzeScratch
 ) -> |model|::AppendTextOutcome
-    requires mcount <= 512u64, boundary_count <= 512u64, id_count <= 16384u64
-{
+    requires mcount <= 512u64, boundary_count <= 512u64, id_count <= 16384u64 {
     let decl_id: u32 = match is_boundary {
         true -> {
             let bidx: u64 = find_boundary_index_by_id(@scratch.tables.boundary_machines[..], 0u64, boundary_count, callee_id);
@@ -3502,8 +3431,7 @@ machine extract_block_alloc_sites_loop(
     requires mcount <= 512u64, boundary_count <= 512u64, id_count <= 16384u64
     requires st.site_count <= 512u64, st.args_used <= 2048u64
     ensures result.site_count <= 512u64, result.args_used <= 2048u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> st,
         false -> {
@@ -3646,8 +3574,7 @@ machine extract_cycle_alloc_sites_loop(
     requires mcount <= 512u64, boundary_count <= 512u64, id_count <= 16384u64
     requires st.site_count <= 512u64, st.args_used <= 2048u64
     ensures result.site_count <= 512u64, result.args_used <= 2048u64
-    terminates by comp_size - cidx
-{
+    terminates by comp_size - cidx {
     transition cidx >= comp_size {
         true -> st,
         false -> {
@@ -3691,8 +3618,7 @@ machine skip_qual_path_segments_loop(
     semantic: @[u8],
     rem: u64
 ) -> u8
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3716,8 +3642,7 @@ machine skip_path_qual_list_loop(
     semantic: @[u8],
     rem: u64
 ) -> u8
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3757,8 +3682,7 @@ machine record_place_type(
     tid: u64
 ) -> u64
     requires pcount <= 1024u64, place_ids.length >= 1024u64, place_types.length >= 1024u64
-    ensures result <= 1024u64
-{
+    ensures result <= 1024u64 {
     match pid != 0u64 && tid != 0u64 && pcount < 1024u64 {
         true -> {
             place_ids[pcount] = pid;
@@ -3779,8 +3703,7 @@ machine read_structural_param_places_loop(
 ) -> u64
     requires pcount <= 1024u64, place_ids.length >= 1024u64, place_types.length >= 1024u64
     ensures result <= 1024u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> pcount,
         false -> {
@@ -3833,8 +3756,7 @@ machine read_block_scalar_param_ids_loop(
 ) -> u64
     requires used <= 2048u64, out_ids.length >= 2048u64
     ensures result <= 2048u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> used,
         false -> {
@@ -3874,8 +3796,7 @@ machine collect_op_result_places_loop(
 ) -> u64
     requires pcount <= 1024u64, place_ids.length >= 1024u64, place_types.length >= 1024u64
     ensures result <= 1024u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> pcount,
         false -> {
@@ -3908,8 +3829,7 @@ machine collect_blocks_places_and_params_loop(
 ) -> PlaceParamState
     requires bcount <= MAX_BLOCKS, bidx <= bcount, st.pcount <= 1024u64, st.bparam_used <= 2048u64
     ensures result.pcount <= 1024u64, result.bparam_used <= 2048u64
-    terminates by bcount - bidx
-{
+    terminates by bcount - bidx {
     transition bidx >= bcount {
         true -> {
             scratch.blk_param_offsets[bcount] = st.bparam_used;
@@ -3976,8 +3896,7 @@ machine collect_machine_places_and_block_params(
     scratch: @mutable AnalyzeScratch
 ) -> u64
     requires midx < 512u64, bcount <= MAX_BLOCKS
-    ensures result <= 1024u64
-{
+    ensures result <= 1024u64 {
     let c: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
     let p0: u64 = match c.contract.result_tag == 2u8 {
         true ->
@@ -4014,8 +3933,7 @@ machine lookup_place_type_loop(
     target: u64
 ) -> u64
     requires pcount <= place_ids.length, pcount <= place_types.length, idx <= pcount
-    terminates by pcount - idx
-{
+    terminates by pcount - idx {
     transition idx >= pcount {
         true -> 0u64,
         false ->
@@ -4034,8 +3952,7 @@ machine find_structural_type_idx_loop(
 ) -> u64
     requires tcount <= types.length, idx <= tcount
     ensures result <= tcount
-    terminates by tcount - idx
-{
+    terminates by tcount - idx {
     transition idx >= tcount {
         true -> tcount,
         false ->
@@ -4059,8 +3976,7 @@ machine type_is_borrowed_descriptor(
     tcount: u64,
     type_id: u64
 ) -> bool
-    requires tcount <= types.length
-{
+    requires tcount <= types.length {
     let idx: u64 = find_structural_type_idx_loop(types, 0u64, tcount, type_id);
     transition idx >= tcount {
         true -> false,
@@ -4094,8 +4010,7 @@ machine find_field_struct_type_by_identity_loop(
     target_ident: u32
 ) -> u64
     requires end <= field_identities.length, end <= field_struct_types.length, end <= field_specs.length, idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> 0u64,
         false ->
@@ -4114,8 +4029,7 @@ machine find_live_field_id_by_identity_loop(
     target_ident: u32
 ) -> u64
     requires end <= field_identities.length, end <= field_specs.length, idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> 0u64,
         false ->
@@ -4133,8 +4047,7 @@ machine find_live_field_id_by_id_loop(
     target_id: u64
 ) -> u64
     requires end <= field_specs.length, idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> 0u64,
         false ->
@@ -4151,8 +4064,7 @@ machine resolve_live_field_by_identity(
     field_ident: u32,
     scratch: @AnalyzeScratch
 ) -> u64
-    requires tcount <= MAX_TYPES
-{
+    requires tcount <= MAX_TYPES {
     let idx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, elem_type_id);
     transition idx >= tcount {
         true -> 0u64,
@@ -4180,8 +4092,7 @@ machine resolve_live_field_by_id(
     field_id: u64,
     scratch: @AnalyzeScratch
 ) -> u64
-    requires tcount <= MAX_TYPES
-{
+    requires tcount <= MAX_TYPES {
     let idx: u64 = find_structural_type_idx_loop(@scratch.tables.structural_types[..], 0u64, tcount, elem_type_id);
     transition idx >= tcount {
         true -> 0u64,
@@ -4212,8 +4123,7 @@ machine walk_prefix_type_from_wire_loop(
     scratch: @AnalyzeScratch
 ) -> u64
     requires tcount <= MAX_TYPES
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 || cur_type == 0u64 {
         true -> cur_type,
         false -> {
@@ -4279,8 +4189,7 @@ machine resolve_collection_element_from_wire(
     tcount: u64,
     scratch: @AnalyzeScratch
 ) -> u64
-    requires pcount <= 1024u64, tcount <= MAX_TYPES
-{
+    requires pcount <= 1024u64, tcount <= MAX_TYPES {
     let root_ty: u64 = lookup_place_type_loop(@scratch.place_ids[..], @scratch.place_types[..], 0u64, pcount, root_place);
     transition root_ty == 0u64 {
         true -> 0u64,
@@ -4335,8 +4244,7 @@ machine read_path_segs_loop(
 ) -> PathSegRead
     requires used <= 2048u64, segs.length >= 2048u64
     ensures result.next_seg <= 2048u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> PathSegRead {
                 ok: true,
@@ -4407,8 +4315,7 @@ machine read_path_into_acc_segs(
     seg_used: u64
 ) -> PathSegRead
     requires seg_used <= 2048u64, segs.length >= 2048u64
-    ensures result.next_seg <= 2048u64
-{
+    ensures result.next_seg <= 2048u64 {
     let cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, semantic, 1u64);
     transition cnt.status != |codec|::CODEC_OK || cnt.value > 2048u64 - seg_used {
         true -> PathSegRead {
@@ -4443,8 +4350,7 @@ machine find_first_idx_seg_rel(
 ) -> u64
     requires start <= segs.length, count <= segs.length - start, pos <= count
     ensures result <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     transition pos >= count {
         true -> count,
         false -> {
@@ -4487,8 +4393,7 @@ machine record_fields_has_structural_loop(
     semantic: @[u8],
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> false,
         false -> {
@@ -4580,8 +4485,7 @@ machine resolve_seg_field_id(
     rel_idx: u64,
     scratch: @AnalyzeScratch
 ) -> u64
-    requires tcount <= MAX_TYPES
-{
+    requires tcount <= MAX_TYPES {
     transition seg_start > 2048u64 || rel_idx > 2048u64 {
         true -> 0u64,
         false -> {
@@ -4608,8 +4512,7 @@ machine decode_sparse_access_op(
     scratch: @mutable AnalyzeScratch
 ) -> SparseOpDecodeOutcome
     requires pcount <= 1024u64, tcount <= MAX_TYPES, seg_used <= 2048u64
-    ensures result.next_seg <= 2048u64
-{
+    ensures result.next_seg <= 2048u64 {
     let tag: u8 = hdr.op_tag;
     transition {
         tag == 84u8 -> {
@@ -5019,8 +4922,7 @@ machine extract_sparse_block_ops_loop(
     requires st.scalar_op_count <= 1024u64, st.param_fwd_count <= 2048u64
     ensures result.blk_count <= 256u64, result.op_count <= 1024u64, result.seg_count <= 2048u64
     ensures result.scalar_op_count <= 1024u64, result.param_fwd_count <= 2048u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 || !st.ok {
         true -> st,
         false -> {
@@ -5109,8 +5011,7 @@ machine check_struct_args_nonempty_loop(
     rem: u64,
     found_nonempty: bool
 ) -> StructArgsNonemptyCheck
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> StructArgsNonemptyCheck { status: |codec|::CODEC_OK, has_nonempty: found_nonempty },
         false -> {
@@ -5155,8 +5056,7 @@ machine record_edge_param_fwds_loop(
 ) -> u64
     requires arg_idx <= arg_count, pf_used <= 2048u64, fwds.length >= 2048u64, blk_param_ids.length >= 2048u64
     ensures result <= 2048u64
-    terminates by arg_count - arg_idx
-{
+    terminates by arg_count - arg_idx {
     transition arg_idx >= arg_count {
         true -> pf_used,
         false -> {
@@ -5207,8 +5107,7 @@ machine decode_sparse_successor_edge(
     scratch: @mutable AnalyzeScratch
 ) -> EdgeSparseOutcome
     requires bcount <= MAX_BLOCKS, pf_used <= 2048u64
-    ensures result.next_pf <= 2048u64
-{
+    ensures result.next_pf <= 2048u64 {
     let eid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let tid: |wire|::ReadU64Result = match eid.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, semantic),
@@ -5287,8 +5186,7 @@ machine extract_cycle_sparse_loop(
     requires st.scalar_op_count <= 1024u64, st.param_fwd_count <= 2048u64
     ensures result.blk_count <= 256u64, result.op_count <= 1024u64, result.seg_count <= 2048u64
     ensures result.scalar_op_count <= 1024u64, result.param_fwd_count <= 2048u64
-    terminates by comp_size - cidx
-{
+    terminates by comp_size - cidx {
     transition cidx >= comp_size || !st.ok {
         true -> st,
         false -> {
@@ -5424,8 +5322,7 @@ machine count_machine_cycles_loop(
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64
     requires lit_count <= 2048u64, claim_count <= 512u64, place_count <= 1024u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
-    terminates?
-{
+    terminates? {
     transition rem == 0u64 {
         true -> ps,
         false -> {
@@ -5638,8 +5535,7 @@ machine analyze_single_machine_cycles(
 ) -> CyclePassState
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, claim_count <= 512u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
-    terminates?
-{
+    terminates? {
     let m: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: m.body.blocks_start };
     let bcnt_r: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 30u64);
@@ -5717,8 +5613,7 @@ machine analyze_all_machine_cycles_loop(
 ) -> CyclePassState
     requires mcount <= 512u64, idx <= mcount, boundary_count <= 512u64, id_count <= 16384u64, claim_count <= 512u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
-    terminates?
-{
+    terminates? {
     transition idx >= mcount {
         true -> ps,
         false -> {
@@ -5741,8 +5636,7 @@ machine read_arg_into(
     arg_index: u64,
     buf: @mutable [u8]
 ) -> ArgReadResult
-    reaches |process|::ProcessArguments
-{
+    reaches |process|::ProcessArguments {
     match |argv|::ProcessArgumentReader::read_argument(arg_index, buf) {
         |argv|::ArgumentRead::Ok { length } ->
             match length <= buf.length {
@@ -5759,8 +5653,7 @@ machine execute_analyze(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     // 1. Resolve target name (default: linux_x86_64)
     let target_read: ArgReadResult = match req.has_target {
         true -> read_arg_into(req.target_arg_index, @mutable ws.scratch.target_buf[..]),
@@ -5881,8 +5774,7 @@ machine run_analysis_on_module(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let sem_start: u64 = summary.sections.semantic_start;
     let sem_len: u64 = summary.sections.semantic_len;
     let type_count: u64 = summary.counts.structural_type_count;
@@ -6175,8 +6067,7 @@ machine clear_type_shapes_loop(
     count: u64
 )
     requires count <= shapes.length, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -6190,8 +6081,7 @@ machine write_err_u64(
     val: u64
 )
     reaches |process|::StandardError
-    terminates?
-{
+    terminates? {
     mutable digits: [u8; 24];
     let count: u64 = match val == 0u64 {
         true -> {
@@ -6216,8 +6106,7 @@ machine emit_analysis_metrics_trace(
     finding_count: u64
 )
     reaches |process|::StandardError
-    terminates?
-{
+    terminates? {
     let boundary_flow: |report_metrics|::BoundaryFlowKind = |report_metrics|::classify_boundary_flow(true, wrote_wire);
     let emits_rate: bool = |report_metrics|::should_emit_boundary_rate(true, input_bytes, 1u64);
     let rate_units: u64 = |report_metrics|::compute_units_per_second(input_bytes, 1u64);
@@ -6244,8 +6133,7 @@ machine emit_wire_report(
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let wread: ArgReadResult = read_arg_into(wire_arg_index, @mutable scratch.wire_path_buf[..]);
     let wlen: u64 = wread.len;
     transition !wread.ok || wlen > scratch.wire_path_buf.length {
@@ -6320,8 +6208,7 @@ machine run_artifact_in_slots(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     match slots.length >= 1u64 {
         true -> blocks? execute_analyze(req, @mutable slots[0u64]),
         false -> 1i32
@@ -6335,8 +6222,7 @@ public machine run_artifact(
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates?
-{
+    terminates? {
     let raw_size: u64 = size_of::<AnalyzeWorkspace>();
     let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
     transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
@@ -6405,8 +6291,7 @@ machine resolve_source_target(
     req: |args|::AnalyzeRequest,
     target_buf: @mutable [u8]
 ) -> SourceTargetSelection
-    reaches |process|::ProcessArguments + |process|::StandardError
-{
+    reaches |process|::ProcessArguments + |process|::StandardError {
     transition !req.has_target {
         true -> {
             let host_profile: u8 = |hosted|::HostTarget::profile();
@@ -6477,8 +6362,7 @@ machine count_source_lines(
         total: u64
     ) -> u64
         requires index <= bytes.length
-        terminates by bytes.length - index
-    {
+        terminates by bytes.length - index {
         transition index == bytes.length {
             true -> total,
             false ->
@@ -6496,8 +6380,7 @@ machine report_source_check_refusal(
     workspace: @|frontend|::Stage06Workspace,
     verbose: bool
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let fallback: @[u8] = "could not check the selected source";
     match check {
         |project|::SourceCheck::Finished { outcome, position } ->
@@ -6546,8 +6429,7 @@ machine publish_and_analyze_checked(
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
     custody.requested_target_id = target_selection.profile as u32;
     custody.selection_target_id = target_selection.profile as u32;
@@ -6616,8 +6498,7 @@ machine compile_and_analyze_source(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: req.verbose };
     let source_lines: u64 = count_source_lines(source);
     |bound|::begin(@mutable ws.bound);
@@ -6726,8 +6607,7 @@ machine analyze_build_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? |project|::retain_build(
             command,
             display_path,
@@ -6806,8 +6686,7 @@ machine execute_analyze_source(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let target_selection: SourceTargetSelection = resolve_source_target(req, @mutable ws.analysis.scratch.target_buf[..]);
     transition target_selection.profile == |targets|::PROFILE_NONE {
         true -> 1i32,
@@ -6904,8 +6783,7 @@ machine copy_bytes_into(
     index: u64
 )
     requires source.length <= destination.length && index <= source.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     transition index == source.length {
         true -> {},
         false -> {
@@ -6924,8 +6802,7 @@ machine run_source_in_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     match slots.length >= 1u64 {
         true -> blocks? execute_analyze_source(inventory, req, @mutable slots[0u64]),
         false -> 1i32
@@ -6940,8 +6817,7 @@ public machine run_source(
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates?
-{
+    terminates? {
     let raw_size: u64 = size_of::<SourceAnalyzeWorkspace>();
     let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
     transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {

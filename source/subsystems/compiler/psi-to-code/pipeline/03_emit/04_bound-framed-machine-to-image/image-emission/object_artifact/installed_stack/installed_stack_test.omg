@@ -8,16 +8,14 @@ public trait InstalledStackTests {
 public data InstalledStackTestFn = machine() crashes? Trap;
 
 public machine run_installed_stack_test<const Test: InstalledStackTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_effects_resolution_and_fault_surface()
     satisfies InstalledStackTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Effects resolution: ordinary, conditional, jump, missing, competing.
     let r_ord: |ist|::EffectsResolution = |ist|::resolve_instruction_effects(true, |ist|::TRAP_NEVER, |ist|::BRANCH_NONE, 0u64);
     assert_true(r_ord.status == |ist|::STATUS_OK && r_ord.source_kind == |ist|::SOURCE_ENCODED && r_ord.trap_behavior == |ist|::TRAP_NEVER);
@@ -79,8 +76,7 @@ public machine test_effects_resolution_and_fault_surface()
 
 public machine test_root_reserve_and_provision()
     satisfies InstalledStackTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|ist|::ArrivalReserveRow; 3] = [
         |ist|::ArrivalReserveRow {
             is_root_source_body: false,
@@ -129,8 +125,7 @@ public machine test_root_reserve_and_provision()
 
 public machine test_unique_installed_machine_soa()
     satisfies InstalledStackTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense 1-based prefix hits direct probe; sparse tail uses binary search; duplicate at probe rejects.
     let dense: [u64; 4] = [1u64, 2u64, 3u64, 10u64];
     let sorted: bool = |ist|::installed_machines_sorted(@dense[..]);

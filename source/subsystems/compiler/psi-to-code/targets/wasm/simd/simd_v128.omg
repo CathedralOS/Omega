@@ -262,8 +262,7 @@ machine copy_imm_bytes_loop(
     byte_count: u64
 ) -> |leb|::EncodeResult
     requires byte_count <= imm_bytes.length && byte_index <= byte_count && out_cursor <= out_bytes.length
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     transition byte_index < byte_count {
         false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
         _ ->
@@ -288,8 +287,7 @@ public machine encode_prefixed_op(
     start_cursor: u64,
     op: WasmPrefixedOp
 ) -> |leb|::EncodeResult
-    requires start_cursor <= out_bytes.length
-{
+    requires start_cursor <= out_bytes.length {
     let valid_prefix: bool = (op.prefix == |am|::PREFIX_MISC_FC) || (op.prefix == PREFIX_SIMD_FD) || (op.prefix == |am|::PREFIX_ATOMICS_FE);
     match valid_prefix && (op.imm.byte_len <= 16u8) {
         false -> |leb|::EncodeResult {
@@ -335,8 +333,7 @@ public machine encode_memory_init_op(
     start_cursor: u64,
     data_segment_index: u32
 ) -> |leb|::EncodeResult
-    requires start_cursor <= out_bytes.length
-{
+    requires start_cursor <= out_bytes.length {
     match start_cursor < out_bytes.length {
         false -> |leb|::EncodeResult {
                 status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
@@ -378,8 +375,7 @@ public machine encode_data_drop_op(
     start_cursor: u64,
     data_segment_index: u32
 ) -> |leb|::EncodeResult
-    requires start_cursor <= out_bytes.length
-{
+    requires start_cursor <= out_bytes.length {
     match start_cursor < out_bytes.length {
         false -> |leb|::EncodeResult {
                 status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
@@ -408,8 +404,7 @@ machine push_wasm_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
@@ -429,8 +424,7 @@ public machine emit_addr_offset_const(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_wasm_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, addr_local));
     match !r1.ok || byte_offset == 0u64 {
         true -> r1,
@@ -470,8 +464,7 @@ public machine emit_addr_scaled_offset(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_wasm_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, addr_local));
     match r1.ok {
         false -> r1,

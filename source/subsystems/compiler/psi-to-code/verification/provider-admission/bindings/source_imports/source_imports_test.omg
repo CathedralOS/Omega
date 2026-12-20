@@ -10,8 +10,7 @@ public data SourceImportsTestFn = machine() crashes? Trap reaches none;
 
 public machine run_source_imports_test<const Test: SourceImportsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,28 +18,26 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
 
 machine make_valid_source_imports_input(
 ) -> |si|::SourceImportsInput
-    reaches none
-{
+    reaches none {
     mutable inp: |si|::SourceImportsInput;
 
     // Unsorted boundaries: 20 (import w/ callback), 10 (syscall + darwin clock), 30 (native binding w/ callback)
@@ -221,8 +218,7 @@ machine make_valid_source_imports_input(
 public machine test_source_imports_happy_and_bindings()
     satisfies SourceImportsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Empty fast path
     mutable empty_inp: |si|::SourceImportsInput;
     let r_empty: |si|::SourceImportsResult = |si|::derive_source_evaluated_mechanisms(@empty_inp);
@@ -278,8 +274,7 @@ public machine test_source_imports_happy_and_bindings()
 public machine test_source_imports_callbacks()
     satisfies SourceImportsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Callback site resolves to 0 or 2 abstract boundary calls refused
     mutable zero_site: |si|::SourceImportsInput = make_valid_source_imports_input();
     zero_site.callbacks[0].terminal_operation = 999;
@@ -379,8 +374,7 @@ machine fill_unbounded_source_imports_fixture(
         && plan_rows.length >= 20
         && externals.length >= 18
         && callbacks.length >= 20
-    terminates by 20 - i
-{
+    terminates by 20 - i {
     transition i < 20 {
         true -> {
             let rev_idx: u64 = 19 - i;
@@ -483,8 +477,7 @@ machine fill_extra_noop_ops(
     i: u64
 )
     requires i >= 20 && i <= 36 && ops.length >= 36
-    terminates by 36 - i
-{
+    terminates by 36 - i {
     transition i < 36 {
         true -> {
             ops[i] = |si|::PlanOp {
@@ -502,8 +495,7 @@ machine fill_extra_noop_ops(
 public machine test_unbounded_source_imports_derivation()
     satisfies SourceImportsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable boundaries: [|si|::BoundaryInfo; 20];
     mutable ops: [|si|::PlanOp; 36];
     mutable targets: [|si|::RequirementTarget; 20];
@@ -676,8 +668,7 @@ public machine test_unbounded_source_imports_derivation()
 public machine test_strictly_sorted_fast_paths_and_repeated_ops()
     satisfies SourceImportsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable boundaries: [|si|::BoundaryInfo; 24];
     mutable ops: [|si|::PlanOp; 48];
     mutable targets: [|si|::RequirementTarget; 22];
@@ -743,8 +734,7 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
             && targets_out.length == 22u64
             && plans_out.length == 22u64
             && exts_out.length == 22u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             false -> done(),
             true -> {
@@ -817,8 +807,7 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
 public machine test_buffered_demanded_heapsort_compaction_and_capacity()
     satisfies SourceImportsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable boundaries: [|si|::BoundaryInfo; 24];
     mutable ops: [|si|::PlanOp; 72];
     mutable targets: [|si|::RequirementTarget; 24];
@@ -907,8 +896,7 @@ public machine test_buffered_demanded_heapsort_compaction_and_capacity()
             && targets_out.length == 24u64
             && plans_out.length == 24u64
             && exts_out.length == 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             false -> {},
             true -> {

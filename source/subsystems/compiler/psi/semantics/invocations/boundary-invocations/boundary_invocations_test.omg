@@ -12,8 +12,7 @@ public trait PsiSemanticsBoundaryInvocationsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine owned_receipt_write_effect_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(effect(true, true, true, true) == |bnd|::EFFECT_CHECKED_PROVIDER);
     assert_true(effect(false, true, true, true) == |bnd|::EFFECT_OPAQUE);
     assert_true(effect(true, false, true, true) == |bnd|::EFFECT_OPAQUE);
@@ -64,8 +62,7 @@ public machine owned_receipt_write_effect_test()
 
 public machine boundary_write_effect_classification_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pure run custody with empty ceiling & owned args -> EFFECT_NONE even with completion receipts.
     assert_true(|bnd|::classify_boundary_write_effect(
         true,
@@ -184,8 +181,7 @@ public machine boundary_write_effect_classification_test()
 
 public machine boundary_completion_and_provider_consensus_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let args_ok: [|bnd|::CompletionArgRow; 2] = [
         |bnd|::CompletionArgRow {
             actual_access: |bnd|::ACCESS_SHARED_BORROW,
@@ -228,8 +224,7 @@ public machine boundary_completion_and_provider_consensus_test()
 
 public machine prepared_owner_transfer_and_park_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|po|::transfer_argument_forwarding(|po|::XFER_PREPARE, 0u64, false) == |po|::SLOT_FORWARD);
     assert_true(|po|::transfer_argument_forwarding(|po|::XFER_PREPARE, 2u64, false) == |po|::SLOT_INVALID);
     assert_true(|po|::transfer_argument_forwarding(|po|::XFER_STEP, 0u64, true) == |po|::SLOT_FORWARD);
@@ -255,8 +250,7 @@ public machine prepared_owner_transfer_and_park_test()
 
 public machine boundary_invocations_fail_closed_tags_and_flags_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unknown accessor_kind (>= 3) must fail closed to EFFECT_OPAQUE even when plain_read_only_ok is true.
     assert_true(|bnd|::classify_boundary_write_effect(
         true,
@@ -294,8 +288,7 @@ public machine boundary_invocations_fail_closed_tags_and_flags_test()
 
 public machine test_wired_boundary_invocations_entrypoints()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let one: [|bnd|::ProviderChoiceRow; 1] = [|bnd|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 9u32 }];
     let two: [|bnd|::ProviderChoiceRow; 2] = [
         |bnd|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 9u32 },

@@ -43,8 +43,7 @@ machine read_le_u32(
     off: u64
 ) -> u32
     requires buf.length >= 4u64 && off <= buf.length - 4u64
-    reaches none
-{
+    reaches none {
     |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64])
 }
 
@@ -53,8 +52,7 @@ machine read_le_u64(
     off: u64
 ) -> u64
     requires buf.length >= 8u64 && off <= buf.length - 8u64
-    reaches none
-{
+    reaches none {
     |cb|::u64_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64], buf[off + 4u64], buf[off + 5u64], buf[off + 6u64], buf[off + 7u64])
 }
 
@@ -64,8 +62,7 @@ machine put_le_u32(
     v: u32
 )
     requires dst.length >= 4u64 && off <= dst.length - 4u64
-    reaches none
-{
+    reaches none {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
     dst[off] = b[0];
     dst[off + 1u64] = b[1];
@@ -79,8 +76,7 @@ machine put_le_u64(
     v: u64
 )
     requires dst.length >= 8u64 && off <= dst.length - 8u64
-    reaches none
-{
+    reaches none {
     let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
     dst[off] = b[0];
     dst[off + 1u64] = b[1];
@@ -101,8 +97,7 @@ public machine validate_call_site(
     reloc_offset: u64,
     byte_width: u64
 ) -> CallSiteResult
-    reaches none
-{
+    reaches none {
     match byte_width != 4u64 || text.length < 4u64 || reloc_offset > text.length - 4u64 {
         true -> CallSiteResult {
                 status: RELOC_ERR_INVALID,
@@ -168,8 +163,7 @@ public machine validate_general_slot(
     offset: u64,
     byte_width: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match byte_width != 8u64 || (offset & 7u64) != 0u64 || data_len < 8u64 || offset > data_len - 8u64 {
         true -> RELOC_ERR_INVALID,
         false -> RELOC_OK
@@ -183,8 +177,7 @@ public machine encode_rela_table(
     entries: @[ElfRelaEntry]
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    reaches none
-{
+    reaches none {
     loop (out, pos, entries, 0u64)
 
     machine loop(
@@ -195,8 +188,7 @@ public machine encode_rela_table(
     ) -> |cb|::WriteResult
         requires pos <= out.length && idx <= entries.length
         reaches none
-        terminates by entries.length - idx
-    {
+        terminates by entries.length - idx {
         transition idx < entries.length {
             false -> |cb|::WriteResult { ok: true, next_pos: pos },
             true ->
@@ -233,8 +225,7 @@ public machine apply_elf_fixup(
     source_address: u64,
     target_address: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match kind == FIXUP_ABSOLUTE64 {
         true ->
             match buf.length < 8u64 || offset > buf.length - 8u64 {
@@ -288,8 +279,7 @@ public machine apply_elf_fixup(
         target_address: u64
     ) -> u8
         requires buf.length >= 4u64 && offset <= buf.length - 4u64
-        reaches none
-    {
+        reaches none {
         match kind {
             0u8 ->
                 match source_address > 18446744073709551611u64 {
@@ -486,8 +476,7 @@ public data DynamicTargetAddresses [copy] {
 public machine check_call_sites_non_overlapping(
     sorted_sites: @[DirectCallSiteSpan]
 ) -> u8
-    reaches none
-{
+    reaches none {
     scan_sites(sorted_sites, 0u64, false, 0u64)
 
     machine scan_sites(
@@ -498,8 +487,7 @@ public machine check_call_sites_non_overlapping(
     ) -> u8
         requires site_index <= sorted_sites.length
         reaches none
-        terminates by sorted_sites.length - site_index
-    {
+        terminates by sorted_sites.length - site_index {
         transition site_index < sorted_sites.length {
             false -> RELOC_OK,
             true -> {
@@ -526,8 +514,7 @@ public machine check_call_sites_non_overlapping(
 public machine check_general_relocations_non_overlapping(
     sorted_offsets: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     scan_slots(sorted_offsets, 0u64, false, 0u64)
 
     machine scan_slots(
@@ -538,8 +525,7 @@ public machine check_general_relocations_non_overlapping(
     ) -> u8
         requires slot_index <= sorted_offsets.length
         reaches none
-        terminates by sorted_offsets.length - slot_index
-    {
+        terminates by sorted_offsets.length - slot_index {
         transition slot_index < sorted_offsets.length {
             false -> RELOC_OK,
             true -> {
@@ -566,8 +552,7 @@ public machine patch_binding_ordinal_bytes(
     operands: @[EncodedImportOperandSpec],
     logical_ordinal: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     match arch == |tp|::ARCH_X86_64 {
         true ->
             match logical_ordinal > 2147483647u32 {
@@ -591,8 +576,7 @@ public machine patch_binding_ordinal_bytes(
     ) -> u8
         requires operand_index <= operands.length
         reaches none
-        terminates by operands.length - operand_index
-    {
+        terminates by operands.length - operand_index {
         transition operand_index < operands.length {
             true -> {
                 let operand: EncodedImportOperandSpec = operands[operand_index];
@@ -626,8 +610,7 @@ public machine patch_binding_ordinal_bytes(
     ) -> u8
         requires operand_index <= operands.length
         reaches none
-        terminates by operands.length - operand_index
-    {
+        terminates by operands.length - operand_index {
         transition operand_index < operands.length {
             true ->
                 match operands[operand_index].operand_target == OPERAND_TARGET_BINDING_ORDINAL {
@@ -646,8 +629,7 @@ public machine classify_plt_operand_fixup(
     is_entry_stub: bool,
     logical_ordinal: u32
 ) -> PltOperandFixupResult
-    reaches none
-{
+    reaches none {
     match operand.operand_target == OPERAND_TARGET_BINDING_ORDINAL {
         true ->
             match !is_entry_stub || operand.operand_kind != OPERAND_KIND_X86_SIGNED_ORDINAL32 {
@@ -739,8 +721,7 @@ public machine classify_plt_operand_fixup(
 
     machine invalid_result(
     ) -> PltOperandFixupResult
-        reaches none
-    {
+        reaches none {
         PltOperandFixupResult {
             status: RELOC_ERR_INVALID,
             skip_operand: false,
@@ -761,8 +742,7 @@ public machine resolve_fixup_target_address(
     image_section: u8,
     image_byte_offset: u64
 ) -> FixupAddressResult
-    reaches none
-{
+    reaches none {
     match target_kind {
         0u8 -> FixupAddressResult { status: RELOC_OK, address: addresses.dynamic_address },
         1u8 -> FixupAddressResult { status: RELOC_OK, address: addresses.plt_address },
@@ -856,8 +836,7 @@ public machine encode_got_plt_initial_words(
     addresses: DynamicTargetAddresses,
     plt_entry_offsets: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match plt_entry_offsets.length > 1000000u64 {
         true -> RELOC_ERR_RANGE,
         false -> {
@@ -898,8 +877,7 @@ public machine encode_got_plt_initial_words(
         requires slot_index <= plt_entry_offsets.length
         requires word_offset <= got_plt.length
         reaches none
-        terminates by plt_entry_offsets.length - slot_index
-    {
+        terminates by plt_entry_offsets.length - slot_index {
         transition slot_index < plt_entry_offsets.length {
             true ->
                 match got_plt.length - word_offset < ELF64_GOT_WORD_SIZE {

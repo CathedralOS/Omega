@@ -10,25 +10,24 @@ public trait PsiSemanticsDescriptorLoanChoicesTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_returned_loan_family_bitmask_and_overflow_validation()
     satisfies PsiSemanticsDescriptorLoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable overflow_sources: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // Valid complete family with 3 distinct sources (including one >= 64 overflow source).
@@ -111,8 +110,7 @@ public machine test_returned_loan_family_bitmask_and_overflow_validation()
 
 public machine test_element_loans_normalization_and_predecessor_selection()
     satisfies PsiSemanticsDescriptorLoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable loans: [u64; 6] = [42u64, 7u64, 19u64, 7u64, 42u64, 3u64];
     let unique_count: u64 = |loan_choices|::normalize_element_loans(@mutable loans[..]);
     require_true(unique_count == 4u64);
@@ -141,8 +139,7 @@ public machine test_element_loans_normalization_and_predecessor_selection()
 
 public machine test_inductive_grounding_accepts_rooted_loops_and_rejects_cycles()
     satisfies PsiSemanticsDescriptorLoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Grounded loop: node 0 is Loan (base), node 1 is Arrivals(0, 2), node 2 is Arrivals(1).
     let grounded_nodes: [|loan_choices|::LoanChoiceNode; 3] = [
         |loan_choices|::LoanChoiceNode {
@@ -190,8 +187,7 @@ public machine test_inductive_grounding_accepts_rooted_loops_and_rejects_cycles(
 
 public machine test_flat_loan_choice_nodes_lookup_take_root_and_grounding()
     satisfies PsiSemanticsDescriptorLoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k_from_1: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 0u64, step_index: 0u64, place_id: 1u64 };
     let k_from_2: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 0u64, step_index: 0u64, place_id: 2u64 };
     let k_header: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 1u64, step_index: 0u64, place_id: 3u64 };
@@ -283,8 +279,7 @@ public machine test_flat_loan_choice_nodes_lookup_take_root_and_grounding()
 
 public machine test_flat_sorted_predecessor_edges_span_lookup()
     satisfies PsiSemanticsDescriptorLoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable edges: [|flcn|::FlowPredecessorEdge; 4] = [
         |flcn|::FlowPredecessorEdge {
             target_block_id: 3u64,
@@ -335,8 +330,7 @@ public machine test_flat_sorted_predecessor_edges_span_lookup()
 
 public machine test_open_loan_choice_index_and_finalize()
     satisfies PsiSemanticsDescriptorLoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k_from_1: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 0u64, step_index: 0u64, place_id: 1u64 };
     let k_from_2: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 0u64, step_index: 0u64, place_id: 2u64 };
     let k_header: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 1u64, step_index: 0u64, place_id: 3u64 };
@@ -413,8 +407,7 @@ public machine test_open_loan_choice_index_and_finalize()
 
 public machine test_loan_choices_entrypoints_wiring()
     satisfies PsiSemanticsDescriptorLoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k1: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 1u64, step_index: 0u64, place_id: 1u64 };
     let k2: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 2u64, step_index: 0u64, place_id: 1u64 };
     require_true(|entry|::compare_loan_choice_keys(k1, k2) < 0i8);
@@ -424,8 +417,7 @@ public machine test_loan_choices_entrypoints_wiring()
 
 public machine test_normalize_loans_heapsort_and_stable_predecessor_mergesort()
     satisfies PsiSemanticsDescriptorLoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 72 unsorted element loans (48 unique reverse-interleaved + 24 duplicates) -> heapsort + dedup to exact 48.
     mutable loans: [u64; 72];
     fill_72_loans(@mutable loans[..], 0u64);
@@ -460,8 +452,7 @@ public machine test_normalize_loans_heapsort_and_stable_predecessor_mergesort()
         idx: u64
     )
         requires idx <= 72u64 && buf.length == 72u64
-        terminates by 72u64 - idx
-    {
+        terminates by 72u64 - idx {
         match idx < 72u64 {
             false -> {},
             true -> {
@@ -481,8 +472,7 @@ public machine test_normalize_loans_heapsort_and_stable_predecessor_mergesort()
     )
         requires idx <= 48u64 && buf.length == 72u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             false -> {},
             true -> {
@@ -497,8 +487,7 @@ public machine test_normalize_loans_heapsort_and_stable_predecessor_mergesort()
         idx: u64
     )
         requires idx <= 80u64 && edges.length == 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         match idx < 80u64 {
             false -> {},
             true -> {
@@ -524,8 +513,7 @@ public machine test_normalize_loans_heapsort_and_stable_predecessor_mergesort()
     )
         requires idx <= 80u64 && edges.length == 80u64
         terminates by 80u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 80u64 {
             false -> {},
             true -> {

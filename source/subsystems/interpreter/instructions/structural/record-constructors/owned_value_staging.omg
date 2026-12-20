@@ -34,8 +34,7 @@ machine min_u64(
     b: u64
 ) -> u64
     ensures result <= a
-    ensures result <= b
-{
+    ensures result <= b {
     transition (a < b) {
         true -> a,
         false -> b
@@ -46,8 +45,7 @@ machine sat_inc_8(
     n: u64
 ) -> u64
     requires n <= MAX_OWNED_FRONTIER
-    ensures result <= MAX_OWNED_FRONTIER
-{
+    ensures result <= MAX_OWNED_FRONTIER {
     transition (n < MAX_OWNED_FRONTIER) {
         true -> {
             n + 1u64
@@ -66,8 +64,7 @@ machine lower_bound_owned_place(
     requires count <= MAX_OWNED_FRONTIER
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -149,8 +146,7 @@ machine scan_place_overlap(
 ) -> StageOwnedOutcome
     requires pos <= MAX_OWNED_FRONTIER
     requires inspected <= MAX_OWNED_FRONTIER
-    terminates by MAX_OWNED_FRONTIER - pos
-{
+    terminates by MAX_OWNED_FRONTIER - pos {
     transition (pos >= len || pos >= MAX_OWNED_FRONTIER) {
         true -> finalize_custody(multiplicity, false, inspected),
         false -> {
@@ -201,8 +197,7 @@ machine lower_bound_owned_place_slice(
     requires high_index <= rows.length
     requires low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition (low_index == high_index) {
         true -> low_index,
         false -> {
@@ -236,8 +231,7 @@ machine scan_place_overlap_slice(
 ) -> StageOwnedOutcome
     requires frontier_len <= frontier.length
     requires row_index <= frontier_len
-    terminates by frontier_len - row_index
-{
+    terminates by frontier_len - row_index {
     transition (row_index >= frontier_len) {
         true -> finalize_custody(multiplicity, false, inspected_count),
         false -> {

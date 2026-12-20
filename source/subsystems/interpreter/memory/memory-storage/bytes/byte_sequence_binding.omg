@@ -142,8 +142,7 @@ machine bsearch_domain_entries(
     span: u64
 ) -> DomainLookupResult
     requires limit_index <= domains.length && low_index <= limit_index && span <= limit_index - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> DomainLookupResult { found: false, entry_index: 0u64 },
         false -> {
@@ -205,8 +204,7 @@ machine bsearch_sorted_u64(
     span: u64
 ) -> bool
     requires limit_index <= ids.length && low_index <= limit_index && span <= limit_index - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -356,8 +354,7 @@ machine is_strictly_increasing_loop(
     index: u64
 ) -> bool
     requires index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     match index < values.length {
         false -> true,
         true -> {
@@ -382,8 +379,7 @@ machine check_descriptor_qualifications_loop(
     index: u64
 ) -> u32
     requires index <= required_qualifications.length
-    terminates by required_qualifications.length - index
-{
+    terminates by required_qualifications.length - index {
     match index == required_qualifications.length {
         true -> BSB_OK,
         false -> {

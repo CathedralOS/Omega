@@ -16,8 +16,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine assert_true(
 
 public machine test_carrier_prefixes_and_mutual_inductives()
     satisfies LawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Signature layout:
     // 0: plain Data (non-inductive -> prefix_end = 1)
     // 1: Other (helper declaration)
@@ -102,8 +100,7 @@ public machine test_carrier_prefixes_and_mutual_inductives()
 
 public machine test_failure_classification_and_verdict_theorems()
     satisfies LawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f_descent_budget: |judg|::LawFailure = |judg|::uncited_to_failure(
         |judg|::UNCITED_DESCENT,
         true,
@@ -204,8 +201,7 @@ public machine test_failure_classification_and_verdict_theorems()
 
 public machine test_operand_licenses_first_wins_and_filtering()
     satisfies LawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pi_decl: |judg|::DeclarationSpec = |judg|::DeclarationSpec {
         decl_kind: |judg|::DECL_OTHER,
         num_mutual: 0u64,
@@ -327,8 +323,7 @@ public machine test_operand_licenses_first_wins_and_filtering()
 
 public machine test_citation_scheduler_order_independence_and_precedence()
     satisfies LawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cits_a: [|cit|::CitationSpec; 4] = [
         |cit|::CitationSpec {
             evidence_kind: |cit|::EVIDENCE_STATEMENT,
@@ -458,8 +453,7 @@ public machine test_citation_scheduler_order_independence_and_precedence()
 
 public machine test_wired_laws_entrypoints()
     satisfies LawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_cits: [|cit|::CitationSpec; 0] = [];
     let empty_prems: [|cit|::PremiseOracleRow; 0] = [];
     mutable waiting: [u64; 2] = [0u64, 0u64];

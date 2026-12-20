@@ -83,8 +83,7 @@ public machine matching(
         index: u64
     ) -> bool
         requires index <= |scalar|::MAX_BLOCK_PARAMS
-        terminates by |scalar|::MAX_BLOCK_PARAMS - index
-    {
+        terminates by |scalar|::MAX_BLOCK_PARAMS - index {
         transition {
             index == pending.count -> pending.bounds.valid,
             index >= |scalar|::MAX_BLOCK_PARAMS -> false,
@@ -111,8 +110,7 @@ public machine matching(
         id: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let end: u64 = pending.count;
         transition {
             id == 0 || !pending.forward || remaining > pending.ids.length -> false,
@@ -133,8 +131,7 @@ public machine matching(
         id: u64,
         count: u64
     ) -> BlockParameter
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 || count > blocks.length -> BlockParameter { .. },
             _ -> {
@@ -168,8 +165,7 @@ public machine matching(
         count: u64,
         pending: @mutable RangeInputs
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             count > blocks.length -> false,
@@ -237,8 +233,7 @@ public machine matching(
         formal: BlockParameter,
         pending: @mutable RangeInputs
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             first >= table.arms.length || count > table.arms.length - first || first >= table.count || count > table.count - first -> false,
@@ -292,8 +287,7 @@ machine excluded(
     target: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || target == body.entry_block || body.cyclic -> false,
         _ -> {
@@ -353,8 +347,7 @@ public machine reaching_predecessor(
         remaining: u64,
         found: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         let index: u64 = |scalar|::predecessor(table, body, target, remaining);
         let next: u64 = index -| body.first_block;
         transition {

@@ -9,8 +9,7 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_eq_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -35,8 +33,7 @@ machine assert_eq_bool(
 
 public machine test_callbacks_boundary_apps_and_float_order()
     satisfies CanonicalOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pairs_ok: [|co|::PairKey; 2] = [
         |co|::PairKey { first: 1u64, second: 2u64 },
         |co|::PairKey { first: 1u64, second: 5u64 }
@@ -147,8 +144,7 @@ public machine test_callbacks_boundary_apps_and_float_order()
 
 public machine test_params_reshuffles_and_discards()
     satisfies CanonicalOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let whole: [u64; 2] = [10u64, 20u64];
     let proj: [|co|::ObsQualItem; 1] = [|co|::ObsQualItem { sort_key: 5u64, domain_id: 30u64, is_whole_root: false }];
     let obs_ok: [|co|::ObsQualItem; 2] = [

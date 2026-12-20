@@ -146,8 +146,7 @@ machine find_event_for_unit(
     event_index: u64
 ) -> u64
     requires event_index <= events.length
-    terminates by events.length - event_index
-{
+    terminates by events.length - event_index {
     transition event_index >= events.length {
         true -> events.length,
         _ -> {
@@ -175,8 +174,7 @@ machine scan_branch_implicit_uses(
     requires unit_end <= units_pool.length
     requires jump_uses_start <= jump_uses_end
     requires jump_uses_end <= units_pool.length
-    terminates by unit_end - unit_index
-{
+    terminates by unit_end - unit_index {
     transition unit_index >= unit_end {
         true -> |cb|::FlagScanResult {
                 ok: true,
@@ -272,8 +270,7 @@ machine branch_flag_uses_defined(
     requires unit_end <= units_pool.length
     requires prod_defs_start <= prod_defs_end
     requires prod_defs_end <= units_pool.length
-    terminates by unit_end - unit_index
-{
+    terminates by unit_end - unit_index {
     transition unit_index >= unit_end {
         true -> true,
         _ -> {
@@ -305,8 +302,7 @@ machine jump_uses_covered_by_plain(
     requires jump_end <= units_pool.length
     requires b_uses_start <= b_uses_end
     requires b_uses_end <= units_pool.length
-    terminates by jump_end - jump_index
-{
+    terminates by jump_end - jump_index {
     transition jump_index >= jump_end {
         true -> true,
         _ -> {

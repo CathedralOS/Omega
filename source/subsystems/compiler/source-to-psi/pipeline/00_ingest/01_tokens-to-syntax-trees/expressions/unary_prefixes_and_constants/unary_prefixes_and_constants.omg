@@ -197,8 +197,7 @@ public machine classify_unary_prefix(
     end: u64,
     allows_type_expression: bool
 ) -> UnaryPrefixResult
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
-{
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
     let kinds: @[u8] = @stream.kinds[0u64..end];
     let index: u64 = |tokens|::next_semantic(kinds, start);
     let kind: u8 = |tokens|::code_at(kinds, index);
@@ -252,8 +251,7 @@ public machine starts_named_transition_target(
     kinds: @[u8],
     prefix: UnaryPrefixResult
 ) -> bool
-    requires prefix.status == PREFIX_OK, prefix.next_index <= kinds.length
-{
+    requires prefix.status == PREFIX_OK, prefix.next_index <= kinds.length {
     let head: u8 = |tokens|::code_at(kinds, prefix.next_index);
     |tokens|::compact_is_identifier_for_parser(head) && (prefix.prefix_kind == PREFIX_ACKNOWLEDGE || (prefix.prefix_kind == PREFIX_NONE && !|tokens|::compact_is_boolean_literal(head)))
 }

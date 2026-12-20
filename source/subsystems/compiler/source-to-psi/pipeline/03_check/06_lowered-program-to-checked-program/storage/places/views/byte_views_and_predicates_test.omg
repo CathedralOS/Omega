@@ -14,8 +14,7 @@ machine assert_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -188,8 +187,7 @@ machine make_blank_byte_source_node(
 //    WholeRepresentation layout tiling and overflow bounds.
 public machine test_access_capabilities_range_arithmetic_and_whole_representation_tiling()
     satisfies ByteViewsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Access attenuation: Shared cannot escalate to Mutable; Owned is never admitted as referent.
     assert_true(|byte_views_and_predicates|::access_admits_referent(|view_cells|::ACCESS_SHARED_BORROW, |view_cells|::ACCESS_SHARED_BORROW));
     assert_true(|byte_views_and_predicates|::access_admits_referent(|view_cells|::ACCESS_SHARED_BORROW, |view_cells|::ACCESS_MUTABLE_BORROW));
@@ -307,8 +305,7 @@ public machine test_access_capabilities_range_arithmetic_and_whole_representatio
 // 2. Byte-sequence predicate algebra and exact RFC 3629 UTF-8 / NoNul / AsciiOnly validation.
 public machine test_byte_predicate_algebra_and_rfc3629_utf8_validation()
     satisfies ByteViewsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Implication and subslice/concat preservation rules.
     assert_true(|byte_views_and_predicates|::byte_predicate_implies(
         |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY,
@@ -360,8 +357,7 @@ public machine test_byte_predicate_algebra_and_rfc3629_utf8_validation()
 //    stable predicate equations, and byte observation length checks.
 public machine test_array_view_formation_representation_count_and_observations()
     satisfies ByteViewsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let tight_source_leaves: [|byte_views_and_predicates|::ScalarLeafLayout; 2] = [
         |byte_views_and_predicates|::ScalarLeafLayout {
             offset_bytes: 0u64,
@@ -619,8 +615,7 @@ public machine test_array_view_formation_representation_count_and_observations()
 //    (mirroring `view_refusal_tests.rs`), subslices, and fixed-array views.
 public machine test_readable_writable_subslice_fixed_array_and_backing_authentication()
     satisfies ByteViewsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Readable & writable byte view checks.
     assert_true(|byte_views_and_predicates|::check_readable_byte_view(
         |byte_views_and_predicates|::VIEW_SHAPE_BORROWED_BYTE_VIEW,
@@ -1054,8 +1049,7 @@ public machine test_readable_writable_subslice_fixed_array_and_backing_authentic
 //    symbolic extent_contents chain resolution.
 public machine test_rank_storage_kept_repeated_extent_and_extent_contents()
     satisfies ByteViewsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Payload-only call (call_preserves_extent = true) keeps descriptor extent, invalidates scalar field.
     let write_rows: [|byte_views_and_predicates|::RankWriteLogRow; 2] = [
         |byte_views_and_predicates|::RankWriteLogRow {
@@ -1253,8 +1247,7 @@ public machine test_rank_storage_kept_repeated_extent_and_extent_contents()
 //    descriptor position resolution, and subslice predicate premises.
 public machine test_byte_predicate_establishments_view_sources_and_subslice_premises()
     satisfies ByteViewsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Literal pool: [0..2] = "OK" (ASCII + NoNul), [2..4] = [0xFF, 0x00] (invalid UTF-8 + NUL).
     let literal_pool: [u8; 4] = [79u8, 75u8, 255u8, 0u8];
     let changes: [|byte_views_and_predicates|::ByteQualificationChangeEntry; 2] = [
@@ -1405,8 +1398,7 @@ public machine test_byte_predicate_establishments_view_sources_and_subslice_prem
 //    and literal_byte_at across joins and cycles.
 public machine test_byte_source_resolution_saved_predicates_and_literal_byte_at()
     satisfies ByteViewsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: [0..2] = "AB", [2..4] = "AC".
     let literal_pool: [u8; 4] = [65u8, 66u8, 65u8, 67u8];
 
@@ -1750,8 +1742,7 @@ public machine test_byte_source_resolution_saved_predicates_and_literal_byte_at(
 
 public machine test_establish_element_view_byte_predicate_admission()
     satisfies ByteViewsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let established_view: |byte_views_and_predicates|::ByteSourcePlaceNode = |byte_views_and_predicates|::ByteSourcePlaceNode {
         root_kind: |byte_views_and_predicates|::ROOT_KIND_OPERATION_RESULT,
         has_exact_literal: false,
@@ -1813,8 +1804,7 @@ public machine test_establish_element_view_byte_predicate_admission()
 
 public machine test_padded_byte_view_recast_and_nested_packed_coverage()
     satisfies ByteViewsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: u8 scalar (1 byte, readable)
     // Node 1: u32 scalar (4 bytes, readable)
     // Node 2: tight CLayout { a: u8 @0, b: u8 @1 } (2 bytes) -> ADMIT

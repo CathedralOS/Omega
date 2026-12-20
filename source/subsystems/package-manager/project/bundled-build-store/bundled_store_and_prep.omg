@@ -125,8 +125,7 @@ public machine payload_digest(
 machine hex_nibble(
     n: u8
 ) -> u8
-    requires n < 16u8
-{
+    requires n < 16u8 {
     transition n < 10u8 {
         true -> {
             48u8 + n
@@ -143,8 +142,7 @@ machine encode_entry_name_loop(
     idx: u64
 )
     requires idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx < 32u64 {
         true -> {
             let b: u8 = key[idx];
@@ -208,8 +206,7 @@ machine targets_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires len <= targets.length, len >= 2u64, idx <= len - 1u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len - 1u64 {
         true -> {
             match targets[idx] < targets[idx + 1u64] {
@@ -225,8 +222,7 @@ public machine targets_already_canonical(
     targets: @[u32],
     len: u64
 ) -> bool
-    requires len <= targets.length
-{
+    requires len <= targets.length {
     transition len <= 1u64 {
         true -> true,
         false -> targets_strictly_sorted_loop(targets, len, 0u64)
@@ -244,8 +240,7 @@ machine shift_targets_right_slice(
     cur: u64
 )
     requires pos <= cur, cur < out.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             out[cur] = out[cur - 1u64];
@@ -263,8 +258,7 @@ machine insert_sorted_target_slice(
 ) -> StoreCountResult
     requires cur_len <= out.length, idx <= cur_len
     ensures result.len <= out.length
-    terminates by cur_len - idx
-{
+    terminates by cur_len - idx {
     transition idx < cur_len {
         true -> {
             let cur: u32 = out[idx];
@@ -307,8 +301,7 @@ machine canonicalize_targets_slice_loop(
 ) -> StoreCountResult
     requires idx <= targets.length, out_len <= out.length
     ensures result.len <= out.length
-    terminates by targets.length - idx
-{
+    terminates by targets.length - idx {
     transition idx < targets.length {
         true -> {
             let step: StoreCountResult = insert_sorted_target_slice(out, out_len, targets[idx], 0u64);
@@ -325,8 +318,7 @@ public machine canonicalize_targets_into(
     targets: @[u32],
     out: @mutable [u32]
 ) -> StoreCountResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     canonicalize_targets_slice_loop(targets, 0u64, out, 0u64)
 }
 
@@ -336,8 +328,7 @@ public machine canonicalize_targets(
     out: @mutable [u32; 8]
 ) -> StoreCountResult
     requires len <= targets.length
-    ensures result.len <= MAX_STORE_TARGETS
-{
+    ensures result.len <= MAX_STORE_TARGETS {
     canonicalize_targets_into(@targets[0u64..len], @mutable out[..])
 }
 
@@ -347,8 +338,7 @@ machine copy_bytes_into_slice(
     idx: u64
 )
     requires src.length == dst.length, idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             dst[idx] = src[idx];
@@ -365,8 +355,7 @@ machine eq_bytes_offset_loop(
     idx: u64
 ) -> bool
     requires offset <= buf.length, expected.length <= buf.length - offset, idx <= expected.length
-    terminates by expected.length - idx
-{
+    terminates by expected.length - idx {
     transition idx < expected.length {
         true -> {
             match buf[offset + idx] == expected[idx] {
@@ -390,8 +379,7 @@ public machine encode_verified_envelope_into(
     payload: @[u8],
     out: @mutable [u8]
 ) -> EnvelopeEncodeResult
-    ensures result.total_len <= out.length
-{
+    ensures result.total_len <= out.length {
     transition out.length >= HEADER_LEN && payload.length <= out.length - HEADER_LEN {
         false -> EnvelopeEncodeResult { err: ERR_CAPACITY, total_len: 0 },
         true -> {
@@ -421,8 +409,7 @@ public machine verify_envelope(
     envelope: @[u8],
     envelope_len: u64
 ) -> u8
-    requires envelope_len <= envelope.length
-{
+    requires envelope_len <= envelope.length {
     transition envelope_len < HEADER_LEN {
         true -> ERR_INVALID_HEADER,
         false -> {
@@ -466,8 +453,7 @@ machine lower_bound_retained(
     requires lo <= entries.length
     requires span <= entries.length - lo
     ensures result <= entries.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -500,8 +486,7 @@ machine lower_bound_retained_fast(
     key_tag: u64
 ) -> u64
     requires len <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match len == 0u64 {
         true -> 0u64,
         false -> {
@@ -542,8 +527,7 @@ machine shift_retained_right_slice(
     slot: u64
 )
     requires slot <= dst, dst < entries.length
-    terminates by dst - slot
-{
+    terminates by dst - slot {
     transition dst > slot {
         true -> {
             let prev: u64 = dst - 1u64;
@@ -559,8 +543,7 @@ public machine load_retained_revision_slice(
     len: u64,
     key_tag: u64
 ) -> RetainedLookup
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     let slot: u64 = lower_bound_retained_fast(entries, len, key_tag);
     transition slot < len {
         true -> {
@@ -578,8 +561,7 @@ public machine load_retained_revision(
     len: u64,
     key_tag: u64
 ) -> RetainedLookup
-    requires len <= MAX_RETAINED
-{
+    requires len <= MAX_RETAINED {
     load_retained_revision_slice(@entries[..], len, key_tag)
 }
 
@@ -590,8 +572,7 @@ public machine retain_in_memory_slice(
     revision: u64
 ) -> StoreCountResult
     requires len <= entries.length
-    ensures result.len <= entries.length
-{
+    ensures result.len <= entries.length {
     let slot: u64 = lower_bound_retained_fast(@entries[..], len, key_tag);
     transition slot < len {
         true -> {
@@ -631,8 +612,7 @@ public machine retain_in_memory(
     revision: u64
 ) -> StoreCountResult
     requires len <= MAX_RETAINED
-    ensures result.len <= MAX_RETAINED
-{
+    ensures result.len <= MAX_RETAINED {
     retain_in_memory_slice(@mutable entries[..], len, key_tag, revision)
 }
 
@@ -654,8 +634,7 @@ machine target_in_lock_with_compiler_loop(
     idx: u64
 ) -> bool
     requires lock_len <= lock_targets.length, lock_len <= lock_compilers.length, idx <= lock_len
-    terminates by lock_len - idx
-{
+    terminates by lock_len - idx {
     transition idx < lock_len {
         true -> {
             match lock_targets[idx] == target_id {
@@ -679,8 +658,7 @@ machine prepare_target_rows_slice_loop(
     rows_out: @mutable [TargetPrepRow]
 )
     requires req_targets.length <= rows_out.length, lock_targets.length == lock_compilers.length, idx <= req_targets.length
-    terminates by req_targets.length - idx
-{
+    terminates by req_targets.length - idx {
     transition idx < req_targets.length {
         true -> {
             let tid: u32 = req_targets[idx];
@@ -705,8 +683,7 @@ public machine begin_preparation_targets_into(
     current_compiler: u64,
     rows_out: @mutable [TargetPrepRow]
 ) -> u8
-    requires lock_targets.length == lock_compilers.length
-{
+    requires lock_targets.length == lock_compilers.length {
     transition req_targets.length == 0u64 {
         true -> ERR_EMPTY_TARGETS,
         false -> {
@@ -734,8 +711,7 @@ public machine begin_preparation_targets(
     current_compiler: u64,
     rows_out: @mutable [TargetPrepRow; 8]
 ) -> u8
-    requires req_len <= req_targets.length, lock_len <= lock_targets.length, lock_len <= lock_compilers.length
-{
+    requires req_len <= req_targets.length, lock_len <= lock_targets.length, lock_len <= lock_compilers.length {
     begin_preparation_targets_into(
         @req_targets[0u64..req_len],
         has_lock,
@@ -752,8 +728,7 @@ machine any_row_ok_loop(
     idx: u64
 ) -> bool
     requires len <= rows.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match rows[idx].accepted_ok {
@@ -771,8 +746,7 @@ public machine check_source_acquisitions_policy(
     rows: @[TargetPrepRow],
     row_len: u64
 ) -> u8
-    requires row_len <= rows.length
-{
+    requires row_len <= rows.length {
     transition has_lock_source && !lock_root_matches {
         true -> ERR_ROOT_REQUEST_MISMATCH,
         false -> {
@@ -819,8 +793,7 @@ machine target_in_slice_loop(
     idx: u64
 ) -> bool
     requires len <= buf.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match buf[idx] == target_id {
@@ -838,8 +811,7 @@ machine copy_req_targets_slice_loop(
     out: @mutable [u32]
 )
     requires req_targets.length <= out.length, idx <= req_targets.length
-    terminates by req_targets.length - idx
-{
+    terminates by req_targets.length - idx {
     transition idx < req_targets.length {
         true -> {
             out[idx] = req_targets[idx];
@@ -857,8 +829,7 @@ machine append_extra_lock_targets_slice_loop(
 ) -> StoreCountResult
     requires idx <= lock_targets.length, out_len <= out.length
     ensures result.len <= out.length
-    terminates by lock_targets.length - idx
-{
+    terminates by lock_targets.length - idx {
     transition idx < lock_targets.length {
         false -> StoreCountResult { ok: true, len: out_len },
         true -> {
@@ -885,8 +856,7 @@ public machine collect_policy_targets_into(
     lock_targets: @[u32],
     out: @mutable [u32]
 ) -> StoreCountResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     transition req_targets.length <= out.length {
         false -> StoreCountResult { ok: false, len: 0u64 },
         true -> {
@@ -904,8 +874,7 @@ public machine collect_policy_targets(
     out: @mutable [u32; 8]
 ) -> StoreCountResult
     requires req_len <= req_targets.length, req_len <= MAX_STORE_TARGETS, lock_len <= lock_targets.length
-    ensures result.len <= MAX_STORE_TARGETS
-{
+    ensures result.len <= MAX_STORE_TARGETS {
     collect_policy_targets_into(@req_targets[0u64..req_len], @lock_targets[0u64..lock_len], @mutable out[..])
 }
 
@@ -933,8 +902,7 @@ machine catalog_prefix_conflicts(
 ) -> bool
     requires prefix_count <= rows.length
     requires probe_index <= prefix_count
-    terminates by prefix_count - probe_index
-{
+    terminates by prefix_count - probe_index {
     transition probe_index < prefix_count {
         false -> false,
         true -> {
@@ -958,8 +926,7 @@ machine scan_bundled_catalog_rows(
     requires row_count <= rows.length
     requires row_index >= 1u64
     requires row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> {
             BundledCatalogCheckResult {
@@ -1006,8 +973,7 @@ public machine validate_bundled_catalog_rows(
     rows: @[BundledCatalogRow],
     row_count: u64
 ) -> BundledCatalogCheckResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     transition row_count <= 1u64 {
         true -> {
             BundledCatalogCheckResult {
@@ -1081,8 +1047,7 @@ public machine hash_capture_v4(
         idx: u64
     ) -> u8
         requires idx <= entries.length
-        terminates by entries.length - idx
-    {
+        terminates by entries.length - idx {
         transition idx < entries.length {
             false -> STORE_OK,
             true -> {
@@ -1173,8 +1138,7 @@ public machine encode_verified_envelope_v4_into(
     payload: @[u8],
     out: @mutable [u8]
 ) -> EnvelopeEncodeResult
-    ensures result.total_len <= out.length
-{
+    ensures result.total_len <= out.length {
     transition out.length >= HEADER_LEN && payload.length <= out.length - HEADER_LEN && payload.length <= MAXIMUM_ENTRY_BYTES - HEADER_LEN {
         false -> EnvelopeEncodeResult { err: ERR_CAPACITY, total_len: 0u64 },
         true -> {
@@ -1197,8 +1161,7 @@ public machine verify_envelope_v4(
     envelope: @[u8],
     envelope_len: u64
 ) -> u8
-    requires envelope_len <= envelope.length
-{
+    requires envelope_len <= envelope.length {
     transition envelope_len < HEADER_LEN || envelope_len > MAXIMUM_ENTRY_BYTES {
         true -> ERR_INVALID_LENGTH,
         false -> {
@@ -1227,8 +1190,7 @@ public machine validate_bundled_handoff_identity(
     expected_target: u32,
     handoff: BundledHandoffIdentity
 ) -> u8
-    reaches none
-{
+    reaches none {
     match handoff.package_id == root_package_id && handoff.purpose == expected_purpose && handoff.target == expected_target {
         true -> STORE_OK,
         false -> ERR_HANDOFF_MISMATCH
@@ -1243,8 +1205,7 @@ machine bytes_match_at(
 ) -> bool
     requires hay_idx <= haystack.length
     requires needle_idx <= needle.length
-    terminates by needle.length - needle_idx
-{
+    terminates by needle.length - needle_idx {
     transition needle_idx < needle.length {
         false -> true,
         true -> {
@@ -1269,8 +1230,7 @@ machine bytes_contains_loop(
 ) -> bool
     requires max_pos <= haystack.length
     requires pos <= max_pos
-    terminates by max_pos - pos
-{
+    terminates by max_pos - pos {
     match bytes_match_at(haystack, needle, pos, 0u64) {
         true -> true,
         false -> {

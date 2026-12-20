@@ -59,8 +59,7 @@ machine verify_intrinsic_provenance_iter(
     idx: u64
 ) -> u32
     requires idx <= plans.length && plans.length == provenance.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     transition (idx >= plans.length) {
         true -> ISEL_OK,
         false -> {
@@ -88,8 +87,7 @@ machine find_intrinsic_row_iter(
     matched_idx: u64
 ) -> MatchIntrinsicOutcome
     requires idx <= rows.length && match_count <= idx
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= rows.length) {
         true -> MatchIntrinsicOutcome { match_count: match_count, matched_idx: matched_idx },
         false -> {
@@ -112,8 +110,7 @@ machine find_unique_boundary_iter(
     first_idx: u64
 ) -> MatchIntrinsicOutcome
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     transition (idx >= boundaries.length) {
         true -> MatchIntrinsicOutcome { match_count: found_count, matched_idx: first_idx },
         false -> {
@@ -141,8 +138,7 @@ machine visit_demanded_iter(
     diags_len: u64
 ) -> VisitIntrinsicsOutcome
     requires idx <= demanded.length && visits_len <= out_visits.length && diags_len <= out_diags.length
-    terminates by demanded.length - idx
-{
+    terminates by demanded.length - idx {
     transition (idx >= demanded.length) {
         true -> {
             let status: u32 = match (diags_len == 0u64) {

@@ -24,8 +24,7 @@ public data PreparationTestBuffers {
 public data PreparationTestFunction = machine(test_buffers: @mutable PreparationTestBuffers) crashes? Trap;
 
 public machine with_preparation_buffers<const Test: PreparationTestFunction>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable test_buffers: PreparationTestBuffers;
     Test(@mutable test_buffers);
 }
@@ -40,8 +39,7 @@ public trait PreparationTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         _ -> {
@@ -66,8 +64,7 @@ public machine test_accepted_closed_module_types_and_obligations(
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let accepted_module: |geometry_bindings|::ClosedModuleHandle = |geometry_bindings|::ClosedModuleHandle { psi_hash: 9001u64, owner_token: 4242u64 };
     let catalog: [|geometry_bindings|::ClosedScalarEntry; 4] = [
         |geometry_bindings|::ClosedScalarEntry {
@@ -234,8 +231,7 @@ public machine test_boundary_origins_and_installed_interrupts(
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let program_entry: |geometry_bindings|::ProgramEntryBinding = |geometry_bindings|::ProgramEntryBinding {
         present: true,
         boundary_identifier: 10u32,
@@ -645,8 +641,7 @@ public machine test_normalized_foreign_callbacks_and_trapping_arithmetic(
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let foreign_calls: [|geometry_bindings|::ForeignCallSiteRow; 1] = [|geometry_bindings|::ForeignCallSiteRow { machine_identifier: 3u32, psi_operation: 70u32, plan_hash: 5555u64 }];
     let materializations: [u32; 2] = [100u32, 101u32];
     let valid_callbacks: [|geometry_bindings|::CallbackRosterRow; 2] = [
@@ -1011,8 +1006,7 @@ public machine test_retained_instruction_and_terminator_projection(
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let facts: [|proof|::AcceptedObligationFactRecord; 2] = [
         |proof|::AcceptedObligationFactRecord {
             machine: 5u64,
@@ -1681,8 +1675,7 @@ public machine test_invariant_block_parameters_structural_and_scalar_elimination
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG:
     //   Block 0 (entry) -> Block 1 (outer loop header)
     //   Block 1 -> Block 2 (inner loop header), Block 1 -> Block 1 (outer backedge)
@@ -2397,8 +2390,7 @@ public machine test_source_publication_escape_and_constant_pooling(
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Inter-procedural escape analysis:
     //   Machine 0 calls Machine 1 (direct escape) -> Machine 0 escapes backwards!
     //   Machine 0 also calls Machine 2 (pure helper) -> Machine 2 gets returned_borrow_mask forwards,
@@ -3147,8 +3139,7 @@ public machine test_invariant_block_params_early_exit_without_non_entry_params(
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edges: [|invariant_parameters|::CfgEdge; 1] = [|invariant_parameters|::CfgEdge { edge_identifier: 1u32, from_block: 0u64, to_block: 1u64, is_case_edge: false }];
     let entry_only_params: [|invariant_parameters|::BlockParameterDeclaration; 2] = [
         |invariant_parameters|::BlockParameterDeclaration {
@@ -3310,8 +3301,7 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Multi-hop alias chain + cycle:
     //    place 0 (root) --derive ref--> place 1 --bind arrival--> place 2
     //    place 2 --bind arrival--> place 1 (cycle), place 2 --vacant owned store--> place 3
@@ -3638,8 +3628,7 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 blocks (> EULER_MAX_BLOCKS = 16):
     // 0 (entry) -> chain 1..19 (idom[i] = i - 1), branch 20 (idom = 0), 21 (idom = 20), unreachable 22..23 (idom = 99).
     mutable idoms: [u64; 24];
@@ -3707,8 +3696,7 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
         i: u64
     )
         requires buf.length == 24u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> {},
             true -> {
@@ -3726,8 +3714,7 @@ public machine test_unbounded_csr_shared_borrow_escape_analysis(
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80-machine call graph (> old 64-machine bitmask ceiling):
     //    - Chain 0 -> 1 -> ... -> 70 via CallStructural (is_invoke_no_normal = false)
     //    - Machine 70 directly escapes -> backward CSR marks 0..=70 as escaping & returned_borrow
@@ -3844,8 +3831,7 @@ public machine test_unbounded_csr_shared_borrow_escape_analysis(
         idx: u64
     )
         requires buf.length == 73u64 && idx <= 70u64
-        terminates by 70u64 - idx
-    {
+        terminates by 70u64 - idx {
         transition idx < 70u64 {
             false -> {},
             true -> {
@@ -3866,8 +3852,7 @@ public machine test_unbounded_csr_shared_borrow_escape_analysis(
         expected: bool
     ) -> bool
         requires idx <= end && end <= buf.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             false -> true,
             true ->
@@ -3883,8 +3868,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unbounded Kahn aggregate worklist past the 256-candidate ceiling:
     //    300-candidate chain 0 -> 1 -> ... -> 299 where candidate 150 is ineligible
     //    (blocks 150..299, resolves 0..149 = 150 candidates). Then make 150 eligible -> all 300 resolve.
@@ -4077,8 +4061,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
         idx: u64
     )
         requires edges.length == 299u64 && elig.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx
-    {
+        terminates by 300u64 - idx {
         transition idx < 300u64 {
             false -> {},
             true -> {
@@ -4099,8 +4082,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
         idx: u64
     )
         requires buf.length == 280u64 && idx <= 279u64
-        terminates by 279u64 - idx
-    {
+        terminates by 279u64 - idx {
         transition idx < 279u64 {
             false -> {},
             true -> {
@@ -4128,8 +4110,7 @@ public machine test_wired_all_preparation_entrypoints(
     test_buffers: @mutable PreparationTestBuffers
 )
     satisfies PreparationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _m: @mutable [u64; 16] = @mutable test_buffers.dominator_masks;
 
     // 1. invariant_block_params.omg (meet of identical zeroed entries stays equal)

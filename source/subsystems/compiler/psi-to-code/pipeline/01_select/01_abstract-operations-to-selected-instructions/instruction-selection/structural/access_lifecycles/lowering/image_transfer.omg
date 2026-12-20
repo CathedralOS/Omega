@@ -71,8 +71,7 @@ public machine checked_align_up_u32(
     size: u32,
     alignment: u32
 ) -> |al|::OptU32
-    reaches none
-{
+    reaches none {
     match alignment == 0u32 {
         true -> |al|::OptU32 { ok: false, value: 0u32 },
         false -> {
@@ -98,8 +97,7 @@ machine validate_bit_fragments_scan(
 ) -> bool
     requires idx <= placements.length
     terminates by placements.length - idx
-    reaches none
-{
+    reaches none {
     match idx == placements.length {
         true -> true,
         false -> {
@@ -121,8 +119,7 @@ public machine validate_scalar_image_codec_placement(
     byte_width: u32,
     placements: @[LayoutPlacementSpec]
 ) -> ScalarImageCodecResult
-    reaches none
-{
+    reaches none {
     let width_ok: bool = byte_width >= 1u32 && byte_width <= 8u32;
     match width_ok && placements.length >= 1u64 {
         false -> ScalarImageCodecResult {
@@ -194,8 +191,7 @@ machine copy_at_offsets(
     requires placements.length <= offsets_out.length
     requires idx <= placements.length
     terminates by placements.length - idx
-    reaches none
-{
+    reaches none {
     match idx == placements.length {
         true -> CopyAtOffsetsResult { ok: true, already_sorted: already_sorted },
         false -> {
@@ -221,8 +217,7 @@ machine sift_down_u32(
     requires heap_size <= values.length
     requires root_index < heap_size
     terminates by heap_size - root_index
-    reaches none
-{
+    reaches none {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -260,8 +255,7 @@ machine heapify_u32(
     requires count <= values.length
     requires remaining <= count
     terminates by remaining
-    reaches none
-{
+    reaches none {
     match remaining > 0u64 {
         true -> {
             let root_index: u64 = remaining - 1u64;
@@ -278,8 +272,7 @@ machine extract_u32(
 )
     requires heap_size <= values.length
     terminates by heap_size
-    reaches none
-{
+    reaches none {
     match heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -298,8 +291,7 @@ machine collect_sorted_at_offsets(
     offsets_out: @mutable [u32]
 ) -> bool
     requires placements.length <= offsets_out.length
-    reaches none
-{
+    reaches none {
     let copied: CopyAtOffsetsResult = copy_at_offsets(placements, offsets_out, 0u64, 0u32, true);
     match copied.ok {
         false -> false,
@@ -331,8 +323,7 @@ machine fill_array_chunks(
     requires array_length <= chunks_out.length
     requires pos <= array_length
     terminates by array_length - pos
-    reaches none
-{
+    reaches none {
     match pos == array_length {
         true -> true,
         false -> {
@@ -382,8 +373,7 @@ public machine plan_aggregate_chunks(
     sorted_offsets: @mutable [u32],
     chunks_out: @mutable [ImageChunk]
 ) -> AggregateChunksResult
-    reaches none
-{
+    reaches none {
     match placements.length <= sorted_offsets.length {
         false -> AggregateChunksResult { ok: false, count: 0u64 },
         true ->
@@ -449,8 +439,7 @@ public machine partition_operand_indices(
     runtime_selector_count: u64,
     remaining_indices: u64
 ) -> OperandPartitionResult
-    reaches none
-{
+    reaches none {
     match runtime_selector_count <= remaining_indices {
         false -> OperandPartitionResult { ok: false, consumed: 0u64, remaining: remaining_indices },
         true -> OperandPartitionResult {
@@ -465,8 +454,7 @@ public machine partition_operand_indices(
 public machine validate_move_out_result(
     spec: MoveOutResultSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     spec.case_count == 1u64 && spec.moved_field_count == 2u64 && spec.owner_field_type == spec.plan_storage_carrier && spec.value_field_type == spec.plan_schema
 }
 
@@ -474,8 +462,7 @@ public machine validate_move_out_result(
 public machine validate_view_result_layout(
     layout: |al|::ResultLayoutResult
 ) -> bool
-    reaches none
-{
+    reaches none {
     layout.ok && layout.returned_kind == |al|::RETURNED_BORROWED && layout.ready_owner.byte_size == 8u32
 }
 
@@ -487,8 +474,7 @@ public machine plan_initialization_decision(
     image_length: u64,
     assessment: |rp|::CompatibilityResult
 ) -> InitScratchPlan
-    reaches none
-{
+    reaches none {
     let scratch_opt: |al|::OptU32 = |al|::checked_offset_u32(|rp|::COMPATIBILITY_SCRATCH_BYTES, image_length);
     match scratch_opt.ok && assessment.ok && assessment.well_formed {
         false ->
@@ -535,8 +521,7 @@ public machine decide_relocation_outcome(
     source_compatible: bool,
     destination_compatible: bool
 ) -> |al|::PlacementDecision
-    reaches none
-{
+    reaches none {
     let src_fits: bool = source_length <= |rp|::U64_MAX - source_base;
     let dst_fits: bool = destination_length <= |rp|::U64_MAX - destination_base;
     let disjoint: bool = match src_fits && dst_fits {

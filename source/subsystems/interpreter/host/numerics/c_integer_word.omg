@@ -135,8 +135,7 @@ machine bytes_match(
     ) -> bool
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index
-    {
+        terminates by first_slice.length - byte_index {
         match byte_index < first_slice.length {
             true ->
                 match first_slice[byte_index] != second_slice[byte_index] {
@@ -173,8 +172,7 @@ machine bytes_match_ascii_case_insensitive(
     ) -> bool
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index
-    {
+        terminates by first_slice.length - byte_index {
         match byte_index < first_slice.length {
             true ->
                 match ascii_lowercase_byte(first_slice[byte_index]) != ascii_lowercase_byte(second_slice[byte_index]) {

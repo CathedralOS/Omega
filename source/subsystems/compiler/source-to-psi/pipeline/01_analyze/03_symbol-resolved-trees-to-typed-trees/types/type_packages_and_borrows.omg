@@ -60,8 +60,7 @@ public machine compute_type_storage_usage_into(
         remaining_depth: u64
     ) -> u8
         requires wrapper_count <= wrappers.length
-        terminates by remaining_depth
-    {
+        terminates by remaining_depth {
         transition current_type == |tside|::TYPE_NONE {
             true -> fold_wrappers(@wrappers[..], wrapper_count, |pkg_fields|::STORAGE_INDEPENDENT),
             false -> {
@@ -120,8 +119,7 @@ public machine compute_type_storage_usage_into(
         current_storage: u8
     ) -> u8
         requires remaining_count <= wrappers.length
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 {
             true -> current_storage,
             false -> {

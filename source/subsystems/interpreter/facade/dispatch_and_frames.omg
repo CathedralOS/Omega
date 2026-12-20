@@ -270,8 +270,7 @@ machine push_frames_bounded_loop(
     remaining_pushes: u64
 ) -> |fstore|::FrameStore
     requires remaining_pushes <= 12u64
-    terminates by remaining_pushes
-{
+    terminates by remaining_pushes {
     match remaining_pushes == 0u64 {
         true -> store,
         false -> {

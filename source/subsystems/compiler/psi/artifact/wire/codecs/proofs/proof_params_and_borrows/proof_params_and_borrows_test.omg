@@ -10,20 +10,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -31,8 +30,7 @@ machine require_true(
 public machine test_theorem_and_conformance_wire_codecs()
     satisfies ProofParamsAndBorrowsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable buf: [u8; 256];
 
     // TheoremSource Named (1 + 8 = 9B) & Formal (1 + 4 = 5B) round-trip + invalid/zero-ID/overflow rejection.
@@ -114,8 +112,7 @@ public machine test_theorem_and_conformance_wire_codecs()
 public machine test_proof_outputs_and_borrow_wire_codecs()
     satisfies ProofParamsAndBorrowsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable buf: [u8; 256];
 
     // ProofCallableTarget (9 + 17) + ProofRuntimeResult (1 + 9) = 36 bytes.
@@ -246,8 +243,7 @@ public machine test_proof_outputs_and_borrow_wire_codecs()
 public machine test_hypothesis_header_slice_roundtrip_exceeds_legacy_caps()
     satisfies ProofParamsAndBorrowsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 18 data subjects (> MAX_LIST = 8) encode to 16 + 18 * 16 = 304 bytes (> MAX_BUF = 256).
     mutable subjects: [|ppb|::DataSubjectRow; 18];
     fill_subjects(0u64, @mutable subjects[0u64..18u64]);
@@ -340,8 +336,7 @@ public machine test_hypothesis_header_slice_roundtrip_exceeds_legacy_caps()
         reaches none
         requires out_rows.length <= 1000u64
         requires subject_index <= out_rows.length
-        terminates by out_rows.length - subject_index
-    {
+        terminates by out_rows.length - subject_index {
         match subject_index < out_rows.length {
             false -> {},
             true -> {

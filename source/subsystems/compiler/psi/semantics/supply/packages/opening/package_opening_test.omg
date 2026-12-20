@@ -13,8 +13,7 @@ public trait PsiSemanticsPackageOpeningTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_true(
 
 public machine package_opening_projection_and_invocation_test()
     satisfies PsiSemanticsPackageOpeningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Callable scalar read produces Descriptor; leaf copy requires shared ref; move requires witness-indexed carrier.
     let desc_in: |op|::ProjectionCheckInput = |op|::ProjectionCheckInput {
         op_kind: |op|::PROJ_OP_SCALAR_READ,
@@ -117,8 +115,7 @@ public machine package_opening_projection_and_invocation_test()
 
 public machine package_storage_version_and_witness_preservation_test()
     satisfies PsiSemanticsPackageOpeningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let between_ok: [|ver|::BetweenOpRow; 2] = [
         |ver|::BetweenOpRow {
             kind: |ver|::BETWEEN_TRIVIAL_READ_OR_CONST,
@@ -176,8 +173,7 @@ public machine package_storage_version_and_witness_preservation_test()
 
 public machine package_subjects_and_requirements_rebind_test()
     satisfies PsiSemanticsPackageOpeningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two distinct copy homes sharing common ancestor home 100 at same pos_id 5 relate cleanly.
     let left_chain: [|sr|::ObservationPoint; 2] = [
         |sr|::ObservationPoint {
@@ -245,8 +241,7 @@ public machine package_subjects_and_requirements_rebind_test()
 
 public machine test_wired_all_package_opening_entrypoints()
     satisfies PsiSemanticsPackageOpeningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // opening: structural_access_covers, validate_package_projection, subject_reference_prefix_matches, validate_opened_invocation_arg
     assert_true(|ep|::structural_access_covers(|op|::ACCESS_OWNED, |op|::ACCESS_SHARED_BORROW));
     assert_true(!|ep|::structural_access_covers(|op|::ACCESS_SHARED_BORROW, |op|::ACCESS_OWNED));

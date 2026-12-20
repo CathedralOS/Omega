@@ -187,8 +187,7 @@ public machine seed_build_prelude_specs(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
@@ -277,8 +276,7 @@ machine application_hash_with_consts(
         operands: @mutable [|spec_idx|::StaticOperandIdentity]
     )
         requires argument_index <= argument_limit && argument_limit <= type_arguments.length && argument_limit <= operands.length
-        terminates by argument_limit - argument_index
-    {
+        terminates by argument_limit - argument_index {
         transition argument_index < argument_limit {
             false -> {},
             true -> {
@@ -379,8 +377,7 @@ machine validate_generic_parameter_binders(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
     requires MAX_TEMPLATE_BINDERS <= binder_keys_out.length
-    ensures result <= MAX_TEMPLATE_BINDERS
-{
+    ensures result <= MAX_TEMPLATE_BINDERS {
     let type_span: |rel|::PageHandleSpan = generics.type_parameters;
     transition type_span.count == 0u32 {
         true -> 0u64,
@@ -432,8 +429,7 @@ machine validate_generic_parameter_binders(
             && base_slot <= tables.generics.types.length
             && param_count <= tables.generics.types.length - base_slot
         ensures result <= MAX_TEMPLATE_BINDERS
-        terminates by param_count - offset
-    {
+        terminates by param_count - offset {
         transition offset < param_count {
             false -> written_count,
             true -> {
@@ -576,8 +572,7 @@ public machine prepare_data_layout(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> u32
         requires offset <= member_count && base_slot <= tables.data_members.length && member_count <= tables.data_members.length - base_slot
-        terminates by member_count - offset
-    {
+        terminates by member_count - offset {
         transition offset < member_count && |pside|::is_ok(prepared) {
             true -> {
                 let member_slot: u64 = base_slot + offset;
@@ -614,8 +609,7 @@ public machine prepare_data_layout(
         remaining: u32,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && |pside|::is_ok(prepared) {
             true -> {
                 let position: u32 = remaining - 1;
@@ -682,8 +676,7 @@ machine enqueue_nested_specs(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= nested_count && base_slot <= |machines|::MACHINE_PAGE_CAPACITY && nested_count <= |machines|::MACHINE_PAGE_CAPACITY - base_slot
-        terminates by nested_count - offset
-    {
+        terminates by nested_count - offset {
         transition offset < nested_count && |pside|::is_ok(prepared) {
             true -> {
                 let machine_slot: u32 = (base_slot + offset) as u32;
@@ -727,8 +720,7 @@ machine validate_nested_child_binders(
     nested_symbol: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires enclosing_count <= enclosing_binders.length
-{
+    requires enclosing_count <= enclosing_binders.length {
     let child_span: |rel|::PageHandleSpan = nested_decl.generics.type_parameters;
     transition child_span.count == 0u32 || enclosing_count == 0u64 {
         true -> {},
@@ -775,8 +767,7 @@ machine validate_nested_child_binders(
             && child_count <= child_entries.length
             && base_slot <= tables.generics.types.length
             && child_count <= tables.generics.types.length - base_slot
-        terminates by child_count - offset
-    {
+        terminates by child_count - offset {
         transition offset < child_count {
             false -> {},
             true -> {
@@ -838,8 +829,7 @@ machine static_arity(
         n: u64
     ) -> bool
         requires base <= page.types.length && n <= page.types.length - base
-        terminates by n
-    {
+        terminates by n {
         transition n == 0 {
             true -> true,
             false ->
@@ -889,8 +879,7 @@ machine register_closed_machine(
         index: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || index >= typed.pool.args_count as u64 || index >= typed.pool.args.length -> false,
             mathematical(typed, typed.pool.args[index]) -> true,
@@ -1010,8 +999,7 @@ public machine prepare_machine_spec(
         fuel: u64
     )
         requires enclosing_count <= enclosing_binders.length
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel == 0u64 || stack.length == 0u64 || !|pside|::is_ok(prepared) {
             true -> {
                 match fuel == 0u64 && stack.length > 0u64 && |pside|::is_ok(prepared) {
@@ -1159,8 +1147,7 @@ machine next_work(
     stack: @mutable PrepWorkStack,
     top: u64
 ) -> PrepWorkItem
-    requires top < WORKLIST_CAP
-{
+    requires top < WORKLIST_CAP {
     let cursor: PrepWorkItem = stack.items[top];
     let index: u64 = cursor.handle.arena_index as u64;
     transition {
@@ -1244,8 +1231,7 @@ machine push_cast_indices(
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    terminates by remaining
-{
+    terminates by remaining {
     let owner: u64 = domain as u64;
     transition {
         !|pside|::is_ok(prepared) || owner == 0 || owner > typed.domain_predicates.length -> {},
@@ -1353,8 +1339,7 @@ machine push_domain_indices(
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || !|pside|::is_ok(prepared) -> {},
         first == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -1482,8 +1467,7 @@ machine checked_shift(
         span_end: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> |pside|::ConstValue
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> integer_result(false, accumulator, limits, |numeric|::ARITH_EXACT, span_start, span_end, prepared),
             false -> {
@@ -2017,8 +2001,7 @@ machine applied_operand(
         position: u64
     ) -> bool
         requires position <= output.length && output.length == structures.length
-        terminates by output.length - position
-    {
+        terminates by output.length - position {
         transition {
             position == output.length -> true,
             slot >= expressions.static_arguments.length || slot >= (expressions.static_count as u64) || slot >= resolved.static_syms.length || slot >= typed.static_types.length ->
@@ -2069,8 +2052,7 @@ machine store_names(
     position: u64
 )
     requires position <= output.length && output.length == structures.length && output.length == symbols.length
-    terminates by output.length - position
-{
+    terminates by output.length - position {
     transition position < output.length {
         false -> {},
         true -> {
@@ -2095,8 +2077,7 @@ machine callback_instance(
     requires symbols.length <= MAX_SPEC_TYPE_ARGS
         && symbols.length == structures.length
         && symbols.length == constants.length
-        && symbols.length == values.length
-{
+        && symbols.length == values.length {
     let key: u64 = application_hash_with_consts(template, symbols, structures, constants, values);
     |pside|::callback_argument(|pside|::register_application_with_consts(prepared, template, declaration, false, key, symbols, structures, constants, values))
 }
@@ -2106,8 +2087,7 @@ machine resolve_callable_machine_type(
     type_id: u32,
     fuel: u64
 ) -> u32
-    terminates by fuel
-{
+    terminates by fuel {
     transition fuel == 0u64 || type_id == |tside|::TYPE_NONE {
         true -> |tside|::TYPE_NONE,
         false -> {
@@ -2144,8 +2124,7 @@ machine value_arguments(
     end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires site < |pside|::MAX_PREPARED_EXPRS
-{
+    requires site < |pside|::MAX_PREPARED_EXPRS {
     let count: u64 = supplied.count as u64;
     let base: u64 = (supplied.start.arena_index as u64) -| 1;
     let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, target);
@@ -2188,8 +2167,7 @@ machine value_arguments(
         index: u64
     ) -> bool
         requires index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         let slot: u64 = base +| index;
         transition {
             index == count -> true,
@@ -2278,8 +2256,7 @@ machine extract_call_static_type_args(
     pending: @mutable [PendingApplication],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
-    ensures result <= MAX_SPEC_TYPE_ARGS
-{
+    ensures result <= MAX_SPEC_TYPE_ARGS {
     transition static_span.count == 0u32 {
         true -> 0u64,
         false -> {
@@ -2348,8 +2325,7 @@ machine extract_call_static_type_args(
             && base_slot <= tables.expressions.static_arguments.length
             && argument_count <= tables.expressions.static_arguments.length - base_slot
         ensures result <= MAX_SPEC_TYPE_ARGS
-        terminates by argument_count - offset
-    {
+        terminates by argument_count - offset {
         transition offset < argument_count && |pside|::is_ok(prepared) {
             false -> offset,
             true -> {
@@ -2592,8 +2568,7 @@ machine forwarded_callback(
         span: |rel|::PageHandleSpan,
         remaining: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let at: u64 = ((span.start.arena_index as u64) + (remaining as u64)) -| 2;
         transition {
             remaining == 0 -> true,
@@ -2746,8 +2721,7 @@ machine prepare_value_call(
     end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires site < |pside|::MAX_PREPARED_EXPRS
-{
+    requires site < |pside|::MAX_PREPARED_EXPRS {
     let head: u64 = call.callee.arena_index as u64;
     let id: u64 = symbol as u64;
     transition {
@@ -2853,8 +2827,7 @@ public machine register_boundary_contract(
         parameters: |rel|::PageHandleSpan,
         remaining: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let end: u64 = (parameters.start.arena_index as u64) + (remaining as u64);
         transition {
             remaining == 0 -> true,
@@ -2881,8 +2854,7 @@ machine bind_contract(
     end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires site < |pside|::MAX_PREPARED_EXPRS
-{
+    requires site < |pside|::MAX_PREPARED_EXPRS {
     let first: u64 = prepared.open_argument_count as u64;
     let count: u64 = arguments.count as u64;
     let owner: u64 = symbol as u64;
@@ -2933,8 +2905,7 @@ machine bind_contract(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> bool
         requires offset <= arguments.count
-        terminates by arguments.count - offset
-    {
+        terminates by arguments.count - offset {
         let argument: u64 = ((arguments.start.arena_index as u64) -| 1) + (offset as u64);
         let formal: u64 = ((formals.start.arena_index as u64) -| 1) + (offset as u64);
         let position: u64 = first +| (offset as u64);
@@ -3036,8 +3007,7 @@ machine close_contract(
     count: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::CallTarget
-    requires cursor < |pside|::MAX_SPECS
-{
+    requires cursor < |pside|::MAX_SPECS {
     let base: u64 = prepared.open_argument_count as u64;
     let member: u64 = symbol as u64;
     transition {
@@ -3072,8 +3042,7 @@ machine close_contract(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> bool
         requires cursor < |pside|::MAX_SPECS
-        terminates by remaining
-    {
+        terminates by remaining {
         let offset: u64 = (remaining as u64) -| 1;
         let source: u64 = (first as u64) + offset;
         let destination: u64 = base +| offset;
@@ -3158,8 +3127,7 @@ machine prepare_call_expression(
     span_end: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < |pside|::MAX_PREPARED_EXPRS
-{
+    requires expr_slot < |pside|::MAX_PREPARED_EXPRS {
     let raw_callee_sym: u32 = match call_value.callee.arena_index != 0u32 {
         true -> {
             let callee_slot: u64 = (call_value.callee.arena_index - 1u32) as u64;
@@ -3750,8 +3718,7 @@ machine constant_children(
     remaining: u32,
     prepared: @|pside|::PreparedSyntaxSideTable
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let first: u64 = children.start.arena_index as u64;
     let end: u64 = first + (remaining as u64);
     transition {
@@ -4199,8 +4166,7 @@ machine push_match_children(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires base <= tables.expressions.subjects.length && remaining <= tables.expressions.subjects.length - base
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 && |pside|::is_ok(prepared) {
             true -> {
                 let idx: u64 = base + (remaining - 1u64);
@@ -4222,8 +4188,7 @@ machine push_match_children(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires base <= tables.expressions.arms.length && remaining <= tables.expressions.arms.length - base
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 && |pside|::is_ok(prepared) {
             true -> {
                 let idx: u64 = base + (remaining - 1u64);
@@ -4254,8 +4219,7 @@ machine push_patterns(
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && |pside|::is_ok(prepared) {
         false -> {},
         true -> {
@@ -4335,8 +4299,7 @@ public machine prepare_measure(
         index: u64
     ) -> bool
         requires index <= |rside|::MAX_SYMBOLS
-        terminates by |rside|::MAX_SYMBOLS - index
-    {
+        terminates by |rside|::MAX_SYMBOLS - index {
         transition {
             index >= (resolved.symbol_count as u64) || index >= |rside|::MAX_SYMBOLS || index >= typed.ranking_expression_custody.length -> false,
             _ -> {
@@ -4374,8 +4337,7 @@ public machine prepare_measure(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= body.count
-        terminates by body.count - offset
-    {
+        terminates by body.count - offset {
         let position: u64 = ((body.start.arena_index as u64) -| 1) + (offset as u64);
         transition {
             offset == body.count || !|pside|::is_ok(prepared) -> {},
@@ -4495,8 +4457,7 @@ machine push_static_const_expressions(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires base_slot <= tables.expressions.static_arguments.length && remaining <= tables.expressions.static_arguments.length - base_slot
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || !|pside|::is_ok(prepared) {
             true -> {},
             false -> {
@@ -4547,8 +4508,7 @@ machine expand_selection(
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires expr_slot < typed.selection_ids.length && expr_slot < tables.expressions.nodes.length
-{
+    requires expr_slot < typed.selection_ids.length && expr_slot < tables.expressions.nodes.length {
     let request: u64 = typed.selection_ids[expr_slot] as u64;
     let selected: u64 = match request > 0 {
         true -> request - 1,
@@ -4594,8 +4554,7 @@ machine drain_with_initializers(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     fuel: u64
 )
-    terminates by fuel
-{
+    terminates by fuel {
     transition fuel == 0u64 || stack.length == 0u64 || !|pside|::is_ok(prepared) {
         true -> {
             match fuel == 0u64 && stack.length > 0u64 && |pside|::is_ok(prepared) {
@@ -4853,8 +4812,7 @@ public machine prepare_const_dependency_group(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index <= declarations.length
-        terminates by declarations.length - index
-    {
+        terminates by declarations.length - index {
         transition index < declarations.length && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
@@ -4882,8 +4840,7 @@ public machine prepare_const_dependency_group(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index <= declarations.length
-        terminates by declarations.length - index
-    {
+        terminates by declarations.length - index {
         transition index < declarations.length && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
@@ -4907,8 +4864,7 @@ public machine prepare_const_projection_substitution(
     array_elements: @[u64],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |const_sub|::ValueSubstitutionSummary
-    requires expression_start <= expression_count && expression_count <= expressions.length && operand_count <= operands.length
-{
+    requires expression_start <= expression_count && expression_count <= expressions.length && operand_count <= operands.length {
     let summary: |const_sub|::ValueSubstitutionSummary = |const_sub|::substitute_values_and_fold_projections(
         expressions,
         expression_start,
@@ -4940,8 +4896,7 @@ public machine prepare_const_projection_substitution(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires expr_index <= expr_end && expr_end <= expressions.length
-        terminates by expr_end - expr_index
-    {
+        terminates by expr_end - expr_index {
         transition expr_index < expr_end {
             false -> {},
             true -> {
@@ -5081,8 +5036,7 @@ public machine prepare_generic_specialization(
             && param_count == type_arguments.length
             && base_slot <= tables.generics.types.length
             && param_count <= tables.generics.types.length - base_slot
-        terminates by param_count - offset
-    {
+        terminates by param_count - offset {
         transition offset < param_count && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
@@ -5144,8 +5098,7 @@ public machine prepare_bound_arguments_check(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |spec_app|::RemainingTrimResult
     requires original_binders.length <= 4294967295u64
-    requires copied_binders.length <= out_positions.length
-{
+    requires copied_binders.length <= out_positions.length {
     let bound_result: |spec_app|::BoundCheckResult = |spec_app|::match_bound_arguments(param_symbols, source_param_symbols, requested, selected);
     match bound_result.status != |spec_app|::BOUND_OK {
         true -> {
@@ -5598,8 +5551,7 @@ public machine prepare_predicates(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires slot <= limit && limit <= typed.fact_values.length && limit <= typed.fact_indices.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
@@ -5664,8 +5616,7 @@ public machine prepare_machine_body(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= span.count
-        terminates by span.count - offset
-    {
+        terminates by span.count - offset {
         transition offset < span.count && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
@@ -5721,8 +5672,7 @@ public machine prepare_machine_body(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= span.count
-        terminates by span.count - offset
-    {
+        terminates by span.count - offset {
         let at: u64 = (span.start.arena_index as u64) + (offset as u64);
         transition {
             offset >= span.count || !|pside|::is_ok(prepared) -> {},
@@ -5750,8 +5700,7 @@ public machine prepare_machine_body(
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         fuel: u64
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel == 0u64 || body_stack.length == 0u64 || !|pside|::is_ok(prepared) {
             true -> {
                 match fuel == 0u64 && body_stack.length > 0u64 && |pside|::is_ok(prepared) {
@@ -5805,8 +5754,7 @@ machine enclosing_generic_owner(
         current_symbol: u32,
         remaining_steps: u64
     ) -> u32
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         let symbol_id: u64 = current_symbol as u64;
         transition remaining_steps == 0u64 || symbol_id == 0u64 || symbol_id > |rside|::MAX_SYMBOLS || symbol_id >(resolved.symbol_count as u64) {
             true -> |rside|::SYMBOL_NONE,
@@ -5881,8 +5829,7 @@ machine defer_open_call(
         && symbols.length <= MAX_SPEC_TYPE_ARGS
         && symbols.length == structures.length
         && symbols.length == has_consts.length
-        && symbols.length == values.length
-{
+        && symbols.length == values.length {
     transition {
         enclosing_generic_owner(resolved, caller) == |rside|::SYMBOL_NONE -> false,
         _ -> {
@@ -5939,8 +5886,7 @@ machine defer_open_call(
             && symbols.length == structures.length
             && symbols.length == has_consts.length
             && symbols.length == values.length
-        terminates by symbols.length - index
-    {
+        terminates by symbols.length - index {
         transition index < symbols.length {
             false -> open,
             true -> {
@@ -5983,8 +5929,7 @@ machine defer_open_call(
         index: u64
     )
         requires operands.length == output.length && index <= operands.length
-        terminates by operands.length - index
-    {
+        terminates by operands.length - index {
         transition index < operands.length {
             false -> {},
             true -> {
@@ -6015,8 +5960,7 @@ public machine close_applications(
         cursor: u64
     )
         requires cursor <= |pside|::MAX_SPECS
-        terminates by |pside|::MAX_SPECS - cursor
-    {
+        terminates by |pside|::MAX_SPECS - cursor {
         transition {
             !|pside|::is_ok(prepared) || cursor >= (prepared.specs.count as u64) -> {},
             cursor >= |pside|::MAX_SPECS -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
@@ -6037,8 +5981,7 @@ public machine close_applications(
         index: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires cursor < |pside|::MAX_SPECS && index <= |pside|::MAX_SPEC_ARGS
-    {
+        requires cursor < |pside|::MAX_SPECS && index <= |pside|::MAX_SPEC_ARGS {
         let caller: u32 = prepared.specs.template_sym[cursor];
         match index == 0 && caller > 0u32 && (caller as u64) <= |pside|::MAX_PREPARED_SYMS && |pside|::open_call_index_ready(prepared) {
             true -> sites_chain(resolved, typed, cursor, |pside|::first_open_call_for_caller(prepared, caller), |pside|::MAX_SPEC_ARGS, prepared),
@@ -6055,8 +5998,7 @@ public machine close_applications(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires cursor < |pside|::MAX_SPECS
-        terminates by remaining
-    {
+        terminates by remaining {
         transition !|pside|::is_ok(prepared) || entry_id == 0u32 || remaining == 0u64 {
             true -> {},
             false -> {
@@ -6085,8 +6027,7 @@ public machine close_applications(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires cursor < |pside|::MAX_SPECS && index <= |pside|::MAX_SPEC_ARGS
-        terminates by |pside|::MAX_SPEC_ARGS - index
-    {
+        terminates by |pside|::MAX_SPEC_ARGS - index {
         transition {
             !|pside|::is_ok(prepared) || index >= (prepared.open_count as u64) -> {},
             index >= |pside|::MAX_SPEC_ARGS -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
@@ -6109,8 +6050,7 @@ machine close_one(
     row: |pside|::OpenCall,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires cursor < |pside|::MAX_SPECS
-{
+    requires cursor < |pside|::MAX_SPECS {
     let output: u64 = prepared.closed_count as u64;
     transition output >= prepared.closed_calls.length {
         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.caller),
@@ -6153,8 +6093,7 @@ machine close_boundary(
     cursor: u64,
     id: u64
 ) -> |pside|::CallTarget
-    requires cursor < |pside|::MAX_SPECS
-{
+    requires cursor < |pside|::MAX_SPECS {
     transition {
         id == 0 || id > typed.boundary_count || id > typed.boundary_applications.length -> |pside|::CallTarget::Missing,
         _ -> {
@@ -6189,8 +6128,7 @@ machine caller_type(
     signature: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    requires cursor < |pside|::MAX_SPECS
-{
+    requires cursor < |pside|::MAX_SPECS {
     let first: u32 = typed.pool.args_count;
     let before: u32 = typed.pool.count;
     let count: u32 = specs.arg_count[cursor];
@@ -6221,8 +6159,7 @@ machine caller_type(
         signature: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             index >= specs.type_args.length || index >= (specs.type_args_count as u64) -> false,
@@ -6269,8 +6206,7 @@ machine select_method(
     requirement: u32,
     receiver: u32
 ) -> u32
-    requires cursor < |pside|::MAX_SPECS
-{
+    requires cursor < |pside|::MAX_SPECS {
     let target: u64 = requirement as u64;
     let actual: ClosedArgument = close_type(resolved, specs, cursor, caller, receiver);
     let provider: u64 = actual.symbol as u64;
@@ -6304,8 +6240,7 @@ machine close_machine(
     count: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::CallTarget
-    requires cursor < |pside|::MAX_SPECS
-{
+    requires cursor < |pside|::MAX_SPECS {
     let target: u64 = symbol as u64;
     transition {
         target == 0 || target > |rside|::MAX_SYMBOLS || target >(resolved.symbol_count as u64) -> {
@@ -6428,8 +6363,7 @@ machine close_machine(
         binder: u32,
         applied: u32
     ) -> u32
-        requires cursor < |pside|::MAX_SPECS
-    {
+        requires cursor < |pside|::MAX_SPECS {
         let slot: u64 = (applied as u64) -| 1;
         transition slot < specs.template_sym.length && applied != 0 {
             false -> 0,
@@ -6477,8 +6411,7 @@ machine close_machine(
             && index <= closed.length
             && start <= specs.type_args.length
             && closed.length <= specs.type_args.length - start
-        terminates by closed.length - index
-    {
+        terminates by closed.length - index {
         transition index < closed.length {
             false -> {},
             true -> {
@@ -6510,8 +6443,7 @@ machine close_machine(
             && cursor < |pside|::MAX_SPECS
             && index <= closed.length
             && closed.length <= MAX_SPEC_TYPE_ARGS
-        terminates by closed.length - index
-    {
+        terminates by closed.length - index {
         let at: u64 = (first as u64) + index;
         transition {
             index == closed.length -> true,
@@ -6565,8 +6497,7 @@ machine close_callback(
     base: u64,
     count: u64
 ) -> u32
-    requires cursor < |pside|::MAX_SPECS
-{
+    requires cursor < |pside|::MAX_SPECS {
     let owner: u64 = template as u64;
     transition {
         owner == 0 || owner > resolved.symbol_decl_index.length || count == 0 || count > MAX_SPEC_TYPE_ARGS || base +| count >(prepared.open_argument_count as u64) ->
@@ -6620,8 +6551,7 @@ machine close_callback(
             && symbols.length == structures.length
             && symbols.length == constants.length
             && symbols.length == values.length
-        terminates by symbols.length - index
-    {
+        terminates by symbols.length - index {
         let slot: u64 = base +| index;
         transition {
             index == symbols.length -> true,
@@ -6661,8 +6591,7 @@ machine close_type(
     caller: u32,
     symbol: u32
 ) -> ClosedArgument
-    requires cursor < |pside|::MAX_SPECS
-{
+    requires cursor < |pside|::MAX_SPECS {
     let missing: ClosedArgument = ClosedArgument { symbol: 0, structure: 0, has_const: false, const_value: 0u64 };
     let owner: u64 = caller as u64;
     let id: u64 = symbol as u64;
@@ -6728,8 +6657,7 @@ machine extract_inferred_arguments(
     structures: @mutable [u32],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
-    ensures result <= MAX_SPEC_TYPE_ARGS
-{
+    ensures result <= MAX_SPEC_TYPE_ARGS {
     let count: u64 = |tside|::type_data_c(@typed.pool, instance) as u64;
     transition count <= MAX_SPEC_TYPE_ARGS && count <= result_symbols.length && count <= structures.length && fill(
             resolved,
@@ -6759,8 +6687,7 @@ machine extract_inferred_arguments(
         structures: @mutable [u32]
     ) -> bool
         requires offset <= count && count <= MAX_SPEC_TYPE_ARGS && count <= result_symbols.length && count <= structures.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         let index: u64 = (base as u64) + offset;
         transition {
             offset >= count -> true,
@@ -6795,8 +6722,7 @@ machine extract_inferred_arguments(
         ty: u32,
         index: u64
     ) -> u32
-        requires index <= |rside|::MAX_SYMBOLS
-    {
+        requires index <= |rside|::MAX_SYMBOLS {
         match ty == 0 {
             true -> 0,
             false ->
@@ -6814,8 +6740,7 @@ machine extract_inferred_arguments(
         symbol: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
             true -> 0,
             false -> {
@@ -6836,8 +6761,7 @@ machine extract_inferred_arguments(
         index: u64
     ) -> u32
         requires index <= |rside|::MAX_SYMBOLS
-        terminates by |rside|::MAX_SYMBOLS - index
-    {
+        terminates by |rside|::MAX_SYMBOLS - index {
         transition {
             ty == 0 || index >= |rside|::MAX_SYMBOLS || index >= typed.sym_types.length || index >= (resolved.symbol_count as u64) -> 0,
             resolved.symbol_kind[index] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[index] == ty -> (index + 1) as u32,
@@ -6874,8 +6798,7 @@ machine find_generic_param_symbol(
         target_offset: u64,
         remaining: u64
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition child == |rside|::SYMBOL_NONE || remaining == 0u64 {
             true -> |rside|::SYMBOL_NONE,
             false -> {
@@ -6901,8 +6824,7 @@ machine find_generic_param_symbol(
         target_offset: u64
     ) -> u32
         requires index <= |rside|::MAX_SYMBOLS
-        terminates by |rside|::MAX_SYMBOLS - index
-    {
+        terminates by |rside|::MAX_SYMBOLS - index {
         transition {
             index >= |rside|::MAX_SYMBOLS || index >= (resolved.symbol_count as u64) -> |rside|::SYMBOL_NONE,
             resolved.symbol_parent[index] == owner && resolved.symbol_kind[index] == |rside|::KIND_GENERIC_PARAM ->
@@ -6936,8 +6858,7 @@ machine inferred_builtin_symbol(
         symbol: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition symbol == |rside|::SYMBOL_NONE || remaining == 0u64 {
             true -> |rside|::SYMBOL_NONE,
             false -> {
@@ -6958,8 +6879,7 @@ machine inferred_builtin_symbol(
         index: u64
     ) -> u32
         requires index <= |rside|::MAX_SYMBOLS
-        terminates by |rside|::MAX_SYMBOLS - index
-    {
+        terminates by |rside|::MAX_SYMBOLS - index {
         transition {
             index >= |rside|::MAX_SYMBOLS || index >= typed.sym_types.length || index >= (resolved.symbol_count as u64) -> |rside|::SYMBOL_NONE,
             resolved.symbol_kind[index] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[index] == type_id -> (index + 1u64) as u32,
@@ -7041,8 +6961,7 @@ machine match_generic_param(
         level: u64,
         fuel: u64
     ) -> InferredStaticArg
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             level >= path.length || fuel == 0 -> InferredStaticArg { .. },
             _ -> {
@@ -7207,8 +7126,7 @@ machine infer_trailing_static_arguments(
     has_consts_out: @mutable [bool],
     const_vals_out: @mutable [u64]
 ) -> u64
-    requires start_offset <= expected_count
-{
+    requires start_offset <= expected_count {
     let target_slot: u64 = (target_sym as u64) -| 1u64;
     let signature: u32 = match target_sym > 0u32 && target_slot < typed.sym_types.length {
         true -> typed.sym_types[target_slot],
@@ -7267,8 +7185,7 @@ machine infer_trailing_static_arguments(
         requires expected_count <= has_consts_out.length && expected_count <= const_vals_out.length
         requires param_base <= typed.pool.args.length && param_count <= typed.pool.args.length - param_base
         requires arg_base <= tables.expressions.expression_handles.length && param_count <= tables.expressions.expression_handles.length - arg_base
-        terminates by expected_count - offset
-    {
+        terminates by expected_count - offset {
         transition offset >= expected_count {
             true -> expected_count,
             false -> {
@@ -7335,8 +7252,7 @@ machine infer_trailing_static_arguments(
         requires arg_index <= param_count
         requires param_base <= typed.pool.args.length && param_count <= typed.pool.args.length - param_base
         requires arg_base <= tables.expressions.expression_handles.length && param_count <= tables.expressions.expression_handles.length - arg_base
-        terminates by param_count - arg_index
-    {
+        terminates by param_count - arg_index {
         transition arg_index >= param_count {
             true -> InferredStaticArg { .. },
             false -> {

@@ -27,8 +27,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -39,8 +38,7 @@ machine require_true(
 
 public machine test_native_word_envelope_and_scalar_extents()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Record 0 -> Field 0 (offset 0) -> Integer 1 (4 bytes, align 4).
     let shapes: [|nio|::BoundaryShapeNode; 3] = [
         |nio|::BoundaryShapeNode {
@@ -105,8 +103,7 @@ public machine test_native_word_envelope_and_scalar_extents()
 
 public machine test_c_string_length_descriptor_mode_and_buffered_streams()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cells: [|nio|::SortedByteCell; 4] = [
         |nio|::SortedByteCell {
             element_index: 2u64,
@@ -151,8 +148,7 @@ public machine test_c_string_length_descriptor_mode_and_buffered_streams()
 
 public machine test_native_provider_interval_sweep_placements_and_service_reach()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let disjoint_intervals: [|npc|::StorageByteInterval; 3] = [
         |npc|::StorageByteInterval { start_offset: 0u64, byte_length: 4u64 },
         |npc|::StorageByteInterval { start_offset: 8u64, byte_length: 8u64 },
@@ -235,8 +231,7 @@ public machine test_native_provider_interval_sweep_placements_and_service_reach(
 
 public machine test_native_provider_record_shapes_leases_and_repetition_offsets()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted public child intervals: zero-sized children allowed, overlaps rejected.
     let valid_children: [|nps|::PublicChildInterval; 3] = [
         |nps|::PublicChildInterval { start_offset: 0u64, byte_size: 4u64 },
@@ -374,8 +369,7 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
 
 public machine test_clock_environment_and_wasm_host_runtime()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Clock selector namespaces and snapshot reading/wait ceilings.
     require_true(|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_DARWIN, 6u64));
     require_true(!|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_DARWIN, 1u64));
@@ -449,8 +443,7 @@ public machine test_clock_environment_and_wasm_host_runtime()
 
 public machine test_program_launch_headers_paths_timeouts_and_staging()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Executable image headers: ELF, Mach-O, and PE (x64 exe vs DLL rejection).
     let elf_header: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
     let script_header: [u8; 4] = [35u8, 33u8, 47u8, 98u8];
@@ -525,8 +518,7 @@ public machine test_program_launch_headers_paths_timeouts_and_staging()
 
 public machine test_descriptor_io_and_process_cmdline_encoding()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Descriptor transfer count ceilings & input error errno policy.
     require_true(|dip|::validate_descriptor_transfer_count(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, |dip|::LINUX_VFS_MAX_TRANSFER_BYTES));
     require_true(!|dip|::validate_descriptor_transfer_count(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, |dip|::LINUX_VFS_MAX_TRANSFER_BYTES + 1u64));
@@ -576,8 +568,7 @@ public machine test_descriptor_io_and_process_cmdline_encoding()
 
 public machine test_filesystem_guest_descriptors_and_windows_stdio()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Guest descriptor table: POSIX lowest-FD reuse, uncertain tombstones, standard stream guard, AT_FDCWD.
     mutable slots: [|fsio|::GuestDescriptorSlot; 4] = [
         |fsio|::GuestDescriptorSlot {
@@ -684,8 +675,7 @@ public machine test_filesystem_guest_descriptors_and_windows_stdio()
 
 public machine test_scalar_record_strtol_and_opaque_network_addresses()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. C 64-bit word-record scalar classification & authored storage checks.
     require_true(|srna|::classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 64u16, false) == |srna|::WORD_CLASS_INTEGER);
     require_true(|srna|::classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 64u16, true) == |srna|::WORD_CLASS_INVALID);
@@ -878,8 +868,7 @@ public machine test_scalar_record_strtol_and_opaque_network_addresses()
 
 public machine test_windows_network_and_gui_contracts()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ws2: [u8; 10] = [
         119u8,
         115u8,
@@ -983,8 +972,7 @@ public machine test_windows_network_and_gui_contracts()
 
 public machine test_topology_queries_and_wasm_atomic_wait()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Darwin & Linux sysconf queries.
     require_true(|twi|::evaluate_darwin_sysconf(|twi|::DARWIN_SC_NPROCESSORS_ONLN, 12i64) == 12i64);
     require_true(|twi|::evaluate_darwin_sysconf(99i64, 12i64) == -1i64);
@@ -1024,8 +1012,7 @@ public machine test_topology_queries_and_wasm_atomic_wait()
 
 public machine test_windows_filesystem_handles_and_nt_open_relative()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|wfh|::WindowsHandleSlot; 4] = [
         |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 },
         |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 },
@@ -1094,8 +1081,7 @@ public machine test_windows_filesystem_handles_and_nt_open_relative()
 
 public machine test_linux_static_elf_stack_and_owned_provider_lookup()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Build and validate a 2-argument Linux static ELF initial stack image:
     //    args = ["prog" (4), "hi" (2)] -> header = 32 bytes, strings = "prog\0hi\0" (8 bytes), total = 40 bytes.
     let initial_rsp: u64 = 1048576u64;
@@ -1167,8 +1153,7 @@ public machine test_linux_static_elf_stack_and_owned_provider_lookup()
 
 public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Entry schema routing & Linux CLI signature / staging budget checks.
     require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION, 0u64) == |hee|::ENTRY_STATUS_OK_LINUX_CLI);
     require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION, 1u64) == |hee|::ENTRY_STATUS_ERR_UNEXPECTED_RECIPES);
@@ -1321,8 +1306,7 @@ public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
 
 public machine test_wasi_filesystem_codecs_and_preview1_packing()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Linux stat -> WASI filestat translation & 64-byte wire encoding.
     mutable linux_stat: [u8; 144];
     // ino = 42 at offset 8
@@ -1418,8 +1402,7 @@ public machine test_wasi_filesystem_codecs_and_preview1_packing()
 
 public machine test_wasi_preview2_codecs_and_cabi_packing()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Errno & filetype mapping.
     require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_EACCES) == 0u32);
     require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_ENOTCAPABLE) == 0u32);
@@ -1460,8 +1443,7 @@ public machine test_wasi_preview2_codecs_and_cabi_packing()
 
 public machine test_native_provider_reference_outputs_and_pointer_plan()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Lazy structural-type retention skips cloning when no reference outputs or regions exist.
     require_true(!|npro|::needs_retained_type_table(0u64, false, 0u64));
     require_true(|npro|::needs_retained_type_table(1u64, false, 0u64));
@@ -1563,8 +1545,7 @@ public machine test_native_provider_reference_outputs_and_pointer_plan()
 
 public machine test_native_provider_original_homes_and_parameter_admission()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Host address provenance rules (host address or null only).
     let host_ok: |npoh|::HostAddressCheck = |npoh|::classify_host_address_argument(true, true, 28672u64);
     require_true(host_ok.status == |npoh|::HOST_ADDRESS_OK && host_ok.address == 28672u64);
@@ -1801,8 +1782,7 @@ public machine test_native_provider_original_homes_and_parameter_admission()
 
 public machine test_host_imports_fail_closed_invariants()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unknown clock namespace rejected even for selector 0.
     require_true(!|cwh|::clock_selector_is_valid(99u8, 0u64));
 
@@ -1871,8 +1851,7 @@ public machine test_host_imports_fail_closed_invariants()
 
 public machine test_wired_all_host_imports_entrypoints()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ids: [u64; 3] = [10u64, 20u64, 30u64];
     let hit: |hid|::StructuralTypeLookupResult = |hie|::hi_lookup_sorted_structural_type(@ids[..], 20u64);
     require_true(hit.found && hit.row_index == 1u64);
@@ -1950,8 +1929,7 @@ machine insert_original_homes_loop(
     requires count <= 256u64
     requires index <= count
     crashes? Trap
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -1971,8 +1949,7 @@ machine insert_completed_shapes_loop(
     requires count <= 256u64
     requires index <= count
     crashes? Trap
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -1984,8 +1961,7 @@ machine insert_completed_shapes_loop(
 
 public machine test_native_provider_unbounded_tables_96()
     satisfies InterpreterHostImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. OriginalHomeTableHeader over 96 entries (> legacy 64 cap) with 256 u32 hash slots.
     mutable home_hdr: |npoh|::OriginalHomeTableHeader = |npoh|::original_home_table_header_empty();
     mutable home_entries: [|npoh|::OriginalHomeEntry; 96] = zero_value::<[|npoh|::OriginalHomeEntry; 96]>();

@@ -40,8 +40,7 @@ machine scan_machine_ops(
     coord_count: @mutable u64
 ) -> bool
     requires op_idx <= 4u64
-    terminates by 4u64 - op_idx
-{
+    terminates by 4u64 - op_idx {
     match (op_idx < machine_row.op_count) && (op_idx < 4u64) {
         false -> true,
         true -> {
@@ -92,8 +91,7 @@ machine scan_all_machines(
     coord_count: @mutable u64
 ) -> bool
     requires m_idx <= machines.length
-    terminates by machines.length - m_idx
-{
+    terminates by machines.length - m_idx {
     match (m_idx < machine_count) && (m_idx < machines.length) {
         false -> true,
         true -> {
@@ -115,8 +113,7 @@ machine count_machine_chunks(
     chunks: u64
 ) -> u64
     requires idx <= coords.length
-    terminates by coords.length - idx
-{
+    terminates by coords.length - idx {
     match (idx < count) && (idx < coords.length) {
         false -> chunks,
         true -> {
@@ -157,8 +154,7 @@ machine coords_is_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= coords.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false ->
@@ -175,8 +171,7 @@ machine coords_sift_down(
     heap_len: u64
 )
     requires heap_len <= coords.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -212,8 +207,7 @@ machine coords_heapify_loop(
     count: u64
 )
     requires count <= coords.length && idx <= count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -229,8 +223,7 @@ machine coords_extract_loop(
     end: u64
 )
     requires end <= coords.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -249,8 +242,7 @@ machine sort_coords_insertion(
     len: u64,
     _i: u64
 ) -> bool
-    requires coords.length > 0u64 && _i <= coords.length
-{
+    requires coords.length > 0u64 && _i <= coords.length {
     let count: u64 = match len <= coords.length {
         true -> len,
         false -> coords.length
@@ -273,8 +265,7 @@ machine copy_plan_outputs(
     plan_crossings: @mutable [u64]
 ) -> bool
     requires idx <= coords.length && plan_ops.length >= coords.length && plan_crossings.length >= coords.length
-    terminates by coords.length - idx
-{
+    terminates by coords.length - idx {
     match (idx < count) && (idx < coords.length) {
         false -> true,
         true -> {
@@ -291,8 +282,7 @@ machine coords_are_sorted(
     i: u64
 ) -> bool
     requires i <= coords.length
-    terminates by coords.length - i
-{
+    terminates by coords.length - i {
     match (i < len) && (i < coords.length) {
         false -> true,
         true ->

@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_route_and_additive()
     satisfies AffineBoundMappingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r_add: |abm|::BoundRoute = |abm|::bound_route(0u32, |abm|::EndpointStepKind::OtherStep, |abm|::DirectOpKind::ExactAdd);
     match r_add {
         |abm|::BoundRoute::DirectAdd -> {},
@@ -85,8 +83,7 @@ public machine test_route_and_additive()
 
 public machine test_wrapping_mul_and_div()
     satisfies AffineBoundMappingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let i8_c: |abm|::IntegerCarrier = |abm|::IntegerCarrier { is_signed: true, bits: 8u32 };
 
     // Wrapping add inside carrier: [-10, 20] + [-5, 30] = [-15, 50]
@@ -179,8 +176,7 @@ public machine test_wrapping_mul_and_div()
 
 public machine test_shift_and_correlated()
     satisfies AffineBoundMappingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let i8_c: |abm|::IntegerCarrier = |abm|::IntegerCarrier { is_signed: true, bits: 8u32 };
     let i1_c: |abm|::IntegerCarrier = |abm|::IntegerCarrier { is_signed: true, bits: 1u32 };
 

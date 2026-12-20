@@ -32,8 +32,7 @@ public WindowsWorkerPoolEntry satisfies WindowsThreadEntry {
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         blocks? |pool_state|::worker_pool_run_loop(pool);
         0u32
     }
@@ -47,8 +46,7 @@ public WindowsTaskWorkerEntry satisfies WindowsThreadEntry {
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         blocks? |pool_state|::worker_pool_run_task_loop(pool);
         0u32
     }
@@ -73,8 +71,7 @@ public WindowsFloatSliceWorkerEntry satisfies WindowsFloatSliceThreadEntry {
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         blocks? |pool|::worker_pool_run_float_slice_loop(pool);
         0u32
     }
@@ -136,8 +133,7 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         mutable info: [u64; 6];
         info[0] = 0u64;
         info[1] = 0u64;
@@ -158,8 +154,7 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
         WindowsThreadIo::create_thread::<WindowsWorkerPoolEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
@@ -171,8 +166,7 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
         reaches |core_wait|::WaitWake
         blocks?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         transition handle == 0u64 {
             true -> noop(),
             false -> blocks? wait_and_close(handle)
@@ -184,15 +178,13 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
             reaches |core_wait|::WaitWake
             blocks?
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let _wait: u32 = blocks? WindowsThreadIo::wait_for_single_object(handle, 4294967295u32);
             let _closed: i32 = WindowsThreadIo::close_handle(handle);
         }
 
         machine noop()
-            reaches none
-        {
+            reaches none {
         }
     }
 
@@ -200,8 +192,7 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
     ) -> bool
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         true
     }
 }
@@ -212,8 +203,7 @@ public WindowsTaskThreadHost satisfies |thread|::TaskThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
         WindowsThreadIo::create_thread::<WindowsTaskWorkerEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
@@ -226,8 +216,7 @@ public WindowsFloatSliceThreadHost satisfies |thread|::FloatSliceThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
         WindowsThreadIo::create_thread_slice_worker::<WindowsFloatSliceWorkerEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
@@ -247,8 +236,7 @@ public WindowsStripWorkerEntry satisfies WindowsStripThreadEntry {
         slot: @mutable |strip_state|::StripWorkerSlot
     ) -> u32
         reaches none
-        terminates?
-    {
+        terminates? {
         |strip_state|::run_strip_worker(slot);
         0u32
     }
@@ -274,8 +262,7 @@ public WindowsStripThreadHost satisfies |thread|::StripThreadHost {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
         WindowsStripThreadIo::create_strip_thread::<WindowsStripWorkerEntry::run>(0u64, 4194304u64, slot, 65536u32, @mutable thread_id)

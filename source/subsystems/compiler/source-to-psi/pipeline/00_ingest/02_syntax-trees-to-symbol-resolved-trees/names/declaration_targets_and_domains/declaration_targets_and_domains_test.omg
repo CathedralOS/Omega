@@ -12,8 +12,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_u32(
 // 1. Content projection home validation and binary-search exact-domain uniqueness checks.
 public machine test_domain_content_projection_home_and_uniqueness()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |domain_homes_and_static_namespaces|::validate_content_projection_home(true, 10u32, true),
         |domain_homes_and_static_namespaces|::PROJECTION_STATUS_OK
@@ -70,8 +68,7 @@ public machine test_domain_content_projection_home_and_uniqueness()
 // 2. Static namespace call resolution short-circuits module lookup when root/module owner matches.
 public machine test_static_namespace_call_resolution()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable candidates: [|domain_homes_and_static_namespaces|::StaticCallCandidateRow; 1];
     candidates[0u64] = |domain_homes_and_static_namespaces|::StaticCallCandidateRow {
         candidate_symbol: 77u32,
@@ -111,8 +108,7 @@ public machine test_static_namespace_call_resolution()
 // 3. Single-match receiver-kind dispatch skips redundant domain leaf lookup when unqualified.
 public machine test_receiver_kind_call_dispatch_routing()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |call_and_transition_targets|::route_receiver_call_dispatch(|call_and_transition_targets|::RECEIVER_KIND_DOMAIN, false, false, false),
         |call_and_transition_targets|::DISPATCH_ROUTE_NONE
@@ -134,8 +130,7 @@ public machine test_receiver_kind_call_dispatch_routing()
 // 4. Terminal transition target normalization and binder-role static argument routing.
 public machine test_terminal_transition_target_and_binder_role_routing()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Call target resolved to entry state (50) of machine (12) normalizes both head and target to 12.
     let from_state: |call_and_transition_targets|::TransitionTargetOutcome = |call_and_transition_targets|::resolve_named_transition_outcome(
         50u32,
@@ -175,8 +170,7 @@ public machine test_terminal_transition_target_and_binder_role_routing()
 // 5. Role-strict static machine argument resolution, including Const vs Type ambiguity refusal.
 public machine test_static_machine_argument_role_and_ambiguity_refusal()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Under Declaration role, matching BOTH Const and BuiltinType/Data refuses with CALL_SYM_INVALID.
     let ambiguous_decl: |sabr|::StaticArgResolutionInputs = |sabr|::StaticArgResolutionInputs {
         has_owner: false,
@@ -244,8 +238,7 @@ public machine test_static_machine_argument_role_and_ambiguity_refusal()
 // 6. Build-operation and data-layout-query operand routing.
 public machine test_build_operation_and_layout_query_routing()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |sabr|::route_call_machine_argument(|sabr|::BUILD_OP_PROVIDER_READINESS, false, 0u64) as u32,
         |sabr|::ROUTE_PROVIDER_WITH_NESTED_APP as u32
@@ -267,8 +260,7 @@ public machine test_build_operation_and_layout_query_routing()
 // 7. Lazy runtime-subject evaluation for role arguments and proposition scope chain walking.
 public machine test_role_argument_lazy_subject_and_proposition_scope_walk()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable binders: [|sabr|::RoleBinderEntry; 2];
     binders[0u64] = |sabr|::RoleBinderEntry {
         symbol: 10u32,
@@ -331,8 +323,7 @@ machine insert_generic_sub_reverse_step(
 )
     requires remaining <= 40u64
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -358,8 +349,7 @@ machine verify_generic_sub_step(
     requires limit <= 40u64
     requires param_index <= limit
     terminates by limit - param_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition param_index == limit {
         true -> {},
         false -> {
@@ -376,8 +366,7 @@ machine verify_generic_sub_step(
 // 7. Hash-prefiltered inline-16-to-open-addressed GenericApplicationSubstitution table.
 public machine test_generic_substitution_open_table_promotion()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |domain_homes_and_static_namespaces|::GenericSubstitutionTable;
     |domain_homes_and_static_namespaces|::generic_substitution_init(@mutable table);
     insert_generic_sub_reverse_step(@mutable table, 32u64);
@@ -408,8 +397,7 @@ public machine test_generic_substitution_open_table_promotion()
 
 public machine test_wired_all_declaration_targets_and_domains_entrypoints()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(|entry|::decl_targets_normalize_terminal_call_target(10u32, true, 5u32, true), 5u32);
 
     mutable table: |domain_homes_and_static_namespaces|::GenericSubstitutionTable;
@@ -433,8 +421,7 @@ machine dirty_sub_slots_loop(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         true -> {
             slots[idx] = 8888u64 + ((idx % 17u64) * 13u64);
@@ -452,8 +439,7 @@ machine insert_sub_slices_reverse(
 ) -> |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState
     requires remaining <= 160u64
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining == 0u64 {
         true -> state,
         false -> {
@@ -486,8 +472,7 @@ machine verify_sub_slices_loop(
 )
     requires limit <= 160u64 && idx <= limit
     terminates by limit - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx == limit {
         true -> {},
         false -> {
@@ -511,8 +496,7 @@ machine verify_sub_slices_loop(
 
 public machine test_generic_substitution_unbounded_160_slices()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let init_state: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState = |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState {
         row_count: 0u64,
         using_open_slots: false

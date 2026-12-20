@@ -59,8 +59,7 @@ machine fold_witnesses_loop(
     acc: WitnessFold
 ) -> WitnessFold
     requires idx <= witnesses.length
-    terminates by witnesses.length - idx
-{
+    terminates by witnesses.length - idx {
     transition (idx < witnesses.length) {
         false -> acc,
         true -> {

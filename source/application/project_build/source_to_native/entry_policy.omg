@@ -134,8 +134,7 @@ public machine module_end(
     end: u64
 ) -> u64
     requires end <= path.length
-    terminates by end
-{
+    terminates by end {
     transition {
         end < 2 -> 0,
         path[end - 1] == 58 && path[end - 2] == 58 -> end,

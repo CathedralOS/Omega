@@ -31,8 +31,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -53,8 +52,7 @@ machine prepare(
     build: bool,
     output: @mutable Entry
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // The Build has two additional toolchain pages. The Product entry
     // resolves its logical filename in the package's own storage.
     let bytes: @[u8] = match build {
@@ -119,8 +117,7 @@ machine resolve_and_type(
     bindings: @mutable [|resolution|::ResolvedPage],
     output: @mutable Entry
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let imports: [|scopes|::SourceImportBinding; 0] = [];
     check(|resolution|::resolve_imported_with_entry(
         entry,
@@ -151,8 +148,7 @@ machine install(
     session: @mutable |installed|::Session,
     owner: |tickets|::Owner
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |tickets|::begin(@mutable session.host.roots, owner, |tickets|::Receiver { root: 9, record_type: 1 });
     let layout: |tickets|::GroupLayout = |tickets|::GroupLayout { tests_field: 3, tests_type: 2, settings_reference: 5 };
     check(|tickets|::install_group(
@@ -177,8 +173,7 @@ machine execute(
     ticket: u64
 )
     crashes? Trap
-    requires site < 2
-{
+    requires site < 2 {
     let owner: |tickets|::Owner = session.host.roots.owner;
     let pair: |tickets|::Pair = session.host.roots.pairs[site];
     check(|tickets|::dispatch(@mutable session.host.roots, owner, pair.prepare, |tickets|::Arguments::Tests { root: 9, field: 3, structural_type: 2 }) in |tickets|::Result::Ticket);
@@ -234,8 +229,7 @@ machine publish(
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     bytes: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    crashes? Trap
-{
+    crashes? Trap {
     |entries|::publish(
         session,
         pool,
@@ -266,8 +260,7 @@ machine check_selection(
     vm: @mutable |storage|::InterpreterState
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 32768];
     mutable identities: [|prefix|::IdentitySlot; 128];
     mutable declarations: [u8; 65536];
@@ -314,8 +307,7 @@ machine check_entries(
     product: @mutable Entry
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     check(|entries|::prepare(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
     let left: u32 = machine_symbol(product, "left");
     let right: u32 = machine_symbol(product, "right");
@@ -385,8 +377,7 @@ machine check_entries(
 public machine test_registrations_use_checked_product_requirements_in_execution_order()
     satisfies RegistrationTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta(); } machine left() satisfies Tests::alpha {} machine right() satisfies Tests::beta {} machine helper() {}";
     mutable build: Entry;
     mutable product: Entry;

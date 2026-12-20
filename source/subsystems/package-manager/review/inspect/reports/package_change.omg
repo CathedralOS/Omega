@@ -21,8 +21,7 @@ public machine digest32_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    requires a.length == 32u64 && b.length == 32u64
-{
+    requires a.length == 32u64 && b.length == 32u64 {
     |ren|::bytes_eq(a, b)
 }
 
@@ -97,8 +96,7 @@ machine cmp_bytes(
         i: u64
     ) -> i8
         requires n <= a.length && n <= b.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match a[i] < b[i] {
@@ -129,8 +127,7 @@ machine sorted_rows_contain(
     lo: u64,
     span: u64
 ) -> bool
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> false,
         true -> {
@@ -249,8 +246,7 @@ public machine occurrence_build_grants_admits(
         i: u64
     ) -> bool
         requires deps.length == reqs.length && i <= deps.length
-        terminates by deps.length - i
-    {
+        terminates by deps.length - i {
         transition i < deps.length {
             true -> {
                 let d: DeploymentGrantSlice = deps[i];

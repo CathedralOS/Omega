@@ -112,8 +112,7 @@ machine check_chain_step(
     saw_strict: bool
 ) -> ChainVerdict
     requires index <= bound
-    terminates by bound - index
-{
+    terminates by bound - index {
     match index >= bound || index >= premises.length {
         true -> {
             let reached: bool = (fwd.valid && fwd.next == goal.right) || (rev.valid && rev.next == goal.left);

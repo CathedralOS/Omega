@@ -17,8 +17,7 @@ public data CheckedProgramTestBufs {
 public data CheckedProgramTestFn = machine(bufs: @mutable CheckedProgramTestBufs) crashes? Trap;
 
 public machine with_checked_program_bufs<const Test: CheckedProgramTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CheckedProgramTestBufs;
     Test(@mutable bufs);
 }
@@ -27,8 +26,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -39,8 +37,7 @@ machine assert_true(
 
 machine clean_facts(
 ) -> |cp|::ElaborationPublicationFacts
-    reaches none
-{
+    reaches none {
     |cp|::ElaborationPublicationFacts {
         has_installation_bound_refinement: false,
         requirements_len: 0u64,
@@ -71,8 +68,7 @@ public machine test_metrics_and_publish_invocation(
     bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let primary: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics { lowered_instructions: 100u64, obligations: 25u64 };
     bufs.forms[0] = |cp|::CheckedFormMetrics { lowered_instructions: 40u64, obligations: 10u64 };
     bufs.forms[1] = |cp|::CheckedFormMetrics { lowered_instructions: 60u64, obligations: 15u64 };
@@ -95,8 +91,7 @@ public machine test_withhold_unpublishable_guarantees(
     bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Clause values 0..2: portable (Structural+Input, Scalar+AppSelected).
     bufs.clause_values[0] = |cp|::ClauseValueView {
         carrier: |cp|::CARRIER_STRUCTURAL,
@@ -187,8 +182,7 @@ public machine test_publication_validation_rules(
     bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_f: |cp|::ElaborationPublicationFacts = clean_facts();
     let r_ok: |cp|::ValidationResult = |cp|::validate_elaboration_for_publication(ok_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]);
     assert_true(r_ok.status == |cp|::PUB_OK);
@@ -229,8 +223,7 @@ public machine test_wired_all_checked_program_entrypoints(
     bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // checked_program.omg through facade
     let primary: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics { lowered_instructions: 3u64, obligations: 1u64 };
     bufs.forms[0u64] = |cp|::CheckedFormMetrics { lowered_instructions: 4u64, obligations: 2u64 };
@@ -255,8 +248,7 @@ public machine test_checked_facts_publication_boundary_accounting_twins(
     _bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable digest_good: [u8; 32];
     digest_good[0u64] = 60u8;
     digest_good[31u64] = 90u8;
@@ -356,8 +348,7 @@ machine init_270_props_step(
     requires props.length >= 270u64
     requires child_props.length >= 70u64
     requires idx <= 270u64
-    terminates by 270u64 - idx
-{
+    terminates by 270u64 - idx {
     match idx == 270u64 {
         true -> {},
         false -> {
@@ -385,8 +376,7 @@ machine fill_u8_dirty_cp(
     idx: u64
 )
     requires idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     match idx == dst.length {
         true -> {},
         false -> {
@@ -400,8 +390,7 @@ public machine test_proposition_publishable_and_withhold_beyond_256_props_and_64
     _bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 270 propositions (>256) with a 70-child conjunction (>64 stack slots).
     mutable props: [|cp|::PropositionNode; 270];
     mutable child_props: [u64; 70];
@@ -473,8 +462,7 @@ machine fill_checked_facts_80_step(
     index: u64
 )
     requires facts.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index
-{
+    terminates by 80u64 - index {
     transition index < 80u64 {
         false -> {},
         true -> {
@@ -504,8 +492,7 @@ machine fill_withheld_80_step(
     index: u64
 )
     requires withheld.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index
-{
+    terminates by 80u64 - index {
     transition index < 80u64 {
         false -> {},
         true -> {
@@ -524,8 +511,7 @@ public machine test_checked_facts_nlogn_stable_mergesort_and_heapsort_dedup(
     _bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80 reverse-ordered CheckedFacts with duplicate keys: O(N log N) mergesort preserves relative order.
     mutable facts: [|cf|::CheckedFact; 80] = zero_value::<[|cf|::CheckedFact; 80]>();
     mutable scratch: [|cf|::CheckedFact; 80] = zero_value::<[|cf|::CheckedFact; 80]>();

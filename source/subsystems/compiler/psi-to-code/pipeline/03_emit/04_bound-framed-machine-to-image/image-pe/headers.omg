@@ -86,8 +86,7 @@ machine zero_range_8(
     end: u64
 )
     requires i <= end && end <= buf.length
-    terminates by end - i
-{
+    terminates by end - i {
     match end >= 8u64 && i <= end - 8u64 {
         true -> {
             buf[i] = 0u8;
@@ -116,8 +115,7 @@ machine put_u16_le(
     off: u64,
     v: u16
 )
-    requires buf.length >= 2u64 && off <= buf.length - 2u64
-{
+    requires buf.length >= 2u64 && off <= buf.length - 2u64 {
     buf[off] = (v & 0xffu16) as u8;
     buf[off + 1u64] = ((v >> 8u16) & 0xffu16) as u8;
 }
@@ -127,8 +125,7 @@ machine put_u32_le(
     off: u64,
     v: u32
 )
-    requires buf.length >= 4u64 && off <= buf.length - 4u64
-{
+    requires buf.length >= 4u64 && off <= buf.length - 4u64 {
     buf[off] = (v & 0xffu32) as u8;
     buf[off + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
     buf[off + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
@@ -140,8 +137,7 @@ machine put_u64_le(
     off: u64,
     v: u64
 )
-    requires buf.length >= 8u64 && off <= buf.length - 8u64
-{
+    requires buf.length >= 8u64 && off <= buf.length - 8u64 {
     buf[off] = (v & 0xffu64) as u8;
     buf[off + 1u64] = ((v >> 8u64) & 0xffu64) as u8;
     buf[off + 2u64] = ((v >> 16u64) & 0xffu64) as u8;
@@ -193,8 +189,7 @@ public machine write_pe_headers(
         input: PeHeaderInput,
         end_pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= 18446744073709551351u64 && buf.length >= 264u64 && pos <= buf.length - 264u64
-    {
+        requires pos <= 18446744073709551351u64 && buf.length >= 264u64 && pos <= buf.length - 264u64 {
         buf[pos] = 80u8;
         buf[pos + 1u64] = 69u8;
         // COFF header (+4..+24)
@@ -270,8 +265,7 @@ public machine write_section_header(
         characteristics: u32,
         end_pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= 18446744073709551575u64 && buf.length >= SECTION_HEADER_SIZE && pos <= buf.length - SECTION_HEADER_SIZE
-    {
+        requires pos <= 18446744073709551575u64 && buf.length >= SECTION_HEADER_SIZE && pos <= buf.length - SECTION_HEADER_SIZE {
         let copy_len: u64 = match name.length < 8u64 {
             true -> name.length,
             _ -> 8u64
@@ -293,8 +287,7 @@ public machine write_section_header(
         len: u64
     )
         requires byte_index <= len && len <= name.length && dst_pos <= buf.length
-        terminates by len - byte_index
-    {
+        terminates by len - byte_index {
         transition byte_index < len && dst_pos < buf.length {
             true -> {
                 buf[dst_pos] = name[byte_index];

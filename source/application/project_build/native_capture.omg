@@ -26,8 +26,7 @@ public machine collect(
 ) -> Result
     reaches |time_host|::TimeHost
     blocks?
-    terminates?
-{
+    terminates? {
     let |cp|::SpawnedChild {
         process as running,
         stdin as input,
@@ -59,8 +58,7 @@ machine poll(
     reaches |time_host|::TimeHost
     blocks?
     terminates?
-    requires out_len <= stdout.length && err_len <= stderr.length
-{
+    requires out_len <= stdout.length && err_len <= stderr.length {
     // Sample the process first. After exit we still have to collect the
     // final bytes written since the last poll.
     let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
@@ -106,8 +104,7 @@ machine drain(
 ) -> Progress
     blocks?
     requires offset <= buffer.length
-    ensures result.length <= buffer.length
-{
+    ensures result.length <= buffer.length {
     transition blocks? |cp|::PipeProbe::available(pipe) {
         |cp|::PipeTransferOutcome::Error { .. } -> Progress { .. },
         |cp|::PipeTransferOutcome::Ok { count } -> {
@@ -128,8 +125,7 @@ machine read_ready(
     blocks?
     requires remaining <= end && end <= buffer.length
     ensures result.length <= buffer.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> Progress { ok: true, length: end },
         false -> {

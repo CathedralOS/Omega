@@ -10,8 +10,7 @@ public trait SupplyServicesAndPackageFieldsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -114,8 +113,7 @@ machine empty_between(
 
 public machine test_uses_any_witness_and_field_needs_opening()
     satisfies SupplyServicesAndPackageFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t0: |pfg|::TypeRow = empty_type_row();
     let f0: |pfg|::FieldDecl = empty_field_decl();
     let c0: |pfg|::CallableContractRow = empty_contract();
@@ -396,8 +394,7 @@ public machine test_uses_any_witness_and_field_needs_opening()
 
 public machine test_hidden_reference_field_and_check_field_accesses()
     satisfies SupplyServicesAndPackageFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t0: |pfg|::TypeRow = empty_type_row();
     let f0: |pfg|::FieldDecl = empty_field_decl();
     let c0: |pfg|::CallableContractRow = empty_contract();
@@ -923,8 +920,7 @@ public machine test_hidden_reference_field_and_check_field_accesses()
 
 public machine test_package_storage_versions_and_witness_preservation()
     satisfies SupplyServicesAndPackageFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let st0: |psv|::StorageTypeRow = empty_storage_type();
     let mp0: |psv|::MachineParamRow = empty_param();
     let ca0: |psv|::CallArgRow = empty_call_arg();
@@ -1237,8 +1233,7 @@ public machine test_package_storage_versions_and_witness_preservation()
 
 public machine test_wired_all_supply_services_and_package_fields_entrypoints()
     satisfies SupplyServicesAndPackageFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entrypoints|::supply_services_bit_of(0u64) == 1u64);
     assert_true(|entrypoints|::supply_services_bit_of(3u64) == 8u64);
 

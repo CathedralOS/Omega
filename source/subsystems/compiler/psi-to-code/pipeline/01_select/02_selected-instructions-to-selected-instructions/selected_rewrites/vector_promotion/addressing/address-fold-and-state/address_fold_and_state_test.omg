@@ -24,8 +24,7 @@ public trait AddressFoldAndStateTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -33,8 +32,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -62,8 +60,7 @@ public machine test_address_fold_geometry_site_and_admission(
     bufs: @mutable TestBufs
 )
     satisfies AddressFoldAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // AArch64 scaled offsets: scale=8 allows 0..=32760 in multiples of 8
     require_true(|af|::admitted_offset(32760u32, 8u32, |af|::ARCH_AARCH64));
     require_true(!|af|::admitted_offset(32768u32, 8u32, |af|::ARCH_AARCH64));
@@ -193,8 +190,7 @@ public machine test_condition_state_operands_cone_and_reaching(
     bufs: @mutable TestBufs
 )
     satisfies AddressFoldAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Inst 0: MaterializeI64(10) -> v0 (op 0)
     // Inst 1: MaterializeI64(25) -> v1 (op 1)
     // Inst 2: CompareI64(v0, v1) setting flag mask 0b10 (ops 2..4)
@@ -395,8 +391,7 @@ public machine test_place_storage_and_window_hazards(
     bufs: @mutable TestBufs
 )
     satisfies AddressFoldAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Static overlap: [8..16) intersects [12..20), disjoint from [16..24)
     require_true(|ph|::extent_intersects(8u32, 8u32, false, 12u32, 8u32));
     require_true(!|ph|::extent_intersects(8u32, 8u32, false, 16u32, 8u32));
@@ -426,8 +421,7 @@ public machine test_packed256_address_fold_rewrite_and_measured_steps(
     bufs: @mutable TestBufs
 )
     satisfies AddressFoldAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // PackedLoad256 / PackedStore256 shapes (scale 32) and AArch64 32-byte scaled offset limits.
     let s_ld256: |af|::ConsumerShape = |af|::consumer_shape(|af|::KIND_PACKED_LOAD256, 0u8);
     let s_st256: |af|::ConsumerShape = |af|::consumer_shape(|af|::KIND_PACKED_STORE256, 0u8);
@@ -507,8 +501,7 @@ public machine test_wired_all_address_fold_and_state_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies AddressFoldAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. address_fold.omg (positive x86_64 offset vs fail-closed unknown arch)
     require_true(|afse|::afs_admitted_offset(16u32, 8u32, |af|::ARCH_X86_64));
     require_true(!|afse|::afs_admitted_offset(16u32, 8u32, 255u8));
@@ -540,8 +533,7 @@ machine init_300_reaching_diamond(
     requires block_write_pos.length == 300u64
     requires in_worklist.length == 300u64
     requires blk <= 300u64
-    terminates by 300u64 - blk
-{
+    terminates by 300u64 - blk {
     match blk >= 300u64 {
         true -> {},
         false -> {
@@ -597,8 +589,7 @@ public machine test_unbounded_condition_state_reaching_worklist(
     bufs: @mutable TestBufs
 )
     satisfies AddressFoldAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 300-block chain + diamond (> 256 legacy cap): 0 -> 1 (writes pos 42) -> ... -> 296 -> {297, 298} -> 299.
     mutable succ_starts: [u32; 300];
     mutable succ_lens: [u32; 300];

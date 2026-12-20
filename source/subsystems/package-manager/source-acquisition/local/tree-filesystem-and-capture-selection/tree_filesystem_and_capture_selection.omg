@@ -67,8 +67,7 @@ machine scan_open_components_slice_loop(
 ) -> PathOpenPlan
     requires idx <= kinds.length
     requires normal_count <= idx
-    terminates by kinds.length - idx
-{
+    terminates by kinds.length - idx {
     transition (idx >= kinds.length) {
         true -> {
             transition (!has_prefix && !has_root_dir) {
@@ -210,8 +209,7 @@ machine check_canonical_unix_slice_loop(
     requires idx <= bytes.length
     requires comp_len <= idx
     requires dot_count <= comp_len
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition (idx >= bytes.length) {
         true -> {
             comp_len > 0u64 && !(dot_count == comp_len && (comp_len == 1u64 || comp_len == 2u64))
@@ -448,8 +446,7 @@ machine classify_excluded_path_loop(
 ) -> u64
     requires segment_start <= scan_index
     requires scan_index <= bytes.length
-    terminates by bytes.length - scan_index
-{
+    terminates by bytes.length - scan_index {
     transition (scan_index == bytes.length) {
         true -> {
             let segment: @[u8] = bytes[segment_start..scan_index];
@@ -541,8 +538,7 @@ machine compare_slice_bytes_loop(
     common_len: u64
 ) -> u8
     requires common_len <= left.length && common_len <= right.length && index <= common_len
-    terminates by common_len - index
-{
+    terminates by common_len - index {
     transition (index >= common_len) {
         true ->
             match left.length < right.length {
@@ -603,8 +599,7 @@ machine binary_search_scoped_paths_slice_loop(
     remaining_span: u64
 ) -> ScopedPathLookup
     requires low_index <= entries.length && remaining_span <= entries.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> ScopedPathLookup { status: SCOPED_PATH_NOT_FOUND, slot_index: low_index },
         false -> {
@@ -637,8 +632,7 @@ public machine lookup_scoped_path_slice(
     count: u64,
     target: @[u8]
 ) -> ScopedPathLookup
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     match count == 0u64 {
         true -> ScopedPathLookup { status: SCOPED_PATH_NOT_FOUND, slot_index: 0u64 },
         false -> {
@@ -665,8 +659,7 @@ public machine lookup_scoped_path(
     count: u64,
     target: @[u8]
 ) -> ScopedPathLookup
-    requires count <= SCOPED_MAX_ENTRIES
-{
+    requires count <= SCOPED_MAX_ENTRIES {
     lookup_scoped_path_slice(arena, @entries[..], count, target)
 }
 
@@ -676,8 +669,7 @@ machine shift_scoped_entries_right_slice_loop(
     cursor: u64
 )
     requires insert_at <= cursor && cursor < entries.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     transition (cursor <= insert_at) {
         true -> {},
         false -> {
@@ -697,8 +689,7 @@ public machine insert_scoped_path_if_absent_slice(
 ) -> ScopedInsertResult
     requires count <= entries.length
     requires offset <= arena.length && length <= arena.length - offset
-    ensures result.new_count <= entries.length
-{
+    ensures result.new_count <= entries.length {
     let target: @[u8] = arena[offset..offset + length];
     let found: ScopedPathLookup = lookup_scoped_path_slice(arena, entries, count, target);
     match found.status != SCOPED_PATH_NOT_FOUND {
@@ -741,7 +732,6 @@ public machine insert_scoped_path_if_absent(
 ) -> ScopedInsertResult
     requires count <= SCOPED_MAX_ENTRIES
     requires offset <= arena.length && length <= arena.length - offset
-    ensures result.new_count <= SCOPED_MAX_ENTRIES
-{
+    ensures result.new_count <= SCOPED_MAX_ENTRIES {
     insert_scoped_path_if_absent_slice(arena, @mutable entries[..], count, offset, length, is_partial_ancestor)
 }

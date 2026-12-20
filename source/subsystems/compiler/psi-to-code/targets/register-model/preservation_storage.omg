@@ -73,8 +73,7 @@ machine find_convention(
     convention_index: u64
 ) -> u64
     requires convention_index <= convs.length
-    terminates by convs.length - convention_index
-{
+    terminates by convs.length - convention_index {
     transition convention_index < convs.length {
         true -> {
             let r: |rv|::SliceRange = convs[convention_index].name;
@@ -97,8 +96,7 @@ machine groups_ids_sequential(
     group_index: u64
 ) -> bool
     requires group_index <= groups.length
-    terminates by groups.length - group_index
-{
+    terminates by groups.length - group_index {
     transition group_index < groups.length {
         true -> {
             transition (groups[group_index].id as u64) == group_index {
@@ -117,8 +115,7 @@ machine group_name_seen_before(
     prior_group_index: u64
 ) -> bool
     requires current_group_index < groups.length && prior_group_index <= current_group_index
-    terminates by current_group_index - prior_group_index
-{
+    terminates by current_group_index - prior_group_index {
     transition prior_group_index < current_group_index {
         true -> {
             let ra: |rv|::SliceRange = groups[prior_group_index].name;
@@ -143,8 +140,7 @@ machine clear_covered(
     flag_index: u64
 )
     requires count <= flags.length && flag_index <= count
-    terminates by count - flag_index
-{
+    terminates by count - flag_index {
     transition flag_index < count {
         true -> {
             flags[flag_index] = false;
@@ -200,8 +196,7 @@ public machine compute_preservation_storage_identity(
         group_index: u64
     ) -> |cb|::WriteResult
         requires group_index <= groups.length
-        terminates by groups.length - group_index
-    {
+        terminates by groups.length - group_index {
         transition !cur.ok || group_index >= groups.length {
             true -> cur,
             _ -> {
@@ -329,8 +324,7 @@ public machine validate_preservation_storage_catalog(
         order_matches: bool
     ) -> PreservationStorageResult
         requires unit_count <= covered.length && group_index <= groups.length
-        terminates by groups.length - group_index
-    {
+        terminates by groups.length - group_index {
         transition group_index < groups.length {
             true -> {
                 let g: PreservationStorageGroup = groups[group_index];
@@ -457,8 +451,7 @@ public machine validate_preservation_storage_catalog(
         unit_offset: u64
     ) -> PreservationStorageResult
         requires unit_count <= covered.length && unit_offset <= pus.length
-        terminates by pus.length - unit_offset
-    {
+        terminates by pus.length - unit_offset {
         transition unit_offset < pus.length {
             true -> {
                 let unit_id: u16 = pus[unit_offset];
@@ -494,8 +487,7 @@ public machine validate_preservation_storage_catalog(
         saved_index: u64
     ) -> PreservationStorageResult
         requires unit_count <= covered.length && saved_index <= callee_saved.length
-        terminates by callee_saved.length - saved_index
-    {
+        terminates by callee_saved.length - saved_index {
         transition saved_index < callee_saved.length {
             true -> {
                 let unit_id: u16 = callee_saved[saved_index];

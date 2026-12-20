@@ -170,8 +170,7 @@ machine digest32_eq_loop(
     idx: u64
 ) -> bool
     requires idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx < 32u64 {
         false -> true,
         true ->
@@ -226,8 +225,7 @@ machine init_order_loop(
     idx: u64
 )
     requires count <= order.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -248,8 +246,7 @@ machine gap_matches_exact(
     gap_index: u64,
     gaps_ok: bool
 ) -> u8
-    requires section_offset <= bytes.length && byte_count <= bytes.length - section_offset
-{
+    requires section_offset <= bytes.length && byte_count <= bytes.length - section_offset {
     match section_offset > U64_MAX - base_address {
         true -> INV_ERR_ADDRESS_OVERFLOW,
         false ->
@@ -290,8 +287,7 @@ machine push_gap_slice(
     gap_count: u64
 ) -> u8
     requires offset <= bytes.length && len <= bytes.length - offset
-    requires gap_count <= out_gaps.length
-{
+    requires gap_count <= out_gaps.length {
     match gap_count >= out_gaps.length {
         true -> INV_ERR_CAPACITY,
         false ->
@@ -319,8 +315,7 @@ machine feed_gaps_evidence_loop(
     idx: u64
 )
     requires idx <= gaps.length
-    terminates by gaps.length - idx
-{
+    terminates by gaps.length - idx {
     transition idx < gaps.length {
         false -> {},
         true -> {
@@ -348,8 +343,7 @@ machine exec_specs_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= specs.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     transition idx < specs.length {
         false -> true,
         true -> {
@@ -388,8 +382,7 @@ machine exec_sift_down_order(
     heap_len: u64
 )
     requires heap_len <= order.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -426,8 +419,7 @@ machine exec_heapify_order(
     remaining: u64
 )
     requires count <= order.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -444,8 +436,7 @@ machine exec_drain_heap_order(
     heap_len: u64
 )
     requires heap_len <= order.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -464,8 +455,7 @@ machine exec_heapsort_order(
     order: @mutable [u64],
     count: u64
 )
-    requires count <= specs.length && count <= order.length
-{
+    requires count <= specs.length && count <= order.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -495,8 +485,7 @@ machine place_exec_walk_loop(
     requires idx <= specs.length && cursor <= text_bytes.length
     requires region_count <= out_regions.length && gap_count <= out_gaps.length
     requires !use_order || specs.length <= order.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     transition idx < specs.length {
         false ->
             match cursor < text_bytes.length {
@@ -689,8 +678,7 @@ machine feed_exec_regions_evidence_loop(
     idx: u64
 )
     requires idx <= regions.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     transition idx < regions.length {
         false -> {},
         true -> {
@@ -876,8 +864,7 @@ machine replay_exec_regions_loop(
     gaps_ok: bool
 ) -> ReplayWalkState
     requires idx <= regions.length && cursor <= text_bytes.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     transition idx < regions.length {
         false ->
             match cursor < text_bytes.length {
@@ -1115,8 +1102,7 @@ machine data_specs_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= specs.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     transition idx < specs.length {
         false -> true,
         true -> {
@@ -1155,8 +1141,7 @@ machine data_sift_down_order(
     heap_len: u64
 )
     requires heap_len <= order.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -1193,8 +1178,7 @@ machine data_heapify_order(
     remaining: u64
 )
     requires count <= order.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -1211,8 +1195,7 @@ machine data_drain_heap_order(
     heap_len: u64
 )
     requires heap_len <= order.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -1231,8 +1214,7 @@ machine data_heapsort_order(
     order: @mutable [u64],
     count: u64
 )
-    requires count <= specs.length && count <= order.length
-{
+    requires count <= specs.length && count <= order.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -1262,8 +1244,7 @@ machine place_data_walk_loop(
     requires idx <= specs.length && cursor <= data_bytes.length
     requires region_count <= out_regions.length && gap_count <= out_gaps.length
     requires !use_order || specs.length <= order.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     transition idx < specs.length {
         false ->
             match cursor < data_bytes.length {
@@ -1451,8 +1432,7 @@ machine feed_data_regions_evidence_loop(
     idx: u64
 )
     requires idx <= regions.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     transition idx < regions.length {
         false -> {},
         true -> {
@@ -1644,8 +1624,7 @@ machine replay_data_regions_loop(
     gaps_ok: bool
 ) -> ReplayWalkState
     requires idx <= regions.length && cursor <= data_bytes.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     transition idx < regions.length {
         false ->
             match cursor < data_bytes.length {

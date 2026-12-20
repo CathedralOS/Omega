@@ -71,8 +71,7 @@ public machine reset_deadlock_graph(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_INLINE_LOCKS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 graph.edge_adj[slot] = 0u64;
@@ -142,8 +141,7 @@ public machine record_lock_acquire(
         src_lock: u64
     )
         requires src_lock <= MAX_INLINE_LOCKS
-        terminates by MAX_INLINE_LOCKS - src_lock
-    {
+        terminates by MAX_INLINE_LOCKS - src_lock {
         transition held_mask != 0u64 && src_lock < MAX_INLINE_LOCKS {
             true -> {
                 let src_bit: u64 = 1u64 << src_lock;
@@ -218,8 +216,7 @@ machine inline_lock_graph_has_cycle(
     graph: @DeadlockGraph,
     limit: u64
 ) -> bool
-    requires limit <= MAX_INLINE_LOCKS
-{
+    requires limit <= MAX_INLINE_LOCKS {
     mutable color: [u8; MAX_INLINE_LOCKS];
     mutable stack_node: [u64; MAX_INLINE_LOCKS];
     mutable stack_rem: [u64; MAX_INLINE_LOCKS];
@@ -235,8 +232,7 @@ machine inline_lock_graph_has_cycle(
     ) -> bool
         requires root <= limit && limit <= MAX_INLINE_LOCKS
         requires limit <= color.length && MAX_INLINE_LOCKS <= stack_node.length && MAX_INLINE_LOCKS <= stack_rem.length
-        terminates by limit - root
-    {
+        terminates by limit - root {
         transition root >= limit {
             true -> false,
             false -> {
@@ -263,8 +259,7 @@ machine inline_lock_graph_has_cycle(
         limit: u64
     ) -> u64
         requires candidate <= limit && limit <= MAX_INLINE_LOCKS
-        terminates by limit - candidate
-    {
+        terminates by limit - candidate {
         transition candidate >= limit {
             true -> limit,
             false -> {
@@ -288,8 +283,7 @@ machine inline_lock_graph_has_cycle(
         requires limit <= MAX_INLINE_LOCKS
         requires depth <= MAX_INLINE_LOCKS
         requires limit <= color.length && MAX_INLINE_LOCKS <= stack_node.length && MAX_INLINE_LOCKS <= stack_rem.length
-        terminates by budget
-    {
+        terminates by budget {
         transition depth == 0u64 || budget == 0u64 {
             true -> false,
             false -> {
@@ -410,8 +404,7 @@ public machine check_deadlock_csr(
     stack_edge: @mutable [u64]
 ) -> u8
     requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
-    requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length
-{
+    requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length {
     zero_colors(color, 0u64, lock_count);
     let has_cycle: bool = scan_csr_roots(lock_count, offsets, targets, 0u64, color, stack_node, stack_edge);
     match has_cycle {
@@ -425,8 +418,7 @@ public machine check_deadlock_csr(
         limit: u64
     )
         requires slot <= limit && limit <= color.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 color[slot] = 0u8;
@@ -448,8 +440,7 @@ public machine check_deadlock_csr(
         requires root <= lock_count
         requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
         requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length
-        terminates by lock_count - root
-    {
+        terminates by lock_count - root {
         transition root >= lock_count {
             true -> false,
             false -> {
@@ -493,8 +484,7 @@ public machine check_deadlock_csr(
         requires depth <= lock_count
         requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
         requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length
-        terminates by budget
-    {
+        terminates by budget {
         transition depth == 0u64 || budget == 0u64 {
             true -> false,
             false -> {

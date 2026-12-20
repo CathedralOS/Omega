@@ -26,8 +26,7 @@ public trait TargetAbiDriverTests {
 public data TargetAbiDriverTestFn = machine(workspace: @mutable |driver|::TargetAbiDriverWorkspace) crashes? Trap;
 
 public machine with_target_abi_driver_workspace<const Test: TargetAbiDriverTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |driver|::TargetAbiDriverWorkspace;
     Test(@mutable workspace);
 }
@@ -35,8 +34,7 @@ public machine with_target_abi_driver_workspace<const Test: TargetAbiDriverTestF
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> ok(),
         _ -> fail()
@@ -46,8 +44,7 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -57,8 +54,7 @@ machine assert_true(
 public machine test_all_six_hosted_targets_full_abi_and_isa_matrix(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // x86-64 port-in intrinsic + allocatable rax (unit 0) + 8192-byte probed frame.
     mutable x64_req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
     x64_req.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
@@ -263,8 +259,7 @@ public machine test_all_six_hosted_targets_full_abi_and_isa_matrix(
 machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
     results: @[|driver|::TargetAbiDriverReport; 16]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let x64_rep: |driver|::TargetAbiDriverReport = results[0];
     assert_true(x64_rep.ok && x64_rep.intrinsic_identity_length == 8u64 && x64_rep.prologue_bytes_len > 0u64);
     let a64_rep: |driver|::TargetAbiDriverReport = results[1];
@@ -279,8 +274,7 @@ machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
 public machine test_target_layout_and_runtime_abi_negative_twins(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown target profile ID (99).
     mutable bad_unknown: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
     bad_unknown.profile = 99u8;
@@ -355,8 +349,7 @@ public machine test_target_layout_and_runtime_abi_negative_twins(
 public machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Retired intrinsic tag (`TAG_RETIRED_6`).
     mutable bad_retired: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
     bad_retired.intrinsic_query = |abi_and_layout|::IntrinsicCheckRequest {
@@ -446,8 +439,7 @@ public machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
 public machine test_wired_isa_x86_64_driver_facade(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive twins across wired isa_x86_64 facade entrypoints.
     let iret: [u8; 2] = |driver|::driver_x86_interrupt_return_bytes();
     assert_true(iret[0u64] == 72u8 && iret[1u64] == 207u8);
@@ -473,8 +465,7 @@ public machine test_wired_isa_x86_64_driver_facade(
 public machine test_wired_isa_aarch64_driver_facade(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive & negative twins for AArch64 pairable registers (X29+X30 vs X0+X1).
     assert_true(|driver|::driver_aarch64_pairable_registers(0u8, 29u8, 0u8, 30u8));
     assert_true(!|driver|::driver_aarch64_pairable_registers(0u8, 0u8, 0u8, 1u8));
@@ -493,8 +484,7 @@ public machine test_wired_isa_aarch64_driver_facade(
 }
 
 public machine test_target_abi_driver_entrypoints()
-    crashes? Trap
-{
+    crashes? Trap {
     // abi_and_layout
     assert_true(|driver|::is_hosted_native_profile(|target_profile|::PROFILE_LINUX_X64));
     assert_true(!|driver|::is_hosted_native_profile(|target_profile|::PROFILE_NONE));
@@ -531,8 +521,7 @@ public machine test_target_abi_driver_entrypoints()
 }
 
 machine run_subtest_with_workspace<const Test: TargetAbiDriverTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ws: |driver|::TargetAbiDriverWorkspace;
     Test(@mutable ws);
 }
@@ -542,8 +531,7 @@ public machine test_target_abi_driver_cases(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     satisfies TargetAbiDriverTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_all_six_hosted_targets_full_abi_and_isa_matrix(workspace);
     run_subtest_with_workspace::<test_target_layout_and_runtime_abi_negative_twins>();
     run_subtest_with_workspace::<test_intrinsics_registers_callbacks_and_frames_negative_twins>();

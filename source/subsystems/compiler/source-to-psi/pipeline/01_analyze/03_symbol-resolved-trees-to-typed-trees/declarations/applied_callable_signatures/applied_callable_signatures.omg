@@ -47,8 +47,7 @@ machine count_refined_bounds_loop(
 ) -> u64
     requires bound_index <= bounds.length, refined_count <= bound_index
     ensures result <= bounds.length
-    terminates by (bounds.length - bound_index)
-{
+    terminates by (bounds.length - bound_index) {
     transition bound_index < bounds.length {
         false -> refined_count,
         true ->
@@ -63,8 +62,7 @@ machine count_refined_bounds_loop(
 public machine count_refined_bounds(
     bounds: @[ConformanceBoundDescriptor]
 ) -> u64
-    ensures result <= bounds.length
-{
+    ensures result <= bounds.length {
     count_refined_bounds_loop(bounds, 0u64, 0u64)
 }
 
@@ -73,8 +71,7 @@ machine bindings_need_retention_loop(
     binding_index: u64
 ) -> bool
     requires binding_index <= bindings.length
-    terminates by (bindings.length - binding_index)
-{
+    terminates by (bindings.length - binding_index) {
     transition binding_index < bindings.length {
         false -> false,
         true -> {
@@ -103,8 +100,7 @@ machine collect_arguments_loop(
 ) -> RefinementInvocationPlan
     requires binding_index <= bindings.length, bindings.length <= output_arguments.length
     ensures result.argument_count <= output_arguments.length
-    terminates by (bindings.length - binding_index)
-{
+    terminates by (bindings.length - binding_index) {
     transition binding_index < bindings.length {
         false ->
             RefinementInvocationPlan {
@@ -186,8 +182,7 @@ public machine plan_refinement_invocation(
     bindings: @[InvocationBindingDescriptor],
     output_arguments: @mutable [InvocationArgumentBinding]
 ) -> RefinementInvocationPlan
-    ensures result.argument_count <= output_arguments.length
-{
+    ensures result.argument_count <= output_arguments.length {
     let refined_bound_count: u64 = count_refined_bounds(bounds);
     match refined_bound_count == 0u64 {
         true -> RefinementInvocationPlan {
@@ -224,8 +219,7 @@ machine any_trait_has_refinement_clauses_loop(
     trait_index: u64
 ) -> bool
     requires trait_index <= trait_refinement_clause_counts.length
-    terminates by (trait_refinement_clause_counts.length - trait_index)
-{
+    terminates by (trait_refinement_clause_counts.length - trait_index) {
     transition trait_index < trait_refinement_clause_counts.length {
         false -> false,
         true ->
@@ -331,8 +325,7 @@ machine clear_scope_bucket_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -353,8 +346,7 @@ machine place_scope_bucket_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -385,8 +377,7 @@ machine rebuild_scope_bucket_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> entry_limit,
         false -> {
@@ -405,8 +396,7 @@ machine lookup_scope_bucket_inline_step(
 ) -> ScopeBucketLookup
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> ScopeBucketLookup { found: false, scope_id: 0u64 },
         false -> {
@@ -433,8 +423,7 @@ machine lookup_scope_bucket_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> ScopeBucketLookup { found: false, scope_id: 0u64 },
         false -> {

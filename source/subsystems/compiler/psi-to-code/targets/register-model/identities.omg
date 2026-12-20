@@ -62,8 +62,7 @@ public machine encode_u16_list(
         element_index: u64
     ) -> |cb|::WriteResult
         requires element_index <= values.length
-        terminates by values.length - element_index
-    {
+        terminates by values.length - element_index {
         transition element_index < values.length {
             true -> {
                 let w: |cb|::WriteResult = |cb|::write_u16(out, pos, values[element_index]);

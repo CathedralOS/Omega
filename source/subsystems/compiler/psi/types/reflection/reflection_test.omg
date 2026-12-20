@@ -23,8 +23,7 @@ public trait ReflectionTests {
 public data ReflectionTestFn = machine(bufs: @mutable ReflectionTestBufs) crashes? Trap;
 
 public machine with_reflection_bufs<const Test: ReflectionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ReflectionTestBufs;
     Test(@mutable bufs);
 }
@@ -32,17 +31,17 @@ public machine with_reflection_bufs<const Test: ReflectionTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -51,8 +50,7 @@ public machine test_primitive_schema_revision_and_image(
     bufs: @mutable ReflectionTestBufs
 )
     satisfies ReflectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |n|::schema_init(@mutable bufs.graph, |n|::AUTH_FOREIGN_SCOPE);
     let req: [u8; 11] = "schema-test";
     bufs.graph.requester = |n|::schema_push_bytes(@mutable bufs.graph, @req[..]);
@@ -214,8 +212,7 @@ public machine test_governed_fields_and_parameter_binders(
     bufs: @mutable ReflectionTestBufs
 )
     satisfies ReflectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |n|::schema_init(@mutable bufs.graph, |n|::AUTH_OWNING_SCOPE);
     let req: [u8; 6] = "helper";
     let srev: [u8; 15] = "ledger revision";
@@ -348,8 +345,7 @@ public machine test_wired_reflection_entrypoints(
     bufs: @mutable ReflectionTestBufs
 )
     satisfies ReflectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let tn: |n|::TextSpan = |sre|::sr_text_none();
     let re: |n|::RangeSpan = |sre|::sr_range_empty();
     require_true(tn.len == 0u32 && re.len == 0u32);
@@ -383,8 +379,7 @@ machine fill_name_20(
     idx: u64
 )
     requires buf.length >= 20u64
-    reaches none
-{
+    reaches none {
     buf[0u64] = tag;
     buf[1u64] = 95u8;
     buf[2u64] = 109u8;
@@ -413,8 +408,7 @@ machine dirty_seen_buf(
 )
     requires idx <= seen.length
     reaches none
-    terminates by seen.length - idx
-{
+    terminates by seen.length - idx {
     transition idx < seen.length {
         true -> {
             seen[idx] = true;
@@ -437,8 +431,7 @@ machine push_fields_loop(
 ) -> bool
     requires idx <= count && count <= tmp_handles.length && count <= 4294967295u64 && tmp_text.length >= 20u64
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             fill_name_20(tmp_text, tag, idx);
@@ -465,8 +458,7 @@ public machine test_reflection_unbounded_slices(
     bufs: @mutable ReflectionTestBufs
 )
     satisfies ReflectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: ReflectionSliceTestBufs;
     // Empty node slice fails closed on init.
     require_true(!|sre|::sr_schema_init_slice(@mutable st.hdr, @mutable st.nodes[0u64..0u64], |n|::AUTH_OWNING_SCOPE));

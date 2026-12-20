@@ -48,8 +48,7 @@ public machine select_descriptor_prefix(
         accessor_handle: u64
     ) -> PrefixMatch
         requires position < steps.length
-        terminates by steps.length - position
-    {
+        terminates by steps.length - position {
         let step: PrefixStep = steps[position];
         let last: bool = position + 1u64 == steps.length;
         transition {
@@ -112,8 +111,7 @@ public machine resolve_origin_chain(
         remaining: u64
     ) -> OriginResolveResult
         requires node_index < nodes.length, remaining <= nodes.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 || node_index == checkpoint {
             true -> OriginResolveResult { status: ORIGIN_CYCLE, .. },
             false -> {

@@ -84,8 +84,7 @@ public machine ieee_float_arithmetic_size(
     machine trunc_check(
         trunc_domain: u8
     ) -> u16
-        ensures result <= 72u16
-    {
+        ensures result <= 72u16 {
         match trunc_domain == TRUNC_DOMAIN_TRAPPING {
             true -> 72u16,
             _ -> 0u16

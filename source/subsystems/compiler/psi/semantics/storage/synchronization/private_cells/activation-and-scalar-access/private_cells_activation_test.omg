@@ -8,8 +8,7 @@ public trait PrivateCellsActivationTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_scalar_access_resolve_and_apply()
     satisfies PrivateCellsActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|act|::destination_of_result(|act|::OP_RESULT_UNIT) == |act|::DEST_UNIT);
     assert_true(|act|::destination_of_result(|act|::OP_RESULT_SCALAR) == |act|::DEST_SCALAR);
     assert_true(|act|::destination_of_result(|act|::OP_RESULT_STRUCTURAL) == |act|::DEST_STRUCTURAL);
@@ -47,8 +45,7 @@ public machine test_scalar_access_resolve_and_apply()
 
 public machine test_bindings_arguments_and_case_membership()
     satisfies PrivateCellsActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let present: [bool; 8] = [true, false, true, false, false, false, false, false];
     let f_acc: [u64; 8] = [
         |act|::STRUCTURAL_ACCESS_SHARED,
@@ -109,8 +106,7 @@ public machine test_bindings_arguments_and_case_membership()
 
 public machine test_frame_arrival_and_forget_storage()
     satisfies PrivateCellsActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_places: [bool; 8] = [true, false, true, false, false, false, false, false];
     assert_true(|act|::forget_storage_retained_async_places(0u64, 3u64, shared_places) == 0u64);
     assert_true(|act|::forget_storage_retained_async_places(2u64, 3u64, shared_places) == 2u64);
@@ -141,8 +137,7 @@ machine init_tags_seq(
     idx: u64
 )
     requires count <= tags.length && idx <= count && count <= 1000u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             tags[idx] = 100u64 + idx;
@@ -158,8 +153,7 @@ machine fill_bools(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = val;
@@ -175,8 +169,7 @@ machine fill_u64s(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = val;
@@ -188,8 +181,7 @@ machine fill_u64s(
 
 public machine test_unbounded_activation_slices_above_8_and_16()
     satisfies PrivateCellsActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tags: [u64; 24];
     init_tags_seq(@mutable tags[..], 20u64, 0u64);
 

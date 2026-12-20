@@ -514,8 +514,7 @@ public machine repr_tbp_validate_comparison_scope(
     scope_machines: @[u64],
     scope_len: u64
 ) -> bool
-    requires mod_len <= module_machines.length && scope_len <= scope_machines.length
-{
+    requires mod_len <= module_machines.length && scope_len <= scope_machines.length {
     |rep_tbp_entry|::tbp_validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
 }
 

@@ -74,8 +74,7 @@ public machine fma(
     b: @|simd|::Lanes<f32, 4>,
     c: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
     mutable values: [f32; 4];
     vfmaddps(@write values, a, b, c);
     |simd|::Lanes { values: values }
@@ -87,8 +86,7 @@ asm machine vfmaddps(
     right: @|simd|::Lanes<f32, 4>,
     third: @|simd|::Lanes<f32, 4>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
     vfmaddps $destination, left.values, right.values, third.values;
     ret;
 }
@@ -121,8 +119,7 @@ public machine from_le_bytes(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<f32, 4>
-    requires source.length >= 16u64 && offset <= source.length - 16u64
-{
+    requires source.length >= 16u64 && offset <= source.length - 16u64 {
     let raw: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
     load_le_bytes_array(raw)
 }
@@ -132,8 +129,7 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<f32, 4>
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64
-{
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
     let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     mutable encoded: [u8; 16];
     vstore_le_f32x4(@write encoded, value);
@@ -388,8 +384,7 @@ machine pick_f32_shl(
     lane: u64,
     count: u64
 ) -> f32
-    requires lane < 4u64
-{
+    requires lane < 4u64 {
     transition count >= 4u64 {
         true -> (0.0f32),
         false -> step(values, lane, count)
@@ -400,8 +395,7 @@ machine pick_f32_shl(
         lane: u64,
         count: u64
     ) -> f32
-        requires lane < 4u64 && count < 4u64
-    {
+        requires lane < 4u64 && count < 4u64 {
         let idx: u64 = lane + count;
         transition idx < 4u64 {
             true -> (values[idx]),
@@ -415,8 +409,7 @@ machine pick_f32_shr(
     lane: u64,
     count: u64
 ) -> f32
-    requires lane < 4u64
-{
+    requires lane < 4u64 {
     transition count >= 4u64 {
         true -> (0.0f32),
         false -> step(values, lane, count)
@@ -427,8 +420,7 @@ machine pick_f32_shr(
         lane: u64,
         count: u64
     ) -> f32
-        requires lane < 4u64 && count < 4u64
-    {
+        requires lane < 4u64 && count < 4u64 {
         transition lane >= count {
             true -> (values[lane - count]),
             false -> (0.0f32)
@@ -546,8 +538,7 @@ asm machine hmax_f32x4(
 public machine shuffle_const<const Control: u64>(
     input: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4>
-    requires Control < 256u64
-{
+    requires Control < 256u64 {
     mutable out: [f32; 4];
     vpshufd_f32x4::<Control>(@write out, input);
     |simd|::Lanes { values: out }
@@ -557,8 +548,7 @@ asm machine vpshufd_f32x4<const Control: u64>(
     destination: @write [f32; 4],
     left: @|simd|::Lanes<f32, 4>
 )
-    requires Control < 256u64
-{
+    requires Control < 256u64 {
     vpshufd_f32x4 $destination, left.values, Control;
     ret;
 }
@@ -574,8 +564,7 @@ public machine reverse(
 public machine splat_lane<const Lane: u64>(
     input: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4>
-    requires Lane < 4u64
-{
+    requires Lane < 4u64 {
     transition Lane {
         0u64 -> shuffle_const::<0u64>(input),
         1u64 -> shuffle_const::<85u64>(input),

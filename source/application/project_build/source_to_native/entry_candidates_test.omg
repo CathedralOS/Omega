@@ -52,8 +52,7 @@ public trait EntryCandidateTests {
 public data TestFn = machine(storage: @mutable Storage) crashes? Trap;
 
 public machine with_workspace<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: Storage;
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
@@ -66,8 +65,7 @@ public machine with_workspace<const Test: TestFn>()
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -80,8 +78,7 @@ public machine physical_slot_and_storage_parent(
     storage: @mutable Storage
 )
     satisfies EntryCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     mutable surface: |projection|::LocalSurface;
     require_true(|installed|::project_installed_entry(
@@ -308,8 +305,7 @@ public machine cli_slot_and_selected_roots(
     storage: @mutable Storage
 )
     satisfies EntryCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_X64);
     mutable surface: |projection|::LocalSurface;
@@ -371,8 +367,7 @@ machine selected(
     slot: |targets|::EntrySlotInfo,
     generation: u32
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     transition |installed|::select_installed_entry(slot, @storage.sources, @storage.bytes[..], generation, @mutable storage.workspace) {
         |frontend|::Selection::Selected { source_id, symbol, root_index, physical_source_digest } -> {
             // Rust --emit-psi physical source commitment for linux_x86_64.
@@ -394,8 +389,7 @@ public machine require_owned_contract(
     storage: @mutable Storage
 )
     satisfies EntryCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     storage.sources.files[1].source_id = storage.sources.files[0].source_id;
     require_true(|installed|::select_installed_entry(primary, @storage.sources, @storage.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource);
@@ -421,8 +415,7 @@ public machine typed_parent_requirements(
     storage: @mutable Storage
 )
     satisfies EntryCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_ARM64);
@@ -641,8 +634,7 @@ machine refused(
     surface: @mutable |projection|::LocalSurface,
     cli: |targets|::EntrySlotInfo
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|installed|::project_installed_entry(
         cli,
         @storage.sources,
@@ -673,8 +665,7 @@ machine parameter(
     signature: u32,
     result: u32
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|typed|::type_kind(pool, signature) == |typed|::TY_KIND_MACHINE);
     require_true(|typed|::type_data_b(pool, signature) == 1 && |typed|::type_data_c(pool, signature) == result);
     let index: u64 = |typed|::type_data_a(pool, signature) as u64;
@@ -690,8 +681,7 @@ machine shared_slice_element(
     pool: @|typed|::TypePool,
     reference: u32
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|typed|::type_kind(pool, reference) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(pool, reference) == |typed|::REF_ACCESS_SHARED);
     let slice: u32 = |typed|::type_data_a(pool, reference);
     require_true(|typed|::type_kind(pool, slice) == |typed|::TY_KIND_SLICE);
@@ -702,8 +692,7 @@ machine check_policy(
     policy: |calling|::Policy,
     generation: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match policy {
         |calling|::Policy::Named { ordinal, import_index, conformance_index, plan_index,.. } -> {
             // The plan belongs to the named implementation. The next root
@@ -721,8 +710,7 @@ machine check_binding(
     binding: |vocabulary|::Binding,
     expected: u32
 ) -> |projection|::ImportedParent
-    crashes? Trap
-{
+    crashes? Trap {
     transition binding {
         |vocabulary|::Binding::Bound { source_id, generation, calling_index, policy_index, binder_index, plan_index, parent, provider } -> {
             require_true(source_id == 82 && generation == expected && parent.ordinal == 2);
@@ -742,8 +730,7 @@ machine corrupt_address(
     replacement: @[u8]
 ) -> bool
     requires end <= source.length
-    terminates by source.length - end
-{
+    terminates by source.length - end {
     transition {
         end < 14 -> false,
         |targets|::bytes_eq(@source[end - 14..end], "base: address;") || |targets|::bytes_eq(@source[end - 14..end], "base: Zddress;") -> {
@@ -758,8 +745,7 @@ machine corrupt_address(
 machine check_storage(
     page: @|storage_parent|::Page
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(page.import_index == 2 && page.parent.ordinal == 0);
     require_true(page.surface.scope_count == 1 && page.surface.requirement_count == 1);
     require_true(page.surface.types.metrics.domain_checks == 2);
@@ -813,8 +799,7 @@ machine check_names(
     declaration: @[u8],
     application: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(names.source_id == source_id && names.generation == generation);
     require_true(same(@names.exact, exact));
     require_true(same(@names.declaration, declaration));
@@ -836,8 +821,7 @@ machine same(
 machine arm_policy(
     value: @|receiver|::Receiver
 )
-    crashes? Trap
-{
+    crashes? Trap {
     digest_matches(@value.argument, 1360, "b65bd5fbebf498af9612ae8430f82a2f1ab4a62b5cb094d84a6fa3b80ef49a3f");
     digest_matches(@value.application, 1459, "f1a3a6dca1d3625e9e5921f1528b0ae7171c1bc0183d6f10cf4729bf8d57a096")
 }
@@ -845,8 +829,7 @@ machine arm_policy(
 machine x64_policy(
     value: @|receiver|::Receiver
 )
-    crashes? Trap
-{
+    crashes? Trap {
     digest_matches(@value.argument, 1364, "1a0dad7ea73e0d5c7dba168894d336c818eea52080fcf816f587f00bbe18f480");
     digest_matches(@value.application, 1463, "98641a95d385c580fc6b80953b37dd0dd61bc164d9870accda6530aaa0892873")
 }
@@ -856,8 +839,7 @@ machine digest_matches(
     length: u64,
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let payload: @[u8] = |receiver|::text(value);
     require_true(payload.length == length);
     let hash: |blake3|::Hash = |blake3|::hash(payload);
@@ -873,8 +855,7 @@ machine method(
     requirement: @[u8],
     declaration: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|targets|::bytes_eq(|receiver|::text(@value.owner), owner));
     require_true(|targets|::bytes_eq(|receiver|::text(@value.name), "enter"));
     let hash: |blake3|::Hash = |blake3|::hash(|receiver|::text(@value.requirement));
@@ -892,8 +873,7 @@ machine check_surface(
     size: u64,
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match size == value.length && size <= value.bytes.length {
         true -> {
             let hash: |blake3|::Hash = |blake3|::hash(@value.bytes[..size]);
@@ -909,8 +889,7 @@ machine check_surface(
 machine verify_x64(
     storage: @Storage
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(same(
         @storage.names.policy_machine,
         "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(entry/platforms/linux/x86_64/entry.omg::plan))"
@@ -925,8 +904,7 @@ machine verify_x64(
 machine verify_arm(
     storage: @Storage
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(same(
         @storage.names.policy_machine,
         "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(entry/platforms/linux/arm64/entry.omg::plan))"
@@ -943,11 +921,12 @@ machine verify_arm(
 machine check_realization(
     storage: @Storage
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let row: |realized|::Realization = storage.names.realization;
     let symbol: u64 = row.
+
     machine as u64;
+
     let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
     let roots: @|parser|::ParsedRootItems = @storage.workspace.page.roots;
     let root: u64 = row.root_index;
@@ -990,8 +969,7 @@ machine retained_call(
     index: u64
 ) -> bool
     requires index <= page.parsed.roots.tables.expressions.count
-    terminates by page.parsed.roots.tables.expressions.count - index
-{
+    terminates by page.parsed.roots.tables.expressions.count - index {
     transition {
         index >= page.parsed.roots.tables.expressions.count || index >= page.parsed.roots.tables.expressions.nodes.length || index >= page.types.expr_types.length ->
             false,
@@ -1017,8 +995,7 @@ machine check_plan(
     typed: @|typed|::TypedSyntaxSideTable,
     helper: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
     let scope: u32 = storage.names.plan.scope;
     let target: u32 = storage.names.plan.helper;
@@ -1260,8 +1237,7 @@ public trait PolicyForwardingTests {
 
 public machine installed_byte_domain_observes_the_whole_subject()
     satisfies PolicyForwardingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable page: |syntax|::ParsedText;
     check(
         @mutable page,
@@ -1279,8 +1255,7 @@ public machine installed_byte_domain_observes_the_whole_subject()
         source: @[u8],
         expected: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_true(|syntax|::parse_page(source, 37, 7, true, page) in |syntax|::ParseResult::Complete);
         let count: u64 = page.roots.count;
         match count > 0 && count <= page.roots.items.length {
@@ -1300,8 +1275,7 @@ public machine installed_byte_domain_observes_the_whole_subject()
 
 public machine returned_call_and_parameter()
     satisfies PolicyForwardingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable body: |batch|::PolicyProgram;
     |prepared|::init_prepared_side_table(@mutable body.facts);
     |batch|::clear_policy(@mutable body);
@@ -1372,14 +1346,14 @@ public machine returned_call_and_parameter()
     |batch|::clear_policy(@mutable body);
     require_true(!|batch|::returns_call_to(@body, 11, 18));
 }
+
 machine has_register_limit(
     program: @|lowered|::LoweredProgram,
     registers: u32,
     index: u64
 ) -> bool
     requires index <= program.field_bounds.length
-    terminates by program.field_bounds.length - index
-{
+    terminates by program.field_bounds.length - index {
     transition index < program.field_bounds.length && index < program.field_bound_count {
         false -> false,
         true -> {
@@ -1396,8 +1370,7 @@ machine checked_helper(
     storage: @mutable Storage,
     types: @|typed|::TypedSyntaxSideTable
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |realized|::Realization = storage.names.realization;
     let helper: u32 = storage.names.plan.helper;
     let source: u64 = storage.names.source_id;
@@ -1441,8 +1414,7 @@ public machine test_selected_sources_share_installed_pages(
     storage: @mutable Storage
 )
     satisfies EntryCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: |selection|::EntryContractSelection;
     mutable imports: |authored|::EntryImports;
     let linux: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);

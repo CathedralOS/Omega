@@ -60,8 +60,7 @@ public machine find_id_row_dense(
         i: u64
     ) -> OptIndex
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 transition rows[i].id == id {
@@ -101,8 +100,7 @@ public machine find_function_dense(
         i: u64
     ) -> OptIndex
         requires i <= functions.length
-        terminates by functions.length - i
-    {
+        terminates by functions.length - i {
         transition i < functions.length {
             true -> {
                 transition functions[i].machine_id == machine_id {
@@ -146,8 +144,7 @@ public machine find_block_dense(
         requires low_index <=
         blocks.length && remaining_span <=
         blocks.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -194,8 +191,7 @@ public machine plan_operation_count(
         requires i <=
         blocks.length
         terminates by
-        blocks.length - i
-    {
+        blocks.length - i {
         transition i < blocks.length {
             true -> {
                 let c: u64 = blocks[i].op_count;
@@ -254,8 +250,7 @@ public machine arrival_parameter(
         requires index <=
         blocks.length
         terminates by
-        blocks.length - index
-    {
+        blocks.length - index {
         transition {
             search.rejected -> OptIndex { .. },
             index == blocks.length -> {
@@ -327,8 +322,7 @@ public machine structural_binding(
         index: u64
     ) -> OptIndex
         requires index <= bindings.length
-        terminates by bindings.length - index
-    {
+        terminates by bindings.length - index {
         transition {
             parameter_place == 0u64 || index == bindings.length -> OptIndex { .. },
             bindings[index].parameter_place != parameter_place -> scan(bindings, parameter_place, index + 1u64),

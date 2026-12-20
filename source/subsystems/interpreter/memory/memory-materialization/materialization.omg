@@ -46,8 +46,7 @@ public machine zero_bytes_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition (idx >= len || idx >= buf.length) {
         true -> {},
         false -> {
@@ -66,8 +65,7 @@ public machine copy_slice_loop(
     idx: u64
 )
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -96,8 +94,7 @@ machine is_sorted_offsets(
 ) -> bool
     requires limit <= offsets.length
     requires offset_index >= 1u64 && offset_index <= limit
-    terminates by limit - offset_index
-{
+    terminates by limit - offset_index {
     match offset_index < limit {
         false -> true,
         true ->
@@ -115,8 +112,7 @@ machine sift_down_offset(
 )
     requires heap_count <= offsets.length
     requires root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -153,8 +149,7 @@ machine heapify_offsets(
 )
     requires limit <= offsets.length
     requires next_cursor <= limit
-    terminates by next_cursor
-{
+    terminates by next_cursor {
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -170,8 +165,7 @@ machine extract_offsets(
     heap_count: u64
 )
     requires heap_count <= offsets.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -191,8 +185,7 @@ public machine sort_offsets_loop(
     count: u64,
     idx: u64
 )
-    requires idx <= offsets.length
-{
+    requires idx <= offsets.length {
     let limit: u64 = match count <= offsets.length {
         true -> count,
         false -> offsets.length
@@ -219,8 +212,7 @@ public machine verify_repeated_offsets_loop(
     idx: u64
 ) -> bool
     requires idx <= offsets.length
-    terminates by offsets.length - idx
-{
+    terminates by offsets.length - idx {
     transition (idx >= count || idx >= offsets.length) {
         true -> true,
         false -> {
@@ -278,8 +270,7 @@ machine any_occupied_loop(
     idx: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -309,8 +300,7 @@ machine mark_occupied_loop(
     idx: u64
 )
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {},
         false -> {
@@ -342,8 +332,7 @@ public machine claim_fragment_bits_loop(
     end_bit: u64
 ) -> u8
     requires bit <= end_bit
-    terminates by end_bit - bit
-{
+    terminates by end_bit - bit {
     transition (bit >= end_bit) {
         true -> MAT_OK,
         false -> {
@@ -424,8 +413,7 @@ public machine stage_at_field_offsets(
     idx: u64
 ) -> u8
     requires idx <= offsets.length
-    terminates by offsets.length - idx
-{
+    terminates by offsets.length - idx {
     transition (idx >= offset_count || idx >= offsets.length) {
         true -> MAT_OK,
         false -> {
@@ -503,8 +491,7 @@ machine decode_single_scalar_loop(
     found_any: bool
 ) -> ScalarDecodeResult
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entry_count || idx >= entries.length) {
         true -> {
             transition (!found_any) {

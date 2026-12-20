@@ -219,8 +219,7 @@ machine contains_tag_slice_loop(
     idx: u64
 ) -> bool
     requires count <= tags.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> false,
         false -> {
@@ -271,8 +270,7 @@ machine check_access_match_slice_loop(
     idx: u64
 ) -> bool
     requires count <= formal_access.length && count <= actual_access.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -292,8 +290,7 @@ machine count_true_slice_loop(
 ) -> u64
     requires count <= flags.length && idx <= count && acc <= idx
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let next_acc: u64 = match flags[idx] && acc < count {
@@ -314,8 +311,7 @@ machine count_false_slice_loop(
 ) -> u64
     requires count <= flags.length && idx <= count && acc <= idx
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let next_acc: u64 = match !flags[idx] && acc < count {
@@ -337,8 +333,7 @@ machine count_owned_located_slice_loop(
 ) -> u64
     requires count <= actual_access.length && count <= located.length && idx <= count && acc <= idx
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let is_owned_loc: bool = located[idx] && actual_access[idx] == STRUCTURAL_ACCESS_OWNED;

@@ -32,8 +32,7 @@ public data Step [copy] {
 public machine step_zero(
     r: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_ZERO, a: r, b: 0u8, c: 0u8, target: 0u64 }
 }
 
@@ -41,8 +40,7 @@ public machine step_copy(
     dst: u8,
     src: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_COPY, a: dst, b: src, c: 0u8, target: 0u64 }
 }
 
@@ -50,24 +48,21 @@ public machine step_byte_count(
     dst: u8,
     codec: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_BYTE_COUNT, a: dst, b: codec, c: 0u8, target: 0u64 }
 }
 
 public machine step_sub_one(
     r: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_SUB_ONE, a: r, b: 0u8, c: 0u8, target: 0u64 }
 }
 
 public machine step_add_one(
     r: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_ADD_ONE, a: r, b: 0u8, c: 0u8, target: 0u64 }
 }
 
@@ -76,8 +71,7 @@ public machine step_load_byte(
     addr: u8,
     idx: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_LOAD_BYTE, a: dst, b: addr, c: idx, target: 0u64 }
 }
 
@@ -86,32 +80,28 @@ public machine step_store_byte(
     addr: u8,
     idx: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_STORE_BYTE, a: val, b: addr, c: idx, target: 0u64 }
 }
 
 public machine step_sign_byte(
     r: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_SIGN_BYTE, a: r, b: 0u8, c: 0u8, target: 0u64 }
 }
 
 public machine step_shift_left_8(
     r: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_SHIFT_LEFT_8, a: r, b: 0u8, c: 0u8, target: 0u64 }
 }
 
 public machine step_shift_right_8(
     r: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_SHIFT_RIGHT_8, a: r, b: 0u8, c: 0u8, target: 0u64 }
 }
 
@@ -119,8 +109,7 @@ public machine step_or(
     dst: u8,
     src: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_OR, a: dst, b: src, c: 0u8, target: 0u64 }
 }
 
@@ -128,8 +117,7 @@ public machine step_compare(
     lhs: u8,
     rhs: u8
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_COMPARE, a: lhs, b: rhs, c: 0u8, target: 0u64 }
 }
 
@@ -137,8 +125,7 @@ public machine step_test_signed(
     codec: u8,
     target: u64
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step {
         op: STEP_TEST_SIGNED,
         a: codec,
@@ -152,24 +139,21 @@ public machine step_zero_branch(
     r: u8,
     target: u64
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_ZERO_BRANCH, a: r, b: 0u8, c: 0u8, target: target }
 }
 
 public machine step_less_branch(
     target: u64
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_LESS_BRANCH, a: 0u8, b: 0u8, c: 0u8, target: target }
 }
 
 public machine step_branch(
     target: u64
 ) -> Step
-    reaches none
-{
+    reaches none {
     Step { op: STEP_BRANCH, a: 0u8, b: 0u8, c: 0u8, target: target }
 }
 
@@ -178,8 +162,7 @@ public machine load_plan(
     registers: [u8; 6],
     finish: Step
 ) -> [Step; 16]
-    reaches none
-{
+    reaches none {
     let address: u8 = registers[0];
     let codec: u8 = registers[1];
     let cursor: u8 = registers[2];
@@ -210,8 +193,7 @@ public machine load_plan(
 public machine store_plan(
     registers: [u8; 6]
 ) -> [Step; 8]
-    reaches none
-{
+    reaches none {
     let address: u8 = registers[0];
     let codec: u8 = registers[1];
     let value: u8 = registers[2];
@@ -238,8 +220,7 @@ public machine run_step_plan(
     mem: @mutable [u8],
     max_fuel: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     exec(steps, regs, mem, 0u64, false, max_fuel)
 
     machine exec(
@@ -251,8 +232,7 @@ public machine run_step_plan(
         fuel: u64
     ) -> bool
         reaches none
-        terminates by fuel
-    {
+        terminates by fuel {
         transition pc == steps.length {
             true -> true,
             _ -> {

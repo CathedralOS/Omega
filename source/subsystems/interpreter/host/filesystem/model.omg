@@ -241,8 +241,7 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index
-    {
+        terminates by first_slice.length - byte_index {
         transition byte_index < first_slice.length {
             true ->
                 match first_slice[byte_index] == second_slice[byte_index] {
@@ -273,8 +272,7 @@ machine bytes_equal_after_underscore(
         tail_index: u64
     ) -> bool
         requires full_symbol.length >= 1u64 && full_symbol.length - 1u64 == expected_tail.length && tail_index <= expected_tail.length
-        terminates by expected_tail.length - tail_index
-    {
+        terminates by expected_tail.length - tail_index {
         transition tail_index < expected_tail.length {
             true ->
                 match full_symbol[tail_index + 1u64] == expected_tail[tail_index] {
@@ -413,8 +411,7 @@ public machine admit_core_filesystem_services(
         service_index: u64
     ) -> u8
         requires service_index <= flags.length
-        terminates by flags.length - service_index
-    {
+        terminates by flags.length - service_index {
         transition service_index < flags.length {
             false -> NAMESPACE_STATUS_OK,
             true ->
@@ -432,8 +429,7 @@ public machine lookup_guest_descriptor(
     active_length: u64,
     guest_descriptor: i64
 ) -> GuestDescriptorLookupResult
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
         false -> GuestDescriptorLookupResult {
                 found: false,
@@ -479,8 +475,7 @@ machine acquire_guest_descriptor_scan(
     requires scan_index <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length
-    terminates by table_state.active_length - scan_index
-{
+    terminates by table_state.active_length - scan_index {
     match scan_index < table_state.active_length {
         true ->
             match slots[scan_index].state == DESCRIPTOR_SLOT_EMPTY {
@@ -541,8 +536,7 @@ public machine acquire_guest_descriptor(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-{
+    ensures result.table_state.first_free_slot <= result.table_state.active_length {
     acquire_guest_descriptor_scan(slots, table_state, native_descriptor, table_state.first_free_slot)
 }
 
@@ -555,8 +549,7 @@ public machine close_guest_descriptor_succeeded(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.active_length <= slots.length
-    ensures result.first_free_slot <= result.active_length
-{
+    ensures result.first_free_slot <= result.active_length {
     match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
         false -> table_state,
         true -> {
@@ -584,8 +577,7 @@ public machine mark_guest_descriptor_uncertain(
     active_length: u64,
     guest_descriptor: i64
 )
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
         false -> {},
         true -> {
@@ -724,8 +716,7 @@ public machine matches_formal_parameters(
         requires param_index <= order.length
         requires scalar_cursor <= scalars.length
         requires structural_cursor <= structurals.length
-        terminates by order.length - param_index
-    {
+        terminates by order.length - param_index {
         match param_index < order.length {
             false -> scalar_cursor == scalars.length && structural_cursor == structurals.length,
             true ->
@@ -797,8 +788,7 @@ public machine compute_path_argument_mask(
         accumulated_mask: u64
     ) -> u64
         requires formal_index <= formals.length && structural_index <= formal_index
-        terminates by formals.length - formal_index
-    {
+        terminates by formals.length - formal_index {
         transition formal_index < formals.length {
             false -> accumulated_mask,
             true -> {
@@ -1432,8 +1422,7 @@ public machine validate_libc_path(
         byte_index: u64
     ) -> bool
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             false -> false,
             true ->
@@ -1468,8 +1457,7 @@ public machine translate_libc_arguments(
     active_length: u64,
     signed_arguments: @[i64]
 ) -> LibcArgumentTranslation
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match call_state.namespace_admission_status != NAMESPACE_STATUS_OK {
         true -> LibcArgumentTranslation {
                 status: LIBC_ARG_ERR_NAMESPACE,
@@ -1515,8 +1503,7 @@ public machine translate_libc_arguments(
         table_active_length: u64,
         arguments: @[i64]
     ) -> LibcArgumentTranslation
-        requires table_active_length <= table_slots.length
-    {
+        requires table_active_length <= table_slots.length {
         match state.descriptor_effect == DESCRIPTOR_EFFECT_NONE || state.descriptor_effect == DESCRIPTOR_EFFECT_ACQUIRE {
             true -> LibcArgumentTranslation {
                     status: LIBC_ARG_OK,
@@ -1625,8 +1612,7 @@ public machine translate_libc_result(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-{
+    ensures result.table_state.first_free_slot <= result.table_state.active_length {
     match call_state.descriptor_effect == DESCRIPTOR_EFFECT_NONE && result_is_unsigned {
         true ->
             LibcResultTranslation {

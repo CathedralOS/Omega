@@ -22,8 +22,7 @@ public trait FlagReuseTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -31,8 +30,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -53,8 +51,7 @@ machine reset_bool_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= buf.length
-    terminates by buf.length - slot_index
-{
+    terminates by buf.length - slot_index {
     transition slot_index >= buf.length {
         true -> 0u64,
         false -> {
@@ -69,8 +66,7 @@ machine reset_u64_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= buf.length
-    terminates by buf.length - slot_index
-{
+    terminates by buf.length - slot_index {
     transition slot_index >= buf.length {
         true -> 0u64,
         false -> {
@@ -235,8 +231,7 @@ public machine test_fold_cset_compare_select_and_dce(
     bufs: @mutable TestBufs
 )
     satisfies FlagReuseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = reset_bufs(bufs);
     // 0: cmp v0, v1
     // 1: cset v2, UGE
@@ -279,8 +274,7 @@ public machine test_fold_boolean_select_to_branch_terminator(
     bufs: @mutable TestBufs
 )
     satisfies FlagReuseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = reset_bufs(bufs);
     // 0: cmp v0, v1
     // 1: mov v2, #1
@@ -331,8 +325,7 @@ public machine test_elide_duplicate_compare_and_invalidate_on_def(
     bufs: @mutable TestBufs
 )
     satisfies FlagReuseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = reset_bufs(bufs);
     // 0: cmp v0, v1
     // 1: cmp v0, v1          -> duplicate, elided!
@@ -373,8 +366,7 @@ public machine test_flag_reuse_fail_closed_oob_vreg_use_def_and_invalid_cond(
     bufs: @mutable TestBufs
 )
     satisfies FlagReuseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Out-of-bounds vreg (99 >= use_counts.length) and ACCESS_USE_DEF operand must
     //    NOT be deleted during backward DCE after a duplicate compare is elided.
     _ = reset_bufs(bufs);
@@ -460,8 +452,7 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
     bufs: @mutable TestBufs
 )
     satisfies FlagReuseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Cross-block successor reading NZCV blocks Case 1 CompareI64Zero deletion.
     _ = reset_bufs(bufs);
     bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
@@ -598,8 +589,7 @@ public machine test_flag_reuse_settlement_guard(
     bufs: @mutable TestBufs
 )
     satisfies FlagReuseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = reset_bufs(bufs);
     bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
     bufs.insts[1u64] = make_mat_bool(2u64, |fs|::COND_EQ);
@@ -641,8 +631,7 @@ public machine test_flag_reuse_entrypoints_wiring(
     bufs: @mutable TestBufs
 )
     satisfies FlagReuseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::flag_reuse_cond_invert(|fs|::COND_EQ) == |fs|::COND_NE);
     let empty_cmp: |fs|::LiveCompare = |ep|::flag_reuse_live_cmp_none();
     require_true(empty_cmp.kind == |fs|::LCMP_NONE);

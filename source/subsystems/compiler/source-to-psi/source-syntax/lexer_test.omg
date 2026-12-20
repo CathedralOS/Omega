@@ -15,8 +15,7 @@ public trait LexerTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine check(
 
 public machine test_lex_into_parser_cursor()
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens_ir|::CompactTokenStream;
     let source: @[u8] = "// x\r\npublic /* a /* b */ c */ Name<T> satisfies Thing {}";
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
@@ -50,8 +48,7 @@ public machine test_lex_into_parser_cursor()
 
 public machine test_number_flags_ranges_and_quotes()
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens_ir|::CompactTokenStream;
     let source: @[u8] = "0b2..=.5e+f32 0xFFu8 \"1234567890123456789012345678901234567890\" \"\\x00\\n\"";
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
@@ -70,8 +67,7 @@ public machine test_number_flags_ranges_and_quotes()
 
 public machine test_string_cursor_reads_decoded_text_and_raw_bytes()
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens_ir|::CompactTokenStream;
     let source: @[u8] = "\"\\xC3\\xA9\" \"\\xff\"";
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
@@ -110,8 +106,7 @@ machine refused(
     start: u64,
     end: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
     check(result.status == status && result.span_start == start && result.span_end == end);
     check(!stream.finished && stream.token_len == 0u64 && stream.decoded_len == 0u64 && stream.decoded_byte_len == 0u64);
@@ -119,8 +114,7 @@ machine refused(
 
 public machine test_initial_byte_order_mark_preserves_file_offsets()
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens_ir|::CompactTokenStream;
     let marked: |lexer|::LexResult = |lexer|::lex_unit_reusing("\xEF\xBB\xBFlet", @mutable stream);
     check(marked.status == |lexer|::OK && marked.span_end == 6 && stream.finished && stream.token_len == 1);
@@ -135,8 +129,7 @@ public machine test_initial_byte_order_mark_preserves_file_offsets()
 
 public machine test_refusal_spans_and_reuse()
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens_ir|::CompactTokenStream;
     refused(@mutable stream, "\"a\" /* /* */", |lexer|::UNTERMINATED_BLOCK_COMMENT, 4u64, 12u64);
     refused(@mutable stream, "x r##\"", |lexer|::OUTSIDE_LEXICAL_PROFILE, 2u64, 6u64);
@@ -148,8 +141,7 @@ public machine test_refusal_spans_and_reuse()
 
 public machine test_every_keyword_and_punctuation_spelling()
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens_ir|::CompactTokenStream;
     verify(@mutable stream, |tokens_ir|::KEYWORD_BASE)
 
@@ -159,8 +151,7 @@ public machine test_every_keyword_and_punctuation_spelling()
     )
         requires code >= |tokens_ir|::KEYWORD_BASE, code <= |tokens_ir|::INT_BASE
         terminates by |tokens_ir|::INT_BASE - code
-        crashes? Trap
-    {
+        crashes? Trap {
         transition code < |tokens_ir|::INT_BASE {
             true -> {
                 let spelling: @[u8] = match code < |tokens_ir|::PUNCT_BASE {
@@ -179,8 +170,7 @@ public machine test_every_keyword_and_punctuation_spelling()
 
 public machine test_capacity_never_publishes_truncated_output()
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens_ir|::CompactTokenStream;
     // Adjacent empty strings consume one index entry each but no decoded
     // bytes. A full page must still report the exact first refused span.
@@ -199,8 +189,7 @@ public machine test_capacity_never_publishes_truncated_output()
         index: u64
     )
         requires index <= source.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             true -> {
                 source[index] = 34u8;
@@ -213,8 +202,7 @@ public machine test_capacity_never_publishes_truncated_output()
 
 public machine test_single_file_lexical_refusals_and_reuse()
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parsed: |syntax|::ParsedText;
     check(|syntax|::parse_text("/* outer /* inner */ */", @mutable parsed) in |syntax|::ParseResult::Complete);
     check(parsed.tokens.finished && parsed.tokens.token_len == 1);

@@ -60,8 +60,7 @@ public data PackagePolicyResolution [copy] {
 
 public machine zero_subject(
 ) -> PackagePolicyDecisionSubject
-    reaches none
-{
+    reaches none {
     mutable d: [u8; 32];
     PackagePolicyDecisionSubject { kind: SUBJECT_ROOT_ROLE, digest: d }
 }
@@ -70,8 +69,7 @@ public machine digest32_cmp(
     a: [u8; 32],
     b: [u8; 32]
 ) -> i8
-    reaches none
-{
+    reaches none {
     step(a, b, 0u64)
 
     machine step(
@@ -81,8 +79,7 @@ public machine digest32_cmp(
     ) -> i8
         requires i <= 32u64
         reaches none
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true -> {
                 transition a[i] < b[i] {
@@ -104,8 +101,7 @@ public machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     digest32_cmp(a, b) == 0i8
 }
 
@@ -114,8 +110,7 @@ public machine subject_cmp(
     a: PackagePolicyDecisionSubject,
     b: PackagePolicyDecisionSubject
 ) -> i8
-    reaches none
-{
+    reaches none {
     transition a.kind < b.kind {
         true -> -1i8,
         _ -> {
@@ -136,8 +131,7 @@ public machine subject_eq(
     a: PackagePolicyDecisionSubject,
     b: PackagePolicyDecisionSubject
 ) -> bool
-    reaches none
-{
+    reaches none {
     subject_cmp(a, b) == 0i8
 }
 
@@ -149,8 +143,7 @@ machine subject_lb(
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -181,8 +174,7 @@ machine lookup_subject_lb(
     target: PackagePolicyDecisionSubject
 ) -> u64
     requires count <= arr.length
-    reaches none
-{
+    reaches none {
     match count == 0u64 {
         true -> 0u64,
         false ->
@@ -217,8 +209,7 @@ machine subject_spec_less(
     a: PackagePolicyChangeSubjectSpec,
     b: PackagePolicyChangeSubjectSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     subject_cmp(a.subject, b.subject) < 0i8
 }
 
@@ -226,8 +217,7 @@ machine decision_entry_less(
     a: PackagePolicyDecision,
     b: PackagePolicyDecision
 ) -> bool
-    reaches none
-{
+    reaches none {
     subject_cmp(a.subject, b.subject) < 0i8
 }
 
@@ -236,8 +226,7 @@ machine heapsort_subjects(
     count: u64
 )
     requires count <= arr.length
-    reaches none
-{
+    reaches none {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -253,8 +242,7 @@ machine heapsort_subjects(
     )
         requires heap_size <= heap.length && root_index < heap_size
         reaches none
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -291,8 +279,7 @@ machine heapsort_subjects(
     )
         requires heap_size <= heap.length && remaining <= heap_size
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -309,8 +296,7 @@ machine heapsort_subjects(
     )
         requires heap_size <= heap.length
         reaches none
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -333,8 +319,7 @@ machine find_duplicate_subject(
 ) -> bool
     requires count <= arr.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> false,
         true -> {
@@ -367,8 +352,7 @@ machine collect_subjects(
 ) -> CollectSubjectsResult
     requires specs.length <= out.length && i <= specs.length && req_count <= i
     reaches none
-    terminates by specs.length - i
-{
+    terminates by specs.length - i {
     transition i < specs.length {
         false -> CollectSubjectsResult {
                 required_count: req_count,
@@ -408,8 +392,7 @@ machine heapsort_decisions(
     count: u64
 )
     requires count <= arr.length
-    reaches none
-{
+    reaches none {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -425,8 +408,7 @@ machine heapsort_decisions(
     )
         requires heap_size <= heap.length && root_index < heap_size
         reaches none
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -463,8 +445,7 @@ machine heapsort_decisions(
     )
         requires heap_size <= heap.length && remaining <= heap_size
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -481,8 +462,7 @@ machine heapsort_decisions(
     )
         requires heap_size <= heap.length
         reaches none
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -505,8 +485,7 @@ machine find_duplicate_decision(
 ) -> bool
     requires count <= arr.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> false,
         true -> {
@@ -546,8 +525,7 @@ machine collect_valid_decisions(
 ) -> CollectDecisionsResult
     requires subject_count <= subjects.length && decisions.length <= out.length && i <= decisions.length
     reaches none
-    terminates by decisions.length - i
-{
+    terminates by decisions.length - i {
     transition i < decisions.length {
         false -> CollectDecisionsResult { is_strictly_asc: is_asc, error: DECISION_OK },
         true -> {
@@ -621,8 +599,7 @@ machine verify_all_required_present(
 ) -> u8
     requires subject_count <= subjects.length && decision_count <= decisions.length && si <= subject_count && di <= decision_count
     reaches none
-    terminates by subject_count - si
-{
+    terminates by subject_count - si {
     transition si < subject_count {
         true -> {
             let spec: PackagePolicyChangeSubjectSpec = subjects[si];
@@ -662,8 +639,7 @@ public machine resolve_package_policy_decisions_into(
     sorted_subjects: @mutable [PackagePolicyChangeSubjectSpec],
     out_decisions: @mutable [PackagePolicyDecision]
 ) -> PackagePolicySliceResolution
-    reaches none
-{
+    reaches none {
     mutable err_subj: SubjectOut = SubjectOut { value: zero_subject() };
     transition !digest32_eq(comparison, changes_fingerprint) {
         true ->
@@ -810,8 +786,7 @@ public machine resolve_package_policy_decisions(
     comparison: [u8; 32],
     decisions_in: @[PackagePolicyDecision]
 ) -> PackagePolicyResolution
-    reaches none
-{
+    reaches none {
     mutable sorted_subjects: [PackagePolicyChangeSubjectSpec; 32];
     mutable out_decisions: [PackagePolicyDecision; 32];
     let slice_res: PackagePolicySliceResolution = resolve_package_policy_decisions_into(
@@ -836,8 +811,7 @@ public machine all_decisions_accepted(
     decisions: @[PackagePolicyDecision],
     decisions_len: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition error != DECISION_OK || decisions_len > decisions.length {
         true -> false,
         _ -> check(decisions, 0u64, decisions_len)
@@ -850,8 +824,7 @@ public machine all_decisions_accepted(
     ) -> bool
         requires n <= decisions.length && i <= n
         reaches none
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 transition decisions[i].disposition == DISPOSITION_ACCEPT {
@@ -867,7 +840,6 @@ public machine all_decisions_accepted(
 public machine all_required_changes_accepted(
     res: @PackagePolicyResolution
 ) -> bool
-    reaches none
-{
+    reaches none {
     all_decisions_accepted(res.error, @res.decisions[..], res.decisions_len)
 }

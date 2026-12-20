@@ -57,16 +57,14 @@ public trait AllocateRegistersTests {
 public data AllocateRegistersTestFn = machine() crashes? Trap;
 
 public machine run_allocate_registers_test<const Test: AllocateRegistersTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -76,16 +74,14 @@ machine require_ok(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_register_home_and_spill_invariants()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // View masks: view 0 = bit 0 (x0), view 1 = bit 0 (w0, aliases x0!), view 2 = bit 1 (x1).
     let masks: [u64; 3] = [1u64, 1u64, 2u64];
     let ranges: [|inv|::LiveRangeRow; 2] = [
@@ -156,8 +152,7 @@ public machine test_register_home_and_spill_invariants()
 
 public machine test_frame_layout_and_physical_facts()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sort_buf: [|inv|::FrameSlotInterval; 8];
 
     // Sorted disjoint layout passes via O(S) fast path.
@@ -230,8 +225,7 @@ public machine test_frame_layout_and_physical_facts()
 
 public machine test_instruction_roster_dense_sparse_and_duplicates()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Dense sorted roster (ids 10, 11, 12) -> O(1) dense_base fast path.
     mutable dense_rows: [|ir|::RosterRow; 3] = [
         |ir|::RosterRow {
@@ -351,8 +345,7 @@ public machine test_instruction_roster_dense_sparse_and_duplicates()
 
 public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sparse sorted machine roster: [2, 5, 9].
     let machines: [u64; 3] = [2u64, 5u64, 9u64];
     require_ok(|psd|::is_sorted_machine_ids(@machines[..]));
@@ -554,8 +547,7 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
 
 public machine test_physical_stack_demand_aarch64_cpu_feature_probe_and_arch_refusal()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machines: [u64; 1] = [5u64];
     mutable roster_rows: [|ir|::RosterRow; 1] = [|ir|::RosterRow { instruction_id: 1u32, block_index: 0u32, row_index: 0u32, terminator: false }];
     let roster_meta: |ir|::RosterMeta = |ir|::build_instruction_roster(@mutable roster_rows[..], 1u64);
@@ -679,8 +671,7 @@ public machine test_physical_stack_demand_aarch64_cpu_feature_probe_and_arch_ref
 
 public machine test_stage03_allocation_envelope()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let guard_spec: |s3_cp|::DescriptorGuardSpec = |s3_cp|::DescriptorGuardSpec {
         operation: 0u64,
         count_arg_index: 0u64,
@@ -1076,8 +1067,7 @@ public machine test_stage03_allocation_envelope()
 
 public machine test_canonical_allocate_and_bind_function_pipeline()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable solver_problem: |s3_solver|::SolverProblem;
     solver_problem.view_count = 2u64;
     solver_problem.domain_count = 2u64;
@@ -1310,8 +1300,7 @@ machine fill_test_local_slots(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index
-{
+    terminates by slots.length - index {
     transition index < slots.length {
         false -> {},
         true -> {
@@ -1328,8 +1317,7 @@ machine fill_test_local_slots(
 
 public machine test_unbounded_allocate_and_bind_function_into()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable solver_problem: |s3_solver|::SolverProblem;
     solver_problem.view_count = 2u64;
     solver_problem.domain_count = 2u64;
@@ -1639,8 +1627,7 @@ public data Stage03AllocateTestBufs {
 public data Stage03AllocateTestFn = machine(bufs: @mutable Stage03AllocateTestBufs) crashes? Trap;
 
 public machine with_stage03_allocate_bufs<const Test: Stage03AllocateTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Stage03AllocateTestBufs;
     Test(@mutable bufs);
 }
@@ -1719,8 +1706,7 @@ public machine test_wired_stage03_allocate_pipeline_positive_and_fail_closed(
     bufs: @mutable Stage03AllocateTestBufs
 )
     satisfies Stage03AllocatePipelineBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Positive Stage 03 allocation through the parent facade on AArch64 AAPCS64.
     seed_stage03_allocate_selected(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
     let ok_status: u32 = |ar|::stage03_allocate_selected_instructions(@bufs.selected, |s3_fp|::ABI_AAPCS64, @mutable bufs.bound);
@@ -1754,8 +1740,7 @@ public machine test_wired_stage03_allocate_pipeline_positive_and_fail_closed(
 
 public machine test_wired_stage03_home_assignment_facade()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Live-range point ordering positive and negative twins.
     let early: |s3_ha_dm|::LiveRangePoint = |s3_ha_dm|::LiveRangePoint { block: 0u32, step: 1u32 };
     let late: |s3_ha_dm|::LiveRangePoint = |s3_ha_dm|::LiveRangePoint { block: 0u32, step: 4u32 };
@@ -1814,8 +1799,7 @@ public machine test_wired_stage03_home_assignment_facade()
 
 public machine test_wired_stage03_runtime_spill_uses_facade()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|ar|::stage03_spill_is_call_or_heavy_clobber(true, false, 0u64));
     require_ok(!|ar|::stage03_spill_is_call_or_heavy_clobber(false, false, 2u64));
 
@@ -1842,8 +1826,7 @@ public machine test_wired_stage03_runtime_spill_uses_facade()
 
 public machine test_wired_stage03_post_alloc_and_recovery_facade()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. post_allocation/plan: root validation positive & negative twins + home sort/lookup
     let roots_ok: |s3_pao_plan|::PlanRootFacts = |s3_pao_plan|::PlanRootFacts {
         selected_target: 1u32,
@@ -2011,8 +1994,7 @@ public machine test_wired_stage03_post_alloc_and_recovery_facade()
 
 public machine test_wired_stage03_call_plans_facade()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. foreign_call_results: structural result layout positive & fail-closed negative twin
     let lay_ok: |s3_cp_fcr|::StructuralResultLayoutCheck = |s3_cp_fcr|::StructuralResultLayoutCheck {
         has_scalar_ref_codec: false,
@@ -2158,8 +2140,7 @@ public machine test_wired_stage03_call_plans_facade()
 
 public machine test_wired_all_stage03_allocate_entrypoints()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. allocate_bound_frame.omg (positive x86_64 SystemV vs fail-closed mismatched arch/abi)
     let ok_contract: |abf|::TargetContractOutcome = |s03e|::s03_canonical_target_frame_contract(|tp|::ARCH_X86_64, |s3_fp|::ABI_SYSV_AMD64);
     let bad_contract: |abf|::TargetContractOutcome = |s03e|::s03_canonical_target_frame_contract(|tp|::ARCH_X86_64, |s3_fp|::ABI_AAPCS64);
@@ -2201,8 +2182,7 @@ public machine test_wired_all_stage03_allocate_entrypoints()
 
 public machine test_instruction_roster_stable_heapsort_with_scratch()
     satisfies AllocateRegistersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted rows with duplicate instruction_id=20 verify O(N log N) stable block-order preservation.
     mutable rows: [|ir|::RosterRow; 5];
     rows[0u64] = |ir|::RosterRow {

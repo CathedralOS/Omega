@@ -5,36 +5,40 @@
 // `as_mut_slice` borrow the array as a slice of the same length (matching
 // `VecAccess::as_slice` and `Slice`). Element layout and slice descriptors
 // are handled by the backend and runtime.
-
 // Runtime boundary trait for array indexing, length, and slice borrowing.
 // Every operation takes `[T; N]` as an explicit argument.
 boundary trait ArrayAccess {
     // Number of elements (`N`), available in O(1) for contracts. `N` remains
     // part of the `[T; N]` type rather than erasing into a separate wrapper.
-    machine Length<T, const N: u64>(items: @[T; N]) -> u64 reaches none;
+    machine Length<T, const N: u64>(
+        items: @[T; N]
+    ) -> u64
+        reaches none;
 
-    machine index<T, const N: u64>(items: @[T; N], index: u64) -> T
-    reaches none
-    requires
-        index < items.length
-;
+    machine index<T, const N: u64>(
+        items: @[T; N],
+        index: u64
+    ) -> T
+        reaches none
+        requires index < items.length;
 
-    machine index_mut<T, const N: u64>(items: @mutable [T; N], index: u64) -> @mutable T
-    reaches none
-    requires
-        index < items.length
-;
+    machine index_mut<T, const N: u64>(
+        items: @mutable [T; N],
+        index: u64
+    ) -> @mutable T
+        reaches none
+        requires index < items.length;
 
     // Borrow the elements as a slice view; the view length matches the array.
-    machine as_slice<T, const N: u64>(items: @[T; N]) -> @[T]
-    reaches none
-    ensures
-        result.length == items.length
-;
+    machine as_slice<T, const N: u64>(
+        items: @[T; N]
+    ) -> @[T]
+        reaches none
+        ensures result.length == items.length;
 
-    machine as_mut_slice<T, const N: u64>(items: @mutable [T; N]) -> @mutable [T]
-    reaches none
-    ensures
-        result.length == items.length
-;
+    machine as_mut_slice<T, const N: u64>(
+        items: @mutable [T; N]
+    ) -> @mutable [T]
+        reaches none
+        ensures result.length == items.length;
 }

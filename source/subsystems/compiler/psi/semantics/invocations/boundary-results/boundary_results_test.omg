@@ -8,25 +8,24 @@ public trait BoundaryResultsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_family_coverage_and_descriptor_access()
     satisfies BoundaryResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Family pattern [Field(1), AllElements] covers leaves [Field(1), FixedIndex(0)] & [Field(1), FixedIndex(1)].
     let segs: [|br|::PathSegmentRow; 6] = [
         |br|::PathSegmentRow { kind: |br|::SEG_FIELD, value: 1u64 },
@@ -74,8 +73,7 @@ public machine test_family_coverage_and_descriptor_access()
 
 public machine test_reference_outputs_frontier_and_provider_origins()
     satisfies BoundaryResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let params: [u64; 2] = [|br|::ACCESS_MUTABLE_BORROW, |br|::ACCESS_WRITE_ONLY_BORROW];
     let deps_ok: [|br|::BoundaryDepRow; 2] = [
         |br|::BoundaryDepRow {

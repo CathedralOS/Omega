@@ -25,8 +25,7 @@ public machine complexity_lengths_get(
     count: u64,
     slot_id: u64
 ) -> |ls|::LengthLookup
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     |ls|::lengths_get(entries, count, slot_id)
 }
 
@@ -48,8 +47,7 @@ public machine complexity_select_helper_machine(
 ) -> |rep|::HelperSelection
     requires machine_count <= machine_ids.length
     requires machine_count <= name_starts.length
-    requires machine_count <= name_lengths.length
-{
+    requires machine_count <= name_lengths.length {
     |rep|::select_helper_machine(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name)
 }
 
@@ -71,8 +69,7 @@ public machine complexity_detect_machine_control_cycle_slices(
     blocks.length
     requires blocks_count <=
     blocks.length - blocks_start
-    requires out_start <= out_cycle_blocks.length
-{
+    requires out_start <= out_cycle_blocks.length {
     |rep|::detect_machine_control_cycle_slices(
         blocks,
         blocks_start,
@@ -115,8 +112,7 @@ public machine complexity_analyze_complexity_program_slices(
     active_loops: @mutable [|paths|::LoopEntry],
     partial_helpers_out: @mutable [|rep|::PartialHelperEntry]
 ) -> |rep|::ComplexityReport
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     |rep|::analyze_complexity_program_slices(
         machines,
         machine_count,

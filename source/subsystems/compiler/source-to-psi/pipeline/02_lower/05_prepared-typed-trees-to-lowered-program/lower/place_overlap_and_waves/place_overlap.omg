@@ -34,8 +34,7 @@ public machine root_place_of(
         current_place: u32,
         remaining_steps: u64
     ) -> u32
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         let slot: u64 = current_place as u64;
         transition remaining_steps == 0u64 || current_place == PLACE_ABSENT || slot >= places.length {
             true -> PLACE_ABSENT,
@@ -79,22 +78,8 @@ public machine places_may_touch_with_scratch(
             match subject_place == written_place {
                 true -> true,
                 false -> {
-                    let subject_lineage: LineageOutcome = collect_lineage_reversed(
-                        places,
-                        subject_place,
-                        subject_kinds,
-                        subject_values,
-                        0u64,
-                        places.length
-                    );
-                    let written_lineage: LineageOutcome = collect_lineage_reversed(
-                        places,
-                        written_place,
-                        written_kinds,
-                        written_values,
-                        0u64,
-                        places.length
-                    );
+                    let subject_lineage: LineageOutcome = collect_lineage_reversed(places, subject_place, subject_kinds, subject_values, 0u64, places.length);
+                    let written_lineage: LineageOutcome = collect_lineage_reversed(places, written_place, written_kinds, written_values, 0u64, places.length);
                     match subject_lineage.reached_root && written_lineage.reached_root {
                         false -> true,
                         true ->
@@ -119,8 +104,7 @@ public machine places_may_touch_with_scratch(
         depth: u64,
         remaining_steps: u64
     ) -> LineageOutcome
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         let slot: u64 = current_place as u64;
         transition remaining_steps == 0u64 || current_place == PLACE_ABSENT || slot >= places.length {
             true -> LineageOutcome { reached_root: false, depth: depth },
@@ -163,8 +147,7 @@ public machine places_may_touch_with_scratch(
         written_values: @[u32],
         written_remaining: u64
     ) -> bool
-        terminates by subject_remaining
-    {
+        terminates by subject_remaining {
         transition subject_remaining == 0u64 || written_remaining == 0u64 {
             true -> true,
             false -> {
@@ -235,8 +218,7 @@ public machine invalidate_touched_dispatches_with_scratch(
         written_values: @mutable [u32]
     ) -> u32
         requires selection_index <= selections.length
-        terminates by selections.length - selection_index
-    {
+        terminates by selections.length - selection_index {
         transition selection_index >= selections.length {
             true -> cleared_count,
             false -> {

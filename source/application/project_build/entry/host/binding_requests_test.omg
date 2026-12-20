@@ -20,8 +20,7 @@ public trait BindingRequestTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -54,8 +53,7 @@ machine stage(
     host: @mutable |adapter|::Host,
     vm: @mutable |storage|::InterpreterState
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5, .. };
     host.receiver_type = original.record_type;
@@ -99,8 +97,7 @@ machine prepare(
     host: @mutable |adapter|::Host,
     vm: @mutable |storage|::InterpreterState
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match |adapter|::response(host, "", vm) {
         |requests|::Response::Unsigned { serial, value } -> {
             check(serial == vm.waiting.serial && value == 0);
@@ -126,8 +123,7 @@ machine refused(
     host: @mutable |adapter|::Host,
     vm: @mutable |storage|::InterpreterState
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match |adapter|::response(host, "", vm) {
         |requests|::Response::Opaque { reply } -> check(reply.identity == 0),
         _ -> {
@@ -142,8 +138,7 @@ public machine test_original_receiver_and_zero_ticket(
 )
     satisfies BindingRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     prepare(@mutable host, @mutable buffers.vm);
@@ -164,8 +159,7 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
 )
     satisfies BindingRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     buffers.vm.waiting.call.aggregate = true;
@@ -190,8 +184,7 @@ public machine test_unused_ticket_revokes_dependency_registration(
 )
     satisfies BindingRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     prepare(@mutable host, @mutable buffers.vm);
@@ -212,8 +205,7 @@ public machine test_consumed_ticket_and_aborted_build(
 )
     satisfies BindingRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     prepare(@mutable host, @mutable buffers.vm);
@@ -232,8 +224,7 @@ public machine test_root_pair_needs_two_free_sites_before_insertion(
 )
     satisfies BindingRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bindings: |roots|::Bindings;
     pair(@mutable bindings);
     mutable calls: [|requests|::Site; 3];
@@ -260,8 +251,7 @@ public machine test_install_stops_at_the_first_duplicate_operation(
 )
     satisfies BindingRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bindings: |roots|::Bindings;
     pair(@mutable bindings);
     bindings.rows[1] = bindings.rows[0];

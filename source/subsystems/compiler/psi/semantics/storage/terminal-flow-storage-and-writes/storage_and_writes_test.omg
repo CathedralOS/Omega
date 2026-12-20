@@ -8,8 +8,7 @@ public trait StorageAndWritesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_consumption_and_storage_use_classification()
     satisfies StorageAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pairs: [|saw|::CallArgParamPair; 3] = [
         // Owned unrestricted WITHOUT ref -> not consumed
         |saw|::CallArgParamPair {
@@ -99,8 +97,7 @@ public machine test_consumption_and_storage_use_classification()
 
 public machine test_payload_queries_and_invalidations()
     satisfies StorageAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|saw|::classify_payload_query_shape(|saw|::PayloadQueryInput {
         has_runtime_index: true,
         collection_is_fixed_array: true,

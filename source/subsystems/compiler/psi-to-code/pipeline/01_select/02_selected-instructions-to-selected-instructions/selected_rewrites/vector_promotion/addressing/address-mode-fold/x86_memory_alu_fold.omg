@@ -94,8 +94,7 @@ machine find_sole_safe_consumer(
 ) -> u64
     requires probe_index <= instructions.length && instructions.length <= removed.length
     ensures result <= instructions.length
-    terminates by instructions.length - probe_index
-{
+    terminates by instructions.length - probe_index {
     transition (probe_index < instructions.length) {
         false -> instructions.length,
         true ->
@@ -133,8 +132,7 @@ machine slice_contains_u32(
     index: u64
 ) -> bool
     requires index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     transition (index < values.length) {
         false -> false,
         true ->
@@ -153,8 +151,7 @@ machine flags_only_unsigned_or_eq_after(
     probe_index: u64
 ) -> bool
     requires probe_index <= instructions.length && instructions.length <= removed.length
-    terminates by instructions.length - probe_index
-{
+    terminates by instructions.length - probe_index {
     transition (probe_index < instructions.length) {
         false -> terminator_kind == TERM_BRANCH_EQ_OR_UNSIGNED && flags_dead_into_successors,
         true ->
@@ -183,8 +180,7 @@ machine flags_provably_dead_after(
     probe_index: u64
 ) -> bool
     requires probe_index <= instructions.length && instructions.length <= removed.length
-    terminates by instructions.length - probe_index
-{
+    terminates by instructions.length - probe_index {
     transition (probe_index < instructions.length) {
         false -> !terminator_reads_flags && terminator_kind == TERM_RETURN,
         true ->
@@ -221,8 +217,7 @@ machine init_bool_slice(
     flag_index: u64
 )
     requires flag_index <= flags.length
-    terminates by flags.length - flag_index
-{
+    terminates by flags.length - flag_index {
     transition (flag_index < flags.length) {
         false -> {},
         true -> {
@@ -248,8 +243,7 @@ machine fold_x86_memory_alu_step(
     add_mem_acc: u32
 ) -> X86MemAluFoldSummary
     requires load_index <= instructions.length && instructions.length <= removed.length
-    terminates by instructions.length - load_index
-{
+    terminates by instructions.length - load_index {
     transition (load_index < instructions.length) {
         false ->
             X86MemAluFoldSummary {

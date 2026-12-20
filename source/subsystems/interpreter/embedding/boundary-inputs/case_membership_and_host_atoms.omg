@@ -86,8 +86,7 @@ public data ProjectedHostAtomCheck [copy] {
 public machine evaluate_case_projection_discriminators(
     discriminators: @[CaseDiscriminatorCheck]
 ) -> u8
-    reaches none
-{
+    reaches none {
     check_step(discriminators, 0u64)
 
     machine check_step(
@@ -95,8 +94,7 @@ public machine evaluate_case_projection_discriminators(
         step_index: u64
     ) -> u8
         requires step_index <= checks.length
-        terminates by checks.length - step_index
-    {
+        terminates by checks.length - step_index {
         transition step_index < checks.length {
             false -> CASE_PROJ_ACTIVE,
             true -> {
@@ -121,8 +119,7 @@ public machine validate_actual_storage_path_steps(
     target_starts_with_root: bool,
     suffix_steps: @[StoragePathStep]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match root_opaque_identity != target_opaque_identity || !target_starts_with_root {
         true -> PATH_WALK_ERR_PREFIX_MISMATCH,
         false -> walk_steps(suffix_steps, 0u64, false)
@@ -134,8 +131,7 @@ public machine validate_actual_storage_path_steps(
         has_pending_case: bool
     ) -> u8
         requires step_index <= steps.length
-        terminates by steps.length - step_index
-    {
+        terminates by steps.length - step_index {
         transition step_index < steps.length {
             false ->
                 match has_pending_case {
@@ -184,8 +180,7 @@ public machine host_homes_overlap(
         && left_home.path_length <= path_segments.length - left_home.path_start
         && right_home.path_start <= path_segments.length
         && right_home.path_length <= path_segments.length - right_home.path_start
-    reaches none
-{
+    reaches none {
     match left_home.opaque_identity != right_home.opaque_identity {
         true -> false,
         false -> {
@@ -206,8 +201,7 @@ public machine host_homes_overlap(
         compare_length: u64
     ) -> bool
         requires compare_length <= left.length && compare_length <= right.length && segment_index <= compare_length
-        terminates by compare_length - segment_index
-    {
+        terminates by compare_length - segment_index {
         transition segment_index < compare_length {
             false -> true,
             true ->
@@ -223,8 +217,7 @@ public machine host_homes_overlap(
 public machine validate_projected_host_atom_binding(
     check: ProjectedHostAtomCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     match check.parameter_access == ATOM_ACCESS_OWNED {
         true -> HOST_ATOM_ERR_OWNED_PARAMETER,
         false -> {
@@ -322,8 +315,7 @@ public machine filter_active_projected_qualifications(
     discriminators: @[CaseDiscriminatorCheck]
 ) -> ActiveQualificationFilterResult
     requires count <= rows.length
-    reaches none
-{
+    reaches none {
     scan_rows(rows, count, discriminators, 0u64, 0u64)
 
     machine scan_rows(
@@ -334,8 +326,7 @@ public machine filter_active_projected_qualifications(
         kept: u64
     ) -> ActiveQualificationFilterResult
         requires count <= rows.length && index <= count && kept <= index
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> ActiveQualificationFilterResult { status: CASE_PROJ_ACTIVE, kept_count: kept },
             true -> {
@@ -381,8 +372,7 @@ public machine select_live_reference_storage_owner(
     candidates: @[ReferenceStorageOwnerCandidate],
     target_opaque_identity: u64
 ) -> ReferenceOwnerSelection
-    reaches none
-{
+    reaches none {
     scan(candidates, target_opaque_identity, 0u64, false, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -395,8 +385,7 @@ public machine select_live_reference_storage_owner(
         consensus_type_id: u64
     ) -> ReferenceOwnerSelection
         requires index <= candidates.length
-        terminates by candidates.length - index
-    {
+        terminates by candidates.length - index {
         transition index < candidates.length {
             false ->
                 ReferenceOwnerSelection {
@@ -474,8 +463,7 @@ public machine resolve_actual_storage_type_from_owners(
     reference_candidates: @[ReferenceStorageOwnerCandidate],
     target_opaque_identity: u64
 ) -> ActualStorageTypeResult
-    reaches none
-{
+    reaches none {
     match has_activation_owner {
         true -> ActualStorageTypeResult {
                 status: CASE_OWNER_OK,
@@ -511,8 +499,7 @@ public machine resolve_actual_storage_type_from_owners(
         actual_type_id: u64
     ) -> ActualStorageTypeResult
         requires index <= owners.length
-        terminates by owners.length - index
-    {
+        terminates by owners.length - index {
         transition index < owners.length {
             false ->
                 match has_actual {
@@ -538,8 +525,7 @@ public machine resolve_actual_storage_type_from_owners(
 public machine validate_case_payload_projection_steps(
     steps: @[CasePayloadPathStep]
 ) -> u8
-    reaches none
-{
+    reaches none {
     walk(steps, 0u64, false, false)
 
     machine walk(
@@ -549,8 +535,7 @@ public machine validate_case_payload_projection_steps(
         saw_case: bool
     ) -> u8
         requires index <= steps.length
-        terminates by steps.length - index
-    {
+        terminates by steps.length - index {
         transition index < steps.length {
             false ->
                 match !saw_case {
@@ -613,8 +598,7 @@ public machine validate_active_field_declarations(
     expected_case_id: u64,
     case_declared: bool
 ) -> ActiveFieldDeclOutcome
-    reaches none
-{
+    reaches none {
     match has_case {
         true ->
             match is_sum_type && stored_case_present && stored_case_type_matches && stored_case_id == expected_case_id && case_declared {
@@ -646,8 +630,7 @@ public machine observe_structural_case_value(
     case_type_matches: bool,
     case_id: u64
 ) -> ObserveCaseOutcome
-    reaches none
-{
+    reaches none {
     match !place_exists {
         true -> ObserveCaseOutcome { status: CASE_OWNER_ERR_PLACE_MISSING, case_id: 0u64 },
         false ->

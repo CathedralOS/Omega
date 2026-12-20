@@ -147,8 +147,7 @@ machine step_error(
     frame_top: u64,
     budget: |terms_mod|::Budget
 ) -> DriverStep
-    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top
-{
+    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top {
     DriverStep {
         kind: STEP_ERR,
         err_status: status,
@@ -170,8 +169,7 @@ machine step_value(
     frame_top: u64,
     budget: |terms_mod|::Budget
 ) -> DriverStep
-    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top
-{
+    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top {
     DriverStep {
         kind: STEP_VALUE,
         err_status: TYPE_OK,
@@ -193,8 +191,7 @@ machine step_next_operation(
     frame_top: u64,
     budget: |terms_mod|::Budget
 ) -> DriverStep
-    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top
-{
+    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top {
     DriverStep {
         kind: STEP_NEXT_OP,
         err_status: TYPE_OK,
@@ -219,8 +216,7 @@ machine push_frame_and_next(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires frame_top <= frames.length
-    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length
-{
+    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
     match frame_top < frames.length {
         true -> {
             frames[frame_top] = frame;
@@ -292,8 +288,7 @@ machine is_pair_seen(
     pair_index: u64
 ) -> bool
     requires seen_len <= seen_left.length && seen_len <= seen_right.length && pair_index <= seen_len
-    terminates by seen_len - pair_index
-{
+    terminates by seen_len - pair_index {
     match pair_index >= seen_len {
         true -> false,
         _ ->
@@ -385,8 +380,7 @@ public machine terms_structurally_equal_slice(
             && stack_top <= stack_cap
             && stack_top + (child_count - child_index) <= stack_cap
         ensures result <= stack_cap && result <= 1073741824u64
-        terminates by child_count - child_index
-    {
+        terminates by child_count - child_index {
         match child_index >= child_count {
             true -> stack_top,
             _ -> {
@@ -434,8 +428,7 @@ public machine terms_structurally_equal_slice(
             && seen_len <= seen_cap
             && remaining_seen <= seen_cap
             && remaining_seen <= 1073741824u64
-        terminates by 1073741825u64 * remaining_seen + stack_top
-    {
+        terminates by 1073741825u64 * remaining_seen + stack_top {
         let left_index: u64 = current_left as u64;
         let right_index: u64 = current_right as u64;
         match left_index >= effective_len || right_index >= effective_len {
@@ -708,8 +701,7 @@ public machine try_delta_congruent_slice(
         effective_len: u64,
         handle: u32
     ) -> bool
-        requires effective_len <= terms.length
-    {
+        requires effective_len <= terms.length {
         let term_index: u64 = handle as u64;
         match term_index < effective_len {
             true -> terms[term_index].tag == |terms_mod|::TERM_APPLY || terms[term_index].tag == |terms_mod|::TERM_CONSTANT,
@@ -730,8 +722,7 @@ public machine try_delta_congruent_slice(
         eq_seen_left: @mutable [u32],
         eq_seen_right: @mutable [u32]
     ) -> bool
-        requires effective_len <= terms.length
-    {
+        requires effective_len <= terms.length {
         match terms_structurally_equal_slice(terms, term_len, levels, level_len, unfolded, other, eq_stack_left, eq_stack_right, eq_seen_left, eq_seen_right) {
             true -> true,
             _ -> {
@@ -787,8 +778,7 @@ public machine try_delta_congruent_slice(
             && remaining_seen <= seen_cap
             && remaining_seen <= 1073741824u64
             && remaining_steps <= 4294967295u64
-        terminates by remaining_steps + 1073741825u64 * remaining_seen + stack_top
-    {
+        terminates by remaining_steps + 1073741825u64 * remaining_seen + stack_top {
         let current_budget: |terms_mod|::Budget = |terms_mod|::Budget { remaining_steps: remaining_steps as u32 };
         match terms_structurally_equal_slice(
                 terms,
@@ -1203,8 +1193,7 @@ public machine infer_leaf_type(
     term: u32,
     budget: |terms_mod|::Budget
 ) -> JudgmentResult
-    requires ctx_len <= ctx.length
-{
+    requires ctx_len <= ctx.length {
     let term_index: u64 = term as u64;
     match term_index >= (term_len as u64) || term_index >= terms.length {
         true -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
@@ -1408,8 +1397,7 @@ machine enter_heads_once(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length
-{
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
     match terms_structurally_equal(@terms[..], term_len, levels, level_len, left, right) {
         true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
         _ -> {
@@ -2127,8 +2115,7 @@ machine start_non_strict_once(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length
-{
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
     let delta_result: JudgmentResult = try_delta_congruent(@terms[..], term_len, levels, level_len, decls, left, right, budget);
     match delta_result.status != TYPE_OK {
         true -> step_error(delta_result.status, term_len, level_len, ctx_len, frame_top, delta_result.budget),
@@ -2190,8 +2177,7 @@ machine step_op_once(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length
-{
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
     match operation.kind {
         0u8 -> {
             let term_index: u64 = operation.arg_a as u64;
@@ -2752,8 +2738,7 @@ machine resume_inferred_once(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length
-{
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
     match frame.kind {
         1u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget);
@@ -3411,8 +3396,7 @@ machine resume_conv_once(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length
-{
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
     match frame.kind {
         20u8 ->
             match value_state.flag {
@@ -3725,8 +3709,7 @@ public machine drive_judgment_slice(
         ctx_index: u64
     )
         requires source_ctx.length <= dest_ctx.length && ctx_index <= source_ctx.length
-        terminates by source_ctx.length - ctx_index
-    {
+        terminates by source_ctx.length - ctx_index {
         transition ctx_index < source_ctx.length {
             true -> {
                 dest_ctx[ctx_index] = source_ctx[ctx_index];
@@ -3753,8 +3736,7 @@ public machine drive_judgment_slice(
         remaining_steps: u32
     ) -> JudgmentResult
         requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         let current_budget: |terms_mod|::Budget = |terms_mod|::Budget { remaining_steps: remaining_steps };
         transition remaining_steps == 0u32 {
             true -> error_judgment(TYPE_ERR_STEP_CEILING, term_len, level_len, current_budget),
@@ -3945,8 +3927,7 @@ public machine drive_judgment(
     arg_c: u32,
     budget: |terms_mod|::Budget
 ) -> JudgmentResult
-    requires init_ctx.length <= 32u64
-{
+    requires init_ctx.length <= 32u64 {
     mutable frames: [JudgmentFrame; 64];
     mutable ctx: [u32; 32];
     drive_judgment_slice(

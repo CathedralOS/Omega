@@ -26,8 +26,7 @@ machine collect(
     remaining: u32,
     result: @mutable |rel|::PageHandle
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         slot < table.match_fields.length && remaining > 0 -> {

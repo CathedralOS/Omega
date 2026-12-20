@@ -176,8 +176,7 @@ public machine contains_arguments(
     table: @CallArguments,
     span: CallArgumentSpan
 ) -> bool
-    ensures !result || (span.start <= table.vregs.length && span.count <= table.vregs.length - span.start)
-{
+    ensures !result || (span.start <= table.vregs.length && span.count <= table.vregs.length - span.start) {
     transition {
         span.start > table.vregs.length || span.count > table.vregs.length - span.start -> false,
         table.count > table.vregs.length || span.start > table.count || span.count > table.count - span.start -> false,
@@ -250,8 +249,7 @@ public machine set_extension(
     bits: u8,
     signed: bool
 )
-    requires bits > 0 && bits < 64
-{
+    requires bits > 0 && bits < 64 {
     instruction.word_extension = |arithmetic|::IntegerWordExtension { bits: bits, signed: signed };
     instruction.opcode = match {
         bits == 8 && signed -> SEL_OP_SEXT_I8,
@@ -345,8 +343,7 @@ public machine selected_program_has_opcode(
         limit: u64
     ) -> bool
         requires instruction_index <= limit && limit <= MAX_SELECTED_INSTRUCTIONS
-        terminates by limit - instruction_index
-    {
+        terminates by limit - instruction_index {
         transition instruction_index < limit {
             true ->
                 match source_program.instructions[instruction_index].opcode == target_opcode {
@@ -376,8 +373,7 @@ public machine selected_program_count_opcode(
         accumulated: u64
     ) -> u64
         requires instruction_index <= limit && limit <= MAX_SELECTED_INSTRUCTIONS && accumulated <= instruction_index
-        terminates by limit - instruction_index
-    {
+        terminates by limit - instruction_index {
         transition instruction_index < limit {
             true -> {
                 let next_count: u64 = match source_program.instructions[instruction_index].opcode == target_opcode {

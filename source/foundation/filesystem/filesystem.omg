@@ -24,8 +24,7 @@ public machine plan_bound_parent(
     relative: @[u8],
     reject_colon: bool
 ) -> |bd|::ParentSplitResult
-    reaches none
-{
+    reaches none {
     |bd|::plan_bound_parent(relative, reject_colon)
 }
 
@@ -35,8 +34,7 @@ public machine classify_bound_directory_entry(
     is_dir: bool,
     is_file: bool
 ) -> |bd|::StagedEntryDecision
-    reaches none
-{
+    reaches none {
     |bd|::classify_bound_directory_entry(is_utf8_name, is_symlink, is_dir, is_file)
 }
 
@@ -55,8 +53,7 @@ public machine valid_components(
     spelling: @[u8],
     reject_colon: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     |dm|::valid_components(spelling, reject_colon)
 }
 
@@ -69,8 +66,7 @@ public machine mappings_insert_slice(
     access: u8,
     reject_colon: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     |dm|::mappings_insert_slice(h, entries, pool, guest, backing_id, access, reject_colon)
 }
 
@@ -81,8 +77,7 @@ public machine mappings_resolve_entry_slice(
     path: @[u8],
     reject_colon: bool
 ) -> |dm|::ResolveResult
-    reaches none
-{
+    reaches none {
     |dm|::mappings_resolve_entry_slice(h, entries, pool, path, reject_colon)
 }
 
@@ -93,8 +88,7 @@ public machine mappings_resolve_file_slice(
     path: @[u8],
     reject_colon: bool
 ) -> |dm|::ResolveResult
-    reaches none
-{
+    reaches none {
     |dm|::mappings_resolve_file_slice(h, entries, pool, path, reject_colon)
 }
 
@@ -112,8 +106,7 @@ public machine mappings_remount_slice(
     dst_pool: @mutable [u8],
     scratch_path: @mutable [u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |dm|::mappings_remount_slice(src_h, src_entries, src_pool, from, to, access, new_root_backing_id, reject_colon, dst_h, dst_entries, dst_pool, scratch_path)
 }
 
@@ -145,8 +138,7 @@ public machine evaluate_open_or_create_lock_file(
     create_new_outcome: u8,
     existing_open_ok: bool
 ) -> |lf|::LockOpenDecision
-    reaches none
-{
+    reaches none {
     |lf|::evaluate_open_or_create_lock_file(create_new_outcome, existing_open_ok)
 }
 

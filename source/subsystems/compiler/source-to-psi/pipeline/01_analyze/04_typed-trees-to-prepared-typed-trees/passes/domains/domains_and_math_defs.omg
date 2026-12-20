@@ -53,8 +53,7 @@ machine all_own_binders(
 ) -> bool
     requires param_symbols.length == args.length
     requires cursor <= param_symbols.length
-    terminates by param_symbols.length - cursor
-{
+    terminates by param_symbols.length - cursor {
     transition cursor == param_symbols.length {
         true -> true,
         false -> {
@@ -94,8 +93,7 @@ machine validate_math_binders_loop(
     cursor: u64
 ) -> u8
     requires cursor <= specs.length
-    terminates by specs.length - cursor
-{
+    terminates by specs.length - cursor {
     transition cursor == specs.length {
         true -> MATH_BIND_OK,
         false -> {
@@ -140,8 +138,7 @@ machine lookup_generated_math_loop(
 ) -> GeneratedMathDefLookup
     requires cache_len <= cache.length
     requires cursor <= cache_len
-    terminates by cache_len - cursor
-{
+    terminates by cache_len - cursor {
     transition cursor == cache_len {
         true -> GeneratedMathDefLookup {
                 found: false,
@@ -191,8 +188,7 @@ public machine lookup_generated_math_def(
     arg1_symbol: u32,
     arg_count: u8
 ) -> GeneratedMathDefLookup
-    requires cache_len <= cache.length
-{
+    requires cache_len <= cache.length {
     lookup_generated_math_loop(cache, cache_len, template_symbol, arg0_symbol, arg1_symbol, arg_count, 0u64)
 }
 
@@ -205,8 +201,7 @@ machine defer_formula_loop(
 ) -> bool
     requires cache_len <= cache.length
     requires cursor <= cache_len
-    terminates by cache_len - cursor
-{
+    terminates by cache_len - cursor {
     transition cursor == cache_len {
         true -> false,
         false -> {
@@ -237,7 +232,6 @@ public machine defer_generated_math_formula(
     instance_symbol: u32,
     formula_expr: u32
 ) -> bool
-    requires cache_len <= cache.length
-{
+    requires cache_len <= cache.length {
     defer_formula_loop(cache, cache_len, instance_symbol, formula_expr, 0u64)
 }

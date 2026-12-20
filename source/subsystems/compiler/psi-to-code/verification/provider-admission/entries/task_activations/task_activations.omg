@@ -198,8 +198,7 @@ machine clamp_u64(
     v: u64,
     lim: u64
 ) -> u64
-    ensures result <= lim
-{
+    ensures result <= lim {
     transition v > lim {
         true -> lim,
         _ -> v
@@ -232,8 +231,7 @@ machine pack_args_slice_loop(
         && cursor <= MAX_SAFE_EXTENT
         && img_align >= 1
         && img_align <= MAX_TASK_ARGUMENT_ALIGNMENT
-    terminates by arg_count - arg_index
-{
+    terminates by arg_count - arg_index {
     transition arg_index < arg_count {
         true -> {
             let a: ArgumentShape = args[arg_start + arg_index];
@@ -363,8 +361,7 @@ machine verify_canonical_slice_loop(
         && cursor <= MAX_SAFE_EXTENT
         && img_align >= 1
         && img_align <= MAX_TASK_ARGUMENT_ALIGNMENT
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index < field_count {
         true -> {
             let f: TaskArgumentExtent = fields[field_index];
@@ -455,8 +452,7 @@ machine claims_has_zero(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match arr[i] == 0 {
@@ -473,8 +469,7 @@ machine check_carries_ids_loop(
     n: u64
 ) -> u64
     requires i <= n && n <= carries.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let c: LiveCarryRow = carries[i];
@@ -505,8 +500,7 @@ machine check_crossings_ids_loop(
     n: u64
 ) -> u64
     requires i <= n && n <= crossings.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let cr: SuspensionCrossingRow = crossings[i];
@@ -546,8 +540,7 @@ machine prefix_has_place(
     place: u64
 ) -> bool
     requires j <= limit && limit <= carries.length
-    terminates by limit - j
-{
+    terminates by limit - j {
     transition j < limit {
         true ->
             match carries[j].place == place {
@@ -565,8 +558,7 @@ machine prefix_has_claim(
     claim: u64
 ) -> bool
     requires j <= limit && limit <= claims.length
-    terminates by limit - j
-{
+    terminates by limit - j {
     transition j < limit {
         true ->
             match claims[j] == claim {
@@ -583,8 +575,7 @@ machine check_claims_unique_loop(
     n: u64
 ) -> bool
     requires i <= n && n <= claims.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match prefix_has_claim(claims, 0, i, claims[i]) {
@@ -601,8 +592,7 @@ machine check_carries_unique_loop(
     n: u64
 ) -> u64
     requires i <= n && n <= carries.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let c: LiveCarryRow = carries[i];
@@ -631,8 +621,7 @@ machine check_crossings_order_loop(
     prev_id: u64
 ) -> u64
     requires i <= n && n <= crossings.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let cr: SuspensionCrossingRow = crossings[i];
@@ -694,8 +683,7 @@ machine plans_method_counts_valid(
     n: u64
 ) -> bool
     requires i <= n && n <= plans.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match plans[i].method_count > MAX_METHODS {
@@ -715,8 +703,7 @@ machine plan_has_method(
     req_id: u64
 ) -> bool
     requires i <= n && n <= methods.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match methods[i].requirement_owner == owner && methods[i].requirement_owner_pkg == pkg && methods[i].requirement_identity == req_id {
@@ -737,8 +724,7 @@ machine scan_matching_plans(
     acc: MatchAcc
 ) -> MatchAcc
     requires i <= n && n <= plans.length && acc.count <= i
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let p: RuntimePlanRow = plans[i];
@@ -768,8 +754,7 @@ machine scan_matching_methods(
     acc: MatchAcc
 ) -> MatchAcc
     requires i <= n && n <= methods.length && acc.count <= i
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match methods[i].requirement_owner == owner && methods[i].requirement_owner_pkg == pkg && methods[i].requirement_identity == req_id {
@@ -920,8 +905,7 @@ machine validate_demands_loop(
     n: u64
 ) -> u64
     requires i <= n && n <= 8
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let d: TaskActivationDemand = input.demands[i];
@@ -968,8 +952,7 @@ machine claims_span_has_zero(
     claim_count: u64
 ) -> bool
     requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count
-    terminates by claim_count - offset
-{
+    terminates by claim_count - offset {
     transition offset < claim_count {
         true ->
             match claims[claim_start + offset] == 0 {
@@ -988,8 +971,7 @@ machine check_flat_carries_ids_loop(
     claims: @[u64]
 ) -> u64
     requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
-    terminates by carry_count - offset
-{
+    terminates by carry_count - offset {
     transition offset < carry_count {
         true -> {
             let c: FlatLiveCarryRow = carries[carry_start + offset];
@@ -1023,8 +1005,7 @@ machine check_flat_crossings_ids_loop(
     claims: @[u64]
 ) -> u64
     requires crossing_start <= crossings.length && crossing_count <= crossings.length - crossing_start && offset <= crossing_count
-    terminates by crossing_count - offset
-{
+    terminates by crossing_count - offset {
     transition offset < crossing_count {
         true -> {
             let cr: FlatSuspensionCrossingRow = crossings[crossing_start + offset];
@@ -1067,8 +1048,7 @@ machine claims_span_strictly_sorted(
     claim_count: u64
 ) -> bool
     requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count
-    terminates by claim_count - offset
-{
+    terminates by claim_count - offset {
     transition offset < claim_count {
         true ->
             match offset > 0u64 && claims[claim_start + offset] <= claims[claim_start + offset - 1u64] {
@@ -1086,8 +1066,7 @@ machine flat_carries_places_strictly_sorted(
     carry_count: u64
 ) -> bool
     requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
-    terminates by carry_count - offset
-{
+    terminates by carry_count - offset {
     transition offset < carry_count {
         true ->
             match offset > 0u64 && carries[carry_start + offset].place <= carries[carry_start + offset - 1u64].place {
@@ -1106,8 +1085,7 @@ machine copy_u64_span(
     dst: @mutable [u64]
 )
     requires start <= src.length && count <= src.length - start && count <= dst.length && offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset < count {
         false -> done(),
         true -> {
@@ -1128,8 +1106,7 @@ machine copy_flat_carry_places(
     dst: @mutable [u64]
 )
     requires carry_start <= carries.length && carry_count <= carries.length - carry_start && carry_count <= dst.length && offset <= carry_count
-    terminates by carry_count - offset
-{
+    terminates by carry_count - offset {
     transition offset < carry_count {
         false -> done(),
         true -> {
@@ -1148,8 +1125,7 @@ machine sift_down_u64(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= arr.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         false -> {},
         true -> {
@@ -1190,8 +1166,7 @@ machine build_heap_u64(
     idx: u64
 )
     requires count <= arr.length && idx <= count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         false -> done(),
         true -> {
@@ -1210,8 +1185,7 @@ machine drain_heap_u64(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> done(),
         true -> {
@@ -1234,8 +1208,7 @@ machine has_adjacent_dup_u64(
     idx: u64
 ) -> bool
     requires count <= arr.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> false,
         true ->
@@ -1250,8 +1223,7 @@ machine sort_u64_has_dup(
     scratch: @mutable [u64],
     count: u64
 ) -> bool
-    requires count <= scratch.length
-{
+    requires count <= scratch.length {
     match count <= 1u64 {
         true -> false,
         false -> {
@@ -1271,8 +1243,7 @@ machine prefix_has_flat_place(
     place: u64
 ) -> bool
     requires carry_start <= carries.length && carry_count <= carries.length - carry_start && limit_offset <= carry_count && prior_offset <= limit_offset
-    terminates by limit_offset - prior_offset
-{
+    terminates by limit_offset - prior_offset {
     transition prior_offset < limit_offset {
         true ->
             match carries[carry_start + prior_offset].place == place {
@@ -1292,8 +1263,7 @@ machine prefix_has_claim_span(
     claim: u64
 ) -> bool
     requires claim_start <= claims.length && claim_count <= claims.length - claim_start && limit_offset <= claim_count && prior_offset <= limit_offset
-    terminates by limit_offset - prior_offset
-{
+    terminates by limit_offset - prior_offset {
     transition prior_offset < limit_offset {
         true ->
             match claims[claim_start + prior_offset] == claim {
@@ -1311,8 +1281,7 @@ machine check_claims_span_unique_linear(
     claim_count: u64
 ) -> bool
     requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count
-    terminates by claim_count - offset
-{
+    terminates by claim_count - offset {
     transition offset < claim_count {
         true ->
             match prefix_has_claim_span(claims, claim_start, claim_count, 0, offset, claims[claim_start + offset]) {
@@ -1329,8 +1298,7 @@ machine check_claims_span_unique_loop(
     offset: u64,
     claim_count: u64
 ) -> bool
-    requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count
-{
+    requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count {
     match claims_span_strictly_sorted(claims, claim_start, offset, claim_count) {
         true -> true,
         false -> check_claims_span_unique_linear(claims, claim_start, offset, claim_count)
@@ -1343,8 +1311,7 @@ machine check_claims_span_unique_indexed(
     claim_count: u64,
     scratch: @mutable [u64]
 ) -> u64
-    requires claim_start <= claims.length && claim_count <= claims.length - claim_start
-{
+    requires claim_start <= claims.length && claim_count <= claims.length - claim_start {
     match claims_span_strictly_sorted(claims, claim_start, 0u64, claim_count) {
         true -> TA_OK,
         false ->
@@ -1369,8 +1336,7 @@ machine check_flat_carries_claims_only_loop(
     claims: @[u64]
 ) -> u64
     requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
-    terminates by carry_count - offset
-{
+    terminates by carry_count - offset {
     transition offset < carry_count {
         true -> {
             let c: FlatLiveCarryRow = carries[carry_start + offset];
@@ -1396,8 +1362,7 @@ machine check_flat_carries_claims_indexed_loop(
     scratch: @mutable [u64]
 ) -> u64
     requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
-    terminates by carry_count - offset
-{
+    terminates by carry_count - offset {
     transition offset < carry_count {
         true -> {
             let c: FlatLiveCarryRow = carries[carry_start + offset];
@@ -1424,8 +1389,7 @@ machine check_flat_carries_unique_linear(
     claims: @[u64]
 ) -> u64
     requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
-    terminates by carry_count - offset
-{
+    terminates by carry_count - offset {
     transition offset < carry_count {
         true -> {
             let c: FlatLiveCarryRow = carries[carry_start + offset];
@@ -1453,8 +1417,7 @@ machine check_flat_carries_unique_loop(
     carry_count: u64,
     claims: @[u64]
 ) -> u64
-    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
-{
+    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count {
     match flat_carries_places_strictly_sorted(carries, carry_start, offset, carry_count) {
         true -> check_flat_carries_claims_only_loop(carries, carry_start, offset, carry_count, claims),
         false -> check_flat_carries_unique_linear(carries, carry_start, offset, carry_count, claims)
@@ -1468,8 +1431,7 @@ machine check_flat_carries_unique_indexed(
     claims: @[u64],
     scratch: @mutable [u64]
 ) -> u64
-    requires carry_start <= carries.length && carry_count <= carries.length - carry_start
-{
+    requires carry_start <= carries.length && carry_count <= carries.length - carry_start {
     let places_st: u64 = match flat_carries_places_strictly_sorted(carries, carry_start, 0u64, carry_count) {
         true -> TA_OK,
         false ->
@@ -1501,8 +1463,7 @@ machine check_flat_crossings_order_loop(
     prev_id: u64
 ) -> u64
     requires crossing_start <= crossings.length && crossing_count <= crossings.length - crossing_start && offset <= crossing_count
-    terminates by crossing_count - offset
-{
+    terminates by crossing_count - offset {
     transition offset < crossing_count {
         true -> {
             let cr: FlatSuspensionCrossingRow = crossings[crossing_start + offset];
@@ -1542,8 +1503,7 @@ machine check_flat_crossings_order_indexed_loop(
     prev_id: u64
 ) -> u64
     requires crossing_start <= crossings.length && crossing_count <= crossings.length - crossing_start && offset <= crossing_count
-    terminates by crossing_count - offset
-{
+    terminates by crossing_count - offset {
     transition offset < crossing_count {
         true -> {
             let cr: FlatSuspensionCrossingRow = crossings[crossing_start + offset];
@@ -1643,8 +1603,7 @@ machine flat_plans_spans_valid(
     methods_len: u64
 ) -> bool
     requires plan_index <= plan_count && plan_count <= plans.length
-    terminates by plan_count - plan_index
-{
+    terminates by plan_count - plan_index {
     transition plan_index < plan_count {
         true -> {
             let p: FlatRuntimePlanRow = plans[plan_index];
@@ -1668,8 +1627,7 @@ machine scan_matching_methods_span(
     acc: MatchAcc
 ) -> MatchAcc
     requires method_start <= methods.length && method_count <= methods.length - method_start && offset <= method_count && acc.count <= offset
-    terminates by method_count - offset
-{
+    terminates by method_count - offset {
     transition offset < method_count {
         true -> {
             let m: ProviderMethodRow = methods[method_start + offset];
@@ -1708,8 +1666,7 @@ machine scan_matching_flat_plans(
     acc: PlanMethodMatchAcc
 ) -> PlanMethodMatchAcc
     requires plan_index <= plan_count && plan_count <= plans.length && acc.plan_count <= plan_index
-    terminates by plan_count - plan_index
-{
+    terminates by plan_count - plan_index {
     transition plan_index < plan_count {
         true -> {
             let p: FlatRuntimePlanRow = plans[plan_index];
@@ -1895,8 +1852,7 @@ machine validate_flat_demands_loop(
     scratch_fields: @mutable [TaskArgumentExtent]
 ) -> u64
     requires demand_index <= demand_count && demand_count <= demands.length
-    terminates by demand_count - demand_index
-{
+    terminates by demand_count - demand_index {
     transition demand_index < demand_count {
         true -> {
             let d: FlatTaskActivationDemand = demands[demand_index];

@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_constant_receipt_custody_and_target_uniqueness()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let c1: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
     let c2: |cv|::SymbolKey = |cv|::sym_key(20u32, 1u64);
     let e1: |cv|::SymbolKey = |cv|::sym_key(100u32, 1u64);
@@ -113,8 +111,7 @@ public machine test_constant_receipt_custody_and_target_uniqueness()
 
 public machine test_reached_providers_transitive_closure()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Initial constant references req1 (whose parent is trait1).
     // Override 0 provides trait1 via provider1 -> conformance realization m1 -> references trait2.
     // Default 0 provides trait2 via provider2.
@@ -184,8 +181,7 @@ public machine test_reached_providers_transitive_closure()
 
 public machine test_rejects_unknown_subject_kind_and_malformed_coord_span()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req1: |cv|::SymbolKey = |cv|::sym_key(1u32, 1u64);
     let trait1: |cv|::SymbolKey = |cv|::sym_key(2u32, 1u64);
     let prov1: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
@@ -232,8 +228,7 @@ public machine test_rejects_unknown_subject_kind_and_malformed_coord_span()
 
 public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Override 0 provides trait_start via prov_start -> conformance realization m0
     // -> 299 call edges m0 -> m1 -> ... -> m299 -> reference edge to trait_end
     // -> default 0 provides trait_end (301 visited callees, exceeding legacy 256 cap).
@@ -311,8 +306,7 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
         reaches none
         requires dest_edges.length == 300u64
         requires edge_index <= 300u64
-        terminates by 300u64 - edge_index
-    {
+        terminates by 300u64 - edge_index {
         match edge_index < 300u64 {
             false -> {},
             true -> {
@@ -342,8 +336,7 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
 
 public machine test_heapsort_receipt_validation_and_unsorted_fallback()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 constants declared in reverse order with 48 out-of-order target-specific receipts
     // (2 distinct targets per constant) to exercise symbol heapsort, slot heapsort,
     // linear sorted conflict check, and lower-bound contiguous run verification.
@@ -357,16 +350,12 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
 
     // Negative twin 1: duplicate target_id on one constant detected by sorted conflict pass.
     receipts[1u64].target_id = 2u64;
-    require_true(
-        |cv|::validate_constant_receipts(7u64, @decls[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_AMBIGUOUS_CUSTODY
-    );
+    require_true(|cv|::validate_constant_receipts(7u64, @decls[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_AMBIGUOUS_CUSTODY);
     receipts[1u64].target_id = 1u64;
 
     // Negative twin 2: hash mismatch on a single target receipt fails closed.
     receipts[47u64].decoded_encoding_hash = 999999u64;
-    require_true(
-        |cv|::validate_constant_receipts(7u64, @decls[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_VALUE_MISMATCH
-    );
+    require_true(|cv|::validate_constant_receipts(7u64, @decls[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_VALUE_MISMATCH);
     receipts[47u64].decoded_encoding_hash = 1000u64 + 0u64;
 
     // Unsorted owners/conformances/edges fallback still reaches transitive providers accurately.
@@ -403,7 +392,11 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
     ];
     let unsorted_edges: [|cv|::MachineRefEdge; 2] = [
         |cv|::MachineRefEdge { machine_symbol: m_hi, referenced_symbol: m_lo, is_call: true },
-        |cv|::MachineRefEdge { machine_symbol: m_lo, referenced_symbol: tr_b, is_call: false }
+        |cv|::MachineRefEdge {
+            machine_symbol: m_lo,
+            referenced_symbol: tr_b,
+            is_call: false
+        }
     ];
     let coords: [|cv|::SymbolKey; 2] = [tr_a, tr_b];
     let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: pr_a, head_symbol: pr_a, has_provider: true }];
@@ -442,8 +435,7 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
         requires d_out.length == 24u64
         requires r_out.length == 48u64
         requires idx <= 24u64
-        terminates by 24u64 - idx
-    {
+        terminates by 24u64 - idx {
         match idx < 24u64 {
             false -> {},
             true -> {

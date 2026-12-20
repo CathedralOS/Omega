@@ -19,8 +19,7 @@ public machine prepare(
 ) -> u64
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let directory: |codec|::WriteResult = |codec|::write_bytes(path, 0, directory_prefix);
     let prefix: |codec|::WriteResult = |codec|::write_bytes(path, directory.next_pos, ".omega-rewrite-tmp-");
     match directory.ok && prefix.ok {
@@ -38,8 +37,7 @@ machine try_name(
 ) -> u64
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let name: |names|::FormatNameResult = |names|::append_u64_decimal(path, prefix_end, attempt);
     transition name.status == |names|::REC_FILE_OK && name.len > 0 && name.len <= path.length {
         false -> 0,
@@ -73,8 +71,7 @@ machine create(
     path: @[u8]
 ) -> |filesystem|::OpenResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks?
-{
+    blocks? {
     transition |bytes|::no_nul(path) {
         false -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? |filesystem|::Filesystem::create_new(path as + |paths|::Path)
@@ -88,8 +85,7 @@ machine write_and_sync(
 ) -> bool
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
     blocks?
-    terminates?
-{
+    terminates? {
     match blocks? |filesystem|::Filesystem::set_file_permissions(file, permissions) {
         |filesystem|::UnitResult::Error { kind as _ } -> false,
         |filesystem|::UnitResult::Ok -> {
@@ -109,8 +105,7 @@ public machine discard(
     path: @[u8]
 )
     reaches |authority|::FilesystemNamespaceMutation
-    blocks?
-{
+    blocks? {
     transition |bytes|::no_nul(path) {
         true -> {
             _ = blocks? |filesystem|::Filesystem::remove(path as + |paths|::Path);

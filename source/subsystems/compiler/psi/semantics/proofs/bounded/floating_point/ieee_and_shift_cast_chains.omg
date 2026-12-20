@@ -161,8 +161,7 @@ public machine check_ieee_order_chain(
         strict: bool
     ) -> u8
         requires i <= premises.length
-        terminates by premises.length - i
-    {
+        terminates by premises.length - i {
         transition i < premises.length {
             true -> {
                 let next: IeeeOrderEdge = premises[i];
@@ -209,8 +208,7 @@ machine seen_contains(
     count: u64,
     target: u32
 ) -> bool
-    requires count <= seen.length
-{
+    requires count <= seen.length {
     scan(seen, count, target, 0u64)
 
     machine scan(
@@ -220,8 +218,7 @@ machine seen_contains(
         i: u64
     ) -> bool
         requires count <= seen.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true ->
                 match seen[i] == target {
@@ -273,8 +270,7 @@ public machine check_shift_chain_steps_slice(
         prev_ax: u32
     ) -> u8
         requires steps.length < seen.length && i <= steps.length && seen_count == i + 1u64
-        terminates by steps.length - i
-    {
+        terminates by steps.length - i {
         transition i < steps.length {
             true -> {
                 let st: ShiftChainStep = steps[i];
@@ -496,8 +492,7 @@ public machine check_cast_chain_steps_slice(
         prev_ax: u32
     ) -> CastChainResult
         requires steps.length < seen.length && i <= steps.length && seen_count == i + 1u64
-        terminates by steps.length - i
-    {
+        terminates by steps.length - i {
         transition i < steps.length {
             true -> {
                 let st: CastChainStep = steps[i];

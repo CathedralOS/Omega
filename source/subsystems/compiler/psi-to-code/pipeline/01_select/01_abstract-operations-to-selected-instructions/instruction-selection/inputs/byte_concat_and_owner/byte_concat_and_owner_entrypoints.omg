@@ -32,7 +32,6 @@ public machine byte_concat_narrow_reference_authority(
     initial_authority: u8,
     step_accesses: @[u8]
 ) -> |ev|::OptAccess
-    reaches none
-{
+    reaches none {
     |ev|::narrow_reference_authority(initial_authority, step_accesses)
 }

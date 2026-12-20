@@ -8,16 +8,14 @@ public trait ProgramEntryTests {
 public data ProgramEntryTestFn = machine() crashes? Trap;
 
 public machine run_program_entry_test<const Test: ProgramEntryTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -28,8 +26,7 @@ machine require_ok(
 
 public machine test_linux_cli_and_uefi_entry_validation()
     satisfies ProgramEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let hosted_ok_header: |pe|::EntryMachineHeader = |pe|::EntryMachineHeader {
         schema: |pe|::SCHEMA_HOSTED_UNIT,
         has_extra_args: false,
@@ -210,8 +207,7 @@ public machine test_linux_cli_and_uefi_entry_validation()
 
 public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
     satisfies ProgramEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let header: |pe|::EntryMachineHeader = |pe|::EntryMachineHeader {
         schema: |pe|::SCHEMA_STORAGE_ENTRY,
         has_extra_args: false,
@@ -325,8 +321,7 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
 
 public machine test_calling_policy_selection_and_schema_custody()
     satisfies ProgramEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let policies: [|pe|::CallingPolicyRecord; 3] = [
         |pe|::CallingPolicyRecord { declaration_id: 1u32, owner_id: 10u32, policy_id: 100u32 },
         |pe|::CallingPolicyRecord { declaration_id: 2u32, owner_id: 20u32, policy_id: 200u32 },
@@ -388,8 +383,7 @@ public machine test_calling_policy_selection_and_schema_custody()
 
 public machine test_calling_plans_attachment_and_physical_adapter_binding()
     satisfies ProgramEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_sem: |pe|::CallingApplicationCheck = |pe|::CallingApplicationCheck {
         target_id: 7u32,
         requirement_identity_id: 100u32,

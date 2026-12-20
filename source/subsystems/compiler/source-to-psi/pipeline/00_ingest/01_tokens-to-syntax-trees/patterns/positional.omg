@@ -77,8 +77,7 @@ public machine starts_positional_arm(
         contents: GroupContents
     ) -> bool
         requires index <= kinds.length && depth <= index
-        terminates by kinds.length - index
-    {
+        terminates by kinds.length - index {
         transition index < kinds.length {
             false -> !(contents in GroupContents::Grouped),
             true -> {
@@ -157,8 +156,7 @@ public machine parse_positional_pattern(
     generation: u32,
     rows: @mutable [|values|::TableMatchField]
 ) -> PositionalPatternResult
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
-{
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
     let kinds: @[u8] = @stream.kinds[0u64..end];
     let opening: u64 = |cm|::next_semantic(kinds, start);
     transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_PAREN {
@@ -178,8 +176,7 @@ public machine parse_positional_pattern(
         count: u64
     ) -> PositionalPatternResult
         requires start <= kinds.length && count <= rows.length && count <= start && kinds.length <= |cm|::COMPACT_MAX_TOKENS
-        terminates by rows.length - count
-    {
+        terminates by rows.length - count {
         let position: u64 = |cm|::next_semantic(kinds, start);
         transition position < kinds.length {
             false -> refuse(POS_ERR_EXPECTED_CLOSE, position),

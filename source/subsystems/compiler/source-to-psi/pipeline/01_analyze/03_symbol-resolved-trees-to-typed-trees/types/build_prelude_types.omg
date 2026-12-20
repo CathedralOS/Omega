@@ -68,8 +68,7 @@ machine has_any_field_child(
     index: u64
 ) -> bool
     requires index <= |rside|::MAX_SYMBOLS
-    terminates by |rside|::MAX_SYMBOLS - index
-{
+    terminates by |rside|::MAX_SYMBOLS - index {
     let limit: u64 = resolved.symbol_count as u64;
     transition index < limit && index < |rside|::MAX_SYMBOLS {
         false -> false,
@@ -178,8 +177,7 @@ machine bytes_equal(
         index: u64
     ) -> bool
         requires left.length == right.length && index <= left.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition {
             index >= left.length -> true,
             left[index] != right[index] -> false,
@@ -502,8 +500,7 @@ machine seed_prelude_data_lifetimes(
         limit: u64
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= typed.data_parameters.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit && |tside|::is_ok(typed) {
             false -> {},
             true -> {
@@ -537,8 +534,7 @@ machine seed_prelude_variants(
         limit: u64
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit && |tside|::is_ok(typed) {
             false -> {},
             true -> {

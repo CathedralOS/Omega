@@ -32,8 +32,7 @@ public trait MachinesCoreTests {
 public data TestFn = machine(buffers: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: TestBufs;
     Test(@mutable buffers);
 }
@@ -41,8 +40,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         _ -> {
@@ -56,8 +54,7 @@ public machine machine_lookups_and_partial_init_test(
     buffers: @mutable TestBufs
 )
     satisfies MachinesCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense block 1 at slot 0, non-dense block 10 at slot 1 (tests both O(1) direct and scan fallback).
     buffers.blocks[0u64] = |machine_core|::BlockSummary {
         id: 1u32,
@@ -191,8 +188,7 @@ public machine machine_operation_lookup_test(
     buffers: @mutable TestBufs
 )
     satisfies MachinesCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Ascending blocks with empty gaps: [] [1, 3] [] [] [7, 10, 14] [] [20]
     buffers.blocks[0u64] = |machine_core|::BlockSummary {
         id: 1u32,
@@ -300,8 +296,7 @@ public machine ranking_cycle_test(
     buffers: @mutable TestBufs
 )
     satisfies MachinesCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     buffers.obs_a[0u64] = |ranking|::TerminalIntegerRankValue { integer_type: 3u8, value_id: 10u64 };
     buffers.obs_a[1u64] = |ranking|::TerminalIntegerRankValue { integer_type: 3u8, value_id: 11u64 };
     buffers.obs_a[2u64] = |ranking|::TerminalIntegerRankValue { integer_type: 5u8, value_id: 12u64 };
@@ -370,8 +365,7 @@ public machine terminator_edges_and_storage_uses_test(
     buffers: @mutable TestBufs
 )
     satisfies MachinesCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     buffers.arg_places[0u64] = 2u32;
     buffers.cleanup_places[0u64] = 3u32;
     buffers.cleanup_places[1u64] = 4u32;
@@ -479,8 +473,7 @@ public machine test_wired_all_machines_core_entrypoints(
     buffers: @mutable TestBufs
 )
     satisfies MachinesCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     buffers.blocks[0u64].id = 1u32;
     require_true(|entry|::machines_core_block_index(@buffers.blocks[..], 1u64, 1u32) == 0u64);
 

@@ -13,8 +13,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -40,8 +38,7 @@ machine assert_equal_bool(
 // 1. Call declaration-source resolution across evidence methods, trait states, and implicit machine entries.
 public machine test_call_declaration_source_resolution()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Symbol 0: Trait declaration (direct source 10)
     // Symbol 1: Trait requirement state (parent 0, provenance source 20)
     // Symbol 2: Local evidence child pointing to requirement symbol 1 (direct source on 1 is false, provenance only -> actually let's give symbol 1 direct source 20!)
@@ -138,8 +135,7 @@ public machine test_call_declaration_source_resolution()
 // 2. Body call retargeting across contracts, statements, transitions, and expression DAGs.
 public machine test_retarget_machine_calls_with_sparse_visited_bitset()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable declaration_expressions: [u32; 1];
     declaration_expressions[0u64] = 0u32;
 
@@ -316,8 +312,7 @@ public machine test_retarget_machine_calls_with_sparse_visited_bitset()
 // 3. Binary-searched conformance member catalog binding, visibility refusal, and cycle refusal.
 public machine test_static_member_catalog_binding_and_cycle_refusal()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable catalog: [|static_arguments_and_inference|::ConformanceMemberCatalogRow; 3];
     catalog[0u64] = |static_arguments_and_inference|::ConformanceMemberCatalogRow {
         owner_symbol: 10u32,
@@ -429,8 +424,7 @@ public machine test_static_member_catalog_binding_and_cycle_refusal()
 // 4. Multi-hop callable parameter inference, conflict detection, and cycle refusal.
 public machine test_callable_parameter_worklist_inference_and_conflict_detection()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Parameter 0: originating Nominal(trait 100, req 500)
     // Parameter 1: Inferred (forwarded to 0)
     // Parameter 2: Inferred (forwarded to 1 -> resolves on round 2)
@@ -527,8 +521,7 @@ machine assert_bool(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -539,8 +532,7 @@ machine assert_bool(
 
 public machine test_structural_axes_and_modalities_combine()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let conflict: |structural_signature_combine|::ModalityMeetResult = |structural_signature_combine|::meet_operational_modality(
         |structural_signature_combine|::OperationalModality::Never,
         |structural_signature_combine|::OperationalModality::Must
@@ -612,8 +604,7 @@ public machine test_structural_axes_and_modalities_combine()
 
 public machine test_structural_requires_and_ensures_merge()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req_a: [u64; 2] = [11u64, 22u64];
     let req_same: [u64; 2] = [11u64, 22u64];
     let req_diff: [u64; 2] = [11u64, 99u64];
@@ -655,8 +646,7 @@ public machine test_structural_requires_and_ensures_merge()
 
 public machine test_alpha_equivalent_type_comparison_in_binders()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: Named(sym 100) — left local binder T1
     // 1: AliasUse -> 0
     // 2: Named(sym 200) — right local binder T2
@@ -747,8 +737,7 @@ public machine test_alpha_equivalent_type_comparison_in_binders()
 
 public machine test_callable_inference_selection_and_nominal_fast_paths()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |callable_inference_fast_paths|::classify_static_selection_operand(true, false, false, false) as u32,
         |callable_inference_fast_paths|::SEL_OPERAND_SIMPLE_SYMBOL as u32
@@ -782,8 +771,7 @@ public machine test_callable_inference_selection_and_nominal_fast_paths()
 
 public machine test_callable_inference_empty_contract_merge_and_direct_param_check()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |callable_inference_fast_paths|::plan_contract_merge_fast_path(0u64, 0u64, false, true) as u32,
         |callable_inference_fast_paths|::CONTRACT_MERGE_EMPTY_NO_CHANGE as u32
@@ -813,8 +801,7 @@ public machine test_callable_inference_empty_contract_merge_and_direct_param_che
 
 public machine test_rejects_static_bind_overflow_and_pending_contract_truncation()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Source-backed static argument binding fails closed when resolved_out has 0 capacity.
     let catalog: [|static_arguments_and_inference|::ConformanceMemberCatalogRow; 1] = [|static_arguments_and_inference|::ConformanceMemberCatalogRow { owner_symbol: 10u32, member_name_hash: 100u64, realization_machine_symbol: 20u32, realization_entry_symbol: 30u32, is_complete: true, is_ambiguous: false, is_visible_from_use: true }];
     mutable operands: [|static_arguments_and_inference|::StaticOperandNode; 1] = [|static_arguments_and_inference|::StaticOperandNode { existing_symbol: |static_arguments_and_inference|::STATIC_SELECTION_ABSENT, has_type_or_const_or_projection: false, owner_conformance_symbol: 10u32, member_name_hash: 100u64, is_source_backed: true, applied_member_node: |static_arguments_and_inference|::STATIC_SELECTION_ABSENT }];
@@ -880,8 +867,7 @@ public machine test_rejects_static_bind_overflow_and_pending_contract_truncation
 
 public machine test_wired_call_selection_and_inference_entrypoints()
     satisfies Stage02CallSelectionAndInferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let syms: [|call_identity_and_retarget|::CallIdentitySymbolRow; 1] = [|call_identity_and_retarget|::CallIdentitySymbolRow { symbol_kind: |call_identity_and_retarget|::SYMBOL_KIND_MACHINE, parent_symbol: 0u32, has_direct_source: true, direct_source_id: 42u32, has_provenance_source: false, provenance_source_id: 0u32, has_evidence_requirement: false, evidence_requirement_symbol: 0u32, is_owning_machine_entry: true }];
     let src_ok: |call_identity_and_retarget|::DeclarationSourceResult = |entrypoints|::call_declaration_source(@syms[..], 0u32);
     let src_miss: |call_identity_and_retarget|::DeclarationSourceResult = |entrypoints|::call_declaration_source(@syms[..], 9u32);

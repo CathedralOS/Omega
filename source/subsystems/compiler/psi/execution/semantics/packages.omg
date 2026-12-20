@@ -33,8 +33,7 @@ machine is_strictly_sorted_u64(
     idx: u64
 ) -> bool
     requires count <= arr.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -55,8 +54,7 @@ machine is_non_decreasing_u64(
     idx: u64
 ) -> bool
     requires count <= arr.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -77,8 +75,7 @@ machine sift_down_u64(
     root: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -114,8 +111,7 @@ machine heapify_u64(
     remaining: u64
 )
     requires len <= arr.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -131,8 +127,7 @@ machine extract_u64(
     heap_len: u64
 )
     requires heap_len <= arr.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         false -> {},
         true -> {
@@ -154,8 +149,7 @@ machine dedup_sorted_u64(
 ) -> u64
     requires count <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count && result <= arr.length
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -176,8 +170,7 @@ machine compact_sorted_unique_u64(
     count: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition count <= 1u64 {
         true -> count,
         false ->
@@ -203,8 +196,7 @@ machine push_buffered_witness(
     witness_type: u64
 ) -> u64
     requires item_count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match item_count > 0u64 && out[item_count - 1u64] == witness_type {
         true -> item_count,
         false ->
@@ -238,8 +230,7 @@ machine append_witness_span(
     requires span_end <= pool.length
     requires out_count <= out.length
     ensures result <= out.length
-    terminates by span_end - pool_index
-{
+    terminates by span_end - pool_index {
     transition pool_index == span_end {
         true -> out_count,
         false -> {
@@ -261,8 +252,7 @@ machine collect_schema_witnesses_step(
     requires schemas_count <= schemas.length
     requires out_count <= out.length
     ensures result <= out.length
-    terminates by schemas_count - schema_index
-{
+    terminates by schemas_count - schema_index {
     transition schema_index == schemas_count {
         true -> out_count,
         false -> {
@@ -295,8 +285,7 @@ machine collect_opening_witnesses_step(
     requires openings_count <= openings.length
     requires out_count <= out.length
     ensures result <= out.length
-    terminates by openings_count - opening_index
-{
+    terminates by openings_count - opening_index {
     transition opening_index == openings_count {
         true -> out_count,
         false -> {
@@ -328,8 +317,7 @@ public machine collect_abstract_witnesses(
 ) -> u64
     requires schemas_len <= schemas.length
     requires openings_len <= openings.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let schema_witness_count: u64 = collect_schema_witnesses_step(schemas, 0u64, schemas_len, witness_pool, out, 0u64);
     let total_count: u64 = collect_opening_witnesses_step(openings, 0u64, openings_len, witness_pool, out, schema_witness_count);
     compact_sorted_unique_u64(out, total_count)

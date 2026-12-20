@@ -19,8 +19,7 @@ public trait CandidateReviewAndRosterTests {
 public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Bufs;
     Test(@mutable bufs);
 }
@@ -28,8 +27,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -42,8 +40,7 @@ public machine test_roster_derivation_and_admit(
     bufs: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Single package with zero edges uses fast path and yields 1 Product occurrence.
     let single: |cr|::RosterResult = |cr|::derive_occurrence_roster(1, 0, @bufs.edges[0..0], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
     require_true(single.status == |cr|::ROSTER_OK && single.occurrence_count == 1);
@@ -91,8 +88,7 @@ public machine test_budget_custody_and_fresh_invariants(
     bufs: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b1: |cr|::BudgetResult = |cr|::reserve_policy_budget(1000, 2000);
     require_true(b1.ok && b1.total == 3000);
     let b2: |cr|::BudgetResult = |cr|::reserve_policy_budget(|cr|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES, 1);
@@ -197,8 +193,7 @@ public machine test_prior_reuse_decisions(
     bufs: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let carry: |cr|::PriorMatchFacts = |cr|::PriorMatchFacts {
         has_prior: true,
         same_position: true,
@@ -279,8 +274,7 @@ public machine test_semantic_binding_role_validation(
     bufs: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sorted_entries: [|cr|::SemanticBindingRoleKey; 4] = [
         |cr|::SemanticBindingRoleKey {
             consumer_identifier: 1u64,

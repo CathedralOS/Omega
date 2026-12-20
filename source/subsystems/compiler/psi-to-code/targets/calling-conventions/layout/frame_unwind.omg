@@ -95,8 +95,7 @@ public machine unwind_is_frameless(
         step_index: u64
     ) -> bool
         requires step_index <= steps.length
-        terminates by steps.length - step_index
-    {
+        terminates by steps.length - step_index {
         transition step_index < steps.length {
             true -> {
                 transition steps[step_index].effect.kind == FRAME_EFF_UNCHANGED {
@@ -124,8 +123,7 @@ public machine push_frame_protocol_step(
     encoded_byte_len: u64,
     effect: FrameProtocolEffect
 ) -> PushStepResult
-    requires cur_len <= steps.length
-{
+    requires cur_len <= steps.length {
     transition cur_len < steps.length && encoded_byte_len <= 4294967295u64 {
         true -> {
             steps[cur_len] = FrameProtocolStep { end_offset: encoded_byte_len as u32, effect: effect };

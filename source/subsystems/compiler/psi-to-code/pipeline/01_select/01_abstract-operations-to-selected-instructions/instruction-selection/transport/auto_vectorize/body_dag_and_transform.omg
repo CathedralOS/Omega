@@ -176,8 +176,7 @@ public machine resolve_memory_place_indexed(
         cur_vreg: u32,
         hops_left: u64
     ) -> OptionalPlace
-        terminates by hops_left
-    {
+        terminates by hops_left {
         transition (hops_left == 0u64) {
             true -> place_none(),
             false -> {
@@ -327,8 +326,7 @@ public machine validate_backedge_bindings(
         updated: bool
     ) -> bool
         requires idx <= bindings.length
-        terminates by bindings.length - idx
-    {
+        terminates by bindings.length - idx {
         transition (idx < bindings.length) {
             false -> updated,
             true -> {
@@ -368,8 +366,7 @@ public machine plan_vector_loop_transform(
     distinct_bases_scratch: @mutable [BasePointerSource]
 ) -> VectorLoopTransformPlan
     requires dag_len <= dag.length
-    requires initial_block_count <= 18446744073709551600u64
-{
+    requires initial_block_count <= 18446744073709551600u64 {
     let load_and_op_counts: BaseCollectState = collect_dag_bases(dag, dag_len, 0u64, distinct_bases_scratch, 0u64, 0u64, 0u64, 0u64);
     let final_base_count: u64 = append_unique_base(distinct_bases_scratch, load_and_op_counts.base_count, dst_base);
     let extra_desc_load: u64 = match final_base_count > load_and_op_counts.base_count && dst_base.kind == BASE_KIND_DESCRIPTOR {
@@ -400,8 +397,7 @@ public machine plan_vector_loop_transform(
         idx: u64
     ) -> bool
         requires count <= bases.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition (idx < count) {
             false -> false,
             true ->
@@ -418,8 +414,7 @@ public machine plan_vector_loop_transform(
         candidate: BasePointerSource
     ) -> u64
         requires count <= bases.length
-        ensures result <= bases.length
-    {
+        ensures result <= bases.length {
         match base_list_contains(@bases[..], count, candidate, 0u64) {
             true -> count,
             false ->
@@ -446,8 +441,7 @@ public machine plan_vector_loop_transform(
         requires dag_len <= dag.length && node_index <= dag_len
         requires base_count <= bases.length
         ensures result.base_count <= bases.length
-        terminates by dag_len - node_index
-    {
+        terminates by dag_len - node_index {
         transition (node_index < dag_len) {
             false -> BaseCollectState {
                     base_count: base_count,

@@ -30,8 +30,7 @@ public data StringChunkMasks [copy] {
 public machine prefix_xor_u64(
     mask: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let x1: u64 = mask ^ (mask <<% 1u64);
     let x2: u64 = x1 ^ (x1 <<% 2u64);
     let x3: u64 = x2 ^ (x2 <<% 4u64);
@@ -49,8 +48,7 @@ public machine find_escaped(
 ) -> EscapedMaskResult
     requires prev_escaped <= 1u64
     ensures result.next_prev_escaped <= 1u64
-    reaches none
-{
+    reaches none {
     let bs: u64 = bs_mask & (U64_ALL_ONES ^ prev_escaped);
     let follows_escape: u64 = (bs <<% 1u64) | prev_escaped;
     let odd_seq_start: u64 = bs & (U64_ALL_ONES ^ EVEN_BIT_MASK) & (U64_ALL_ONES ^ follows_escape);
@@ -74,8 +72,7 @@ public machine classify_string_chunk(
 ) -> StringChunkMasks
     requires prev_escaped <= 1u64
     ensures result.next_prev_escaped <= 1u64
-    reaches none
-{
+    reaches none {
     let esc_res: EscapedMaskResult = match (bs_mask | prev_escaped) != 0u64 {
         true -> find_escaped(bs_mask, prev_escaped),
         _ -> EscapedMaskResult { escaped: 0u64, next_prev_escaped: 0u64 }

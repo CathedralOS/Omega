@@ -272,8 +272,7 @@ machine package_key_is_nonzero(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> false,
             true -> {
@@ -410,8 +409,7 @@ machine reset_value_remap(
     index: u64
 )
     requires places.length == remap.length && places.length == value_types.length && index <= places.length
-    terminates by places.length - index
-{
+    terminates by places.length - index {
     transition index < places.length {
         true -> {
             places[index] = |projection|::Place { .. };
@@ -430,8 +428,7 @@ machine reset_local_bindings(
     index: u64
 )
     requires places.length == local_values.length && places.length == local_types.length && index <= places.length
-    terminates by places.length - index
-{
+    terminates by places.length - index {
     transition index < places.length {
         true -> {
             places[index] = |projection|::Place { .. };
@@ -498,8 +495,7 @@ public machine select_entry(
         selected: u64
     ) -> u64
         requires slot <= count && count <= program.machines.length
-        terminates by count - slot
-    {
+        terminates by count - slot {
         transition {
             slot == count && selected == 0 && name.length == 0 -> count,
             slot == count -> selected,
@@ -539,8 +535,7 @@ public machine select_application_entry(
         suspends_anywhere: bool
     ) -> bool
         requires remaining <= program.machines.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> !suspends_anywhere || ((program.inst_count as u64) <= program.insts.length && internal(typed, program, program.inst_count as u64)),
             _ -> {
@@ -566,8 +561,7 @@ public machine select_application_entry(
         remaining: u64
     ) -> bool
         requires remaining <= program.insts.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             program.insts[remaining - 1].op == |lowered_ir|::OP_BOUNDARY_CALL -> {
@@ -603,8 +597,7 @@ public machine select_application_entry(
         remaining: u64
     ) -> bool
         requires remaining <= program.boundary_provider_selections.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> false,
             _ -> {
@@ -690,8 +683,7 @@ machine proved_arithmetic(
     slot: u64
 ) -> bool
     requires slot <= |lowered_ir|::MAX_LOWERED_INSTS
-    terminates by |lowered_ir|::MAX_LOWERED_INSTS - slot
-{
+    terminates by |lowered_ir|::MAX_LOWERED_INSTS - slot {
     transition {
         slot == program.inst_count as u64 -> true,
         slot >= |lowered_ir|::MAX_LOWERED_INSTS -> false,
@@ -733,8 +725,7 @@ machine emit_integer_site(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
     let target: u64 = workspace.input.op_count;
     let index: u64 = workspace.input.struct_op_count;
@@ -876,8 +867,7 @@ machine emit_exact_cast(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
     let operand: u64 = instruction.arg_a as u64;
     let target: u64 = workspace.input.op_count;
@@ -1130,8 +1120,7 @@ machine emit_byte_array(
         start: u64
     ) -> bool
         requires index <= data_bytes.length
-        terminates by data_bytes.length - index
-    {
+        terminates by data_bytes.length - index {
         let op: u64 = output.op_count;
         let arg: u64 = output.struct_id_count;
         transition {
@@ -1207,8 +1196,7 @@ machine emit_array_elements(
     count: u64,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     let slot: u64 = workspace.input.struct_id_count;
     transition {
         count == 0 -> true,
@@ -1337,8 +1325,7 @@ machine mark_value_uses(
     has_callback: bool
 ) -> bool
     requires index <= |lowered_ir|::MAX_LOWERED_INSTS
-    terminates by |lowered_ir|::MAX_LOWERED_INSTS - index
-{
+    terminates by |lowered_ir|::MAX_LOWERED_INSTS - index {
     transition {
         index >= |lowered_ir|::MAX_LOWERED_INSTS -> has_callback,
         index >= (program.inst_count as u64) && index >= (program.arg_count as u64) && index >= (program.block_count as u64) -> has_callback,
@@ -1447,8 +1434,7 @@ machine move_local(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires source < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires source < |lowered_ir|::MAX_LOWERED_INSTS {
     let key: u64 = (ty as u64) -| 1;
     let first: u64 = workspace.input.path_seg_count;
     transition {
@@ -1487,8 +1473,7 @@ machine capture_field(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let key: u64 = (ty as u64) -| 1;
     let id: u64 = match key < |typed_table|::MAX_TYPES {
         true -> workspace.storage_types.ids[key],
@@ -1566,8 +1551,7 @@ machine lend_integer(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     let loan: |lowered_ir|::LoweredInst = program.insts[slot];
     let source: u64 = loan.arg_a as u64;
@@ -1626,8 +1610,7 @@ machine scalar_home(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS, source > 0 && source <= |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS, source > 0 && source <= |lowered_ir|::MAX_LOWERED_INSTS {
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     let base: |lowered_ir|::LoweredInst = program.insts[source - 1];
     let local: u64 = (base.arg_a as u64) -| 1;
@@ -1695,8 +1678,7 @@ machine read_scalar_home(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS && local < |lowered_ir|::MAX_LOWERED_LOCALS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS && local < |lowered_ir|::MAX_LOWERED_LOCALS {
     let home: |projection|::Place = workspace.local_places[local];
     let ty: u32 = program.insts[slot].type_id;
     let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
@@ -1722,8 +1704,7 @@ machine path_has_fixed_index(
     segment_index: u64
 ) -> bool
     requires segment_index <= path.segments.length
-    terminates by path.segments.length - segment_index
-{
+    terminates by path.segments.length - segment_index {
     transition {
         segment_index >= path.count || segment_index >= path.segments.length -> false,
         path.segments[segment_index].tag == |declaration|::SEG_FIXED_INDEX -> true,
@@ -1737,8 +1718,7 @@ machine can_zero_fixed_array(
     ty: u32,
     depth: u64
 ) -> bool
-    terminates by depth
-{
+    terminates by depth {
     transition |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY {
         false -> false,
         true ->
@@ -1770,8 +1750,7 @@ machine emit_replacement(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     let scalar: bool = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::nominal(@typed.pool, inst.type_id);
     let replacement: u64 = match scalar {
@@ -1844,8 +1823,7 @@ machine observe_projection(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let first: u64 = workspace.input.path_seg_count;
     transition {
         place == 0 || access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
@@ -1872,8 +1850,7 @@ machine emit_projection(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     let write: bool = inst.op == |lowered_ir|::OP_FIELD_WRITE;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
@@ -2027,8 +2004,7 @@ machine emit_selected_element(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     mutable path: |projection|::Projection;
     path.segments[0] = match index {
         |canonical_publish|::ArrayIndex::Fixed { offset } -> |canonical_publish|::PublishedPathSeg { tag: |declaration|::SEG_FIXED_INDEX, u64_a: offset, .. },
@@ -2130,8 +2106,7 @@ machine emit_array_access(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
@@ -2194,8 +2169,7 @@ machine emit_measured_read(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let item: u64 = workspace.input.struct_op_count;
     let target: u64 = workspace.input.op_count;
     let obligation: u64 = state.next_obligation_id;
@@ -2324,8 +2298,7 @@ machine has_projected_scalar_field_use(
     found_count: u64
 ) -> bool
     requires root_slot < |lowered_ir|::MAX_LOWERED_INSTS && scan_slot <= |lowered_ir|::MAX_LOWERED_INSTS
-    terminates by |lowered_ir|::MAX_LOWERED_INSTS - scan_slot
-{
+    terminates by |lowered_ir|::MAX_LOWERED_INSTS - scan_slot {
     let target_id: u32 = (root_slot + 1u64) as u32;
     transition scan_slot >= (program.inst_count as u64) || scan_slot >= program.insts.length || scan_slot >= |lowered_ir|::MAX_LOWERED_INSTS {
         true -> found_count > 0u64,
@@ -2353,8 +2326,7 @@ machine should_defer_record_projection(
     record: u64,
     workspace: @CanonicalPsiPublishWorkspace
 ) -> bool
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     match read && !projected && !workspace.needs_value[slot] && record > 0 && record <= workspace.input.structural_types.length {
         false -> false,
         true ->
@@ -2374,8 +2346,7 @@ machine defer_record_element_projection(
     work_state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     match has_projected_scalar_field_use(program, slot, slot + 1u64, 0u64) {
         false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         true -> {
@@ -2399,8 +2370,7 @@ machine emit_projected_element_view_write(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires root < |lowered_ir|::MAX_LOWERED_INSTS && write_slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires root < |lowered_ir|::MAX_LOWERED_INSTS && write_slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let index_inst: |lowered_ir|::LoweredInst = program.insts[root];
     let write_inst: |lowered_ir|::LoweredInst = program.insts[write_slot];
     let a: u64 = index_inst.arg_a as u64;
@@ -2464,8 +2434,7 @@ machine emit_element_view_write(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
@@ -2542,8 +2511,7 @@ machine emit_record_view_write(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
@@ -2629,8 +2597,7 @@ machine emit_measure(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
         id: state.next_value_id,
         scalar_type: |canonical_publish|::structural_measure_type(tag)
@@ -2657,8 +2624,7 @@ machine emit_element_view(
     output: u64,
     path: @|projection|::Projection
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS, output < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS, output < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
@@ -3039,8 +3005,7 @@ machine emit_byte_prefix(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
     let source: u64 = instruction.arg_a as u64;
     let start: u64 = instruction.arg_b as u64;
@@ -3086,8 +3051,7 @@ machine emit_reference_field(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let referent: u32 = |typed_table|::type_data_a(@typed.pool, type_id);
     let ref_key: u64 = (referent as u64) -| 1;
     let ref_access: u8 = |projection|::borrow_access(|typed_table|::type_data_b(@typed.pool, type_id));
@@ -3196,8 +3160,7 @@ machine emit_fixed_byte_window_recast(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires cast_slot < |lowered_ir|::MAX_LOWERED_INSTS && window_slot < cast_slot
-{
+    requires cast_slot < |lowered_ir|::MAX_LOWERED_INSTS && window_slot < cast_slot {
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     let window: |lowered_ir|::LoweredInst = program.insts[window_slot];
     let cast: |lowered_ir|::LoweredInst = program.insts[cast_slot];
@@ -3286,8 +3249,7 @@ machine materialize_constructor_references(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     let first: u64 = inst.arg_a as u64;
     let count: u64 = inst.arg_b as u64;
@@ -3307,8 +3269,7 @@ machine materialize_constructor_references(
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> MachineBlockState
         requires slot < |lowered_ir|::MAX_LOWERED_INSTS && first <= program.args.length && count <= program.args.length - first && offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> state,
             false -> {
@@ -3395,8 +3356,7 @@ machine emit_place(
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     mutable empty: |projection|::Projection;
     let transfer: u32 = verdict.moved_into_argument[slot];
@@ -3918,8 +3878,7 @@ machine declared_crashes(
     routes: DeclaredCrashes
 ) -> DeclaredCrashes
     requires index <= |lowered_ir|::MAX_CRASH_ROUTES
-    terminates by |lowered_ir|::MAX_CRASH_ROUTES - index
-{
+    terminates by |lowered_ir|::MAX_CRASH_ROUTES - index {
     transition index == 0u64 && machine_id > 0u64 && machine_id <= |lowered_ir|::MAX_LOWERED_MACHINES && |lowered_ir|::crash_route_index_ready(program, false) {
         true -> walk_chain(program, |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32), routes, |lowered_ir|::MAX_CRASH_ROUTES),
         false -> scan_linear(program, machine_id, index, routes)
@@ -3963,8 +3922,7 @@ machine declared_crashes(
         routes: DeclaredCrashes,
         fuel: u64
     ) -> DeclaredCrashes
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             slot_one_based == 0u64 || routes.invalid -> routes,
             fuel == 0u64 || slot_one_based > |lowered_ir|::MAX_CRASH_ROUTES -> DeclaredCrashes { invalid: true, .. },
@@ -3990,8 +3948,7 @@ machine declared_crashes(
         routes: DeclaredCrashes
     ) -> DeclaredCrashes
         requires index <= |lowered_ir|::MAX_CRASH_ROUTES
-        terminates by |lowered_ir|::MAX_CRASH_ROUTES - index
-    {
+        terminates by |lowered_ir|::MAX_CRASH_ROUTES - index {
         transition {
             index == program.crash_route_count || routes.invalid -> routes,
             index >= |lowered_ir|::MAX_CRASH_ROUTES -> DeclaredCrashes { invalid: true, .. },
@@ -4235,8 +4192,7 @@ public machine all_boundaries_discharged(
         native: u64
     ) -> bool
         requires index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition {
             index == count -> body == workspace.input.candidate_count && native == workspace.published_native_binding_count,
             body < workspace.input.candidate_count && body < workspace.input.candidates.length && workspace.input.candidates[body].boundary == index + 1 -> {
@@ -4262,8 +4218,7 @@ machine collect_published_native_bindings(
     app_index: u64
 ) -> bool
     requires app_index <= applications.length
-    terminates by applications.length - app_index
-{
+    terminates by applications.length - app_index {
     transition {
         app_index == applications.length -> true,
         program.native_binding_count > program.native_bindings.length -> false,
@@ -4300,8 +4255,7 @@ machine collect_published_native_bindings(
         row_index: u64
     ) -> bool
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition {
             row_index == rows.length -> true,
             rows[row_index].requirement_member != member -> append_native_for_member(rows, member, boundary_id, output_rows, output_count, row_index + 1u64),
@@ -4525,8 +4479,7 @@ machine translate_program(
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> u8
         requires ordinal <= limit && limit <= |lowered_ir|::MAX_LOWERED_MACHINES && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
-        terminates by limit - ordinal
-    {
+        terminates by limit - ordinal {
         let destination: u64 = workspace.input.machine_count;
         let machine_slot: u64 = |machine_order|::original(numbering, destination +| 1) -| 1;
         transition {
@@ -4809,8 +4762,7 @@ machine translate_program(
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> u8
         requires offset <= count && base <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         let slot: u64 = base + offset;
         let at: u64 = workspace.input.param_count;
         transition {
@@ -4854,8 +4806,7 @@ machine translate_program(
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> u8
         requires offset <= count && base <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition {
             offset == count -> CANONICAL_PUB_OK,
             _ -> {
@@ -4877,8 +4828,7 @@ machine translate_program(
         first: u64,
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> u8
-        requires slot < |lowered_ir|::MAX_LOWERED_LOCALS
-    {
+        requires slot < |lowered_ir|::MAX_LOWERED_LOCALS {
         let reference: bool = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE;
         let ty: u32 = match reference {
             true -> |typed_table|::type_data_a(@typed.pool, local.type_id),
@@ -4943,8 +4893,7 @@ machine translate_program(
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> MachineBlockState
         requires block_offset <= block_count && block_start <= |lowered_ir|::MAX_LOWERED_BLOCKS && block_count <= |lowered_ir|::MAX_LOWERED_BLOCKS - block_start
-        terminates by block_count - block_offset
-    {
+        terminates by block_count - block_offset {
         transition block_offset < block_count {
             false -> {
                 transition state.has_structural_join && !|joins|::finish(
@@ -5316,8 +5265,7 @@ machine translate_program(
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> MachineBlockState
         requires offset <= inst_count && inst_base <= |lowered_ir|::MAX_LOWERED_INSTS && inst_count <= |lowered_ir|::MAX_LOWERED_INSTS - inst_base
-        terminates by inst_count - offset
-    {
+        terminates by inst_count - offset {
         transition offset < inst_count {
             false -> {
                 let after: u64 = |collection_views|::finish_block(

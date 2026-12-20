@@ -69,8 +69,7 @@ machine fill_unvisited_len(
     slot_index: u64
 )
     requires len <= buf.length && slot_index <= len
-    terminates by len - slot_index
-{
+    terminates by len - slot_index {
     transition slot_index < len {
         true -> {
             buf[slot_index] = |lv|::U32_MAX;
@@ -94,8 +93,7 @@ machine context_independent_with_table(
 ) -> ContextIndepResult
     requires eff_len <= arena.length
     requires eff_len <= free_vars.length
-    requires stack_h.length >= 1u64 && stack_h.length <= stack_fin.length
-{
+    requires stack_h.length >= 1u64 && stack_h.length <= stack_fin.length {
     let rh: u64 = root as u64;
     match rh >= eff_len {
         true -> ContextIndepResult {
@@ -136,8 +134,7 @@ machine context_independent_with_table(
         sp: u64
     ) -> u64
         requires cc <= 4u64 && stack_h.length <= stack_fin.length && stack_h.length >= 4u64 && sp <= stack_h.length - 4u64
-        ensures result <= stack_h.length
-    {
+        ensures result <= stack_h.length {
         match cc == 0u64 {
             true -> sp,
             _ -> {
@@ -205,8 +202,7 @@ machine context_independent_with_table(
         requires eff_len <= arena.length && eff_len <= free_vars.length
         requires stack_h.length >= 1u64 && stack_h.length <= stack_fin.length
         requires sp <= stack_h.length
-        terminates by budget.remaining_steps
-    {
+        terminates by budget.remaining_steps {
         transition sp > 0u64 {
             true ->
                 match budget.remaining_steps == 0u32 {
@@ -419,8 +415,7 @@ public machine strict_proof_evidence_lift_into(
         requires context.length <= out_context.length && context.length <= 4294967295u64
         requires stack_h.length >= 1u64 && stack_h.length <= stack_fin.length
         requires premise_index <= context.length
-        terminates by context.length - premise_index
-    {
+        terminates by context.length - premise_index {
         transition premise_index < context.length {
             true -> {
                 let ci: ContextIndepResult = context_independent_with_table(arena, len as u64, context[premise_index], budget, free_vars, stack_h, stack_fin);
@@ -593,8 +588,7 @@ public machine strict_proof_evidence_lift_into(
         requires (len as u64) <= arena.length
         requires context.length <= out_context.length
         requires remaining <= context.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
@@ -666,8 +660,7 @@ public machine strict_proof_evidence_lift_into(
         requires (len as u64) <= arena.length
         requires context.length <= out_context.length
         requires premise_index <= context.length
-        terminates by context.length - premise_index
-    {
+        terminates by context.length - premise_index {
         transition premise_index < context.length {
             true -> {
                 let sq_p: |tw|::TermOpResult = |tw|::term_push(

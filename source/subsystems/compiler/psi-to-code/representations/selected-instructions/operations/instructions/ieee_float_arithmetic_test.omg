@@ -19,8 +19,7 @@ public trait IeeeFloatTests {
 public data IeeeFloatTestFn = machine(bufs: @mutable IeeeFloatTestBufs) crashes? Trap;
 
 public machine with_ieee_float_bufs<const Test: IeeeFloatTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: IeeeFloatTestBufs;
     Test(@mutable bufs);
 }
@@ -28,17 +27,17 @@ public machine with_ieee_float_bufs<const Test: IeeeFloatTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -54,8 +53,7 @@ machine sweep_all_146_forms(
     requires idx <= 146u64
     requires trap_n <= idx && tern_n <= idx && bin_n <= idx && un_n <= idx
     crashes? Trap
-    terminates by 146u64 - idx
-{
+    terminates by 146u64 - idx {
     transition idx < 146u64 {
         true -> {
             let payload: u8 = idx as u8;
@@ -100,8 +98,7 @@ public machine test_all_146_ieee_float_forms_and_bit_transfers(
     bufs: @mutable IeeeFloatTestBufs
 )
     satisfies IeeeFloatTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     sweep_all_146_forms(bufs, 0u64, 0u64, 0u64, 0u64, 0u64);
 
     // 8 integer carriers * 2 float formats = 16 trapping truncation forms

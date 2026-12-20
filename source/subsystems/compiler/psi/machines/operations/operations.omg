@@ -37,8 +37,7 @@ public machine mo_psi_can_end_the_process(
     machines: @[|instr|::MachineProcessSummary],
     machine_count: u64
 ) -> bool
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     |instr|::psi_can_end_the_process(machines, machine_count)
 }
 
@@ -52,8 +51,7 @@ public machine mo_psi_can_end_the_process_from_into(
     pending: @mutable [u64]
 ) -> |instr|::ProcessExitReachResult
     requires machine_count <= machines.length
-    requires provider_count <= providers.length
-{
+    requires provider_count <= providers.length {
     |instr|::psi_can_end_the_process_from_into(machines, machine_count, providers, provider_count, entry_machine_id, visited, pending)
 }
 

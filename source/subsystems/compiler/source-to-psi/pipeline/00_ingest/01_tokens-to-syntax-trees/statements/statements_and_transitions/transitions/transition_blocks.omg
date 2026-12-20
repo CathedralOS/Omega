@@ -76,8 +76,7 @@ machine span(
     cursor: |input|::ParserCursor,
     rest: |input|::ParserCursor
 ) -> |spans|::SyntaxSourceSpan
-    crashes? Trap
-{
+    crashes? Trap {
     let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
     |spans|::SyntaxSourceSpan {
         source_id: region.source_id as u64,
@@ -94,8 +93,7 @@ public machine parse_transition_block(
     pending: @mutable Pending,
     parser: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let start: |subjects|::SubjectStep = |construction|::begin_transition_subjects(stream, first);
     let dispatch: Dispatch = Dispatch {
@@ -160,8 +158,7 @@ public machine resume_header(
     header: Header,
     handle: |spans|::PageHandle
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition header {
         Header::Subject { frame } -> {
             let end: u64 = pending.subject_count;
@@ -198,8 +195,7 @@ machine subjects_step(
     dispatch: Dispatch,
     step: |subjects|::SubjectStep
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |input|::ParserCursor = |input|::cursor_advance(stream, dispatch.start);
     transition step {
         |subjects|::SubjectStep::Full -> Result::Incomplete,
@@ -265,8 +261,7 @@ public machine resume_target(
     frame: Dispatch,
     node: |flow|::TransitionTargetNode
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     parser.expressions.matches.bound = frame.binding_base;
     let count: u64 = tables.statements.dispatches.used.pending_arms as u64;
     let capacity: u64 = tables.statements.dispatches.arms.length;
@@ -294,8 +289,7 @@ machine close_dispatch(
     table: @mutable |flow|::StatementTable,
     frame: Dispatch
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let start: u32 = table.dispatches.used.arms;
     let end: u32 = table.dispatches.used.pending_arms;
     transition {
@@ -334,8 +328,7 @@ machine next_arm(
     parser: @mutable |refs|::Stack,
     frame: Dispatch
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let arrow: |input|::OptionalTokenOffset = |input|::find_top_level_punctuation(stream, cursor, |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW);
     transition {
@@ -539,8 +532,7 @@ machine introduce(
     scope: @mutable |arms|::Pending
 ) -> bool
     requires index <= bindings.length
-    terminates by bindings.length - index
-{
+    terminates by bindings.length - index {
     transition index == bindings.length {
         true -> true,
         false -> {
@@ -678,8 +670,7 @@ machine read_fields(
     after_field: bool,
     remaining: u64
 ) -> |expressions|::ExpressionResult
-    terminates by remaining
-{
+    terminates by remaining {
     transition |named_fields|::parse(source, stream, cursor, @mutable parser.expressions.match_fields, frame, first, after_field) {
         |named_fields|::Result::ProofSelectors { start } ->
             |outcome_proof_selectors|::parse(source, stream, start, generation, @mutable tables.statements.dispatches, frame),
@@ -732,8 +723,7 @@ machine collect(
     row: @mutable Row
 ) -> bool
     requires index <= end
-    terminates by end - index
-{
+    terminates by end - index {
     let slot: u64 = row.bound;
     transition {
         index == end -> true,
@@ -763,8 +753,7 @@ machine components(
     row: @mutable Row,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     let count: u64 = captures.count as u64;
     let offset: u64 = row.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -939,8 +928,7 @@ machine publish_rows(
     offset: u64
 ) -> bool
     requires offset <= rows.length
-    terminates by rows.length - offset
-{
+    terminates by rows.length - offset {
     transition |row_publication|::placement(rows.length, published, pending, base, offset) {
         |row_publication|::Placement::Invalid -> false,
         |row_publication|::Placement::Done -> true,

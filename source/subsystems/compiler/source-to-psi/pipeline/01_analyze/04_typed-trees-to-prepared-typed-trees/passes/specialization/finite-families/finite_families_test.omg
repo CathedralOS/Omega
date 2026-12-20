@@ -9,8 +9,7 @@ public trait Stage04FiniteFamiliesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine fill_constrained_chain(
 )
     requires 40u64 <= nodes.length
     requires position <= 40u64
-    terminates by 40u64 - position
-{
+    terminates by 40u64 - position {
     transition position < 40u64 {
         true -> {
             nodes[position] = |ff|::TypeRefEntry {
@@ -42,8 +40,7 @@ machine fill_constrained_chain(
 
 public machine test_deep_callable_contract()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|ff|::TypeRefEntry; 41];
     fill_constrained_chain(@mutable nodes[..], 0u64);
     nodes[40] = |ff|::TypeRefEntry {
@@ -60,8 +57,7 @@ public machine test_deep_callable_contract()
 
 public machine test_contract_table_tracks_sparse_indices_and_overwrites()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [u32; 4097];
     mutable entries: [|ff|::ContractEntry; 2];
     let first: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 3u32, generation: 1u32 };
@@ -134,8 +130,7 @@ public machine test_contract_table_tracks_sparse_indices_and_overwrites()
 
 public machine test_contract_table_rejects_invalid_handles()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [u32; 1];
     mutable entries: [|ff|::ContractEntry; 1];
     let absent: |ff|::ContractInsertResult = |ff|::contract_table_insert(@mutable slots[..], @mutable entries[..], 0u64, |ff|::ContractEntry { .. });
@@ -153,8 +148,7 @@ public machine test_contract_table_rejects_invalid_handles()
 
 public machine test_callable_contract_rejects_missing_handles_and_cycles()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|ff|::TypeRefEntry; 9] = [
         |ff|::TypeRefEntry {
             kind: |ff|::TY_NODE_CALLABLE,
@@ -183,8 +177,7 @@ public machine test_callable_contract_rejects_missing_handles_and_cycles()
 
 public machine test_first_invalid_argument_precedes_a_later_const_refusal()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parameters: [|ff|::FamilyParamSpec; 3] = [
         |ff|::FamilyParamSpec { .. },
         |ff|::FamilyParamSpec { .. },
@@ -225,8 +218,7 @@ public machine test_first_invalid_argument_precedes_a_later_const_refusal()
 
 public machine test_runtime_argument_requires_a_nonzero_expression_handle()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let references: [|ff|::TypeRefEntry; 2] = [
         |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 0u32, .. },
         |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32, .. }
@@ -282,8 +274,7 @@ machine fill_roster_arguments(
     requires 17u64 <= arguments.length
     requires 34u64 <= roster.length
     requires position <= 17u64
-    terminates by 17u64 - position
-{
+    terminates by 17u64 - position {
     transition position < 17u64 {
         false -> {},
         true -> {
@@ -297,8 +288,7 @@ machine fill_roster_arguments(
 
 public machine test_roster_lookup_uses_the_active_argument_slice()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parameters: [|ff|::FamilyParamSpec; 18];
     mutable arguments: [|ff|::FamilyCallArg; 18];
     mutable roster: [u64; 34];
@@ -344,8 +334,7 @@ public machine test_roster_lookup_uses_the_active_argument_slice()
 
 public machine test_classify_call_arguments_static_runtime_and_refusals()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_references: [|ff|::TypeRefEntry; 2] = [
         |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32, .. },
         |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, payload: 0u32, .. }
@@ -441,8 +430,7 @@ public machine test_classify_call_arguments_static_runtime_and_refusals()
 
 public machine test_const_arguments_require_an_enclosing_const_or_value_symbol()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_references: [|ff|::TypeRefEntry; 0] = [];
     let parameters: [|ff|::FamilyParamSpec; 1] = [|ff|::FamilyParamSpec { is_const: true,.. }];
     let roster: [u64; 0] = [];
@@ -501,8 +489,7 @@ public machine test_const_arguments_require_an_enclosing_const_or_value_symbol()
 
 public machine test_call_rewrite_borrows_the_enclosing_parameters()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Static projection leaves the output untouched.
     let type_references: [|ff|::TypeRefEntry; 1] = [|ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32,.. }];
     let parameters: [|ff|::FamilyParamSpec; 2] = [
@@ -595,8 +582,7 @@ public machine test_call_rewrite_borrows_the_enclosing_parameters()
 
 public machine test_dispatch_layout_uses_full_parameter_and_row_spans()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable family_symbols: [u32; 65];
     mutable family_types: [u32; 65];
     mutable index_symbols: [u32; 65];
@@ -675,8 +661,7 @@ public machine test_dispatch_layout_uses_full_parameter_and_row_spans()
 
 public machine test_dispatch_machine_layout_single_and_multi_row()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let family_symbols: [u32; 2] = [100u32, 101u32];
     let family_types: [u32; 2] = [200u32, 201u32];
     let index_symbols: [u32; 2] = [301u32, 302u32];
@@ -811,8 +796,7 @@ public machine test_dispatch_machine_layout_single_and_multi_row()
 
 public machine test_identity_record_pool_dedup_by_index()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 5] = [0u8, 42u8, 0u8, 42u8, 17u8];
     let first: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 2u32 };
     let duplicate: |ff|::IdentityKey = |ff|::IdentityKey { start: 3u32, count: 2u32 };
@@ -836,8 +820,7 @@ public machine test_identity_record_pool_dedup_by_index()
 
 public machine test_dispatch_lifetime_merge_and_machine_value_eligibility()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let direct: |dl|::DispatchLifetimeMergePlan = |dl|::plan_dispatch_lifetime_merge(0u64, 3u64);
     assert_true(direct.reuses_declared_directly && !direct.needs_dedup_scan);
 
@@ -855,8 +838,7 @@ public machine test_dispatch_lifetime_merge_and_machine_value_eligibility()
 
 public machine test_identity_record_pool_wraps_and_preserves_the_completed_prefix()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // These distinct keys have the same full hash in Rust and Omega.
     // Both probes start at the final slot, so the second wraps to zero.
     let pool: [u8; 32] = [
@@ -938,8 +920,7 @@ public machine test_identity_record_pool_wraps_and_preserves_the_completed_prefi
 
 public machine test_missing_identities_are_distinct_from_empty_keys()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 0] = [];
     let missing: |ff|::IdentityKey = |ff|::IdentityKey { .. };
     let empty_key: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 0u32 };
@@ -959,8 +940,7 @@ machine fill_repeated_keys(
     position: u64
 )
     requires position <= keys.length
-    terminates by keys.length - position
-{
+    terminates by keys.length - position {
     transition position < keys.length {
         false -> {},
         true -> {
@@ -972,8 +952,7 @@ machine fill_repeated_keys(
 
 public machine test_identity_record_pool_accepts_many_repeated_contracts()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 2] = [0u8, 33u8];
     mutable identities: [|ff|::IdentityKey; 4097];
     fill_repeated_keys(@mutable identities[..], 0u64);
@@ -988,8 +967,7 @@ public machine test_identity_record_pool_accepts_many_repeated_contracts()
 
 public machine test_finite_families_entrypoints_wiring()
     satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a: [u8; 3] = [1u8, 2u8, 3u8];
     let b: [u8; 3] = [1u8, 2u8, 4u8];
     assert_true(|ff|::identity_key_hash(@a[..]) == |ff|::identity_key_hash(@a[..]));

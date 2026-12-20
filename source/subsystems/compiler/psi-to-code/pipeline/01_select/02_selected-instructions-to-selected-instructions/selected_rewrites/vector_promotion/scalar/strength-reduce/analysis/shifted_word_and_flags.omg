@@ -146,8 +146,7 @@ machine observe_flags_step(
     accumulated_readers: u8
 ) -> FlagObservationSummary
     requires effect_index <= effects.length
-    terminates by effects.length - effect_index
-{
+    terminates by effects.length - effect_index {
     transition (effect_index < effects.length) {
         false -> FlagObservationSummary { reader_bits: accumulated_readers, passes_through: true },
         true -> {
@@ -169,8 +168,7 @@ public machine observe_flag_readers(
     effects: @[FlagInstructionEffect],
     start_index: u64
 ) -> FlagObservationSummary
-    requires start_index <= effects.length
-{
+    requires start_index <= effects.length {
     observe_flags_step(effects, start_index, FLAG_READ_NONE)
 }
 
@@ -181,8 +179,7 @@ machine blocks_are_dense_indexed(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition (block_index < blocks.length) {
         false -> true,
         true -> {
@@ -200,8 +197,7 @@ machine fill_u8_entries(
     fill_value: u8
 )
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     transition (entry_index < entries.length) {
         false -> {},
         true -> {
@@ -219,8 +215,7 @@ machine seed_flag_entries(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition (block_index < blocks.length) {
         false -> {},
         true -> {
@@ -269,8 +264,7 @@ machine propagate_flag_users_round(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition (block_index < blocks.length) {
         false -> changed,
         true -> {
@@ -314,8 +308,7 @@ machine propagate_flag_users_loop(
     entries: @mutable [u8],
     remaining_rounds: u64
 )
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition (remaining_rounds > 0u64) {
         false -> {},
         true -> {
@@ -428,8 +421,7 @@ machine find_definition_before(
 ) -> u64
     requires before_index <= instructions.length
     ensures result <= instructions.length
-    terminates by before_index
-{
+    terminates by before_index {
     transition (before_index > 0u64) {
         false -> instructions.length,
         true -> {
@@ -463,8 +455,7 @@ machine register_stable_in_range(
     start_index: u64,
     end_index: u64
 ) -> bool
-    requires end_index <= instructions.length
-{
+    requires end_index <= instructions.length {
     let def_pos: u64 = find_definition_before(instructions, deleted, register_id, end_index);
     def_pos == instructions.length || def_pos < start_index
 }
@@ -475,8 +466,7 @@ machine range_has_barrier_or_crash(
     end_index: u64
 ) -> bool
     requires probe_index <= end_index && end_index <= instructions.length
-    terminates by end_index - probe_index
-{
+    terminates by end_index - probe_index {
     transition (probe_index < end_index) {
         false -> false,
         true -> {
@@ -493,8 +483,7 @@ machine position_can_move_to_end(
     pos: u32,
     end_index: u64
 ) -> bool
-    requires end_index <= instructions.length
-{
+    requires end_index <= instructions.length {
     match pos == NO_POS {
         true -> true,
         false -> {
@@ -518,8 +507,7 @@ public machine word_fold_can_move(
     fold: WordFoldResult,
     end_index: u64
 ) -> bool
-    requires end_index <= instructions.length
-{
+    requires end_index <= instructions.length {
     position_can_move_to_end(instructions, fold.removed_0, end_index) && position_can_move_to_end(instructions, fold.removed_1, end_index) && position_can_move_to_end(
         instructions,
         fold.removed_2,
@@ -536,8 +524,7 @@ public machine match_word_test_fold(
     pinned: @[bool],
     end_index: u64
 ) -> WordFoldResult
-    requires end_index < instructions.length
-{
+    requires end_index < instructions.length {
     let cmp: WordInstruction = instructions[end_index];
     match end_index < deleted.length && !deleted[end_index] && cmp.kind == INST_COMPARE_I64_ZERO && cmp.operand_count == 1u8 && cmp.is_clean_row {
         false -> empty_word_fold(),
@@ -621,8 +608,7 @@ machine resolve_shift_source(
     register_id: u32,
     before_index: u64
 ) -> ShiftSourceMatch
-    requires before_index <= instructions.length
-{
+    requires before_index <= instructions.length {
     match !is_single_def_use(register_id, defs, uses, pinned) {
         true -> no_shift_source(),
         false -> {
@@ -701,8 +687,7 @@ public machine match_word_compare_fold(
     pinned: @[bool],
     end_index: u64
 ) -> WordFoldResult
-    requires end_index < instructions.length
-{
+    requires end_index < instructions.length {
     let cmp: WordInstruction = instructions[end_index];
     match end_index < deleted.length && !deleted[end_index] && cmp.kind == INST_COMPARE_I64 && cmp.operand_count == 2u8 && cmp.operand_0 != cmp.operand_1
             && cmp.is_clean_row {
@@ -808,8 +793,7 @@ machine try_word_fold_pair(
     fused_dir: u8,
     fused_shift: u8
 ) -> WordFoldResult
-    requires alu_pos < end_index && end_index < instructions.length
-{
+    requires alu_pos < end_index && end_index < instructions.length {
     match alu_pos >= 4294967295u64 {
         true -> empty_word_fold(),
         false -> {
@@ -900,8 +884,7 @@ public machine match_word_alu_fold(
     pinned: @[bool],
     end_index: u64
 ) -> WordFoldResult
-    requires end_index < instructions.length
-{
+    requires end_index < instructions.length {
     let end_inst: WordInstruction = instructions[end_index];
     match end_index < deleted.length && !deleted[end_index] && end_inst.kind == INST_ZERO_EXTEND_U32 && end_inst.operand_count == 2u8 && end_inst.is_clean_row {
         false -> empty_word_fold(),
@@ -985,8 +968,7 @@ machine init_pred_head_loop(
     idx: u64
 )
     requires limit <= pred_head.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -1004,8 +986,7 @@ machine push_flag_pred_edge(
     pred_nodes: @mutable [FlagPredNode],
     node_count: @mutable u64
 ) -> bool
-    requires block_count <= pred_head.length
-{
+    requires block_count <= pred_head.length {
     let target: u64 = target_u32 as u64;
     match target >= block_count {
         true -> true,
@@ -1041,8 +1022,7 @@ machine build_flag_worklist_and_preds_loop(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         false -> true,
         true -> {
@@ -1128,8 +1108,7 @@ machine relax_flag_preds_chain_loop(
     steps_left: u64
 ) -> bool
     requires block_count <= entries.length && node_count <= pred_nodes.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     let cur: u64 = cur_u32 as u64;
     transition steps_left > 0u64 && cur_u32 != NO_POS && cur < node_count {
         false -> cur_u32 == NO_POS,
@@ -1183,8 +1162,7 @@ machine drain_flag_worklist_u32_loop(
     steps_left: u64
 ) -> bool
     requires block_count <= entries.length && block_count <= pred_head.length && node_count <= pred_nodes.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
         false -> $pending_len == 0u64,
         true -> {

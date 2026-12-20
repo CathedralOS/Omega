@@ -33,8 +33,7 @@ machine spill_slot_address(
     func: @|bound|::BoundFunctionEntry,
     spill: u64
 )
-    requires spill > 0u64 && spill <= func.spill_slot_count
-{
+    requires spill > 0u64 && spill <= func.spill_slot_count {
     let distance_slots: u64 = func.spill_slot_count - spill + 1u64;
     slot_address(t, out, distance_slots);
 }
@@ -154,8 +153,7 @@ machine saved_registers_step(
     count: u64
 ) -> bool
     requires reg <= |alpha|::CALLEE_SAVED_END
-    terminates by |alpha|::CALLEE_SAVED_END - reg
-{
+    terminates by |alpha|::CALLEE_SAVED_END - reg {
     transition {
         reg >= |alpha|::CALLEE_SAVED_END -> count == func.callee_saved_count,
         (func.callee_saved_mask & (1u32 <<% (reg as u32))) == 0 -> saved_registers_step(t, out, func, restore, step_with_stride, stride_reg, reg + 1, count),
@@ -212,8 +210,7 @@ public machine enter(
     program: @|bound|::BoundFramedMachineProgram,
     index: u64
 ) -> bool
-    requires index < |bound|::MAX_BOUND_FUNCTIONS
-{
+    requires index < |bound|::MAX_BOUND_FUNCTIONS {
     let func: |bound|::BoundFunctionEntry = program.functions[index];
     transition {
         func.parameter_count > |bound|::MAX_PARAMETERS || func.spill_slot_count > |bound|::MAX_FRAME_SLOTS || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
@@ -243,8 +240,7 @@ public machine enter(
         arg: u64
     ) -> bool
         requires fn_index < |bound|::MAX_BOUND_FUNCTIONS && arg <= |bound|::MAX_PARAMETERS
-        terminates by |bound|::MAX_PARAMETERS - arg
-    {
+        terminates by |bound|::MAX_PARAMETERS - arg {
         transition {
             arg >= |bound|::MAX_PARAMETERS -> true,
             (row.parameter_move_mask & (1u64 << arg)) == 0 -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
@@ -338,8 +334,7 @@ public machine marshal(
         reg_count: u64
     ) -> bool
         requires index <= args.length && args.length <= |bound|::MAX_PARAMETERS && reg_count <= |alpha|::ARGUMENT_COUNT
-        terminates by args.length - index
-    {
+        terminates by args.length - index {
         transition index >= args.length {
             true -> true,
             false -> {
@@ -373,8 +368,7 @@ public machine marshal(
         index: u64
     ) -> bool
         requires index <= args.length && args.length <= |bound|::MAX_PARAMETERS
-        terminates by args.length - index
-    {
+        terminates by args.length - index {
         transition index >= args.length {
             true -> true,
             false -> {
@@ -424,8 +418,7 @@ public machine marshal(
     ) -> u64
         requires arg_index <= args.length && args.length <= |bound|::MAX_PARAMETERS && reg_count <= |alpha|::ARGUMENT_COUNT
         requires dsts.length == 8u64 && src_pregs.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
-        terminates by args.length - arg_index
-    {
+        terminates by args.length - arg_index {
         transition arg_index >= args.length {
             true -> reg_count,
             false -> {
@@ -462,8 +455,7 @@ public machine marshal(
     ) -> bool
         requires reg_count <= 8u64 && scan_index <= reg_count
         requires src_pregs.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
-        terminates by reg_count - scan_index
-    {
+        terminates by reg_count - scan_index {
         transition scan_index >= reg_count {
             true -> false,
             false -> {
@@ -486,8 +478,7 @@ public machine marshal(
         requires reg_count <= 8u64 && move_index <= reg_count
         requires dsts.length == 8u64 && src_pregs.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
         ensures result <= reg_count
-        terminates by reg_count - move_index
-    {
+        terminates by reg_count - move_index {
         transition move_index >= reg_count {
             true -> reg_count,
             false -> {
@@ -515,8 +506,7 @@ public machine marshal(
         requires reg_count <= 8u64 && move_index <= reg_count
         requires src_spills.length == 8u64 && done_flags.length == 8u64
         ensures result <= reg_count
-        terminates by reg_count - move_index
-    {
+        terminates by reg_count - move_index {
         transition move_index >= reg_count {
             true -> reg_count,
             false -> {
@@ -538,8 +528,7 @@ public machine marshal(
     )
         requires reg_count <= 8u64 && move_index <= reg_count
         requires src_pregs.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
-        terminates by reg_count - move_index
-    {
+        terminates by reg_count - move_index {
         transition move_index >= reg_count {
             true -> {},
             false -> {
@@ -566,8 +555,7 @@ public machine marshal(
     ) -> bool
         requires reg_count <= 8u64
         requires dsts.length == 8u64 && src_pregs.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
-        terminates by budget
-    {
+        terminates by budget {
         let ready: u64 = find_ready_register_move(reg_count, 0u64, dsts, @src_pregs[..], src_spills, @done_flags[..]);
         transition ready < reg_count {
             true -> {
@@ -610,8 +598,7 @@ public machine marshal(
     ) -> bool
         requires reg_count <= 8u64 && move_index <= reg_count
         requires dsts.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
-        terminates by reg_count - move_index
-    {
+        terminates by reg_count - move_index {
         transition move_index >= reg_count {
             true -> true,
             false -> {

@@ -171,8 +171,7 @@ machine u64_slices_eq(
         element_index: u64
     ) -> bool
         requires a.length == b.length && element_index <= a.length
-        terminates by a.length - element_index
-    {
+        terminates by a.length - element_index {
         transition element_index < a.length {
             true -> {
                 transition a[element_index] != b[element_index] {
@@ -200,8 +199,7 @@ machine u64_slice_starts_with(
         element_index: u64
     ) -> bool
         requires prefix.length <= haystack.length && element_index <= prefix.length
-        terminates by prefix.length - element_index
-    {
+        terminates by prefix.length - element_index {
         transition element_index < prefix.length {
             true -> {
                 transition haystack[element_index] != prefix[element_index] {
@@ -352,8 +350,7 @@ public machine validate_callback_materializations(
         prior_index: u64
     ) -> bool
         requires limit <= binders.length && prior_index <= limit
-        terminates by limit - prior_index
-    {
+        terminates by limit - prior_index {
         transition prior_index < limit {
             true -> {
                 transition binders[prior_index].binder == target {
@@ -370,8 +367,7 @@ public machine validate_callback_materializations(
         binder_index: u64
     ) -> u8
         requires binder_index <= binders.length
-        terminates by binders.length - binder_index
-    {
+        terminates by binders.length - binder_index {
         transition binder_index < binders.length {
             true -> {
                 transition has_prior_binder(binders, binder_index, binders[binder_index].binder, 0u64) {
@@ -391,8 +387,7 @@ public machine validate_callback_materializations(
         prior_index: u64
     ) -> bool
         requires limit <= demands.length && prior_index <= limit
-        terminates by limit - prior_index
-    {
+        terminates by limit - prior_index {
         transition prior_index < limit {
             true -> {
                 transition native_places_overlap(demands[prior_index].destination, place, slot_pool) {
@@ -410,8 +405,7 @@ public machine validate_callback_materializations(
         demand_index: u64
     ) -> u8
         requires demand_index <= demands.length
-        terminates by demands.length - demand_index
-    {
+        terminates by demands.length - demand_index {
         transition demand_index < demands.length {
             true -> {
                 let d: NativeCallbackDemand = demands[demand_index];
@@ -437,8 +431,7 @@ public machine validate_callback_materializations(
     ) -> u64
         requires binder_index <= binders.length
         ensures result <= binders.length
-        terminates by binders.length - binder_index
-    {
+        terminates by binders.length - binder_index {
         transition binder_index < binders.length {
             true -> {
                 transition binders[binder_index].binder == target {
@@ -458,8 +451,7 @@ public machine validate_callback_materializations(
     ) -> u64
         requires demand_index <= demands.length
         ensures result <= demands.length
-        terminates by demands.length - demand_index
-    {
+        terminates by demands.length - demand_index {
         transition demand_index < demands.length {
             true -> {
                 transition native_place_eq(demands[demand_index].destination, place, slot_pool) {
@@ -478,8 +470,7 @@ public machine validate_callback_materializations(
         prior_index: u64
     ) -> bool
         requires limit <= rows.length && prior_index <= limit
-        terminates by limit - prior_index
-    {
+        terminates by limit - prior_index {
         transition prior_index < limit {
             true -> {
                 transition rows[prior_index].binder == target {
@@ -499,8 +490,7 @@ public machine validate_callback_materializations(
         prior_index: u64
     ) -> bool
         requires limit <= rows.length && prior_index <= limit
-        terminates by limit - prior_index
-    {
+        terminates by limit - prior_index {
         transition prior_index < limit {
             true -> {
                 transition native_places_overlap(callback_row_place(rows[prior_index]), place, slot_pool) {
@@ -520,8 +510,7 @@ public machine validate_callback_materializations(
         row_index: u64
     ) -> u8
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 let row: |pi|::CallbackMatRef = rows[row_index];
@@ -569,8 +558,7 @@ public machine validate_callback_materializations(
         row_index: u64
     ) -> bool
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 transition rows[row_index].binder == target {
@@ -588,8 +576,7 @@ public machine validate_callback_materializations(
         binder_index: u64
     ) -> bool
         requires binder_index <= binders.length
-        terminates by binders.length - binder_index
-    {
+        terminates by binders.length - binder_index {
         transition binder_index < binders.length {
             true -> {
                 transition !rows_has_binder(rows, binders[binder_index].binder, 0u64) {
@@ -608,8 +595,7 @@ public machine validate_callback_materializations(
         row_index: u64
     ) -> bool
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 transition native_place_eq(callback_row_place(rows[row_index]), place, slot_pool) {
@@ -628,8 +614,7 @@ public machine validate_callback_materializations(
         demand_index: u64
     ) -> bool
         requires demand_index <= demands.length
-        terminates by demands.length - demand_index
-    {
+        terminates by demands.length - demand_index {
         transition demand_index < demands.length {
             true -> {
                 transition !rows_has_dest(rows, demands[demand_index].destination, slot_pool, 0u64) {

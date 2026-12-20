@@ -113,8 +113,7 @@ public machine vp_address_mode_offset_admitted(
     scale: u32,
     allow_unscaled_255: bool
 ) -> bool
-    requires scale > 0u32
-{
+    requires scale > 0u32 {
     |addr_mode|::offset_admitted(arch, combined, scale, allow_unscaled_255)
 }
 
@@ -327,8 +326,7 @@ public machine vp_reach_from(
     num_blocks: u64,
     start_mask: u64
 ) -> u64
-    requires num_blocks <= adj_masks.length && num_blocks <= 64u64
-{
+    requires num_blocks <= adj_masks.length && num_blocks <= 64u64 {
     |vp|::reach_from(adj_masks, num_blocks, start_mask)
 }
 
@@ -357,8 +355,7 @@ public machine vp_fuse_movemask_bitwise_block_unbounded_into(
     fused_sites_scratch: @mutable [|vz|::FusedRewriteSiteUnbounded],
     out_items: @mutable [|vz|::BlockInstructionItem]
 ) -> |vz|::MovemaskFusionSliceResult
-    ensures result.instruction_count <= out_items.length
-{
+    ensures result.instruction_count <= out_items.length {
     |vz|::fuse_movemask_bitwise_block_unbounded_into(
         input_items,
         supports_vec_or,
@@ -396,8 +393,7 @@ public machine vp_compute_in_call_cycle_scc_csr(
         && num_blocks <= on_stack.length
         && num_blocks <= dfs_node.length
         && num_blocks <= dfs_edge_cursor.length
-        && num_blocks <= tarjan_stack.length
-{
+        && num_blocks <= tarjan_stack.length {
     |vp|::compute_in_call_cycle_scc_csr(
         num_blocks,
         succ_offsets,
@@ -435,8 +431,7 @@ public machine vp_compute_chunk_liveness_csr(
         && num_blocks <= pred_counts.length
         && num_blocks < pred_offsets.length
         && num_blocks <= worklist.length
-        && num_blocks <= in_worklist.length
-{
+        && num_blocks <= in_worklist.length {
     |vp|::compute_chunk_liveness_csr(
         num_blocks,
         succ_offsets,
@@ -472,8 +467,7 @@ public machine vp_compute_chunk_liveness_with_scratch(
         && num_blocks <= live_in_out.length
         && num_blocks <= pred_masks.length
         && num_blocks <= worklist.length
-        && num_blocks <= in_worklist.length
-{
+        && num_blocks <= in_worklist.length {
     |vp|::compute_chunk_liveness_with_scratch(
         num_blocks,
         succ_masks,
@@ -512,8 +506,7 @@ public machine vp_compute_in_call_cycle_scc_with_scratch(
         && num_blocks <= on_stack.length
         && num_blocks <= dfs_node.length
         && num_blocks <= dfs_next_target.length
-        && num_blocks <= tarjan_stack.length
-{
+        && num_blocks <= tarjan_stack.length {
     |vp|::compute_in_call_cycle_scc_with_scratch(num_blocks, succ_masks, has_call_mask, disc, low, on_stack, dfs_node, dfs_next_target, tarjan_stack)
 }
 
@@ -527,8 +520,7 @@ public machine vp_propagate_module_ymm_dirty_and_foreign_returns_into(
 ) -> bool
     requires functions.length <= may_dirty_ymm.length
     requires functions.length <= returns_to_foreign.length
-    requires functions.length <= has_internal_caller.length
-{
+    requires functions.length <= has_internal_caller.length {
     |vz|::propagate_module_ymm_dirty_and_foreign_returns_into(functions, edges, has_execution_contracts, may_dirty_ymm, returns_to_foreign, has_internal_caller)
 }
 
@@ -550,8 +542,7 @@ public machine vp_propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
     requires functions.length <= scratch_counts.length
     requires functions.length < scratch_offsets.length
     requires edges.length <= scratch_targets.length
-    requires functions.length <= scratch_worklist.length
-{
+    requires functions.length <= scratch_worklist.length {
     |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         functions,
         edges,
@@ -575,8 +566,7 @@ public machine vp_insert_late_vzeroupper_block_with_settlements_into(
     pos_map: @mutable [u32]
 ) -> |vz|::VzeroupperSliceResult
     requires pos_map.length > input_items.length
-    ensures result.instruction_count <= out_items.length
-{
+    ensures result.instruction_count <= out_items.length {
     |vz|::insert_late_vzeroupper_block_with_settlements_into(input_items, emit_before_return, block_ends_in_return, next_instruction_id, out_items, pos_map)
 }
 
@@ -587,8 +577,7 @@ public machine vp_insert_late_vzeroupper_block_into(
     next_instruction_id: u32,
     out_items: @mutable [|vz|::BlockInstructionItem]
 ) -> |vz|::VzeroupperSliceResult
-    ensures result.instruction_count <= out_items.length
-{
+    ensures result.instruction_count <= out_items.length {
     |vz|::insert_late_vzeroupper_block_into(input_items, emit_before_return, block_ends_in_return, next_instruction_id, out_items)
 }
 
@@ -604,8 +593,7 @@ public machine vp_fuse_movemask_bitwise_block_into(
     fused_sites_scratch: @mutable [|vz|::FusedRewriteSite],
     out_items: @mutable [|vz|::BlockInstructionItem]
 ) -> |vz|::MovemaskFusionSliceResult
-    ensures result.instruction_count <= out_items.length
-{
+    ensures result.instruction_count <= out_items.length {
     |vz|::fuse_movemask_bitwise_block_into(
         input_items,
         supports_vec_or,

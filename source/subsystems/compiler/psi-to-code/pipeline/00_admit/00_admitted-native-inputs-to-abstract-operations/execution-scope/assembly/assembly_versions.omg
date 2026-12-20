@@ -77,8 +77,7 @@ machine all_ops_are_int_const(
     i: u64
 ) -> bool
     requires i <= ops.length
-    terminates by ops.length - i
-{
+    terminates by ops.length - i {
     match i < ops.length {
         false -> true,
         _ ->
@@ -112,8 +111,7 @@ machine find_incoming(
     i: u64
 ) -> OptVersion
     requires len <= incoming.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     match i < len {
         false -> OptVersion { found: false, version: empty_ver() },
         _ ->
@@ -130,8 +128,7 @@ machine find_const_def(
     i: u64
 ) -> OptVersion
     requires i <= ops.length
-    terminates by ops.length - i
-{
+    terminates by ops.length - i {
     match i < ops.length {
         false -> OptVersion { found: false, version: empty_ver() },
         _ -> {
@@ -168,8 +165,7 @@ machine observe_register_value(
     incoming_len: u64,
     block_ops: @[AsmOpDesc]
 ) -> ObserveOutcome
-    requires incoming_len <= incoming.length
-{
+    requires incoming_len <= incoming.length {
     match view_id != result_view {
         true -> ObserveOutcome { status: VER_ERR_WORKING_REGISTER, version: empty_ver() },
         _ -> {
@@ -234,8 +230,7 @@ machine fill_adjacent_bindings(
         && regs.length <= arrived.length
         && i <= regs.length
         && out_count <= out_versions.length
-    terminates by regs.length - i
-{
+    terminates by regs.length - i {
     match i < regs.length {
         false -> AdjacentFillResult {
                 status: VER_OK,
@@ -329,8 +324,7 @@ machine copy_incoming_loop(
     i: u64
 )
     requires len <= dst.length && len <= src.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     match i < len {
         false -> {},
         _ -> {
@@ -357,8 +351,7 @@ machine derive_blocks_loop(
     requires incoming_len <= incoming.length && out_count <= out_versions.length && index <=
     blocks.length
     terminates by
-    blocks.length - index
-{
+    blocks.length - index {
     match index < blocks.length {
         false -> DeriveVersionsResult { status: VER_OK, count: out_count },
         _ -> {

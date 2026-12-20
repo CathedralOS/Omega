@@ -99,8 +99,7 @@ public machine domain_constraint_has_const_argument(
         cursor: u64
     ) -> bool
         requires cursor <= kinds.length
-        terminates by kinds.length - cursor
-    {
+        terminates by kinds.length - cursor {
         transition cursor >= kinds.length {
             true -> false,
             false -> {
@@ -128,8 +127,7 @@ public machine classify_closed_application_work(
     owner_is_valid: bool,
     arguments: @[ClosedArgumentRow]
 ) -> ClosedApplicationWorkPlan
-    requires arguments.length <= 1048576u64
-{
+    requires arguments.length <= 1048576u64 {
     match is_universe_sort {
         true ->
             match arguments.length == 1u64 {
@@ -162,8 +160,7 @@ public machine classify_closed_application_work(
         requires arguments.length <= 1048576u64
         requires owner_count <= 1048576u32
         requires demand_count <= 1048576u32
-        terminates by arguments.length - cursor
-    {
+        terminates by arguments.length - cursor {
         transition cursor >= arguments.length {
             true ->
                 match !has_past_frontier {
@@ -264,8 +261,7 @@ public machine resolve_builtin_const_carrier(
         cursor: u64
     ) -> ResolvedBuiltinCarrier
         requires cursor <= slots.length
-        terminates by slots.length - cursor
-    {
+        terminates by slots.length - cursor {
         transition cursor >= slots.length {
             true -> ResolvedBuiltinCarrier {
                     kind: carrier_builtin_kind,

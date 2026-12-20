@@ -37,8 +37,7 @@ public machine join_match_arm_types(
         has_anonymous: bool
     ) -> TypeJoinResult
         requires index <= arms.length
-        terminates by arms.length - index
-    {
+        terminates by arms.length - index {
         transition index == arms.length {
             true ->
                 match has_anonymous && !declared_is_numeric {

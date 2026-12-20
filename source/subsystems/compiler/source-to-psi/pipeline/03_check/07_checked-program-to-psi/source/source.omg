@@ -44,8 +44,7 @@ public machine allows_question(
     consent_count: u64,
     question: u64
 ) -> bool
-    requires consent_count <= sorted_consent.length
-{
+    requires consent_count <= sorted_consent.length {
     |sel|::allows_question(selections_meta, artifact_custody_lo, artifact_custody_hi, sorted_consent, consent_count, question)
 }
 
@@ -64,8 +63,7 @@ public machine allows_supplied_library(
 ) -> bool
     requires consent_count <= sorted_consent.length
     requires question_count <= questions.length
-    requires declaration_count <= declarations.length
-{
+    requires declaration_count <= declarations.length {
     |sel|::allows_supplied_library(
         selections_meta,
         artifact_custody_lo,
@@ -105,8 +103,7 @@ public machine admit_captured_execution(
     requires descriptor_count <= descriptors.length
     requires question_count <= questions.length
     requires consent_count <= sorted_consent.length
-    requires call_count <= calls.length
-{
+    requires call_count <= calls.length {
     |sel|::admit_captured_execution(
         selections_meta,
         artifact_custody_lo,

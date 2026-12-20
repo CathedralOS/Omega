@@ -68,8 +68,7 @@ public machine flat_map_get(
         span: u64
     ) -> OptU64
         requires lo <= rows.length && span <= rows.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -110,8 +109,7 @@ public machine flat_map_is_strictly_sorted(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 transition rows[i - 1u64].key >= rows[i].key {
@@ -133,8 +131,7 @@ public machine flat_map_insert(
     value: u64
 ) -> FlatMapInsertResult
     requires count <= rows.length
-    ensures result.new_count <= rows.length
-{
+    ensures result.new_count <= rows.length {
     transition count == 0u64 {
         true -> {
             transition rows.length == 0u64 {
@@ -249,8 +246,7 @@ public machine flat_map_insert(
     ) -> u64
         requires low_index <= upper_bound && upper_bound <= buf.length && remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             false -> low_index,
             true -> {
@@ -282,8 +278,7 @@ public machine flat_map_insert(
         cursor: u64
     )
         requires insert_index <= cursor && cursor < buf.length
-        terminates by cursor - insert_index
-    {
+        terminates by cursor - insert_index {
         transition cursor > insert_index {
             false -> {},
             true -> {
@@ -302,8 +297,7 @@ public machine flat_set_insert(
     key: u64
 ) -> FlatSetInsertResult
     requires count <= items.length
-    ensures result.new_count <= items.length
-{
+    ensures result.new_count <= items.length {
     transition count == 0u64 {
         true -> {
             transition items.length == 0u64 {
@@ -365,8 +359,7 @@ public machine flat_set_insert(
     ) -> u64
         requires low_index <= upper_bound && upper_bound <= buf.length && remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             false -> low_index,
             true -> {
@@ -398,8 +391,7 @@ public machine flat_set_insert(
         cursor: u64
     )
         requires insert_index <= cursor && cursor < buf.length
-        terminates by cursor - insert_index
-    {
+        terminates by cursor - insert_index {
         transition cursor > insert_index {
             false -> {},
             true -> {
@@ -415,8 +407,7 @@ machine loop_memory_accesses_valid(
     i: u64
 ) -> bool
     requires i <= accesses.length
-    terminates by accesses.length - i
-{
+    terminates by accesses.length - i {
     transition i < accesses.length {
         true -> {
             let acc: LoopMemoryAccess = accesses[i];
@@ -460,8 +451,7 @@ public machine check_loop_fusion_legality(
         i: u64
     ) -> u8
         requires i <= a1.length
-        terminates by a1.length - i
-    {
+        terminates by a1.length - i {
         transition i < a1.length {
             true -> {
                 transition !check_against_l2(a1[i], a2, 0u64) {
@@ -479,8 +469,7 @@ public machine check_loop_fusion_legality(
         j: u64
     ) -> bool
         requires j <= a2.length
-        terminates by a2.length - j
-    {
+        terminates by a2.length - j {
         transition j < a2.length {
             true -> {
                 let acc2: LoopMemoryAccess = a2[j];
@@ -597,8 +586,7 @@ public machine resolve_binding_chain(
         l1_entry: @[FlatMapRow],
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> cur_id,
             true -> {
@@ -685,8 +673,7 @@ public machine check_structural_params_alias_free(
         left_index: u64
     ) -> bool
         requires left_index <= roots.length
-        terminates by roots.length - left_index
-    {
+        terminates by roots.length - left_index {
         transition left_index < roots.length {
             false -> true,
             true -> {
@@ -704,8 +691,7 @@ public machine check_structural_params_alias_free(
         right_index: u64
     ) -> bool
         requires right_index <= roots.length
-        terminates by roots.length - right_index
-    {
+        terminates by roots.length - right_index {
         transition right_index < roots.length {
             false -> false,
             true -> {
@@ -749,8 +735,7 @@ public machine check_bridge_hoist_operands_ok(
         defs: @[FlatMapRow]
     ) -> bool
         requires val_index <= values.length
-        terminates by values.length - val_index
-    {
+        terminates by values.length - val_index {
         transition val_index < values.length {
             false -> true,
             true -> {
@@ -803,8 +788,7 @@ machine find_live_forward_loop(
 ) -> u64
     requires scan_index <= entry_count && entry_count <= entries.length
     ensures result <= entry_count
-    terminates by entry_count - scan_index
-{
+    terminates by entry_count - scan_index {
     transition scan_index < entry_count {
         true ->
             match entries[scan_index].root_place == root_place {
@@ -824,8 +808,7 @@ machine collect_b1_writes_loop(
 ) -> CollectWritesResult
     requires op_index <= b1_count && b1_count <= b1_ops.length && entry_count <= entries.length
     ensures result.count <= entries.length
-    terminates by b1_count - op_index
-{
+    terminates by b1_count - op_index {
     transition op_index < b1_count {
         true -> {
             let row: BodyOpForwardingRow = b1_ops[op_index];
@@ -890,8 +873,7 @@ machine scan_b2_forwarding_loop(
     requires live_count <= live_entries.length
     requires fwd_count <= out_forwarded.length && skip_count <= out_skipped_indices.length
     ensures result.forwarded_count <= out_forwarded.length && result.skipped_count <= out_skipped_indices.length
-    terminates by b2_count - op_index
-{
+    terminates by b2_count - op_index {
     transition op_index < b2_count {
         true -> {
             let row: BodyOpForwardingRow = b2_ops[op_index];
@@ -1006,8 +988,7 @@ machine body_ops_valid(
     op_index: u64
 ) -> bool
     requires op_index <= count && count <= ops.length
-    terminates by count - op_index
-{
+    terminates by count - op_index {
     transition op_index < count {
         true -> {
             transition ops[op_index].op_kind <= BODY_OP_WRITE_OTHER {
@@ -1033,8 +1014,7 @@ public machine plan_body2_ssa_forwarding_into(
     out_forwarded: @mutable [ForwardedPair],
     out_skipped_indices: @mutable [u64]
 ) -> SsaForwardingSummary
-    ensures result.forwarded_count <= out_forwarded.length && result.skipped_count <= out_skipped_indices.length
-{
+    ensures result.forwarded_count <= out_forwarded.length && result.skipped_count <= out_skipped_indices.length {
     transition b1_count > b1_ops.length || b2_count > b2_ops.length || !body_ops_valid(b1_ops, b1_count, 0u64) || !body_ops_valid(b2_ops, b2_count, 0u64) {
         true -> SsaForwardingSummary { forwarded_count: 0u64, skipped_count: 0u64, valid: false },
         _ -> {
@@ -1068,8 +1048,7 @@ public machine plan_body2_ssa_forwarding(
     l2_iv_next: u64
 ) -> SsaForwardingPlan
     requires b1_count <= MAX_LOOP_OPS
-    requires b2_count <= MAX_LOOP_OPS
-{
+    requires b2_count <= MAX_LOOP_OPS {
     mutable plan: SsaForwardingPlan;
     mutable live_entries: [LiveForwardEntry; 16];
     let summary: SsaForwardingSummary = plan_body2_ssa_forwarding_into(
@@ -1139,8 +1118,7 @@ public machine check_cross_loop_dependence_flat_map(
         entry_count: u64
     ) -> u64
         requires access_index <= accesses.length && entry_count <= flags_map.length
-        terminates by accesses.length - access_index
-    {
+        terminates by accesses.length - access_index {
         transition access_index < accesses.length {
             false -> entry_count,
             true -> {
@@ -1166,8 +1144,7 @@ public machine check_cross_loop_dependence_flat_map(
         loop1_flags: @[FlatMapRow]
     ) -> u8
         requires access_index <= accesses.length
-        terminates by accesses.length - access_index
-    {
+        terminates by accesses.length - access_index {
         transition access_index < accesses.length {
             false -> FUSE_OK,
             true -> {
@@ -1304,8 +1281,7 @@ machine flat_set_strictly_sorted(
     items: @[u64],
     count: u64
 ) -> bool
-    requires count <= items.length
-{
+    requires count <= items.length {
     match count <= 1u64 {
         true -> true,
         false -> step(items, count, 1u64)
@@ -1317,8 +1293,7 @@ machine flat_set_strictly_sorted(
         idx: u64
     ) -> bool
         requires count <= items.length && idx >= 1u64 && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> true,
             true ->
@@ -1336,8 +1311,7 @@ public machine flat_set_contains(
     count: u64,
     key: u64
 ) -> bool
-    requires count <= items.length
-{
+    requires count <= items.length {
     match flat_set_strictly_sorted(items, count) {
         false -> false,
         true -> bsearch(items, 0u64, count, key)
@@ -1350,8 +1324,7 @@ public machine flat_set_contains(
         key: u64
     ) -> bool
         requires lo <= hi && hi <= items.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             false -> false,
             true -> {
@@ -1430,8 +1403,7 @@ public machine check_tail_chain_fusion_legality(
         idx: u64
     ) -> bool
         requires idx <= callers.length
-        terminates by callers.length - idx
-    {
+        terminates by callers.length - idx {
         transition idx < callers.length {
             false -> true,
             true ->
@@ -1449,8 +1421,7 @@ public machine check_tail_chain_fusion_legality(
         used_count: u64
     ) -> bool
         requires idx <= args.length && used_count <= used_set.length
-        terminates by args.length - idx
-    {
+        terminates by args.length - idx {
         transition idx < args.length {
             false -> true,
             true -> {
@@ -1493,8 +1464,7 @@ public machine mark_dead_pure_b2_ops(
         remaining: u64
     ) -> bool
         requires ops.length == skip_flags.length && remaining <= ops.length && live_count <= live_scratch.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> true,
             true -> {

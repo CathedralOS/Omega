@@ -10,8 +10,7 @@ public trait SpinObservationsAndHelpersTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -84,8 +83,7 @@ machine empty_obs_block(
 
 public machine test_scalar_expression_dag_evaluation_and_traps()
     satisfies SpinObservationsAndHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s0: |seh|::ExprStep = empty_step();
     let r0: |seh|::CellReading = empty_reading();
 
@@ -240,8 +238,7 @@ public machine test_scalar_expression_dag_evaluation_and_traps()
 
 public machine test_scalar_helper_inlining_and_cycle_rollback()
     satisfies SpinObservationsAndHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let m0: |seh|::HelperMachineSpec = empty_helper_machine();
     let b0: |seh|::HelperBlockSpec = empty_helper_block();
 
@@ -405,8 +402,7 @@ public machine test_scalar_helper_inlining_and_cycle_rollback()
 
 public machine test_retry_observation_dag_and_word_merge()
     satisfies SpinObservationsAndHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b0: |ror|::ObsBlockRow = empty_obs_block();
 
     // Case 1: Entry trampoline (0 -> 1), single-block retry header 1 (Cond -> back to 1 or exit 2 outside retry region {1})
@@ -635,8 +631,7 @@ machine chain_jump_block(
 
 public machine test_retry_dag_rejects_full_16_block_cycle_and_oob_successors()
     satisfies SpinObservationsAndHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b0: |ror|::ObsBlockRow = empty_obs_block();
 
     // All 16 blocks reachable: 0 -> 1 -> ... -> 14 -> Cond(15, 0), 15 -> Jump(14).
@@ -738,8 +733,7 @@ public machine test_retry_dag_rejects_full_16_block_cycle_and_oob_successors()
 
 public machine test_scalar_expressions_fail_closed_on_unknown_tags_and_step_len()
     satisfies SpinObservationsAndHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s0: |seh|::ExprStep = empty_step();
     let r0: |seh|::CellReading = empty_reading();
     let cells_ok: [|seh|::CellReading; 8] = [
@@ -869,8 +863,7 @@ public machine test_scalar_expressions_fail_closed_on_unknown_tags_and_step_len(
 
 public machine test_wired_spin_observations_and_helpers_entrypoints()
     satisfies SpinObservationsAndHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tag_a: |ror|::WordTag;
     tag_a.kind = 1u64;
     tag_a.id = 2u64;
@@ -886,8 +879,7 @@ public machine test_wired_spin_observations_and_helpers_entrypoints()
 
 public machine test_scalar_expressions_and_helpers_unbounded_slices()
     satisfies SpinObservationsAndHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. evaluate_expressions_slice over 32 steps (> 16 legacy cap): 10 + 31 * 2 = 72.
     let cells: [|seh|::CellReading; 1] = [|seh|::CellReading { status: |seh|::RES_OK, value: 10u64 }];
     let params: [|seh|::CellReading; 0] = [];
@@ -990,8 +982,7 @@ public machine test_scalar_expressions_and_helpers_unbounded_slices()
         limit: u64
     )
         requires idx >= 1u64 && idx <= limit && limit <= steps.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx >= limit {
             true -> {},
             false -> {
@@ -1017,8 +1008,7 @@ public machine test_scalar_expressions_and_helpers_unbounded_slices()
     )
         requires m_total <= 12u64 && m_total <= machines.length && m_idx <= m_total &&
         blocks.length == 48u64
-        terminates by m_total - m_idx
-    {
+        terminates by m_total - m_idx {
         match m_idx >= m_total {
             true -> {},
             false -> {
@@ -1107,8 +1097,7 @@ public machine test_scalar_expressions_and_helpers_unbounded_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         match idx >= buf.length {
             true -> {},
             false -> {
@@ -1121,8 +1110,7 @@ public machine test_scalar_expressions_and_helpers_unbounded_slices()
 
 public machine test_retry_observation_region_unbounded_slices()
     satisfies SpinObservationsAndHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72-block graph:
     // - block 0: empty trampoline Jump(1)
     // - blocks 1..=68: Cond(i + 1, 69) (block 1 has atomic load; block 69 receives indegree 69 > 64)
@@ -1263,8 +1251,7 @@ public machine test_retry_observation_region_unbounded_slices()
     )
         requires idx >= 1u64 && idx <= sink && sink <
         blocks.length
-        terminates by sink - idx
-    {
+        terminates by sink - idx {
         match idx >= sink {
             true -> {},
             false -> {
@@ -1289,8 +1276,7 @@ public machine test_retry_observation_region_unbounded_slices()
         val: bool
     )
         requires idx <= limit && limit <= buf.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx >= limit {
             true -> {},
             false -> {
@@ -1306,8 +1292,7 @@ public machine test_retry_observation_region_unbounded_slices()
         val: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         match idx >= buf.length {
             true -> {},
             false -> {

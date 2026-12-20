@@ -52,8 +52,7 @@ machine check_structural_types_ordered(
 ) -> bool
     requires i <= count
     requires count <= types.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> true,
         false ->
@@ -79,8 +78,7 @@ machine find_structural_type(
 ) -> FindRow
     requires low_index <= types.length
     requires remaining_span <= types.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> FindRow { found: false, index: 0u64 },
         false -> {
@@ -119,8 +117,7 @@ machine has_earlier_duplicate_carrier(
 ) -> bool
     requires j <= limit
     requires limit <= sources.length
-    terminates by limit - j
-{
+    terminates by limit - j {
     match j >= limit {
         true -> false,
         false -> {
@@ -140,8 +137,7 @@ machine check_unique_carriers(
 ) -> bool
     requires i <= count
     requires count <= sources.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> true,
         false -> {
@@ -162,8 +158,7 @@ machine sources_contain_carrier(
 ) -> bool
     requires i <= count
     requires count <= sources.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> false,
         false -> {
@@ -189,8 +184,7 @@ machine validate_sources_loop(
     requires source_count <= sources.length
     requires type_count <= types.length
     requires binder_count <= generic_binders.length
-    terminates by source_count - i
-{
+    terminates by source_count - i {
     match i >= source_count {
         true -> GENERIC_OK,
         false -> {
@@ -234,8 +228,7 @@ machine verify_all_type_params_backed(
     requires i <= type_count
     requires type_count <= types.length
     requires source_count <= sources.length
-    terminates by type_count - i
-{
+    terminates by type_count - i {
     match i >= type_count {
         true -> true,
         false -> {
@@ -262,8 +255,7 @@ public machine validate_generic_storage(
 ) -> u8
     requires type_count <= types.length
     requires source_count <= sources.length
-    requires binder_count <= generic_binders.length
-{
+    requires binder_count <= generic_binders.length {
     match !check_structural_types_ordered(0u64, type_count, types) {
         true -> GENERIC_ERR_UNORDERED_TYPES,
         false ->

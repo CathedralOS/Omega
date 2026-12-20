@@ -24,8 +24,7 @@ machine slices_equal_loop(
     requires previous_start <= arena.length
     requires count <= arena.length - previous_start
     requires count <= incoming.length
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset < count {
         false -> true,
         true ->
@@ -47,8 +46,7 @@ machine copy_into_arena_loop(
     requires destination_start <= arena.length
     requires count <= arena.length - destination_start
     requires count <= incoming.length
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset < count {
         false -> {},
         true -> {
@@ -74,8 +72,7 @@ public machine update_span_in_place_or_alloc(
     requires previous.len <= arena_len - previous.start
     requires previous.len <= arena.length - previous.start
     requires incoming_len <= incoming.length
-    requires previous.len == incoming_len || incoming_len <= arena.length - arena_len
-{
+    requires previous.len == incoming_len || incoming_len <= arena.length - arena_len {
     match previous.len == incoming_len {
         true -> {
             let same: bool = slices_equal_loop(arena, previous.start, incoming, 0u64, incoming_len);
@@ -122,8 +119,7 @@ public machine snapshot_span_fast(
     ensures result.arena_len <= arena.length
     ensures result.span.len == source.len
     ensures source.len == 0u64 || result.span.start == arena_len
-    ensures source.len != 0u64 || result.span.start == 0u64
-{
+    ensures source.len != 0u64 || result.span.start == 0u64 {
     match source.len == 0u64 {
         true -> SpanUpdateResult {
                 span: SpanSlice { start: 0u64, len: 0u64 },
@@ -153,8 +149,7 @@ machine copy_within_arena_loop(
     requires count <= arena.length - source_start
     requires destination_start <= arena.length
     requires count <= arena.length - destination_start
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset < count {
         false -> {},
         true -> {
@@ -173,8 +168,7 @@ public machine find_capture_position_loop(
 ) -> u64
     requires position <= count
     requires count <= captures.length
-    terminates by count - position
-{
+    terminates by count - position {
     match position < count {
         false -> count,
         true ->

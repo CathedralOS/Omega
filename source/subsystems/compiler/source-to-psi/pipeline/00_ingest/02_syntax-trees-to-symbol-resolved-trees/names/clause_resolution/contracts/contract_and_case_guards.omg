@@ -63,8 +63,7 @@ machine collect_case_worklist_step(
 ) -> u64
     requires stack_len <= stack.length && out_len <= out.length
     ensures result <= out.length
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 {
         true -> out_len,
         false -> {
@@ -128,8 +127,7 @@ public machine collect_and_case_selections(
     stack: @mutable [u64],
     out: @mutable [CaseSelectionRow]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match stack.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -151,8 +149,7 @@ machine same_case_subject_step(
     right_idx: u64,
     steps: u64
 ) -> bool
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> false,
         false -> {
@@ -244,8 +241,7 @@ machine select_guarded_variant_step(
     found_variant: u32
 ) -> u32
     requires selection_len <= selections.length && idx <= selection_len
-    terminates by selection_len - idx
-{
+    terminates by selection_len - idx {
     match idx >= selection_len {
         true -> found_variant,
         false -> {
@@ -278,8 +274,7 @@ public machine select_guarded_case_variant(
     selection_len: u64,
     receiver_idx: u64
 ) -> u32
-    requires selection_len <= selections.length
-{
+    requires selection_len <= selections.length {
     match selection_len == 0u64 {
         true -> CLAUSE_SYMBOL_INVALID,
         false -> select_guarded_variant_step(exprs, selections, selection_len, receiver_idx, 0u64, CLAUSE_SYMBOL_INVALID)
@@ -294,8 +289,7 @@ machine resolve_lexical_subject_step(
     found_symbol: u32
 ) -> LexicalSubjectResult
     requires idx <= locals.length
-    terminates by locals.length - idx
-{
+    terminates by locals.length - idx {
     match idx >= locals.length {
         true -> {
             match match_count == 0u64 {
@@ -349,8 +343,7 @@ machine contains_hash_step(
     idx: u64
 ) -> bool
     requires idx <= hashes.length
-    terminates by hashes.length - idx
-{
+    terminates by hashes.length - idx {
     match idx >= hashes.length {
         true -> false,
         false -> {

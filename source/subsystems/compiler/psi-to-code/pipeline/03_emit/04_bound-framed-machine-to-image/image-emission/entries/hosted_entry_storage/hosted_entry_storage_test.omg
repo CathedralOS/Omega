@@ -8,16 +8,14 @@ public trait HostedEntryStorageTests {
 }
 
 public machine run_hosted_entry_storage_test<const Test: HostedEntryStorageTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_hosted_entry_placement_and_alignment()
     satisfies HostedEntryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let recipes: [|hes|::PrivateRamRecipe; 2] = [
         |hes|::PrivateRamRecipe {
             alignment: 64u64,
@@ -63,8 +60,7 @@ public machine test_hosted_entry_placement_and_alignment()
 
 public machine test_hosted_entry_rejects_bad_alignment_demand_and_bss_mismatch()
     satisfies HostedEntryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Non-power-of-two alignment fails closed
     let bad_recipes: [|hes|::PrivateRamRecipe; 1] = [|hes|::PrivateRamRecipe { alignment: 24u64, contents_bytes: 16u64, observation_header_bytes: 8u64 }];
     mutable placements: [|hes|::PrivateRamPlacement; 1];
@@ -111,8 +107,7 @@ public machine test_hosted_entry_rejects_bad_alignment_demand_and_bss_mismatch()
 
 public machine test_hosted_entry_placement_and_alignment_soa()
     satisfies HostedEntryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let aligns: [u64; 2] = [64u64, 32u64];
     let contents: [u64; 2] = [128u64, 40u64];
     let headers: [u64; 2] = [24u64, 16u64];

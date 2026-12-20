@@ -37,8 +37,7 @@ public data FileQualifierHit [copy] {
 
 public machine product_operand_name_default(
 ) -> ProductOperandName
-    reaches none
-{
+    reaches none {
     let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
     ProductOperandName {
         text: |cu|::TextSpan { start: 0u64, len: 0u64 },
@@ -55,8 +54,7 @@ public machine product_operand_name_default(
 
 public machine product_static_operand_default(
 ) -> ProductStaticOperand
-    reaches none
-{
+    reaches none {
     let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
     ProductStaticOperand {
         authored_selection: 0xffffffffu32,
@@ -75,8 +73,7 @@ public machine parse_file_qualifier_alias(
     text: @[u8]
 ) -> |cu|::TextSpan
     ensures result.start <= 1u64 && result.len <= text.length
-    reaches none
-{
+    reaches none {
     transition text.length >= 3u64 && text[0] == 124u8 {
         true -> find_close(text, 1u64),
         _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
@@ -89,8 +86,7 @@ public machine parse_file_qualifier_alias(
         requires idx >= 1u64 && idx <= text.length
         ensures result.start <= 1u64 && result.len <= text.length
         reaches none
-        terminates by text.length - idx
-    {
+        terminates by text.length - idx {
         transition idx < text.length {
             true ->
                 match text[idx] == 124u8 {
@@ -124,8 +120,7 @@ machine span_bytes_eq(
     a: |cu|::TextSpan,
     b: |cu|::TextSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.len == b.len && a.start <= MAX_TEXT_POOL && a.len <= MAX_TEXT_POOL && a.start + a.len <= pool.length && b.start <= MAX_TEXT_POOL && b.len <= MAX_TEXT_POOL
             && b.start + b.len <= pool.length {
         true -> cmp(pool, a.start, b.start, a.len, 0u64),
@@ -146,8 +141,7 @@ machine span_bytes_eq(
             && a_start + len <= pool.length
             && b_start + len <= pool.length
         reaches none
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition {
             idx >= len -> true,
             pool[a_start + idx] != pool[b_start + idx] -> false,
@@ -162,8 +156,7 @@ public machine collect_file_qualifiers(
     text_pool: @[u8],
     out: @mutable [FileQualifierHit]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     scan(names, text_pool, out, 0u64, 0u64)
 
     machine already_seen(
@@ -175,8 +168,7 @@ public machine collect_file_qualifiers(
         pos: u64
     ) -> bool
         requires count <= out.length && pos <= count
-        terminates by count - pos
-    {
+        terminates by count - pos {
         transition pos < count {
             true -> {
                 let hit: FileQualifierHit = out[pos];
@@ -198,8 +190,7 @@ public machine collect_file_qualifiers(
     ) -> u64
         requires idx <= names.length && written <= out.length
         ensures result <= out.length
-        terminates by names.length - idx
-    {
+        terminates by names.length - idx {
         transition idx < names.length && written < out.length {
             true -> {
                 let name: ProductOperandName = names[idx];
@@ -237,8 +228,7 @@ public machine authored_operand_span(
     expression_spans: @[|st|::SourceSpan],
     match_arm_spans: @[|st|::SourceSpan]
 ) -> |st|::SourceSpan
-    reaches none
-{
+    reaches none {
     let end1: u64 = scan_names(leading, names, 0u64, leading.span.end);
     let end2: u64 = scan_spans(leading, expression_spans, 0u64, end1);
     let end3: u64 = scan_spans(leading, match_arm_spans, 0u64, end2);
@@ -249,8 +239,7 @@ public machine authored_operand_span(
         span: |st|::SourceSpan,
         cur_end: u64
     ) -> u64
-        reaches none
-    {
+        reaches none {
         match span.source_id.index == leading.source_id.index && span.span.start >= leading.span.start && span.span.end > cur_end {
             true -> span.span.end,
             _ -> cur_end
@@ -265,8 +254,7 @@ public machine authored_operand_span(
     ) -> u64
         requires idx <= names.length
         reaches none
-        terminates by names.length - idx
-    {
+        terminates by names.length - idx {
         transition idx < names.length {
             true -> scan_names(leading, names, idx + 1u64, extend_end(leading, names[idx].source_span, cur_end)),
             _ -> cur_end
@@ -281,8 +269,7 @@ public machine authored_operand_span(
     ) -> u64
         requires idx <= spans.length
         reaches none
-        terminates by spans.length - idx
-    {
+        terminates by spans.length - idx {
         transition idx < spans.length {
             true -> scan_spans(leading, spans, idx + 1u64, extend_end(leading, spans[idx], cur_end)),
             _ -> cur_end

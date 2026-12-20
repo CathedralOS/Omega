@@ -22,8 +22,7 @@ public machine seed(
     needed: bool
 ) -> bool
     requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition slot < count {
         false -> needed,
         true -> {
@@ -64,8 +63,7 @@ public machine check(
     waits: @mutable Waiting,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
-    requires count <= |ir|::MAX_LOWERED_MACHINES
-{
+    requires count <= |ir|::MAX_LOWERED_MACHINES {
     mutable scratch: Scratch;
     // Each changing pass loses at least one of the two bits on one
     // machine. One final pass observes convergence.
@@ -84,8 +82,7 @@ machine converge(
     budget: u64
 ) -> bool
     requires count <= |ir|::MAX_LOWERED_MACHINES
-    terminates by budget
-{
+    terminates by budget {
     let blocks: u64 = program.block_count as u64;
     transition {
         budget == 0 || blocks > |ir|::MAX_LOWERED_BLOCKS -> false,
@@ -106,8 +103,7 @@ machine converge(
         requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES
         requires
         blocks <= |ir|::MAX_LOWERED_BLOCKS
-        terminates by count - slot
-    {
+        terminates by count - slot {
         transition slot < count {
             false -> changed,
             true -> {
@@ -141,8 +137,7 @@ machine verify(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition slot < count {
         false -> {},
         true -> {
@@ -178,8 +173,7 @@ machine fill(
     scratch: @mutable Scratch
 ) -> bool
     requires index <= count && count <= |ir|::MAX_LOWERED_BLOCKS
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true -> {
@@ -235,8 +229,7 @@ machine loop_target(
     index: u64,
     end: u64
 ) -> u32
-    requires index < |ir|::MAX_LOWERED_BLOCKS
-{
+    requires index < |ir|::MAX_LOWERED_BLOCKS {
     let caller: u64 = graph.tail_callers[index] as u64;
     transition {
         caller == 0 || caller > graph.component.length || end == 0 || end > graph.callees.length -> 0,
@@ -276,8 +269,7 @@ machine body_mask(
     remaining: u64,
     mask: u8
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> mask,
         at >= program.insts.length -> 4,

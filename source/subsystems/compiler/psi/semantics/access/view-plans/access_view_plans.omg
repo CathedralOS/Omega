@@ -92,6 +92,7 @@ public data BoundarySigDesc [copy] {
 
 public data AccessViewInputKey [copy] {
     machine: u64;
+
     runtime_position: u32;
 }
 
@@ -116,8 +117,7 @@ public machine access_view_matches_lifecycle(
 machine popcount16(
     mask: u64
 ) -> u64
-    ensures result <= 510u64
-{
+    ensures result <= 510u64 {
     let m0: u64 = mask & 65535u64;
     let m1: u64 = (m0 & 21845u64) + ((m0 >> 1u64) & 21845u64);
     let m2: u64 = (m1 & 13107u64) + ((m1 >> 2u64) & 13107u64);
@@ -128,8 +128,7 @@ machine popcount16(
 machine unseen64(
     mask: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let pc: u64 = popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64) + popcount16((mask >> 32u64) & 65535u64) + popcount16((mask >> 48u64) & 65535u64);
     match pc <= 64u64 {
         true -> 64u64 - pc,
@@ -143,8 +142,7 @@ machine clear_bools(
     idx: u64
 )
     requires count <= flags.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             flags[idx] = false;
@@ -165,8 +163,7 @@ public machine access_field_leaf_with_scratch(
     init_accessor: u64,
     visited: @mutable [bool]
 ) -> FieldLeafResult
-    requires num_types <= types.length && num_types <= visited.length
-{
+    requires num_types <= types.length && num_types <= visited.length {
     clear_bools(visited, num_types, 0u64);
     walk(types, num_types, init_is_scalar, init_scalar_tag, init_structural_id, init_accessor, visited, num_types)
 
@@ -193,8 +190,7 @@ public machine access_field_leaf_with_scratch(
         remaining: u64
     ) -> FieldLeafResult
         requires num_types <= types.length && num_types <= visited.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 || accessor < 1u64 {
             true -> err_res(LEAF_ERR_ACCESSOR_MISSING),
             _ -> {
@@ -300,8 +296,7 @@ public machine access_field_leaf(
     init_structural_id: u64,
     init_accessor: u64
 ) -> FieldLeafResult
-    requires num_types <= MAX_TYPES && num_types <= types.length
-{
+    requires num_types <= MAX_TYPES && num_types <= types.length {
     mutable visited: [bool; 64];
     access_field_leaf_with_scratch(types, num_types, init_is_scalar, init_scalar_tag, init_structural_id, init_accessor, @mutable visited[..])
 }
@@ -314,8 +309,7 @@ public machine contains_accessor_leaf_with_scratch(
     leaf: u64,
     visited: @mutable [bool]
 ) -> bool
-    requires num_types <= types.length && num_types <= visited.length
-{
+    requires num_types <= types.length && num_types <= visited.length {
     clear_bools(visited, num_types, 0u64);
     walk(types, num_types, root, leaf, visited, num_types)
 
@@ -328,8 +322,7 @@ public machine contains_accessor_leaf_with_scratch(
         remaining: u64
     ) -> bool
         requires num_types <= types.length && num_types <= visited.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 || cur < 1u64 {
             true -> false,
             _ -> {
@@ -365,8 +358,7 @@ public machine contains_accessor_leaf(
     root: u64,
     leaf: u64
 ) -> bool
-    requires num_types <= MAX_TYPES && num_types <= types.length
-{
+    requires num_types <= MAX_TYPES && num_types <= types.length {
     mutable visited: [bool; 64];
     contains_accessor_leaf_with_scratch(types, num_types, root, leaf, @mutable visited[..])
 }
@@ -378,8 +370,7 @@ public machine is_access_projection_shape_with_scratch(
     root: u64,
     visited: @mutable [bool]
 ) -> bool
-    requires num_types <= types.length && num_types <= visited.length
-{
+    requires num_types <= types.length && num_types <= visited.length {
     clear_bools(visited, num_types, 0u64);
     walk(types, num_types, root, visited, num_types)
 
@@ -391,8 +382,7 @@ public machine is_access_projection_shape_with_scratch(
         remaining: u64
     ) -> bool
         requires num_types <= types.length && num_types <= visited.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 || cur < 1u64 {
             true -> false,
             _ -> {
@@ -425,8 +415,7 @@ public machine is_access_projection_shape(
     num_types: u64,
     root: u64
 ) -> bool
-    requires num_types <= MAX_TYPES && num_types <= types.length
-{
+    requires num_types <= MAX_TYPES && num_types <= types.length {
     mutable visited: [bool; 64];
     is_access_projection_shape_with_scratch(types, num_types, root, @mutable visited[..])
 }
@@ -441,8 +430,7 @@ public machine accessor_signature_matches(
     leaf_scalar_tag: u32,
     leaf_structural_id: u64
 ) -> bool
-    requires num_types <= types.length
-{
+    requires num_types <= types.length {
     match kind > ACCESSOR_SWAP || !boundary.is_callable_role || !boundary.is_normal_return {
         true -> false,
         _ -> {
@@ -515,8 +503,7 @@ public machine validate_input_order(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= inputs.length
-        terminates by inputs.length - i
-    {
+        terminates by inputs.length - i {
         transition i < inputs.length {
             true -> {
                 let prev: AccessViewInputKey = inputs[i - 1u64];
@@ -548,8 +535,7 @@ public machine contains_access_carrier(
     plan_carrier_mask: u64,
     root_id: u64
 ) -> bool
-    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64
-{
+    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 {
     mutable stack: [u64; 64] = [
         0u64,
         0u64,
@@ -636,8 +622,7 @@ public machine contains_access_carrier(
             && len <= children.length - start
             && i <= len
         ensures result.sp <= MAX_TYPES
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let cid: u64 = children[start + i];
@@ -677,8 +662,7 @@ public machine contains_access_carrier(
             && stack.length == MAX_TYPES
             && sp <= MAX_TYPES
             && unseen <= 64u64
-        terminates by 65u64 * unseen + sp
-    {
+        terminates by 65u64 * unseen + sp {
         transition sp > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
@@ -825,8 +809,7 @@ public machine contains_access_carrier_with_scratch(
     ) -> PushChildrenResult
         requires num_types <= visited.length && sp <= stack.length && start <= children.length && len <= children.length - start && i <= len
         ensures result.sp <= stack.length
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             false -> PushChildrenResult { sp: sp, failed: false },
             true -> {
@@ -868,8 +851,7 @@ public machine contains_access_carrier_with_scratch(
         remaining: u64
     ) -> bool
         requires num_types <= types.length && num_types <= plan_carriers.length && num_types <= visited.length && sp <= stack.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition sp > 0u64 {
             false -> false,
             true ->

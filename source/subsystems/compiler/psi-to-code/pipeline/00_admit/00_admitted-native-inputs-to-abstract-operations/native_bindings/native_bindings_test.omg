@@ -8,16 +8,14 @@ public trait NativeBindingsTests {
 public data NativeBindingsTestFn = machine() crashes? Trap;
 
 public machine run_native_bindings_test<const Test: NativeBindingsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -52,8 +50,7 @@ machine sample_supply(
 
 public machine test_native_binding_target_and_contract_normalization()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `a_target_that_is_not_selected_still_refuses_its_invalid_locator`:
     // Windows target with Linux syscall locator must fail closed.
     let win_refused: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(

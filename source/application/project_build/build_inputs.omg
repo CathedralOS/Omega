@@ -37,8 +37,7 @@ public machine admit(
 ) -> Admission
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
-    terminates?
-{
+    terminates? {
     mutable scratch: [u8; 12288];
     let original: Admission = Admission::Selected { entry: prepared };
     transition prepared {
@@ -94,8 +93,7 @@ machine select_main(
     requires start <= path.length && start <= scratch.length
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
-    terminates?
-{
+    terminates? {
     let name: @[u8] = "build.omg";
     let build: Member = match {
         implicit -> {
@@ -129,8 +127,7 @@ machine select_main(
 machine report_error(
     mode: Mode
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match mode {
         Mode::Run -> |err|::ErrorConsole::write("Psi compile FAILED:"),
         _ -> {}
@@ -154,8 +151,7 @@ machine check_members(
     requires root_end <= start && start <= path.length && start <= scratch.length
     requires index <= entries.length
     blocks?
-    terminates?
-{
+    terminates? {
     transition {
         index == entries.length && !selected -> {
             report_error(mode);
@@ -227,8 +223,7 @@ public machine admits_import(
     requires start <= path.length
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     blocks? import_member(inventory, path, start) in Member::File
 }
 
@@ -251,8 +246,7 @@ public machine admits_inventory_name(
         slot: u64
     ) -> bool
         requires slot <= entries.length
-        terminates by entries.length - slot
-    {
+        terminates by entries.length - slot {
         transition slot < entries.length {
             false -> false,
             true -> {
@@ -276,8 +270,7 @@ public machine import_member(
     requires start <= path.length
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition {
         !admits_inventory_name(inventory, @path[start..]) -> Member::Unsupported,
         _ -> blocks? implicit_member(path, start)
@@ -293,8 +286,7 @@ public machine implicit_member(
     requires start <= path.length
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     mutable walk: [u8; 4096];
     transition start > walk.length {
         true -> Member::Unsupported,
@@ -311,8 +303,7 @@ public machine implicit_member(
         limit: u64
     )
         requires index <= limit && limit <= src.length && limit <= dst.length
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             false -> {},
             true -> {
@@ -338,8 +329,7 @@ machine lookup(
     reaches |auth|::FilesystemMetadataQuery
     requires start <= component && component <= pos && pos <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
     blocks?
-    terminates?
-{
+    terminates? {
     let windows: bool = path.length > 0 && path[0] != 47u8;
     transition {
         pos < path.length && path[pos] != 47u8 && !(windows && path[pos] == 92u8) -> blocks? lookup(path, start, component, pos + 1, walk, walk_len),
@@ -383,8 +373,7 @@ machine lookup(
         windows: bool
     ) -> u64
         requires start <= len && len <= walk.length
-        terminates by len - start
-    {
+        terminates by len - start {
         transition len <= start {
             true -> start,
             false -> {
@@ -406,8 +395,7 @@ machine lookup(
         len: u64,
         windows: bool
     ) -> u64
-        requires comp <= src.length && seg_len <= src.length - comp && start <= len && len <= dst.length && dst.length == 4096
-    {
+        requires comp <= src.length && seg_len <= src.length - comp && start <= len && len <= dst.length && dst.length == 4096 {
         transition len > start {
             true -> {
                 transition len < dst.length && seg_len <= dst.length - (len + 1) {
@@ -443,8 +431,7 @@ machine lookup(
             count: u64
         )
             requires offset <= count && comp <= src.length && count <= src.length - comp && out <= dst.length && count <= dst.length - out
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset < count {
                 false -> {},
                 true -> {

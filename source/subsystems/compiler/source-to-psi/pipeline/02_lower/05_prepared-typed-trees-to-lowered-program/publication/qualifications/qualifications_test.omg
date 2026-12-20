@@ -13,8 +13,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_true(
 
 public machine test_establishment_routes_sort_remap_and_duplicate_refusal()
     satisfies Stage05QualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable routes: [|r|::EstablishmentRouteRow; 3] = [
         |r|::EstablishmentRouteRow {
             kind: |r|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
@@ -137,8 +134,7 @@ public machine test_establishment_routes_sort_remap_and_duplicate_refusal()
 
 public machine test_dense_domain_and_set_lookups()
     satisfies Stage05QualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dense_scalar: [|c|::ScalarDomainRow; 2] = [
         |c|::ScalarDomainRow {
             id: 1u64,
@@ -197,8 +193,7 @@ public machine test_dense_domain_and_set_lookups()
 
 public machine test_complete_qualifications_coercions_and_normal_exit()
     satisfies Stage05QualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let domains: [|c|::ScalarDomainRow; 4] = [
         |c|::ScalarDomainRow {
             id: 1u64,
@@ -361,8 +356,7 @@ public machine test_complete_qualifications_coercions_and_normal_exit()
 
 public machine test_structural_establishments_and_scalar_set_interning()
     satisfies Stage05QualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s_domains: [|c|::StructuralDomainRow; 3] = [
         |c|::StructuralDomainRow {
             id: 1u64,
@@ -430,8 +424,7 @@ public machine test_structural_establishments_and_scalar_set_interning()
 
 public machine test_scalar_sets_differ_and_sorted_intern_fast_paths()
     satisfies Stage05QualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let domains: [|c|::ScalarDomainRow; 3] = [
         |c|::ScalarDomainRow {
             id: 1u64,
@@ -604,8 +597,7 @@ machine populate_open_qualification_tables_step(
     requires limit <= 1000u64
     requires limit <= sets.length
     requires limit <= set_members.length
-    terminates by limit - ordinal
-{
+    terminates by limit - ordinal {
     transition ordinal == limit {
         true -> true,
         false -> {
@@ -664,8 +656,7 @@ machine verify_open_qualification_tables_step(
 ) -> bool
     requires ordinal <= limit
     requires limit <= 1000u64
-    terminates by limit - ordinal
-{
+    terminates by limit - ordinal {
     transition ordinal == limit {
         true -> true,
         false -> {
@@ -708,8 +699,7 @@ machine verify_open_qualification_tables_step(
 
 public machine test_open_addressed_qualification_tables_inline_and_spill()
     satisfies Stage05QualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z_s: |c|::ScalarDomainBinding = |c|::ScalarDomainBinding { symbol_id: 0u64, domain_id: 0u64 };
     mutable scalar_index: |c|::QualificationOpenIndex = |c|::new_qualification_open_index();
     mutable scalar_bindings: [|c|::ScalarDomainBinding; 20] = [
@@ -1108,8 +1098,7 @@ public machine test_open_addressed_qualification_tables_inline_and_spill()
 
 public machine test_qualifications_entrypoints_wiring()
     satisfies Stage05QualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let domains: [|c|::ScalarDomainRow; 1] = [|c|::ScalarDomainRow { id: 7u64, semantic_domain: 1u64, carrier: 1u64, has_predicate: true, has_establishment_routes: true }];
     let hit: |c|::FoundIdx = |entry|::find_scalar_domain_idx(@domains[..], 7u64);
     assert_true(hit.found && (hit.index == 0u64));
@@ -1131,8 +1120,7 @@ public machine test_qualifications_entrypoints_wiring()
 
 public machine test_boundary_route_kind_and_canonical_identity_twins()
     satisfies Stage05QualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive: boundary/bodyless machines classify as ROUTE_KIND_BOUNDARY;
     // requirement routes classify as checked or boundary requirements and permit bound providers.
     let boundary_route: u64 = |entry|::classify_issuer_route_kind(false, false, true, false);
@@ -1156,8 +1144,7 @@ public machine test_boundary_route_kind_and_canonical_identity_twins()
 
 public machine test_boundary_route_declaration_identity_for_access_grants_twins()
     satisfies Stage05QualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive: issuance and reader/writer access grants constructed with the same
     // declared boundary state identity produce identical BoundaryRequirement routes.
     let issuance_route: |r|::EstablishmentRouteRow = |entry|::build_boundary_requirement_route(700u64, 12u64, 99u64, 0u64);

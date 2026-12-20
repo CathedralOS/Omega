@@ -68,8 +68,7 @@ public machine validate_x86_64_frame_protocol(
         prev_end: u64
     ) -> u8
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             true -> {
                 let s: X86_64FrameSlot = slots[slot_index];

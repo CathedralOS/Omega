@@ -57,8 +57,7 @@ public machine calls_enqueue_dirty_slot(
     in_queue: @mutable [bool]
 ) -> u64
     requires queue_len <= queue_out.length && queue_out.length <= 1048576u64
-    ensures result <= queue_out.length
-{
+    ensures result <= queue_out.length {
     |creach|::enqueue_dirty_slot(slot_id, queue_len, queue_out, in_queue)
 }
 

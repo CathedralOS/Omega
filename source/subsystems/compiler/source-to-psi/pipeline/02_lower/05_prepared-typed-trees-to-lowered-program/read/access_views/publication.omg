@@ -61,8 +61,7 @@ public machine find_structural_linear_loop(
 ) -> u64
     requires idx <= decls.length
     terminates by decls.length - idx
-    ensures result <= decls.length
-{
+    ensures result <= decls.length {
     match idx >= decls.length {
         true -> decls.length,
         false ->
@@ -78,8 +77,7 @@ public machine find_structural_type_index(
     decls: @[StructuralDeclRow],
     target_id: u64
 ) -> u64
-    ensures result <= decls.length
-{
+    ensures result <= decls.length {
     match target_id > 0u64 && target_id - 1u64 < decls.length {
         true -> {
             let probe: u64 = target_id - 1u64;
@@ -100,8 +98,7 @@ public machine patch_accessor_leaves_loop(
 ) -> u64
     requires cur <= end
     requires end <= fields.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur >= end {
         true -> PUB_OK,
         false -> {
@@ -137,8 +134,7 @@ public machine publish_access_view_storage_loop(
     idx: u64
 ) -> u64
     requires idx <= views.length
-    terminates by views.length - idx
-{
+    terminates by views.length - idx {
     match idx >= views.length {
         true -> PUB_OK,
         false -> {
@@ -193,8 +189,7 @@ public machine plan_carriers_contains_loop(
     idx: u64
 ) -> bool
     requires idx <= plan_carriers.length
-    terminates by plan_carriers.length - idx
-{
+    terminates by plan_carriers.length - idx {
     match idx >= plan_carriers.length {
         true -> false,
         false ->
@@ -212,8 +207,7 @@ public machine machine_has_borrowed_access_view_loop(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length {
         true -> false,
         false -> {

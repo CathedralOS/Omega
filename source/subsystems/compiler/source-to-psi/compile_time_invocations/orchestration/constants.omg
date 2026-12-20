@@ -43,8 +43,7 @@ public data ConstantsPipelineOutcome [copy] {
 machine empty_constants_outcome(
     refusal: |ref|::CtiRefusal
 ) -> ConstantsPipelineOutcome
-    reaches none
-{
+    reaches none {
     ConstantsPipelineOutcome {
         refusal: refusal,
         carrier_requires_predicate: false,
@@ -73,8 +72,7 @@ machine copy_initial_symbols(
 )
     requires symbol_index <= symbol_count && symbol_count <= source_symbols.length && symbol_count <= destination_symbols.length
     terminates by symbol_count - symbol_index
-    reaches none
-{
+    reaches none {
     transition symbol_index < symbol_count {
         false -> {},
         true -> {
@@ -91,8 +89,7 @@ machine clear_bools(
 )
     requires flag_index <= flag_count && flag_count <= flags.length
     terminates by flag_count - flag_index
-    reaches none
-{
+    reaches none {
     transition flag_index < flag_count {
         false -> {},
         true -> {
@@ -158,8 +155,7 @@ public machine orchestrate_constants_pipeline(
     visited_symbols: @mutable [|const_val_pkg|::SymbolKey],
     call_symbols: @mutable [|const_val_pkg|::SymbolKey]
 ) -> ConstantsPipelineOutcome
-    reaches none
-{
+    reaches none {
     // 1. Validate constant carrier, pending argument admission, and array extent carrier.
     let carrier_scratch_ok: bool = carrier_nodes.length < 18446744073709551615u64 && carrier_nodes.length <= walk_stack.length && carrier_nodes.length <= walk_visited.length
         && extent_exprs.length <= walk_stack.length && extent_exprs.length <= walk_visited.length;
@@ -382,8 +378,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
     visited_symbols: @mutable [|const_val_pkg|::SymbolKey],
     call_symbols: @mutable [|const_val_pkg|::SymbolKey]
 ) -> ConstantsPipelineOutcome
-    reaches none
-{
+    reaches none {
     // 3. Enforce constant initializer integer range/overflow check.
     let value_admitted: bool = |schema_input_pkg|::integer_admits(initializer_check.int_spec, initializer_check.evaluated_value);
     transition value_admitted {

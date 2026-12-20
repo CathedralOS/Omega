@@ -65,8 +65,7 @@ machine find_unique_machine_step(
 ) -> UniqueMachineHit
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         false -> UniqueMachineHit {
                 found_unique: found_count == 1u64,
@@ -91,8 +90,7 @@ public machine find_unique_machine(
     count: u64,
     target_machine: u64
 ) -> UniqueMachineHit
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     find_unique_machine_step(rows, count, 0u64, target_machine, 0u64, 0u64)
 }
 
@@ -166,8 +164,7 @@ machine find_matching_scalar_call_row(
     requires row_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
@@ -201,8 +198,7 @@ machine find_unique_call_inst(
     requires inst_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - inst_index
-{
+    terminates by count - inst_index {
     match inst_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
@@ -228,8 +224,7 @@ public machine validate_scalar_call_result(
     selected_count: u64
 ) -> ScalarCallResultCheck
     requires abstract_count <= abstract_rows.length
-    requires selected_count <= selected_insts.length
-{
+    requires selected_count <= selected_insts.length {
     match !contract.has_callee_machine || !contract.has_result_placement {
         true -> ScalarCallResultCheck {
                 error_code: IC_OK,
@@ -405,8 +400,7 @@ machine find_unique_producer(
     requires row_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
@@ -435,8 +429,7 @@ machine find_unique_local_view_slot(
     requires slot_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     match slot_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
@@ -465,8 +458,7 @@ machine find_unique_frame_view_slot(
     requires slot_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     match slot_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
@@ -498,8 +490,7 @@ machine find_unique_view_access(
     requires access_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - access_index
-{
+    terminates by count - access_index {
     match access_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
@@ -530,8 +521,7 @@ machine find_unique_frame_addr_inst(
     requires inst_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - inst_index
-{
+    terminates by count - inst_index {
     match inst_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
@@ -578,8 +568,7 @@ public machine validate_local_view_location(
     requires local_slot_count <= local_slots.length
     requires frame_slot_count <= frame_slots.length
     requires access_count <= accesses.length
-    requires inst_count <= insts.length
-{
+    requires inst_count <= insts.length {
     let byte_size: u64 = match arg.carrier_kind == CARRIER_BORROWED_VIEW || arg.carrier_kind == CARRIER_ELEMENT_VIEW {
         true -> 16u64,
         false ->
@@ -689,8 +678,7 @@ public machine validate_established_view_producer(
     producer_op: u64,
     arg: ViewArgumentSpec
 ) -> u64
-    requires producer_count <= producers.length
-{
+    requires producer_count <= producers.length {
     let hit: ScalarRowHit = find_unique_producer(producers, producer_count, 0u64, producer_op, 0u64, 0u64);
     match hit.found_count == 1u64 {
         false -> IC_ERR_VIEW_PRODUCER_MISMATCH,

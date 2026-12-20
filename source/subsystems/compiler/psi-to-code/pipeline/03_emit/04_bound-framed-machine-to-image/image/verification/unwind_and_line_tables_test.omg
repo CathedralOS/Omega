@@ -18,8 +18,7 @@ public trait UnwindLineTests {
 public data UnwindLineTestFn = machine(bufs: @mutable UnwindLineTestBufs) crashes? Trap;
 
 public machine with_unwind_line_bufs<const Test: UnwindLineTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: UnwindLineTestBufs;
     Test(@mutable bufs);
 }
@@ -28,8 +27,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -42,8 +40,7 @@ public machine test_unwind_table_push_lookup_and_dirty_reset(
     bufs: @mutable UnwindLineTestBufs
 )
     satisfies UnwindLineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable state: |udl|::UnwindTableState = |udl|::unwind_table_init();
     require_true(state.count == 0u64 && state.dirty == 0u8);
 
@@ -161,8 +158,7 @@ public machine test_line_map_table_push_lookup_and_dirty_reset(
     bufs: @mutable UnwindLineTestBufs
 )
     satisfies UnwindLineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable state: |udl|::LineMapTableState = |udl|::line_map_init();
     require_true(state.count == 0u64 && state.dirty == 0u8);
 

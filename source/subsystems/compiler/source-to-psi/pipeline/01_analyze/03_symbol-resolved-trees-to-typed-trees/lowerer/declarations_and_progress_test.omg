@@ -13,8 +13,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_progress_normalization_and_premise_rebinding()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Sorted update lookup & COW-preserving machine progress application.
     let updates: [|pr|::SymbolUpdateRow; 2] = [
         |pr|::SymbolUpdateRow {
@@ -87,8 +85,7 @@ public machine test_progress_normalization_and_premise_rebinding()
 
 public machine test_trait_refinements_provider_defaults_and_package_escapes()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Trait refinement clause validation (narrowing, duplicate detection, wildcard reach).
     let base: [|tpe|::BaseTraitMachine; 2] = [
         |tpe|::BaseTraitMachine {
@@ -209,8 +206,7 @@ public machine test_trait_refinements_provider_defaults_and_package_escapes()
 
 public machine test_seeded_continuation_selected_set_and_declaration_retention()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sym_a: |sc|::SymbolHandleKey = |sc|::SymbolHandleKey { arena_index: 3u32, generation: 1u32 };
     let sym_b: |sc|::SymbolHandleKey = |sc|::SymbolHandleKey { arena_index: 3u32, generation: 2u32 };
     let distinct: [|sc|::SymbolHandleKey; 2] = [sym_a, sym_b];
@@ -273,8 +269,7 @@ public machine test_seeded_continuation_selected_set_and_declaration_retention()
 
 public machine test_seeded_continuation_prefix_retention_and_join_plan()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_stmts: [u64; 2] = [11u64, 22u64];
     let cand_stmts_ok: [u64; 3] = [11u64, 22u64, 33u64];
     let cand_stmts_bad: [u64; 3] = [11u64, 99u64, 33u64];
@@ -307,8 +302,7 @@ public machine test_seeded_continuation_prefix_retention_and_join_plan()
 
 public machine test_lockstep_const_lookup_and_cohort_machine_dispatch()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let const_syms: [u32; 3] = [10u32, 20u32, 30u32];
 
     // Lockstep hit at ordinal 1 -> O(1) fast path.
@@ -333,8 +327,7 @@ public machine test_lockstep_const_lookup_and_cohort_machine_dispatch()
 
 public machine test_evidence_forwarding_index_and_static_shadowing()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let proof_calls: [|cdcl|::ProofOutputCallRow; 3] = [
         |cdcl|::ProofOutputCallRow {
             machine_symbol: 1u32,
@@ -366,8 +359,7 @@ public machine test_evidence_forwarding_index_and_static_shadowing()
 
 public machine test_machine_progress_writeback_and_satisfies_gating()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_frontier: |pr|::MachineProgressWritebackPlan = |pr|::plan_machine_progress_writeback(5u64, 5u64, 2u64, true, false, 1u64, true, false);
     require_true(empty_frontier.skips_entire_pass && !empty_frontier.needs_authored_writeback && !empty_frontier.needs_inherited_writeback);
 
@@ -389,8 +381,7 @@ public machine test_machine_progress_writeback_and_satisfies_gating()
 
 public machine test_progress_subject_root_parameter_resolution()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let param_syms: [u32; 3] = [10u32, 20u32, 30u32];
     let param_names: [u32; 3] = [100u32, 200u32, 300u32];
 
@@ -406,8 +397,7 @@ public machine test_progress_subject_root_parameter_resolution()
 
 public machine test_constant_initializer_symbol_kind_and_lazy_type_join()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|cdcl|::classify_const_call_target_probe(false, |cdcl|::SYM_KIND_STATE) == |cdcl|::CONST_CALL_PROBE_NONE);
     require_true(|cdcl|::classify_const_call_target_probe(true, |cdcl|::SYM_KIND_STATE) == |cdcl|::CONST_CALL_PROBE_STATE);
     require_true(|cdcl|::classify_const_call_target_probe(true, |cdcl|::SYM_KIND_MACHINE) == |cdcl|::CONST_CALL_PROBE_MACHINE);
@@ -495,8 +485,7 @@ public machine test_constant_initializer_symbol_kind_and_lazy_type_join()
 
 public machine test_wired_all_lowerer_entrypoints()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. cohort_dispatch_and_const_lookup.omg (positive ordinal hit vs fail-closed mismatch)
     let consts: [u32; 2] = [10u32, 20u32];
     let hit: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@consts[..], 1u64, 20u32);
@@ -531,8 +520,7 @@ machine init_const_symbols_4200(
     idx: u64
 )
     requires symbols.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -547,8 +535,7 @@ machine init_proof_calls_4200(
     idx: u64
 )
     requires rows.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -567,8 +554,7 @@ machine init_proof_calls_4200(
 
 public machine test_cohort_dispatch_and_const_lookup_above_4096()
     satisfies Stage03DeclarationsAndProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `lookup_typed_const_by_ordinal` beyond old 4,096 cap (ordinal hit, fallback hit, absent negative twin).
     mutable symbols: [u32; 4200];
     init_const_symbols_4200(@mutable symbols[..], 0u64);

@@ -11,8 +11,7 @@ public trait BorrowedStorageWriteFramesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_array_referent_counts()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|slr|::TypeDeclRow; 6] = [
         |slr|::TypeDeclRow { type_id: 1u64, shape_kind: 6u64, .. },
         |slr|::TypeDeclRow {
@@ -76,8 +74,7 @@ public machine test_array_referent_counts()
 
 public machine test_writable_array_fields()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|slr|::TypeDeclRow; 5] = [
         |slr|::TypeDeclRow { type_id: 1u64, shape_kind: 6u64, .. },
         |slr|::TypeDeclRow {
@@ -118,8 +115,7 @@ data ReachableRows {
 
 public machine test_shared_sum_reachability()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable graph: ReachableRows = ReachableRows { .. };
     fill(@mutable graph.rows[..], 0u64);
     graph.rows[129u64] = |slr|::TypeDeclRow { type_id: 130u64, shape_kind: 6u64, .. };
@@ -150,8 +146,7 @@ public machine test_shared_sum_reachability()
     )
         requires rows.length <= 130u64
         requires position <= rows.length
-        terminates by rows.length - position
-    {
+        terminates by rows.length - position {
         transition position < rows.length {
             true -> {
                 rows[position] = |slr|::TypeDeclRow {
@@ -169,8 +164,7 @@ public machine test_shared_sum_reachability()
 
 public machine test_vacant_structural_local_validation()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable decls: [|slr|::TypeDeclRow; 4];
     // 1 = Record, 2 = Reference, 3 = FixedArray, 4 = ByteView
     decls[0u64] = |slr|::TypeDeclRow {
@@ -247,8 +241,7 @@ public machine test_vacant_structural_local_validation()
 
 public machine test_carried_writable_referents_and_sum_reachability()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable decls: [|slr|::TypeDeclRow; 7];
     // 10 = Scalar
     decls[0u64] = |slr|::TypeDeclRow {
@@ -358,8 +351,7 @@ public machine test_carried_writable_referents_and_sum_reachability()
 
 public machine test_write_frames_translation_and_validation()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable s_places: [u64; 2];
     s_places[0u64] = 10u64;
     s_places[1u64] = 20u64;
@@ -418,8 +410,7 @@ public machine test_write_frames_translation_and_validation()
 
 public machine test_catalogue_matcher_and_alias_expand_set()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Catalogue: paths 10 (unconditional), 30 (unconditional), 20 (conditional/case)
     mutable cm: |cat|::CatalogueMatcher;
     assert_true(|cat|::catalogue_register(@mutable cm, 30u64, true));
@@ -495,8 +486,7 @@ public machine test_catalogue_matcher_and_alias_expand_set()
 
 public machine test_scc_callers_csr_and_wave_readiness()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 4 SCCs:
     //   SCC 0 (leaf) <- called by SCC 1 and SCC 2
     //   SCC 1        <- called by SCC 3
@@ -531,8 +521,7 @@ public machine test_scc_callers_csr_and_wave_readiness()
 
 public machine test_pack_callee_scalar_spans()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let callee_descriptors: [|wf|::CalleeScalarDescriptor; 3] = [
         |wf|::CalleeScalarDescriptor {
             source_offset: 0u64,
@@ -600,8 +589,7 @@ public machine test_pack_callee_scalar_spans()
 
 public machine test_wired_all_borrowed_storage_write_frames_entrypoints()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // claims_and_alias_tables: catalogue_register, catalogue_matches_return, alias_expand_insert
     mutable cm: |cat|::CatalogueMatcher;
     assert_true(|ep|::catalogue_register(@mutable cm, 11u64, true));
@@ -663,8 +651,7 @@ public machine test_wired_all_borrowed_storage_write_frames_entrypoints()
 
 public machine test_forwarded_arg_targets_csr_sort_dedup_and_fail_closed()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable cursor: |wf|::ForwardedArgTargetsCursor = |wf|::ForwardedArgTargetsCursor { slot_count: 0u64, target_count: 0u64 };
     mutable offsets: [u32; 5];
     mutable targets: [|wf|::ForwardedArgTarget; 8];
@@ -763,8 +750,7 @@ machine register_catalogue_range(
     item_count: u64
 ) -> bool
     requires item_cursor <= item_count && item_count <= bindings.length && item_count <= seen.length && item_count <= 1000u64
-    terminates by item_count - item_cursor
-{
+    terminates by item_count - item_cursor {
     transition item_cursor == item_count {
         true -> true,
         false -> {
@@ -789,8 +775,7 @@ machine insert_alias_range(
     item_count: u64
 ) -> bool
     requires item_cursor <= item_count && item_count <= 1000u64
-    terminates by item_count - item_cursor
-{
+    terminates by item_count - item_cursor {
     transition item_cursor == item_count {
         true -> true,
         false -> {
@@ -808,8 +793,7 @@ machine insert_alias_range(
 
 public machine test_claims_and_alias_tables_unbounded_scratch_past_16_cap()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: DeepClaimsAliasScratch = DeepClaimsAliasScratch { .. };
 
     // 1. Register 32 catalogue paths (24 unconditional + 8 conditional), exceeding legacy 16-row cap.
@@ -865,8 +849,7 @@ public machine test_claims_and_alias_tables_unbounded_scratch_past_16_cap()
 
 public machine test_structural_locals_and_referents_unbounded_slices()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a 75-deep chain (> 65-frame legacy stack cap):
     //   1..=73: Record -> child_a = id + 1
     //   74:     MutableBorrow Ref -> target_type = 75
@@ -929,8 +912,7 @@ public machine test_structural_locals_and_referents_unbounded_slices()
         count: u64
     )
         requires count <= decls.length && idx <= count && count <= 100u64
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx >= count {
             true -> {},
             false -> {
@@ -955,8 +937,7 @@ public machine test_structural_locals_and_referents_unbounded_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         match idx >= buf.length {
             true -> {},
             false -> {
@@ -969,8 +950,7 @@ public machine test_structural_locals_and_referents_unbounded_slices()
 
 public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     satisfies BorrowedStorageWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable cursor: |wf|::ForwardedArgTargetsCursor = |wf|::ForwardedArgTargetsCursor { slot_count: 0u64, target_count: 0u64 };
     mutable offsets: [u32; 5];
     mutable targets: [|wf|::ForwardedArgTarget; 128];
@@ -1028,8 +1008,7 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     machine make_target_from_rank(
         rank: u64
     ) -> |wf|::ForwardedArgTarget
-        requires rank < 48u64
-    {
+        requires rank < 48u64 {
         let kind_u64: u64 = rank / 16u64;
         let rem: u64 = rank % 16u64;
         let formal_u64: u64 = rem / 4u64;
@@ -1048,8 +1027,7 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     )
         requires i <= 72u64
         crashes? Trap
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {
@@ -1070,8 +1048,7 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     )
         requires i <= 24u64
         crashes? Trap
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             false -> {},
             true -> {
@@ -1094,8 +1071,7 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     )
         requires i <= 12u64
         crashes? Trap
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition i < 12u64 {
             false -> {},
             true -> {
@@ -1116,8 +1092,7 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     )
         requires targets.length >= 50u64 && i <= 48u64
         crashes? Trap
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {
@@ -1134,8 +1109,7 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     )
         requires base <= 100u64 && base + 12u64 <= targets.length && i <= 12u64
         crashes? Trap
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition i < 12u64 {
             false -> {},
             true -> {

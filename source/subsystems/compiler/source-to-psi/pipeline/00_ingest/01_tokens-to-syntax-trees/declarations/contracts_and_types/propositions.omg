@@ -32,8 +32,7 @@ public machine parse_proposition_definition(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -86,8 +85,7 @@ machine signature(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |callable|::parse_optional_parameters_with_stack(source, stream, cursor, generation, false, parameters, tables, stack) {
         |callable|::Parameters::Incomplete -> Result::Incomplete,
         |callable|::Parameters::Refused { error, site } -> Result::Refused { error: |expected|::parameter_error(stream, site, error) },

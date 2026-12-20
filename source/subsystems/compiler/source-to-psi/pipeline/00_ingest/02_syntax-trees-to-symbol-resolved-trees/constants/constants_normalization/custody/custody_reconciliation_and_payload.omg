@@ -88,8 +88,7 @@ machine find_binding_reverse(
     parameter: u32
 ) -> u64
     requires limit <= bindings.length
-    terminates by limit
-{
+    terminates by limit {
     match limit == 0u64 {
         true -> 0u64,
         false -> {
@@ -109,8 +108,7 @@ machine resolve_bound_operand_loop(
     frame: u32,
     remaining: u64
 ) -> PayloadUnwrapResult
-    terminates by remaining
-{
+    terminates by remaining {
     let ref_idx: u64 = type_ref as u64;
     match ref_idx < type_nodes.length {
         false -> PayloadUnwrapResult {
@@ -171,8 +169,7 @@ machine unwrap_unconstrained_loop(
     frame: u32,
     remaining: u64
 ) -> PayloadUnwrapResult
-    terminates by remaining
-{
+    terminates by remaining {
     let resolved: PayloadUnwrapResult = resolve_bound_operand_loop(type_nodes, bindings, type_ref, frame, bindings.length);
     match resolved.status == PAYLOAD_OK {
         false -> resolved,
@@ -219,8 +216,7 @@ machine clear_visited_flags(
     index: u64
 ) -> u64
     requires index <= visited.length
-    terminates by visited.length - index
-{
+    terminates by visited.length - index {
     match index < visited.length {
         false -> index,
         true -> {
@@ -236,8 +232,7 @@ machine find_const_decl_index(
     index: u64
 ) -> u64
     requires index <= decls.length
-    terminates by decls.length - index
-{
+    terminates by decls.length - index {
     match index < decls.length {
         false -> decls.length,
         true ->
@@ -255,8 +250,7 @@ machine walk_declaration_integer_chain(
     visited: @mutable [u8],
     remaining: u64
 ) -> DeclarationIntResult
-    terminates by remaining
-{
+    terminates by remaining {
     let idx: u64 = find_const_decl_index(decls, current_symbol, 0u64);
     match idx < decls.length {
         false -> DeclarationIntResult { status: DECL_INT_MISSING, value: 0u64 },
@@ -316,8 +310,7 @@ machine slice_contains_u64(
 ) -> bool
     requires limit <= values.length
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index < limit {
         false -> false,
         true ->
@@ -333,8 +326,7 @@ machine has_duplicate_u64_loop(
     index: u64
 ) -> bool
     requires index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     match index < values.length {
         false -> false,
         true ->
@@ -357,8 +349,7 @@ machine all_contained_u64_loop(
     index: u64
 ) -> bool
     requires index <= lhs.length
-    terminates by lhs.length - index
-{
+    terminates by lhs.length - index {
     match index < lhs.length {
         false -> true,
         true ->
@@ -388,8 +379,7 @@ machine missing_prefix_loop(
     written: u32
 ) -> MissingPrefixSummary
     requires index <= required.length
-    terminates by required.length - index
-{
+    terminates by required.length - index {
     match index < required.length {
         false -> MissingPrefixSummary { total_missing: total_missing, prefix_written: written },
         true -> {
@@ -441,8 +431,7 @@ machine keep_non_initializer_lanes(
     written: u64
 ) -> u64
     requires index <= existing.length
-    terminates by existing.length - index
-{
+    terminates by existing.length - index {
     match index < existing.length {
         false -> written,
         true -> {
@@ -470,8 +459,7 @@ machine append_owner_occurrences(
     written: u64
 ) -> u64
     requires index <= owner_ids.length
-    terminates by owner_ids.length - index
-{
+    terminates by owner_ids.length - index {
     match index < owner_ids.length {
         false -> written,
         true ->

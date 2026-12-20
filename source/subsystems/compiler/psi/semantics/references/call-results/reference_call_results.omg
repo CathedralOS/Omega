@@ -90,8 +90,7 @@ machine machine_origins_valid(
     idx: u64
 ) -> bool
     requires idx <= origins.length
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     match idx < origins.length {
         false -> true,
         true -> {
@@ -121,8 +120,7 @@ machine bind_machine_origins_loop(
 ) -> BindMachineResult
     requires origins.length <= out_sources.length
     requires idx <= origins.length
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     match idx < origins.length {
         false -> BindMachineResult { ok: true, count: origins.length },
         true -> {
@@ -173,8 +171,7 @@ public machine bind_machine_reference_origins(
     actual_count: u64,
     out_sources: @mutable [BoundMachineSource]
 ) -> BindMachineResult
-    requires origins.length <= out_sources.length
-{
+    requires origins.length <= out_sources.length {
     match machine_origins_valid(origins, actual_count, 0u64) {
         false -> BindMachineResult { ok: false, count: 0u64 },
         true -> bind_machine_origins_loop(origins, actual_count, 0u64, out_sources)
@@ -212,8 +209,7 @@ machine find_bucket_loop(
     requires bucket_count <= buckets.length
     requires idx <= bucket_count
     ensures result <= bucket_count
-    terminates by bucket_count - idx
-{
+    terminates by bucket_count - idx {
     match idx < bucket_count {
         false -> bucket_count,
         true -> {
@@ -242,8 +238,7 @@ machine earlier_public_ref_has_path(
 ) -> bool
     requires limit <= regions.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> false,
         true -> {
@@ -265,8 +260,7 @@ machine public_regions_valid_and_fit(
 ) -> bool
     requires idx <= regions.length
     requires distinct_buckets <= max_buckets
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     match idx < regions.length {
         false -> true,
         true -> {
@@ -310,8 +304,7 @@ machine bind_public_regions_loop(
 ) -> BindPublicResult
     requires idx <= regions.length
     requires bucket_count <= out_buckets.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     match idx < regions.length {
         false -> BindPublicResult { ok: true, bucket_count: bucket_count },
         true -> {

@@ -11,8 +11,7 @@ public trait Stage05LowerConditionsContentJoinsTests {
 machine assert_true(
     cond_val: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond_val {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_decision_arms_and_short_circuit_chain()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let positive: |cond|::DecisionArms = |cond|::decision_arms(true, 10, 20);
     let negative: |cond|::DecisionArms = |cond|::decision_arms(false, 10, 20);
     assert_true(positive.on_true == 10 && positive.on_false == 20);
@@ -41,8 +39,7 @@ public machine test_decision_arms_and_short_circuit_chain()
 
 public machine test_short_circuit_edges_bypass_a_diverging_right_operand()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Even when block 3 has no successor, the other edge reaches the
     // selected arm for disjunction or the remaining arm for conjunction.
     let either: |cond|::DecisionArms = |cond|::left_edges(false, 3, 1, 2);
@@ -53,8 +50,7 @@ public machine test_short_circuit_edges_bypass_a_diverging_right_operand()
 
 public machine test_qualify_content_equations_fast_paths_and_refusals()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|eq|::StructuralProjectionRow; 8];
     rows[0u64] = |eq|::StructuralProjectionRow {
         domain_id: 1u64,
@@ -176,8 +172,7 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
 
 public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let before: |jr|::BeforeArms = |jr|::BeforeArms { roots: 2u64, values: 10u64, writes: 1u64 };
     mutable arrivals: [u64; 4];
     arrivals[0u64] = 3u64;
@@ -281,8 +276,7 @@ public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting
 
 public machine test_content_contract_side_canonicalization_and_covered_probe()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let left: [u64; 2] = [3u64, 9u64];
     let right: [u64; 1] = [1u64];
     let swapped: |eq|::CanonicalSidesResult = |eq|::canonicalize_content_contract_sides(@left[..], 2u64, @right[..], 1u64);
@@ -300,8 +294,7 @@ public machine test_content_contract_side_canonicalization_and_covered_probe()
 
 public machine test_conditions_content_joins_entrypoints_wiring()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let arms: |cond|::DecisionArms = |entry|::decision_arms(true, 1u32, 2u32);
     assert_true((arms.on_true == 1u32) && (arms.on_false == 2u32));
 

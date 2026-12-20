@@ -226,8 +226,7 @@ machine encode_invocation(
         index: u64
     ) -> u8
         requires index <= transfers.length
-        terminates by transfers.length - index
-    {
+        terminates by transfers.length - index {
         transition index < transfers.length {
             false -> |wire|::write_ids(writer, bytes, obligations),
             true -> {
@@ -359,8 +358,7 @@ machine decode_invocation(
         index: u64
     ) -> u8
         requires index <= transfers.length
-        terminates by transfers.length - index
-    {
+        terminates by transfers.length - index {
         transition index < transfers.length {
             false -> |codec|::CODEC_OK,
             true -> {

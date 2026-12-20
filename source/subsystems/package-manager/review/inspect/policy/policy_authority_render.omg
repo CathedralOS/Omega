@@ -130,8 +130,7 @@ machine fail_out(
     out: @mutable |prep|::BoundedOutput,
     code: u8
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             out.failed = true;
@@ -147,8 +146,7 @@ machine push_raw_span(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             transition span.start <= pool.length && span.len <= pool.length - span.start {
@@ -168,8 +166,7 @@ machine push_quoted_span(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             transition span.start <= pool.length && span.len <= pool.length - span.start {
@@ -186,8 +183,7 @@ machine push_quoted_span(
 machine hex_nibble_byte(
     nibble: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     let low: u8 = nibble & 15u8;
     transition low < 10u8 {
         true -> 48u8 + low,
@@ -201,8 +197,7 @@ machine push_escape_ascii_byte(
     buf: @mutable [u8],
     byte: u8
 )
-    reaches none
-{
+    reaches none {
     transition {
         byte == 9u8 -> {
             _ = |prep|::bounded_push(out, buf, "\\t");
@@ -244,8 +239,7 @@ machine push_escape_ascii_span(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             transition span.start <= pool.length && span.len <= pool.length - span.start {
@@ -264,8 +258,7 @@ machine push_escape_ascii_span(
     )
         requires byte_index <= src.length
         reaches none
-        terminates by src.length - byte_index
-    {
+        terminates by src.length - byte_index {
         transition byte_index < src.length && !inner_out.failed {
             true -> {
                 push_escape_ascii_byte(inner_out, inner_buf, src[byte_index]);
@@ -283,8 +276,7 @@ machine push_nominal_ref(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             transition ident.symbol_path.start <= pool.length && ident.symbol_path.len <= pool.length - ident.symbol_path.start {
@@ -313,8 +305,7 @@ machine push_service_ref(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     push_nominal_ref(out, buf, @service.declaration, display_entries, pool);
     match service.has_application {
         true -> {
@@ -336,8 +327,7 @@ machine push_call_step_chain(
 )
     requires step_index <= steps.length
     reaches none
-    terminates by steps.length - step_index
-{
+    terminates by steps.length - step_index {
     transition step_index < steps.length && !out.failed {
         true -> {
             match step_index > 0u64 {
@@ -363,8 +353,7 @@ public machine render_critical_authority(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buf, "  dangerous-authority ");
@@ -389,8 +378,7 @@ public machine render_critical_authority(
     )
         requires owner_index <= owners.length
         reaches none
-        terminates by owners.length - owner_index
-    {
+        terminates by owners.length - owner_index {
         transition owner_index < owners.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, "      exposed by ");
@@ -413,8 +401,7 @@ public machine render_critical_authority(
     )
         requires danger_index <= all_dangers.length
         reaches none
-        terminates by all_dangers.length - danger_index
-    {
+        terminates by all_dangers.length - danger_index {
         transition danger_index < all_dangers.length && !inner_out.failed {
             true -> {
                 let item: DangerousCapabilityEntry = all_dangers[danger_index];
@@ -451,8 +438,7 @@ public machine render_critical_authority(
     )
         requires slack_index <= all_slacks.length
         reaches none
-        terminates by all_slacks.length - slack_index
-    {
+        terminates by all_slacks.length - slack_index {
         transition slack_index < all_slacks.length && !inner_out.failed {
             true -> {
                 let item: SlackUseEntry = all_slacks[slack_index];
@@ -482,8 +468,7 @@ machine emit_matching_provider_rows(
 ) -> bool
     requires row_index <= providers.length
     reaches none
-    terminates by providers.length - row_index
-{
+    terminates by providers.length - row_index {
     transition row_index < providers.length && !out.failed {
         true -> {
             let row: SelectedProviderBindingRow = providers[row_index];
@@ -518,8 +503,7 @@ machine emit_native_binding_detail(
     binding: NativeBindingRow,
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     _ = |prep|::bounded_push(out, buf, "      selected native binding ");
     match binding.binding_kind {
         0u8 -> {
@@ -588,8 +572,7 @@ machine emit_matching_native_bindings(
 ) -> bool
     requires binding_index <= bindings.length
     reaches none
-    terminates by bindings.length - binding_index
-{
+    terminates by bindings.length - binding_index {
     transition binding_index < bindings.length && !out.failed {
         true -> {
             let item: NativeBindingRow = bindings[binding_index];
@@ -618,8 +601,7 @@ public machine render_native_execution(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     match !out.failed && operations.length > 0u64 {
         true -> {
             _ = |prep|::bounded_push(out, buf, "  native-execution ");
@@ -641,8 +623,7 @@ public machine render_native_execution(
     )
         requires path_index <= paths.length
         reaches none
-        terminates by paths.length - path_index
-    {
+        terminates by paths.length - path_index {
         transition path_index < paths.length && !inner_out.failed {
             true -> {
                 let p: CallPathSlice = paths[path_index];
@@ -672,8 +653,7 @@ public machine render_native_execution(
     )
         requires op_index <= all_ops.length
         reaches none
-        terminates by all_ops.length - op_index
-    {
+        terminates by all_ops.length - op_index {
         transition op_index < all_ops.length && !inner_out.failed {
             true -> {
                 let op: NativeExecutionOperationRow = all_ops[op_index];
@@ -753,8 +733,7 @@ machine atom_in_slice(
 ) -> bool
     requires atom_index <= atoms.length
     reaches none
-    terminates by atoms.length - atom_index
-{
+    terminates by atoms.length - atom_index {
     transition atom_index < atoms.length {
         true -> {
             let item: |ren|::TextSpan = atoms[atom_index];
@@ -785,8 +764,7 @@ public machine render_unsafe_authority(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     match !out.failed && (findings.length > 0u64 || enabled_atoms.length > 0u64 || dependency_edges.length > 0u64) {
         true -> {
             _ = |prep|::bounded_push(out, buf, "  Unsafe\n");
@@ -812,8 +790,7 @@ public machine render_unsafe_authority(
     )
         requires atom_index <= enabled.length
         reaches none
-        terminates by enabled.length - atom_index
-    {
+        terminates by enabled.length - atom_index {
         transition atom_index < enabled.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    Build enabled ");
@@ -834,8 +811,7 @@ public machine render_unsafe_authority(
     )
         requires atom_index <= admits.length
         reaches none
-        terminates by admits.length - atom_index
-    {
+        terminates by admits.length - atom_index {
         transition atom_index < admits.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, " ");
@@ -857,8 +833,7 @@ public machine render_unsafe_authority(
     )
         requires edge_index <= edges.length
         reaches none
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length && !inner_out.failed {
             true -> {
                 let edge: UnsafeDependencyEdgeRow = edges[edge_index];
@@ -910,8 +885,7 @@ public machine render_unsafe_authority(
     )
         requires atom_index <= req_atoms.length
         reaches none
-        terminates by req_atoms.length - atom_index
-    {
+        terminates by req_atoms.length - atom_index {
         transition atom_index < req_atoms.length && !inner_out.failed {
             true -> {
                 let atom_span: |ren|::TextSpan = req_atoms[atom_index];
@@ -944,8 +918,7 @@ public machine render_unsafe_authority(
     )
         requires origin_index <= finding_origins.length
         reaches none
-        terminates by finding_origins.length - origin_index
-    {
+        terminates by finding_origins.length - origin_index {
         transition origin_index < finding_origins.length && !inner_out.failed {
             true -> {
                 let org: UnsafeOriginRow = finding_origins[origin_index];
@@ -986,8 +959,7 @@ public machine render_unsafe_authority(
     )
         requires path_index <= paths.length
         reaches none
-        terminates by paths.length - path_index
-    {
+        terminates by paths.length - path_index {
         transition path_index < paths.length && !inner_out.failed {
             true -> {
                 let p: UnsafeAdmissionPathRow = paths[path_index];
@@ -1044,8 +1016,7 @@ public machine render_unsafe_authority(
     )
         requires finding_index <= all_findings.length
         reaches none
-        terminates by all_findings.length - finding_index
-    {
+        terminates by all_findings.length - finding_index {
         transition finding_index < all_findings.length && !inner_out.failed {
             true -> {
                 let finding: UnsafeFindingRow = all_findings[finding_index];

@@ -126,8 +126,7 @@ machine has_any_large_offset(
     inst_index: u64
 ) -> bool
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= inst_count || inst_index >= insts.length {
         true -> false,
         false -> {
@@ -147,8 +146,7 @@ machine clear_cands_loop(
     vreg_index: u64
 ) -> u64
     requires vreg_index <= cands.length
-    terminates by cands.length - vreg_index
-{
+    terminates by cands.length - vreg_index {
     transition vreg_index >= cands.length {
         true -> 0u64,
         false -> {
@@ -177,8 +175,7 @@ machine collect_candidates_loop(
     found: bool
 ) -> bool
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= inst_count || inst_index >= insts.length {
         true -> found,
         false -> {
@@ -321,8 +318,7 @@ machine scan_uses_loop(
     user_len: u64
 ) -> u64
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= inst_count || inst_index >= insts.length {
         true -> user_len,
         false -> {
@@ -341,8 +337,7 @@ machine disqualify_slice_loop(
     vreg_pos: u64
 ) -> u64
     requires vreg_pos <= vregs.length
-    terminates by vregs.length - vreg_pos
-{
+    terminates by vregs.length - vreg_pos {
     transition vreg_pos >= count || vreg_pos >= vregs.length {
         true -> 0u64,
         false -> {
@@ -359,8 +354,7 @@ machine apply_def_splits_loop(
     changed: bool
 ) -> bool
     requires vreg_index <= cands.length
-    terminates by cands.length - vreg_index
-{
+    terminates by cands.length - vreg_index {
     transition vreg_index >= cands.length {
         true -> changed,
         false -> {
@@ -411,8 +405,7 @@ machine apply_user_offsets_loop(
     user_index: u64
 ) -> u64
     requires user_index <= users.length
-    terminates by users.length - user_index
-{
+    terminates by users.length - user_index {
     transition user_index >= user_len || user_index >= users.length {
         true -> 0u64,
         false -> {

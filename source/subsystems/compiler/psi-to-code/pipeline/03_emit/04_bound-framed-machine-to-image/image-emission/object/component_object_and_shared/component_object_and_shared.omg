@@ -63,8 +63,7 @@ public data ComponentStackDemandResult [copy] {
 machine hex_nibble(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8
-{
+    requires nibble < 16u8 {
     match nibble < 10u8 {
         true -> 48u8 + nibble,
         false -> 87u8 + nibble
@@ -77,8 +76,7 @@ public machine component_export_symbol(
     commitment: @[u8; 32],
     out_bytes: @mutable [u8]
 )
-    requires out_bytes.length >= 77u64
-{
+    requires out_bytes.length >= 77u64 {
     // "__omega_slot_"
     out_bytes[0u64] = 95u8;
     out_bytes[1u64] = 95u8;
@@ -101,8 +99,7 @@ public machine component_export_symbol(
         byte_index: u64
     )
         requires byte_index <= 32u64 && out_bytes.length >= 77u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> {},
             true -> {
@@ -128,8 +125,7 @@ public machine slot_commitment_is_zero(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> true,
             true -> {
@@ -156,8 +152,7 @@ machine find_matching_region(
         byte_count: u64
     ) -> u64
         requires region_index <= regions.length
-        terminates by regions.length - region_index
-    {
+        terminates by regions.length - region_index {
         transition region_index < regions.length {
             false -> regions.length,
             true -> {
@@ -186,8 +181,7 @@ public machine regions_sorted_by_offset(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= section_offsets.length
-        terminates by section_offsets.length - idx
-    {
+        terminates by section_offsets.length - idx {
         transition idx < section_offsets.length {
             false -> true,
             true ->
@@ -210,8 +204,7 @@ public machine find_matching_region_soa(
     is_sorted: bool
 ) -> u64
     requires section_offsets.length == byte_counts.length
-    ensures result <= section_offsets.length
-{
+    ensures result <= section_offsets.length {
     match is_sorted {
         true -> {
             let start: u64 = lower_bound(section_offsets, 0u64, section_offsets.length, target_offset);
@@ -228,8 +221,7 @@ public machine find_matching_region_soa(
     ) -> u64
         requires lo <= section_offsets.length && len <= section_offsets.length - lo
         ensures result <= section_offsets.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> lo,
             false -> {
@@ -257,8 +249,7 @@ public machine find_matching_region_soa(
     ) -> u64
         requires section_offsets.length == byte_counts.length && idx <= section_offsets.length
         ensures result <= section_offsets.length
-        terminates by section_offsets.length - idx
-    {
+        terminates by section_offsets.length - idx {
         transition idx < section_offsets.length {
             false -> section_offsets.length,
             true ->
@@ -282,8 +273,7 @@ public machine find_matching_region_soa(
     ) -> u64
         requires section_offsets.length == byte_counts.length && idx <= section_offsets.length
         ensures result <= section_offsets.length
-        terminates by section_offsets.length - idx
-    {
+        terminates by section_offsets.length - idx {
         transition idx < section_offsets.length {
             false -> section_offsets.length,
             true ->

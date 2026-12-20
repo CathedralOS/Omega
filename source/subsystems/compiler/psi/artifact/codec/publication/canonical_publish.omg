@@ -568,8 +568,7 @@ public machine record_guarantee(
     equal: bool,
     literal: u64
 )
-    requires slot < CANONICAL_MAX_MACHINES
-{
+    requires slot < CANONICAL_MAX_MACHINES {
     input.guarantees[slot] = |bounds|::UnsignedBound {
         value_id: id,
         width: width,
@@ -728,8 +727,7 @@ machine find_scalar_param_type(
     offset: u64
 ) -> |scalar|::ScalarType
     requires offset <= spec.param_count
-    terminates by spec.param_count - offset
-{
+    terminates by spec.param_count - offset {
     let slot: u64 = spec.first_param +| offset;
     transition {
         offset == spec.param_count || slot >= input.param_count || slot >= input.params.length -> |scalar|::unknown_type(),
@@ -745,8 +743,7 @@ machine find_scalar_param_position(
     offset: u64
 ) -> u64
     requires offset <= spec.param_count
-    terminates by spec.param_count - offset
-{
+    terminates by spec.param_count - offset {
     let slot: u64 = spec.first_param +| offset;
     transition {
         offset == spec.param_count || slot >= input.param_count || slot >= input.params.length -> spec.param_count,
@@ -816,8 +813,7 @@ machine seed_param_intervals(
     offset: u64
 ) -> bool
     requires offset <= spec.param_count
-    terminates by spec.param_count - offset
-{
+    terminates by spec.param_count - offset {
     transition offset == spec.param_count {
         true -> true,
         false -> {
@@ -854,8 +850,7 @@ machine apply_requires_to_env(
     offset: u64
 ) -> bool
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset == count {
         true -> true,
         false -> {
@@ -896,8 +891,7 @@ machine find_machine_index_by_id(
     index: u64
 ) -> u64
     requires index <= input.machine_count
-    terminates by input.machine_count - index
-{
+    terminates by input.machine_count - index {
     transition {
         index == input.machine_count || index >= CANONICAL_MAX_MACHINES -> CANONICAL_MAX_MACHINES,
         input.machines[index].id == target_id -> index,
@@ -913,8 +907,7 @@ machine block_directly_calls_machine(
     offset: u64
 ) -> bool
     requires offset <= op_count
-    terminates by op_count - offset
-{
+    terminates by op_count - offset {
     let slot: u64 = first_op +| offset;
     transition {
         offset == op_count || slot >= input.op_count || slot >= input.ops.length -> false,
@@ -930,8 +923,7 @@ machine machine_directly_calls(
     block_offset: u64
 ) -> bool
     requires block_offset <= caller.block_count
-    terminates by caller.block_count - block_offset
-{
+    terminates by caller.block_count - block_offset {
     let bslot: u64 = caller.first_block +| block_offset;
     transition {
         block_offset == caller.block_count || bslot >= input.blocks.rows.length -> false,
@@ -969,8 +961,7 @@ machine call_graph_reaches_machine(
         cand: u64
     ) -> u64
         requires tail <= 128u64, cand <= CANONICAL_MAX_MACHINES
-        terminates by CANONICAL_MAX_MACHINES - cand
-    {
+        terminates by CANONICAL_MAX_MACHINES - cand {
         transition {
             cand >= input.machine_count || cand >= CANONICAL_MAX_MACHINES -> tail,
             !machine_directly_calls(input, caller, input.machines[cand].id, 0u64) ->
@@ -994,8 +985,7 @@ machine call_graph_reaches_machine(
         tail: u64
     ) -> bool
         requires head <= tail, tail <= 128u64
-        terminates by 128u64 - head
-    {
+        terminates by 128u64 - head {
         transition head == tail {
             true -> false,
             false -> {
@@ -1026,8 +1016,7 @@ machine caller_requires_directly_proves(
     offset: u64
 ) -> bool
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset == count {
         true -> false,
         false -> {
@@ -1061,8 +1050,7 @@ machine call_args_satisfy_callee_requires(
     offset: u64
 ) -> bool
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset == count {
         true -> true,
         false -> {
@@ -1162,8 +1150,7 @@ machine apply_callee_ensures_to_result(
     offset: u64
 ) -> |ranges|::ScalarInterval
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset == count {
         true -> {
             transition callee_idx < CANONICAL_MAX_MACHINES && has_result_bound(input, callee_idx, callee.result.id) {
@@ -1197,8 +1184,7 @@ machine eval_block_ops_intervals(
     offset: u64
 )
     requires offset <= op_count
-    terminates by op_count - offset
-{
+    terminates by op_count - offset {
     let slot: u64 = first_op +| offset;
     transition offset == op_count || slot >= input.op_count || slot >= input.ops.length {
         true -> {},
@@ -1341,8 +1327,7 @@ machine find_entry_block_slot(
     offset: u64
 ) -> u64
     requires offset <= spec.block_count
-    terminates by spec.block_count - offset
-{
+    terminates by spec.block_count - offset {
     let bslot: u64 = spec.first_block +| offset;
     transition {
         offset == spec.block_count || bslot >= input.blocks.rows.length -> input.blocks.rows.length,
@@ -1363,8 +1348,7 @@ machine seed_branch(
     index: u64
 )
     requires index <= 256u64
-    terminates by 256u64 - index
-{
+    terminates by 256u64 - index {
     match index == 256u64 {
         true -> {},
         false -> {
@@ -1385,8 +1369,7 @@ machine check_all_return_blocks(
     found_return: bool
 ) -> bool
     requires offset <= spec.block_count
-    terminates by spec.block_count - offset
-{
+    terminates by spec.block_count - offset {
     transition offset == spec.block_count {
         true -> found_return,
         false -> {
@@ -1480,8 +1463,7 @@ machine validate_requires_slice(
     offset: u64
 ) -> bool
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset == count {
         true -> {
             mutable env: [|ranges|::ScalarInterval; 256];
@@ -1509,8 +1491,7 @@ machine validate_ensures_slice(
     offset: u64
 ) -> bool
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset == count {
         true -> true,
         false -> {
@@ -1702,8 +1683,7 @@ public machine guarded_crash_sites(
     body: |scalar|::ScalarBodyResult,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         body.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - body.first_block || input.op_count > input.ops.length -> false,
@@ -1792,8 +1772,7 @@ machine clear_digest(
     byte_index: u64
 )
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         true -> {
             target [byte_index] = 0u8;
@@ -1817,6 +1796,7 @@ public machine push_name_bytes(
         _ -> CANONICAL_MAX_NAMES
     }
 }
+
 machine reserved_end(
     start: u64,
     length: u64
@@ -1850,8 +1830,7 @@ machine provider_schema(
     index: u64
 ) -> u64
     requires index <= schemas.length
-    terminates by schemas.length - index
-{
+    terminates by schemas.length - index {
     transition {
         index == schemas.length -> index,
         matches_text(pool, schemas[index].declaration, name) && matches_text(pool, schemas[index].application, name) -> index,
@@ -1867,8 +1846,7 @@ machine provider_slot(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> index,
         rows[index].schema_index == schema && matches_text(pool, rows[index].target, target) -> index,
@@ -2112,8 +2090,7 @@ public machine program_target_available(
         index: u64
     ) -> bool
         requires index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index < entries.length {
             false -> true,
             true -> {
@@ -2339,8 +2316,7 @@ machine find_service_by_id_top(
 ) -> u64
     requires idx <= input.service_count, input.service_count <= CANONICAL_MAX_SERVICES
     ensures result <= input.service_count
-    terminates by input.service_count - idx
-{
+    terminates by input.service_count - idx {
     transition {
         idx == input.service_count -> input.service_count,
         target != 0u64 && input.services[idx].id == target -> idx,
@@ -2355,8 +2331,7 @@ machine find_external_exit_for_slot(
 ) -> u64
     requires idx <= input.external_exit_count, input.external_exit_count <= CANONICAL_MAX_EXTERNAL_EXITS
     ensures result <= input.external_exit_count
-    terminates by input.external_exit_count - idx
-{
+    terminates by input.external_exit_count - idx {
     transition {
         idx == input.external_exit_count -> input.external_exit_count,
         input.external_exits[idx].block_slot == block_slot -> idx,
@@ -2371,8 +2346,7 @@ machine find_structural_type_slot_top(
 ) -> u64
     requires idx <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
     ensures result <= input.structural_type_count
-    terminates by input.structural_type_count - idx
-{
+    terminates by input.structural_type_count - idx {
     transition {
         idx == input.structural_type_count -> input.structural_type_count,
         target != 0u64 && input.structural_types[idx].id == target -> idx,
@@ -2387,8 +2361,7 @@ machine find_structural_case_slot_top(
 ) -> u64
     requires idx <= input.structural_case_count, input.structural_case_count <= CANONICAL_MAX_STRUCTURAL_CASES
     ensures result <= input.structural_case_count
-    terminates by input.structural_case_count - idx
-{
+    terminates by input.structural_case_count - idx {
     transition {
         idx == input.structural_case_count -> input.structural_case_count,
         target != 0u64 && input.structural_cases[idx].id == target -> idx,
@@ -2403,8 +2376,7 @@ machine find_domain_by_id_top(
 ) -> u64
     requires idx <= input.structural_domain_count, input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
     ensures result <= input.structural_domain_count
-    terminates by input.structural_domain_count - idx
-{
+    terminates by input.structural_domain_count - idx {
     transition {
         idx == input.structural_domain_count -> input.structural_domain_count,
         target != 0u64 && input.structural_domains[idx].id == target -> idx,
@@ -2419,8 +2391,7 @@ machine find_boundary_by_id_top(
 ) -> u64
     requires idx <= input.boundary_machine_count, input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES
     ensures result <= input.boundary_machine_count
-    terminates by input.boundary_machine_count - idx
-{
+    terminates by input.boundary_machine_count - idx {
     transition {
         idx == input.boundary_machine_count -> input.boundary_machine_count,
         target != 0u64 && input.boundary_machines[idx].id == target -> idx,
@@ -2441,8 +2412,7 @@ machine find_machine_block_by_id_top(
     requires input.
     blocks.count <= |scalar|::MAX_BLOCKS
     ensures result <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition {
         idx == block_count -> block_count,
         target_id != 0u64 && input.blocks.rows[first_block + idx].id == target_id -> idx,
@@ -2456,8 +2426,7 @@ machine find_block_ext_for_slot(
     block_slot: u64
 ) -> u64
     requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
-    ensures result <= input.block_ext_count
-{
+    ensures result <= input.block_ext_count {
     let first: u64 = spec.first_block_ext as u64;
     let cnt: u64 = spec.block_ext_count as u64;
     transition first <= input.block_ext_count && cnt <= input.block_ext_count - first {
@@ -2475,8 +2444,7 @@ machine find_block_ext_for_slot(
         requires offset <= cnt, first <= input.block_ext_count, cnt <= input.block_ext_count - first
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
         ensures result <= input.block_ext_count
-        terminates by cnt - offset
-    {
+        terminates by cnt - offset {
         transition {
             offset == cnt -> input.block_ext_count,
             (input.block_exts[first + offset].block_slot as u64) == block_slot -> first + offset,
@@ -2546,8 +2514,7 @@ machine has_block_obligations(
     spec: PublishedMachineSpec,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || spec.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - spec.first_block -> false,
         _ -> {
@@ -2578,8 +2545,7 @@ machine block_requirements(
     extended: bool
 ) -> BlockRequirements
     requires offset <= count, first_op <= CANONICAL_MAX_OPS, count <= CANONICAL_MAX_OPS - first_op
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset < count {
         false -> BlockRequirements { extended: extended, obligations: false },
         true -> {
@@ -2618,8 +2584,7 @@ machine block_requirements(
         first: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || first >= input.path_segs.length || remaining > input.path_segs.length - first -> false,
             input.path_segs[first].tag == |places|::SEG_RUNTIME_INDEX -> true,
@@ -2635,8 +2600,7 @@ machine has_loan(
     first: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u64 = first +| (remaining -| 1);
     transition {
         remaining == 0 || index >= input.struct_arg_count || index >= input.struct_args.length -> false,
@@ -2663,8 +2627,7 @@ machine count_nominal_cleanups_in_slice(
     requires offset <= count, first <= input.cleanup_action_count, count <= input.cleanup_action_count - first
     requires input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS, acc <= CANONICAL_MAX_OPS
     ensures result <= CANONICAL_MAX_OPS
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset == count {
         true -> acc,
         _ -> {
@@ -2688,8 +2651,7 @@ machine count_nominal_cleanups_in_cases(
     requires input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS, input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS
     requires acc <= CANONICAL_MAX_OPS
     ensures result <= CANONICAL_MAX_OPS
-    terminates by case_count - offset
-{
+    terminates by case_count - offset {
     transition offset == case_count {
         true -> acc,
         _ -> {
@@ -2715,8 +2677,7 @@ machine count_nominal_cleanups_in_machine(
     requires input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS, input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS
     requires acc <= CANONICAL_MAX_OPS
     ensures result <= CANONICAL_MAX_OPS
-    terminates by spec.block_count - idx
-{
+    terminates by spec.block_count - idx {
     transition {
         idx == spec.block_count -> acc,
         spec.first_block >= |scalar|::MAX_BLOCKS || idx >= |scalar|::MAX_BLOCKS - spec.first_block -> acc,
@@ -2816,8 +2777,7 @@ machine classify_machine_cfg(
         blocks.count - first_block
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         transition idx == block_count {
             true -> true,
             _ -> {
@@ -2836,8 +2796,7 @@ machine classify_machine_cfg(
         count: u64
     )
         requires count <= indeg.length, count <= peeled.length
-        terminates by count
-    {
+        terminates by count {
         transition count > 0u64 {
             true -> {
                 indeg[count - 1u64] = 0u16;
@@ -2858,8 +2817,7 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
-    {
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length {
         let t: u64 = find_machine_block_by_id_top(input, spec.first_block, spec.block_count, dst, 0u64);
         match t < spec.block_count && t < indeg.length && indeg[t] < 65535u16 {
             false -> false,
@@ -2885,8 +2843,7 @@ machine classify_machine_cfg(
         blocks.count - spec.first_block
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
-        terminates by cnt_cs - offset
-    {
+        terminates by cnt_cs - offset {
         transition offset == cnt_cs {
             true -> true,
             _ -> {
@@ -2911,8 +2868,7 @@ machine classify_machine_cfg(
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
-        terminates by spec.block_count - idx
-    {
+        terminates by spec.block_count - idx {
         transition idx == spec.block_count {
             true -> true,
             _ -> {
@@ -2961,8 +2917,7 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
-    {
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length {
         let t: u64 = find_machine_block_by_id_top(input, spec.first_block, spec.block_count, dst, 0u64);
         match t < spec.block_count && t < indeg.length && indeg[t] > 0u16 {
             true -> {
@@ -2987,8 +2942,7 @@ machine classify_machine_cfg(
         blocks.count - spec.first_block
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
-        terminates by cnt_cs - offset
-    {
+        terminates by cnt_cs - offset {
         transition offset < cnt_cs {
             true -> {
                 let cs: PublishedCaseSucc = input.case_succs[first_cs + offset];
@@ -3007,8 +2961,7 @@ machine classify_machine_cfg(
     ) -> u64
         requires idx <= count, count <= indeg.length, count <= peeled.length
         ensures result <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition {
             idx == count -> count,
             !peeled[idx] && indeg[idx] == 0u16 -> idx,
@@ -3029,8 +2982,7 @@ machine classify_machine_cfg(
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length, spec.block_count <= peeled.length
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> true,
             _ -> {
@@ -3082,8 +3034,7 @@ machine materialize_operand_path(
     allow_qual_only: bool,
     out_path: @mutable |places|::StructuralPathList
 ) -> bool
-    requires input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-{
+    requires input.path_seg_count <= CANONICAL_MAX_PATH_SEGS {
     out_path.len = 0u64;
     transition count <= |places|::PL_MAX_SEGMENTS && first <= input.path_seg_count && count <= input.path_seg_count - first {
         false -> false,
@@ -3110,8 +3061,7 @@ machine materialize_operand_path(
         requires offset <= count, count <= |places|::PL_MAX_SEGMENTS
         requires first <= input.path_seg_count, count <= input.path_seg_count - first
         requires input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -3152,8 +3102,7 @@ machine materialize_canonical_path(
     count: u64,
     out_segs: @mutable [|sfields|::CanonicalStructuralSegment]
 ) -> bool
-    requires input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-{
+    requires input.path_seg_count <= CANONICAL_MAX_PATH_SEGS {
     transition count <= out_segs.length && first <= input.path_seg_count && count <= input.path_seg_count - first {
         false -> false,
         true -> fill(input, first, count, 0u64, out_segs)
@@ -3169,8 +3118,7 @@ machine materialize_canonical_path(
         requires offset <= count, count <= out_segs.length
         requires first <= input.path_seg_count, count <= input.path_seg_count - first
         requires input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -3199,8 +3147,7 @@ machine materialize_struct_arg(
     idx: u64,
     out_arg: @mutable |spwire|::StructuralArgument
 ) -> bool
-    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-{
+    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS {
     transition idx < input.struct_arg_count {
         false -> false,
         true -> {
@@ -3226,8 +3173,7 @@ machine materialize_struct_args(
     count: u64,
     out_args: @mutable [|spwire|::StructuralArgument]
 ) -> bool
-    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-{
+    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS {
     transition count <= out_args.length && first <= input.struct_arg_count && count <= input.struct_arg_count - first {
         false -> false,
         true -> fill(input, first, count, 0u64, out_args)
@@ -3243,8 +3189,7 @@ machine materialize_struct_args(
         requires offset <= count, count <= out_args.length
         requires first <= input.struct_arg_count, count <= input.struct_arg_count - first
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -3268,8 +3213,7 @@ machine materialize_path_quals(
     out_quals: @mutable [|bwire|::PathQualificationWire]
 ) -> bool
     requires input.path_qual_count <= CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-    requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
-{
+    requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS {
     transition count <= out_quals.length && first <= input.path_qual_count && count <= input.path_qual_count - first {
         false -> false,
         true -> fill(input, first, count, 0u64, out_quals)
@@ -3286,8 +3230,7 @@ machine materialize_path_quals(
         requires first <= input.path_qual_count, count <= input.path_qual_count - first
         requires input.path_qual_count <= CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
         requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -3315,8 +3258,7 @@ machine constructor_field(
     field: PublishedRecordFieldInit,
     item: @mutable |sop_enc|::RecordFieldInitializerWire
 ) -> bool
-    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-{
+    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS {
     item.field = field.field_id;
     item.value_tag = field.value_tag;
     item.scalar_value = field.scalar_value;
@@ -3329,8 +3271,7 @@ machine measure_constructor(
     input: @CanonicalPublishInput,
     sop: PublishedStructOp
 ) -> |sop_enc|::ConstructorLayout
-    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-{
+    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS {
     let first: u64 = sop.first_a as u64;
     let count: u64 = sop.count_a as u64;
     transition {
@@ -3346,8 +3287,7 @@ machine measure_constructor(
         layout: |sop_enc|::ConstructorLayout
     ) -> |sop_enc|::ConstructorLayout
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        terminates by left
-    {
+        terminates by left {
         mutable item: |sop_enc|::RecordFieldInitializerWire;
         transition {
             left == 0 || layout.status != |decl_err|::CODEC_OK -> layout,
@@ -3364,8 +3304,7 @@ machine encode_constructor(
     writer: @mutable |decl_wire|::WireWriter,
     sop: PublishedStructOp
 ) -> u8
-    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-{
+    requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS {
     let layout: |sop_enc|::ConstructorLayout = measure_constructor(input, sop);
     let status: u8 = |sop_enc|::encode_constructor_header(writer, out, layout);
     transition status == |decl_err|::CODEC_OK {
@@ -3382,8 +3321,7 @@ machine encode_constructor(
         left: u64
     ) -> u8
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        terminates by left
-    {
+        terminates by left {
         mutable item: |sop_enc|::RecordFieldInitializerWire;
         transition {
             left == 0 -> |decl_err|::CODEC_OK,
@@ -3405,8 +3343,7 @@ machine materialize_crash_causes(
     out_causes: @mutable [u8]
 ) -> u64
     requires out_causes.length >= 2u64
-    ensures result <= 2u64
-{
+    ensures result <= 2u64 {
     let has_trap: bool = (mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
     let has_abort: bool = (mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
     match {
@@ -3435,8 +3372,7 @@ machine write_u64_slice(
     idx: u64
 ) -> |codec_bytes|::WriteResult
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx == values.length {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
@@ -3507,8 +3443,7 @@ machine collect_sorted_machine_service_idents(
         requires offset <= count, count <= CANONICAL_MAX_SERVICES, count <= out_ids.length
         requires input.service_count <= CANONICAL_MAX_SERVICES, input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
         requires first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -3549,8 +3484,7 @@ machine collect_sorted_machine_service_idents(
         remaining: u64
     ) -> u64
         requires filled <= CANONICAL_MAX_SERVICES, filled <= out_ids.length, idx <= filled, remaining <= filled - idx, ns < ne, ne <= CANONICAL_MAX_ID_TEXT
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || idx >= filled || idx >= out_ids.length {
             true -> idx,
             false -> {
@@ -3576,8 +3510,7 @@ machine collect_sorted_machine_service_idents(
         idx: u64
     )
         requires pos <= idx, idx < arr.length
-        terminates by idx - pos
-    {
+        terminates by idx - pos {
         transition idx > pos {
             true -> {
                 arr[idx] = arr[idx - 1u64];
@@ -3595,8 +3528,7 @@ machine copy_bytes(
     byte_index: u64
 )
     requires byte_index <= src.length, dest_offset <= dest.length, src.length <= dest.length - dest_offset
-    terminates by src.length - byte_index
-{
+    terminates by src.length - byte_index {
     transition byte_index < src.length {
         true -> {
             dest[dest_offset + byte_index] = src[byte_index];
@@ -3612,8 +3544,7 @@ machine bytes_equal(
     byte_index: u64
 ) -> bool
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition {
         left.length != right.length -> false,
         byte_index == left.length -> true,
@@ -3628,8 +3559,7 @@ machine bytes_less_than(
     byte_index: u64
 ) -> bool
     requires byte_index <= left.length && byte_index <= right.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition {
         byte_index == left.length -> byte_index < right.length,
         byte_index == right.length -> false,
@@ -3645,8 +3575,7 @@ machine slices_equal_u64(
     idx: u64
 ) -> bool
     requires idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     transition {
         left.length != right.length -> false,
         idx == left.length -> true,
@@ -3716,8 +3645,7 @@ public machine push_root_reach_dep_sorted(
         nl: u64
     ) -> bool
         requires idx < input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
-        requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns
-    {
+        requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns {
         let cur: PublishedRootReachDependencySpec = input.root_reach_deps[idx];
         let cs: u64 = cur.req_name_start;
         let cl: u64 = cur.req_name_len;
@@ -3735,8 +3663,7 @@ public machine push_root_reach_dep_sorted(
     ) -> u64
         requires idx <= input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
         requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns
-        terminates by input.root_reach_dep_count - idx
-    {
+        terminates by input.root_reach_dep_count - idx {
         transition idx == input.root_reach_dep_count {
             true -> idx,
             _ -> {
@@ -3768,8 +3695,7 @@ public machine push_root_reach_dep_sorted(
         requires offset <= count
         requires src_first <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS, count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS - src_first
         requires dst_first <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS, count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS - dst_first
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             true -> {
                 input.root_reach_dep_bounds[dst_first + offset] = input.boundary_service_ids[src_first + offset];
@@ -3785,8 +3711,7 @@ public machine push_root_reach_dep_sorted(
         idx: u64
     )
         requires pos <= idx, idx < CANONICAL_MAX_ROOT_REACH_DEPS
-        terminates by idx - pos
-    {
+        terminates by idx - pos {
         transition idx > pos {
             true -> {
                 input.root_reach_deps[idx] = input.root_reach_deps[idx - 1u64];
@@ -3805,8 +3730,7 @@ machine identity_bucket(
     value: u64
 ) -> u64
     requires offset <= text.length
-    terminates by text.length - offset
-{
+    terminates by text.length - offset {
     transition offset == text.length {
         true -> value,
         false -> identity_bucket(text, offset + 1, (value *| 37u64 +| (text[offset] as u64)) % CANONICAL_MAX_IDENTITIES)
@@ -3832,8 +3756,7 @@ machine intern_identity(
         bucket: u64,
         id: u64
     ) -> u32
-        terminates by id
-    {
+        terminates by id {
         transition {
             id == 0 -> append_new(scratch, text, bucket),
             id > scratch.identity_count || id > CANONICAL_MAX_IDENTITIES -> 0,
@@ -3925,8 +3848,7 @@ machine floating_parameters(
     first: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     let slot: u64 = first +| (count -| 1);
     transition {
         count == 0 || slot >= input.blocks.params.length -> false,
@@ -4134,8 +4056,7 @@ machine intern_storage_type(
     slot: u64
 ) -> u64
     requires slot <= CANONICAL_MAX_STRUCTURAL_TYPES
-    terminates by CANONICAL_MAX_STRUCTURAL_TYPES - slot
-{
+    terminates by CANONICAL_MAX_STRUCTURAL_TYPES - slot {
     transition {
         slot >= input.structural_types.length -> 0,
         element > input.structural_type_count || element > input.structural_types.length -> 0,
@@ -4310,8 +4231,7 @@ machine valid_scalar_carrier(
     carrier: u64,
     value: |places|::ScalarTypeWire
 ) -> bool
-    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-{
+    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES {
     transition {
         carrier == 0 -> true,
         carrier >= owner -> false,
@@ -4375,8 +4295,7 @@ public machine publish_entry_abis(
         first: u64
     ) -> bool
         requires index <= 128
-        terminates by 128 - index
-    {
+        terminates by 128 - index {
         transition {
             index == input.interfaces.entry_count -> true,
             index >= input.interfaces.entries.length || first >= input.interfaces.calling.signatures.length - 1 || input.name_len > input.name_pool.length ->
@@ -4403,8 +4322,7 @@ public machine publish_entry_abis(
         index: u64
     ) -> bool
         requires index <= 256
-        terminates by 256 - index
-    {
+        terminates by 256 - index {
         transition {
             index == catalog.count -> true,
             index >= catalog.rows.length -> false,
@@ -4483,8 +4401,7 @@ public machine append_entry_abi(
         ordinal: u64
     ) -> bool
         requires ordinal <= 4
-        terminates by 4 - ordinal
-    {
+        terminates by 4 - ordinal {
         transition {
             ordinal == key.parameter_count -> true,
             ordinal >= 4 || position >= input.interfaces.calling.parameters.length -> false,
@@ -4890,8 +4807,7 @@ public machine shared_scalar_reference_type(
         slot: u64
     ) -> u64
         requires slot <= rows.structural_types.length
-        terminates by rows.structural_types.length - slot
-    {
+        terminates by rows.structural_types.length - slot {
         transition {
             slot >= rows.structural_types.length || element == 0 || element > rows.structural_types.length -> 0,
             slot < rows.structural_type_count -> {
@@ -5160,8 +5076,7 @@ public machine push_zeroed_storage(
         parent_extent: u64,
         depth: u64
     ) -> bool
-        terminates by depth
-    {
+        terminates by depth {
         transition target > 0 && target < parent && target <= input.structural_types.length {
             false -> false,
             true -> {
@@ -5654,8 +5569,7 @@ machine push_projected_read(
         limit: u64
     ) -> bool
         requires cursor <= limit, limit <= segments.length
-        terminates by limit - cursor
-    {
+        terminates by limit - cursor {
         transition {
             cursor == limit -> false,
             segments[cursor].tag == |places|::SEG_FIXED_INDEX -> true,
@@ -5695,8 +5609,7 @@ machine parameter_coordinates(
     writer: @mutable |identity|::Writer
 )
     requires offset <= count, first <= CANONICAL_MAX_PARAMS, count <= CANONICAL_MAX_PARAMS - first
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset < count && writer.ok {
         true -> {
             let parameter: PublishedParameter = input.params[first + offset];
@@ -5726,8 +5639,7 @@ machine storage_parameter_coordinate(
     output: @mutable [u8],
     writer: @mutable |identity|::Writer
 )
-    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
-{
+    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES {
     let tslot: u64 = find_structural_type_slot_top(input, storage, 0u64);
     transition tslot < input.structural_type_count {
         false -> {
@@ -5803,8 +5715,7 @@ public machine boundary_parameter_coordinates(
     )
         requires order <= input.boundary_param_order_count, input.boundary_param_order_count <= input.boundary_param_order.length
         requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by input.boundary_param_order_count - order
-    {
+        terminates by input.boundary_param_order_count - order {
         transition {
             !writer.ok -> {},
             order == input.boundary_param_order_count -> {
@@ -5841,8 +5752,7 @@ public machine boundary_parameter_coordinates(
         index: u64
     ) -> u64
         requires index <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by input.structural_type_count - index
-    {
+        terminates by input.structural_type_count - index {
         transition index == input.structural_type_count {
             true -> 0,
             false -> {
@@ -5875,8 +5785,7 @@ machine mixed_parameter_coordinates(
     requires spec.first_param <= CANONICAL_MAX_PARAMS, spec.param_count <= CANONICAL_MAX_PARAMS - spec.first_param
     requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS
     requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
-    terminates by order_count - order_off
-{
+    terminates by order_count - order_off {
     transition order_off < order_count && writer.ok {
         false -> {
             transition order_off == order_count && scalar_off == spec.param_count && struct_off == (spec.structural_param_count as u64) {
@@ -5936,8 +5845,7 @@ machine intern_formals(
     scratch: @mutable CanonicalPublishScratch,
     index: u64
 ) -> bool
-    requires index < CANONICAL_MAX_MACHINES
-{
+    requires index < CANONICAL_MAX_MACHINES {
     let first: u64 = input.machines[index].first_param;
     let count: u64 = input.machines[index].param_count;
     transition {
@@ -5953,8 +5861,7 @@ machine intern_formals(
         param_offset: u64
     ) -> bool
         requires param_offset <= count, first_param <= CANONICAL_MAX_PARAMS, count <= CANONICAL_MAX_PARAMS - first_param
-        terminates by count - param_offset
-    {
+        terminates by count - param_offset {
         transition param_offset == count {
             true -> true,
             _ -> {
@@ -5981,8 +5888,7 @@ machine intern_declaration(
     requires index < CANONICAL_MAX_MACHINES, first <= CANONICAL_MAX_PARAMS, count <= CANONICAL_MAX_PARAMS - first
     requires input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER
     requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS
-    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
-{
+    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES {
     let spec: PublishedMachineSpec = input.machines[index];
     mutable machine_text: [u8; 8192];
     mutable nominal: |identity|::Writer = |identity|::start();
@@ -6034,8 +5940,7 @@ machine intern_declaration(
         nominal: @[u8],
         callable: @[u8]
     ) -> bool
-        requires index < CANONICAL_MAX_MACHINES
-    {
+        requires index < CANONICAL_MAX_MACHINES {
         mutable text: [u8; 8192];
         mutable entry_path: [u8; 8192];
         mutable declaration: |identity|::Writer = |identity|::start();
@@ -6100,8 +6005,7 @@ machine intern_helper(
     path: @[u8],
     installed: bool
 ) -> bool
-    requires index < CANONICAL_MAX_MACHINES
-{
+    requires index < CANONICAL_MAX_MACHINES {
     let leaf: u64 = |side_table|::leaf_start(path, path.length);
     mutable bytes: [u8; 8192];
     mutable entry: [u8; 8192];
@@ -6164,8 +6068,7 @@ machine intern_policy(
     index: u64,
     ordinal: u64
 ) -> bool
-    requires index < CANONICAL_MAX_MACHINES
-{
+    requires index < CANONICAL_MAX_MACHINES {
     transition {
         ordinal >= input.interfaces.entries.length || ordinal >= input.interfaces.calling.instance_count || ordinal >= input.interfaces.calling.instances.length ->
             false,
@@ -6259,7 +6162,9 @@ machine intern_boundary(
                 _ -> {
                     scratch.boundary_sources[slot].present = true;
                     scratch.boundary_sources[slot].source.
+
                     machine = scratch.boundary_owner_idx[slot];
+
                     scratch.boundary_sources[slot].source.state = state;
                     scratch.boundary_sources[slot].source.semantic_declaration = semantic;
                     scratch.boundary_sources[slot].source.parameter_count = count;
@@ -6339,8 +6244,7 @@ machine intern_boundary(
         index: u64
     ) -> bool
         requires index <= types.length
-        terminates by types.length - index
-    {
+        terminates by types.length - index {
         transition index == types.length {
             true -> true,
             false -> {
@@ -6366,8 +6270,7 @@ machine intern_boundary(
         index: u64
     ) -> bool
         requires index <= services.length
-        terminates by services.length - index
-    {
+        terminates by services.length - index {
         transition {
             index == services.length -> true,
             input.service_count > CANONICAL_MAX_SERVICES -> false,
@@ -6421,8 +6324,7 @@ machine intern_calling_policies(
         i: u64
     ) -> bool
         requires i <= rows.abi_count && input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by rows.abi_count - i
-    {
+        terminates by rows.abi_count - i {
         transition {
             i == rows.abi_count -> true,
             i >= rows.abis.length || i >= scratch.calling_keys.applications.length || i >= scratch.calling_keys.requirements.length -> false,
@@ -6451,8 +6353,7 @@ machine intern_calling_policies(
         i: u64
     ) -> bool
         requires i <= rows.parameter_count && input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by rows.parameter_count - i
-    {
+        terminates by rows.parameter_count - i {
         transition {
             i == rows.parameter_count -> true,
             i >= rows.parameters.length || find_structural_type_slot_top(input, rows.parameters[i].structural_type, 0) >= input.structural_type_count -> false,
@@ -6467,8 +6368,7 @@ machine intern_calling_policies(
         i: u64
     ) -> bool
         requires i <= rows.operand_count
-        terminates by rows.operand_count - i
-    {
+        terminates by rows.operand_count - i {
         transition {
             i == rows.operand_count -> true,
             i >= rows.operands.length || i >= scratch.calling_keys.operands.length -> false,
@@ -6490,8 +6390,7 @@ machine intern_calling_policies(
         i: u64
     ) -> bool
         requires i <= rows.request_count
-        terminates by rows.request_count - i
-    {
+        terminates by rows.request_count - i {
         transition {
             i == rows.request_count -> true,
             i >= rows.requests.length || i >= scratch.calling_keys.declarations.length -> false,
@@ -6514,8 +6413,7 @@ machine intern_calling_policies(
         i: u64
     ) -> bool
         requires i <= rows.instance_count
-        terminates by rows.instance_count - i
-    {
+        terminates by rows.instance_count - i {
         transition {
             i == rows.instance_count -> true,
             i >= rows.instances.length || i >= scratch.calling_keys.instances.length -> false,
@@ -6538,8 +6436,7 @@ machine intern_schemas(
 ) -> bool
     requires index <= input.interfaces.schema_count, input.interfaces.schema_count <= input.interfaces.schemas.length
     requires input.name_len <= input.name_pool.length
-    terminates by input.interfaces.schema_count - index
-{
+    terminates by input.interfaces.schema_count - index {
     transition index == input.interfaces.schema_count {
         true -> true,
         false -> {
@@ -6570,8 +6467,7 @@ machine intern_providers(
     index: u64
 ) -> bool
     requires index <= input.interfaces.provider_count
-    terminates by input.interfaces.provider_count - index
-{
+    terminates by input.interfaces.provider_count - index {
     transition {
         index == input.interfaces.provider_count -> true,
         index >= input.interfaces.providers.length || index >= scratch.schema_keys.providers.length || input.name_len > input.name_pool.length -> false,
@@ -6646,8 +6542,7 @@ machine intern_candidates(
     index: u64
 ) -> bool
     requires index <= input.candidate_count
-    terminates by input.candidate_count - index
-{
+    terminates by input.candidate_count - index {
     transition {
         index == input.candidate_count -> true,
         index >= input.candidates.length || index >= scratch.candidate_keys.length || input.name_len > input.name_pool.length -> false,
@@ -6723,8 +6618,7 @@ machine build_identities(
         requires input.name_len <= CANONICAL_MAX_NAMES, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
         requires input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
         requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS, input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
-    {
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS {
         transition input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS && input.domain_prereq_count <= CANONICAL_MAX_DOMAIN_PREREQS
                 && input.domain_route_count <= CANONICAL_MAX_DOMAIN_ROUTES && input.service_count <= CANONICAL_MAX_SERVICES && input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS
                 && input.root_service_reach_concrete_count <= CANONICAL_MAX_ROOT_REACH {
@@ -6748,8 +6642,7 @@ machine build_identities(
         requires input.root_service_reach_concrete_count <= CANONICAL_MAX_ROOT_REACH
         requires input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
         requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS, input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
-    {
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS {
         transition input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES && input.boundary_param_order_count <= CANONICAL_MAX_BOUNDARY_PARAM_ORDER
                 && input.boundary_scalar_param_count <= CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS && input.boundary_struct_param_count <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
                 && input.boundary_require_count <= CANONICAL_MAX_BOUNDARY_REQUIRES && input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS
@@ -6767,8 +6660,7 @@ machine build_identities(
         idx: u64
     ) -> bool
         requires idx <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by input.structural_type_count - idx
-    {
+        terminates by input.structural_type_count - idx {
         transition idx < input.structural_type_count {
             false -> false,
             _ -> {
@@ -6786,8 +6678,7 @@ machine build_identities(
         idx: u64
     ) -> bool
         requires idx <= input.structural_referent_count, input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS
-        terminates by input.structural_referent_count - idx
-    {
+        terminates by input.structural_referent_count - idx {
         transition idx < input.structural_referent_count {
             false -> false,
             _ -> {
@@ -6805,8 +6696,7 @@ machine build_identities(
         idx: u64
     ) -> bool
         requires idx <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by input.structural_type_count - idx
-    {
+        terminates by input.structural_type_count - idx {
         transition idx < input.structural_type_count {
             false -> false,
             _ -> {
@@ -6826,8 +6716,7 @@ machine build_identities(
         needle: u32
     ) -> bool
         requires start <= end, end <= table.length
-        terminates by end - start
-    {
+        terminates by end - start {
         transition {
             start == end -> false,
             table[start] == needle -> true,
@@ -6844,8 +6733,7 @@ machine build_identities(
         idx: u64
     ) -> bool
         requires idx <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by input.structural_type_count - idx
-    {
+        terminates by input.structural_type_count - idx {
         transition idx < input.structural_type_count {
             false -> false,
             _ -> {
@@ -6868,8 +6756,7 @@ machine build_identities(
         link: u64,
         carrier: |sfield|::ByteSequenceCarrierRecord
     ) -> bool
-        requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-    {
+        requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES {
         carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW && carrier.capacity == 0 && link < owner
             && valid_field_link(input, link, true, 0)
     }
@@ -6884,8 +6771,7 @@ machine build_identities(
         prev_id: u64
     ) -> bool
         requires offset <= count, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -6934,8 +6820,7 @@ machine build_identities(
         prev_id: u64
     ) -> bool
         requires offset <= count, first <= input.structural_case_count, count <= input.structural_case_count - first, input.structural_case_count <= CANONICAL_MAX_STRUCTURAL_CASES, input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -6971,8 +6856,7 @@ machine build_identities(
         record_count: u64
     ) -> bool
         requires type_index <= input.structural_type_count, record_count <= type_index, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS, input.structural_case_count <= CANONICAL_MAX_STRUCTURAL_CASES, input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by input.structural_type_count - type_index
-    {
+        terminates by input.structural_type_count - type_index {
         transition type_index == input.structural_type_count {
             true -> {
                 scratch.structural_record_count = record_count;
@@ -7050,8 +6934,7 @@ machine build_identities(
         prev_id: u64
     ) -> bool
         requires ref_index <= input.structural_referent_count, input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by input.structural_referent_count - ref_index
-    {
+        terminates by input.structural_referent_count - ref_index {
         transition ref_index == input.structural_referent_count {
             true -> true,
             _ -> {
@@ -7085,8 +6968,7 @@ machine build_identities(
         idx: u64
     ) -> bool
         requires idx <= limit, limit <= CANONICAL_MAX_STRUCTURAL_DOMAINS
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx == limit {
             true -> false,
             _ -> {
@@ -7107,8 +6989,7 @@ machine build_identities(
     ) -> u64
         requires idx <= input.structural_domain_count, input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
         ensures result <= input.structural_domain_count
-        terminates by input.structural_domain_count - idx
-    {
+        terminates by input.structural_domain_count - idx {
         transition idx == input.structural_domain_count {
             true -> input.structural_domain_count,
             _ -> {
@@ -7130,8 +7011,7 @@ machine build_identities(
         prev_req: u64
     ) -> bool
         requires offset <= count, first <= input.domain_prereq_count, count <= input.domain_prereq_count - first, input.domain_prereq_count <= CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -7156,8 +7036,7 @@ machine build_identities(
         prev_target: u32
     ) -> bool
         requires offset <= count, first <= input.domain_route_count, count <= input.domain_route_count - first, input.domain_route_count <= CANONICAL_MAX_DOMAIN_ROUTES, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -7194,8 +7073,7 @@ machine build_identities(
         prev_id: u64
     ) -> bool
         requires domain_index <= input.structural_domain_count, input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= CANONICAL_MAX_DOMAIN_PREREQS, input.domain_route_count <= CANONICAL_MAX_DOMAIN_ROUTES, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by input.structural_domain_count - domain_index
-    {
+        terminates by input.structural_domain_count - domain_index {
         transition domain_index == input.structural_domain_count {
             true -> true,
             _ -> {
@@ -7261,8 +7139,7 @@ machine build_identities(
         count: u64
     )
         requires count <= visits.length
-        terminates by count
-    {
+        terminates by count {
         transition count > 0u64 {
             true -> {
                 visits[count - 1u64] = DfsVisit { color: 0u8, caller: 0u64, next_edge: 0u64 };
@@ -7275,8 +7152,7 @@ machine build_identities(
     machine validate_domain_prereq_acyclic(
         input: @CanonicalPublishInput
     ) -> bool
-        requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= CANONICAL_MAX_DOMAIN_PREREQS
-    {
+        requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= CANONICAL_MAX_DOMAIN_PREREQS {
         mutable visits: [DfsVisit; 32];
         clear_dfs_visits(@mutable visits[..], input.structural_domain_count);
         scan_domain_roots(input, @mutable visits[..], 0u64)
@@ -7287,8 +7163,7 @@ machine build_identities(
             slot: u64
         ) -> bool
             requires slot <= input.structural_domain_count, input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= visits.length
-            terminates by input.structural_domain_count - slot
-        {
+            terminates by input.structural_domain_count - slot {
             transition slot == input.structural_domain_count {
                 true -> true,
                 _ -> {
@@ -7318,8 +7193,7 @@ machine build_identities(
             remaining: u64
         ) -> bool
             requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= visits.length
-            terminates by remaining
-        {
+            terminates by remaining {
             transition {
                 slot == input.structural_domain_count -> true,
                 slot > input.structural_domain_count || remaining == 0u64 -> false,
@@ -7365,8 +7239,7 @@ machine build_identities(
     ) -> u64
         requires idx <= input.service_count, input.service_count <= CANONICAL_MAX_SERVICES
         ensures result <= input.service_count
-        terminates by input.service_count - idx
-    {
+        terminates by input.service_count - idx {
         transition {
             idx == input.service_count -> input.service_count,
             target != 0u64 && input.services[idx].id == target -> idx,
@@ -7382,8 +7255,7 @@ machine build_identities(
         offset: u64
     ) -> bool
         requires offset <= count, start <= pool.length, count <= pool.length - start
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition {
             offset == count -> false,
             pool[start + offset] == needle -> true,
@@ -7400,8 +7272,7 @@ machine build_identities(
         prev_parent: u64
     ) -> bool
         requires offset <= count, first <= input.service_parent_count, count <= input.service_parent_count - first, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS, input.service_count <= CANONICAL_MAX_SERVICES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -7421,8 +7292,7 @@ machine build_identities(
         prev_id: u64
     ) -> bool
         requires svc_index <= input.service_count, input.service_count <= CANONICAL_MAX_SERVICES, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by input.service_count - svc_index
-    {
+        terminates by input.service_count - svc_index {
         transition svc_index == input.service_count {
             true -> true,
             _ -> {
@@ -7452,8 +7322,7 @@ machine build_identities(
     machine validate_service_graph(
         input: @CanonicalPublishInput
     ) -> bool
-        requires input.service_count <= CANONICAL_MAX_SERVICES, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS
-    {
+        requires input.service_count <= CANONICAL_MAX_SERVICES, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS {
         mutable visits: [DfsVisit; 32];
         clear_dfs_visits(@mutable visits[..], input.service_count);
         scan_service_roots(input, @mutable visits[..], 0u64) && check_all_service_closure(input, 0u64)
@@ -7464,8 +7333,7 @@ machine build_identities(
             slot: u64
         ) -> bool
             requires slot <= input.service_count, input.service_count <= CANONICAL_MAX_SERVICES, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS, input.service_count <= visits.length
-            terminates by input.service_count - slot
-        {
+            terminates by input.service_count - slot {
             transition slot == input.service_count {
                 true -> true,
                 _ -> {
@@ -7491,8 +7359,7 @@ machine build_identities(
             remaining: u64
         ) -> bool
             requires input.service_count <= CANONICAL_MAX_SERVICES, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS, input.service_count <= visits.length
-            terminates by remaining
-        {
+            terminates by remaining {
             transition {
                 slot == input.service_count -> true,
                 slot > input.service_count || remaining == 0u64 -> false,
@@ -7531,8 +7398,7 @@ machine build_identities(
             svc_index: u64
         ) -> bool
             requires svc_index <= input.service_count, input.service_count <= CANONICAL_MAX_SERVICES, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS
-            terminates by input.service_count - svc_index
-        {
+            terminates by input.service_count - svc_index {
             transition svc_index == input.service_count {
                 true -> true,
                 _ -> {
@@ -7557,8 +7423,7 @@ machine build_identities(
             offset: u64
         ) -> bool
             requires offset <= decl_count, decl_first <= input.service_parent_count, decl_count <= input.service_parent_count - decl_first, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS, input.service_count <= CANONICAL_MAX_SERVICES
-            terminates by decl_count - offset
-        {
+            terminates by decl_count - offset {
             transition offset == decl_count {
                 true -> true,
                 _ -> {
@@ -7588,8 +7453,7 @@ machine build_identities(
             offset: u64
         ) -> bool
             requires offset <= par_count, decl_first <= input.service_parent_count, decl_count <= input.service_parent_count - decl_first, par_first <= input.service_parent_count, par_count <= input.service_parent_count - par_first, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS
-            terminates by par_count - offset
-        {
+            terminates by par_count - offset {
             transition offset == par_count {
                 true -> true,
                 _ -> {
@@ -7610,8 +7474,7 @@ machine build_identities(
     ) -> u64
         requires idx <= input.structural_domain_count, input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
         ensures result <= input.structural_domain_count
-        terminates by input.structural_domain_count - idx
-    {
+        terminates by input.structural_domain_count - idx {
         transition {
             idx == input.structural_domain_count -> input.structural_domain_count,
             target != 0u64 && input.structural_domains[idx].id == target -> idx,
@@ -7626,8 +7489,7 @@ machine build_identities(
     ) -> u64
         requires idx <= table.length
         ensures result <= table.length
-        terminates by table.length - idx
-    {
+        terminates by table.length - idx {
         transition {
             idx == table.length -> table.length,
             target != 0u32 && table[idx] == target -> idx,
@@ -7644,8 +7506,7 @@ machine build_identities(
         prev_id: u64
     ) -> bool
         requires offset <= count, first <= pool.length, count <= pool.length - first, input.service_count <= CANONICAL_MAX_SERVICES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -7673,8 +7534,7 @@ machine build_identities(
         expected_scalars: u64
     ) -> bool
         requires offset <= count, first <= pool.length, count <= pool.length - first, seen_scalars <= offset
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> seen_scalars == expected_scalars,
             _ -> {
@@ -7697,8 +7557,7 @@ machine build_identities(
         offset: u64
     ) -> bool
         requires offset <= count, first <= input.boundary_scalar_param_count, count <= input.boundary_scalar_param_count - first, input.boundary_scalar_param_count <= CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -7717,8 +7576,7 @@ machine build_identities(
         place_id: u64
     ) -> bool
         requires start <= end, end <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
-        terminates by end - start
-    {
+        terminates by end - start {
         transition {
             start == end -> false,
             input.boundary_struct_params[start].place_id == place_id -> true,
@@ -7733,8 +7591,7 @@ machine build_identities(
         offset: u64
     ) -> bool
         requires offset <= count, first <= input.boundary_struct_param_count, count <= input.boundary_struct_param_count - first, input.boundary_struct_param_count <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -7754,8 +7611,7 @@ machine build_identities(
         input: @CanonicalPublishInput,
         res: |acall|::BoundaryCallResultWire
     ) -> bool
-        requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-    {
+        requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES {
         transition {
             res.tag == |decl_tags|::CALL_RESULT_UNIT -> true,
             res.tag == |decl_tags|::CALL_RESULT_SCALAR -> validate_boundary_scalar_type(res.scalar_type),
@@ -7781,8 +7637,7 @@ machine build_identities(
         requires struct_first <= input.boundary_struct_param_count, struct_count <= input.boundary_struct_param_count - struct_first
         requires input.boundary_struct_param_count <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
         requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
-        terminates by req_count - offset
-    {
+        terminates by req_count - offset {
         transition offset == req_count {
             true -> true,
             _ -> {
@@ -7831,8 +7686,7 @@ machine build_identities(
         requires input.boundary_struct_param_count <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
         requires input.boundary_require_count <= CANONICAL_MAX_BOUNDARY_REQUIRES
         requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
-    {
+        requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS {
         let fpo: u64 = spec.first_param_order;
         let poc: u64 = spec.param_order_count;
         let fsc: u64 = spec.first_scalar_param;
@@ -7860,8 +7714,7 @@ machine build_identities(
         input: @CanonicalPublishInput,
         spec: PublishedBoundaryMachineSpec
     ) -> bool
-        requires input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS, input.service_count <= CANONICAL_MAX_SERVICES
-    {
+        requires input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS, input.service_count <= CANONICAL_MAX_SERVICES {
         let ffr: u64 = spec.first_fixed_reach;
         let frc: u64 = spec.fixed_reach_count;
         let fsc: u64 = spec.first_service_ceiling;
@@ -7906,8 +7759,7 @@ machine build_identities(
         requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
         requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
         requires input.service_count <= CANONICAL_MAX_SERVICES, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by input.boundary_machine_count - bm_index
-    {
+        terminates by input.boundary_machine_count - bm_index {
         transition bm_index == input.boundary_machine_count {
             true -> true,
             _ -> {
@@ -7967,8 +7819,7 @@ machine build_identities(
         requires input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES
         requires input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS
         requires input.service_count <= CANONICAL_MAX_SERVICES, input.name_len <= CANONICAL_MAX_NAMES
-        terminates by input.root_reach_dep_count - dep_index
-    {
+        terminates by input.root_reach_dep_count - dep_index {
         transition dep_index == input.root_reach_dep_count {
             true -> true,
             _ -> {
@@ -8035,8 +7886,7 @@ machine build_identities(
         requires input.root_service_reach_concrete_count <= CANONICAL_MAX_ROOT_REACH, input.service_count <= CANONICAL_MAX_SERVICES
         requires input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS, input.root_reach_dep_bound_count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS
         requires input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES, input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS
-        requires input.name_len <= CANONICAL_MAX_NAMES
-    {
+        requires input.name_len <= CANONICAL_MAX_NAMES {
         let entry_ok: bool = match input.root_service_reach_concrete_count == 0u64 && input.root_reach_dep_count == 0u64 {
             true -> true,
             false ->
@@ -8053,8 +7903,7 @@ machine build_identities(
             prev_id: u64
         ) -> bool
             requires idx <= input.root_service_reach_concrete_count, input.root_service_reach_concrete_count <= CANONICAL_MAX_ROOT_REACH, input.service_count <= CANONICAL_MAX_SERVICES
-            terminates by input.root_service_reach_concrete_count - idx
-        {
+            terminates by input.root_service_reach_concrete_count - idx {
             transition idx == input.root_service_reach_concrete_count {
                 true -> true,
                 _ -> {
@@ -8078,8 +7927,7 @@ machine build_identities(
         requires input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
         requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS, input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
         requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
-        terminates by input.machine_count - machine_index
-    {
+        terminates by input.machine_count - machine_index {
         transition machine_index == input.machine_count {
             true -> true,
             _ -> {
@@ -8184,8 +8032,7 @@ machine validate_machine_effects_and_ranks(
         count: u64
     )
         requires count <= CANONICAL_MAX_MACHINES
-        terminates by count
-    {
+        terminates by count {
         transition count > 0u64 {
             true -> {
                 scratch.ext_exit_count[count - 1u64] = 0u64;
@@ -8203,8 +8050,7 @@ machine validate_machine_effects_and_ranks(
         offset: u64
     ) -> bool
         requires offset <= count, start <= pool.length, count <= pool.length - start
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition {
             offset == count -> false,
             pool[start + offset] == needle -> true,
@@ -8221,8 +8067,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= count, first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
         requires input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS, input.service_count <= CANONICAL_MAX_SERVICES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -8246,8 +8091,7 @@ machine validate_machine_effects_and_ranks(
         requires offset <= p_count, p_first <= input.service_parent_count, p_count <= input.service_parent_count - p_first
         requires m_first <= input.machine_service_id_count, m_count <= input.machine_service_id_count - m_first
         requires input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS, input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
-        terminates by p_count - offset
-    {
+        terminates by p_count - offset {
         transition offset == p_count {
             true -> true,
             _ -> {
@@ -8269,8 +8113,7 @@ machine validate_machine_effects_and_ranks(
         requires offset <= count, first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
         requires input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
         requires input.service_count <= CANONICAL_MAX_SERVICES, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -8304,8 +8147,7 @@ machine validate_machine_effects_and_ranks(
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS
         ensures result <= block_count
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         transition {
             idx == block_count -> block_count,
             block_id != 0u64 && input.blocks.rows[first_block + idx].id == block_id -> idx,
@@ -8321,8 +8163,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= count, first <= input.rank_value_count, count <= input.rank_value_count - first
         requires input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -8344,8 +8185,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= count, first <= input.ranked_block_count, count <= input.ranked_block_count - first
         requires input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition {
             offset == count -> false,
             input.ranked_blocks[first + offset].block_id == block_id -> true,
@@ -8362,8 +8202,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
         requires input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition {
             offset == count -> false,
             input.ranked_edges[first + offset].edge_id == edge_id -> true,
@@ -8385,8 +8224,7 @@ machine validate_machine_effects_and_ranks(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block, input.
         blocks.count <= |scalar|::MAX_BLOCKS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -8418,8 +8256,7 @@ machine validate_machine_effects_and_ranks(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block, input.
         blocks.count <= |scalar|::MAX_BLOCKS
-        requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
-    {
+        requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS {
         let src_slot: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, source_block, 0u64);
         match src_slot < spec.block_count {
             false -> false,
@@ -8464,8 +8301,7 @@ machine validate_machine_effects_and_ranks(
         ) -> bool
             requires offset <= cnt_cs, first_cs <= input.case_succ_count, cnt_cs <= input.case_succ_count - first_cs
             requires input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
-            terminates by cnt_cs - offset
-        {
+            terminates by cnt_cs - offset {
             transition {
                 offset == cnt_cs -> false,
                 input.case_succs[first_cs + offset].edge_id == edge_id && input.case_succs[first_cs + offset].target_block == target_block -> true,
@@ -8493,8 +8329,7 @@ machine validate_machine_effects_and_ranks(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block, input.
         blocks.count <= |scalar|::MAX_BLOCKS
-        terminates by edge_count - offset
-    {
+        terminates by edge_count - offset {
         transition offset == edge_count {
             true -> true,
             _ -> {
@@ -8533,8 +8368,7 @@ machine validate_machine_effects_and_ranks(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block, input.
         blocks.count <= |scalar|::MAX_BLOCKS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -8576,8 +8410,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
         requires input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> false,
             _ -> {
@@ -8602,8 +8435,7 @@ machine validate_machine_effects_and_ranks(
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
-        terminates by spec.ranked_component_count - comp_offset
-    {
+        terminates by spec.ranked_component_count - comp_offset {
         transition comp_offset == spec.ranked_component_count {
             true -> false,
             _ -> {
@@ -8637,8 +8469,7 @@ machine validate_machine_effects_and_ranks(
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
-        requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
-    {
+        requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS {
         mutable indegree: [u16; 512];
         mutable peeled: [bool; 512];
         init_kahn(@mutable indegree[..], @mutable peeled[..], spec.block_count);
@@ -8653,8 +8484,7 @@ machine validate_machine_effects_and_ranks(
             count: u64
         )
             requires count <= indegree.length, count <= peeled.length
-            terminates by count
-        {
+            terminates by count {
             transition count > 0u64 {
                 true -> {
                     indegree[count - 1u64] = 0u16;
@@ -8680,8 +8510,7 @@ machine validate_machine_effects_and_ranks(
             blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
             requires spec.first_ranked_component <= input.ranked_component_count
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
-            requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
-        {
+            requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES {
             match is_strict_ranked_edge(input, spec, edge_id, src_block, dst_block, 0u64) {
                 true -> true,
                 false -> {
@@ -8716,8 +8545,7 @@ machine validate_machine_effects_and_ranks(
             requires spec.first_ranked_component <= input.ranked_component_count
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
-            terminates by cnt_cs - offset
-        {
+            terminates by cnt_cs - offset {
             transition offset == cnt_cs {
                 true -> true,
                 _ -> {
@@ -8745,8 +8573,7 @@ machine validate_machine_effects_and_ranks(
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
             requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
-            terminates by spec.block_count - idx
-        {
+            terminates by spec.block_count - idx {
             transition idx == spec.block_count {
                 true -> true,
                 _ -> {
@@ -8807,8 +8634,7 @@ machine validate_machine_effects_and_ranks(
             blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
             requires spec.first_ranked_component <= input.ranked_component_count
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
-            requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
-        {
+            requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES {
             match is_strict_ranked_edge(input, spec, edge_id, src_block, dst_block, 0u64) {
                 true -> {},
                 false -> {
@@ -8842,8 +8668,7 @@ machine validate_machine_effects_and_ranks(
             requires spec.first_ranked_component <= input.ranked_component_count
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
-            terminates by cnt_cs - offset
-        {
+            terminates by cnt_cs - offset {
             transition offset < cnt_cs {
                 true -> {
                     let cs: PublishedCaseSucc = input.case_succs[first_cs + offset];
@@ -8862,8 +8687,7 @@ machine validate_machine_effects_and_ranks(
         ) -> u64
             requires idx <= count, count <= indegree.length, count <= peeled.length
             ensures result <= count
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition {
                 idx == count -> count,
                 !peeled[idx] && indegree[idx] == 0u16 -> idx,
@@ -8887,8 +8711,7 @@ machine validate_machine_effects_and_ranks(
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
             requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
-            terminates by remaining
-        {
+            terminates by remaining {
             transition remaining == 0u64 {
                 true -> true,
                 _ -> {
@@ -8942,8 +8765,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= count, first <= input.struct_id_count, count <= input.struct_id_count - first
         requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition {
             offset == count -> true,
             input.struct_ids[first + offset] == 0u64 -> false,
@@ -8960,8 +8782,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= count, first <= input.struct_id_count, count <= input.struct_id_count - first
         requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS, input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -8986,8 +8807,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= count, first <= input.machine_param_order_count, count <= input.machine_param_order_count - first
         requires input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> scalars == expected_scalars && structs == expected_structs,
             _ -> {
@@ -9012,8 +8832,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= limit, first <= input.structural_param_count, limit <= input.structural_param_count - first
         requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         transition {
             offset == limit -> false,
             input.structural_params[first + offset].place_id == place_id -> true,
@@ -9033,8 +8852,7 @@ machine validate_machine_effects_and_ranks(
         requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
         requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS
         requires input.path_qual_count <= CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -9071,8 +8889,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= limit, first <= input.structural_place_count, limit <= input.structural_place_count - first
         requires input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         transition {
             offset == limit -> false,
             input.structural_places[first + offset].place_id == place_id -> true,
@@ -9095,8 +8912,7 @@ machine validate_machine_effects_and_ranks(
         blocks.count - spec.first_block
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -9144,8 +8960,7 @@ machine validate_machine_effects_and_ranks(
         requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
         requires input.machine_count <= CANONICAL_MAX_MACHINES
         requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -9203,8 +9018,7 @@ machine validate_machine_effects_and_ranks(
         blocks.count - spec.first_block
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -9237,8 +9051,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool
         requires offset <= limit, first <= input.block_ext_count, limit <= input.block_ext_count - first
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         transition {
             offset == limit -> false,
             input.block_exts[first + offset].block_slot == block_slot -> true,
@@ -9269,8 +9082,7 @@ machine validate_machine_effects_and_ranks(
         blocks.count - spec.first_block
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             _ -> {
@@ -9362,8 +9174,7 @@ machine validate_machine_effects_and_ranks(
         requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
         requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
         requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS
-        requires input.path_qual_count <= CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-    {
+        requires input.path_qual_count <= CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS {
         match {
             sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT -> op.result.id == 0u64 && sop.result_idx == 0u32,
             sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR ->
@@ -9399,8 +9210,7 @@ machine validate_machine_effects_and_ranks(
         remaining: u64
     ) -> bool
         requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             destination == 0 || remaining == 0 || slot >= input.structural_place_count || slot >= input.structural_places.length -> false,
             input.structural_places[slot].place_id != destination -> literal_destination(input, destination, slot + 1, remaining - 1),
@@ -9420,8 +9230,7 @@ machine validate_machine_effects_and_ranks(
         first_op: u64,
         preceding: u64
     ) -> bool
-        requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-    {
+        requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES {
         let result_index: u64 = sop.result_idx as u64;
         let first: u64 = sop.first_a as u64;
         let count: u64 = sop.count_a as u64;
@@ -9516,8 +9325,7 @@ machine validate_machine_effects_and_ranks(
         first: u64,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 || first >= input.structural_place_count || first >= input.structural_places.length -> false,
             _ -> {
@@ -9543,8 +9351,7 @@ machine validate_machine_effects_and_ranks(
         first: u64,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             first >= input.struct_ids.length -> false,
@@ -9571,8 +9378,7 @@ machine validate_machine_effects_and_ranks(
             first: u64,
             count: u64
         ) -> bool
-            terminates by count
-        {
+            terminates by count {
             transition {
                 count == 0 -> true,
                 first >= input.struct_ids.length || input.struct_ids[first] == place -> false,
@@ -9587,8 +9393,7 @@ machine validate_machine_effects_and_ranks(
             start: u64,
             count: u64
         ) -> bool
-            terminates by count
-        {
+            terminates by count {
             transition {
                 count == 0 || start >= input.structural_param_count || start >= input.structural_params.length -> false,
                 _ -> {
@@ -9608,8 +9413,7 @@ machine validate_machine_effects_and_ranks(
             start: u64,
             count: u64
         ) -> bool
-            terminates by count
-        {
+            terminates by count {
             transition {
                 count == 0 || start >= input.op_count || start >= input.ops.length -> false,
                 _ -> {
@@ -9641,8 +9445,7 @@ machine validate_machine_effects_and_ranks(
         first: u64,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             first >= input.struct_ids.length || input.struct_ids[first] == 0 -> false,
@@ -9666,8 +9469,7 @@ machine validate_machine_effects_and_ranks(
         first_op: u64,
         ops: u64
     ) -> |scalar|::ScalarType
-        terminates by params
-    {
+        terminates by params {
         transition {
             params > 0 && first_param < input.param_count && first_param < input.params.length -> {
                 let param: |scalar|::ScalarValue = input.params[first_param].value;
@@ -9721,8 +9523,7 @@ machine validate_machine_effects_and_ranks(
         first_op: u64,
         ops: u64
     ) -> |scalar|::ScalarType
-        terminates by ops
-    {
+        terminates by ops {
         transition {
             ops > 0 && first_op < input.op_count && first_op < input.ops.length -> {
                 let result: |scalar|::ScalarValue = input.ops[first_op].result;
@@ -9838,8 +9639,7 @@ machine validate_machine_effects_and_ranks(
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS
         requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
         requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
-    {
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS {
         transition op.id != 0u64 && op.constant < input.struct_op_count {
             false -> false,
             true -> {
@@ -10139,10 +9939,10 @@ machine validate_machine_effects_and_ranks(
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS
         requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
         requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
-    {
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS {
         mutable sargs: [|spwire|::StructuralArgument; CANONICAL_MAX_DECL_MIXED_PARAMS];
         validate_ops_loop(input, scratch, m_idx, first_op, count, offset, @mutable sargs[..])
+
         machine validate_ops_loop(
             input: @CanonicalPublishInput,
             scratch: @mutable CanonicalPublishScratch,
@@ -10165,8 +9965,7 @@ machine validate_machine_effects_and_ranks(
             requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
             requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
             requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset == count {
                 true -> true,
                 _ -> {
@@ -10209,8 +10008,7 @@ machine validate_machine_effects_and_ranks(
         requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
         requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
-        terminates by spec.block_count - idx
-    {
+        terminates by spec.block_count - idx {
         transition idx == spec.block_count {
             true -> true,
             _ -> {
@@ -10265,8 +10063,7 @@ machine validate_machine_effects_and_ranks(
         requires input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS
         requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
         requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
-        requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
-    {
+        requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS {
         let pof: u64 = spec.first_param_order as u64;
         let poc: u64 = spec.param_order_count as u64;
         let plf: u64 = spec.first_structural_place as u64;
@@ -10323,8 +10120,7 @@ machine validate_machine_effects_and_ranks(
             requires spec.first_block <= input.
             blocks.rows.length, spec.block_count <= input.
             blocks.rows.length - spec.first_block
-            terminates by targets.length - current
-        {
+            terminates by targets.length - current {
             transition current == count {
                 true -> true,
                 false -> {
@@ -10352,8 +10148,7 @@ machine validate_machine_effects_and_ranks(
             blocks.rows.length, spec.block_count <= input.
             blocks.rows.length - spec.first_block
             requires index <= spec.block_count, count <= targets.length
-            terminates by spec.block_count - index
-        {
+            terminates by spec.block_count - index {
             transition {
                 index == spec.block_count && found -> count,
                 index == spec.block_count -> 0,
@@ -10410,8 +10205,7 @@ machine validate_machine_effects_and_ranks(
             value: u64,
             remaining: u64
         ) -> bool
-            terminates by remaining
-        {
+            terminates by remaining {
             let slot: u64 = row.first_op +| (remaining -| 1);
             transition {
                 remaining == 0 || slot >= input.op_count || slot >= input.ops.length -> false,
@@ -10451,8 +10245,7 @@ machine validate_machine_effects_and_ranks(
             remaining: u64,
             width: u16
         ) -> bool
-            terminates by remaining
-        {
+            terminates by remaining {
             let slot: u64 = row.first_op +| (remaining -| 1);
             transition {
                 remaining == 0 || slot >= input.op_count || slot >= input.ops.length -> false,
@@ -10480,8 +10273,7 @@ machine validate_machine_effects_and_ranks(
             remaining: u64,
             expected_width: u16
         ) -> bool
-            terminates by remaining
-        {
+            terminates by remaining {
             let slot: u64 = row.first_op +| (remaining -| 1);
             transition {
                 remaining == 0 || slot >= input.op_count || slot >= input.ops.length -> false,
@@ -10543,8 +10335,7 @@ machine validate_machine_effects_and_ranks(
         requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
         requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
-        terminates by input.machine_count - m_idx
-    {
+        terminates by input.machine_count - m_idx {
         transition m_idx == input.machine_count {
             true -> true,
             _ -> {
@@ -10598,8 +10389,7 @@ machine validate_machine_effects_and_ranks(
         idx: u64
     ) -> bool
         requires idx <= limit, limit <= CANONICAL_MAX_EXTERNAL_EXITS
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition {
             idx == limit -> false,
             input.external_exits[idx].block_slot == block_slot -> true,
@@ -10614,8 +10404,7 @@ machine validate_machine_effects_and_ranks(
     ) -> u64
         requires idx <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
         ensures result <= input.machine_count
-        terminates by input.machine_count - idx
-    {
+        terminates by input.machine_count - idx {
         transition idx == input.machine_count {
             true -> input.machine_count,
             _ -> {
@@ -10635,8 +10424,7 @@ machine validate_machine_effects_and_ranks(
     ) -> u64
         requires idx <= input.boundary_machine_count, input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES
         ensures result <= input.boundary_machine_count
-        terminates by input.boundary_machine_count - idx
-    {
+        terminates by input.boundary_machine_count - idx {
         transition {
             idx == input.boundary_machine_count -> input.boundary_machine_count,
             target != 0u64 && input.boundary_machines[idx].id == target -> idx,
@@ -10655,8 +10443,7 @@ machine validate_machine_effects_and_ranks(
         requires offset <= bm_count, bm_first <= input.boundary_service_id_count, bm_count <= input.boundary_service_id_count - bm_first
         requires m_first <= input.machine_service_id_count, m_count <= input.machine_service_id_count - m_first
         requires input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS, input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
-        terminates by bm_count - offset
-    {
+        terminates by bm_count - offset {
         transition offset == bm_count {
             true -> true,
             _ -> {
@@ -10682,8 +10469,7 @@ machine validate_machine_effects_and_ranks(
         requires input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS
         requires input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
-        terminates by input.external_exit_count - e_idx
-    {
+        terminates by input.external_exit_count - e_idx {
         transition e_idx == input.external_exit_count {
             true -> true,
             _ -> {
@@ -10751,8 +10537,7 @@ machine count_crashes_in_machine(
     acc: u64
 ) -> u64
     requires index <= spec.block_count
-    terminates by spec.block_count - index
-{
+    terminates by spec.block_count - index {
     transition {
         index == spec.block_count -> acc,
         spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> (CANONICAL_MAX_OPS + 1),
@@ -10776,8 +10561,7 @@ machine write_zero_u32s(
     offset: u64,
     count: u64
 ) -> |codec_bytes|::WriteResult
-    terminates by count
-{
+    terminates by count {
     transition count == 0u64 {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
@@ -10820,8 +10604,7 @@ machine publish_empty_frame(
     ) -> bool
         requires first <= |scalar|::MAX_BLOCKS && count <= |scalar|::MAX_BLOCKS - first
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             false -> {
@@ -10861,8 +10644,7 @@ machine publish_empty_frame(
         index: u64
     ) -> bool
         requires index <= parameters.length
-        terminates by parameters.length - index
-    {
+        terminates by parameters.length - index {
         transition index < parameters.length {
             false -> false,
             true -> {
@@ -10883,8 +10665,7 @@ machine publish_empty_frame(
         offset: u64
     ) -> bool
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition {
             first > CANONICAL_MAX_OPS || count > CANONICAL_MAX_OPS - first -> false,
             offset == count -> true,
@@ -10908,8 +10689,7 @@ machine compute_contract_digest(
     index: u64,
     path: @[u8]
 ) -> [u8; 32]
-    requires index < CANONICAL_MAX_MACHINES
-{
+    requires index < CANONICAL_MAX_MACHINES {
     let spec: PublishedMachineSpec = input.machines[index];
     let base: [u8; 32] = match declaration(input, spec) {
         Declaration::Helper { .. } -> {
@@ -10954,8 +10734,7 @@ machine scalar_contract_digest(
     scratch: @CanonicalPublishScratch,
     index: u64
 ) -> [u8; 32]
-    requires index < CANONICAL_MAX_MACHINES
-{
+    requires index < CANONICAL_MAX_MACHINES {
     let spec: PublishedMachineSpec = input.machines[index];
     let promises: ScalarPromises = spec.promises;
     mutable enc: |digest|::DomainDigestEncoder;
@@ -11086,8 +10865,7 @@ machine scalar_contract_digest(
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool
         requires idx <= count, count <= ids.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition {
             idx == count -> true,
             commit_identity(scratch, ids[idx], enc) -> commit_service_idents(scratch, ids, count, idx + 1u64, enc),
@@ -11102,8 +10880,7 @@ machine scalar_contract_digest(
         remaining: u64,
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             at >= CANONICAL_MAX_PARAMS -> false,
@@ -11135,8 +10912,7 @@ machine scalar_contract_digest(
         requires spec.first_param <= CANONICAL_MAX_PARAMS, spec.param_count <= CANONICAL_MAX_PARAMS - spec.first_param
         requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS
         requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by order_count - order_off
-    {
+        terminates by order_count - order_off {
         transition order_off == order_count {
             true -> scalar_off == spec.param_count && struct_off == (spec.structural_param_count as u64),
             _ -> {
@@ -11302,8 +11078,7 @@ machine encode_semantic_module(
         scratch: @mutable CanonicalPublishScratch,
         offset: u64
     ) -> |codec_bytes|::WriteResult
-        requires input.machine_count <= CANONICAL_MAX_MACHINES
-    {
+        requires input.machine_count <= CANONICAL_MAX_MACHINES {
         // Prelude: 18 empty lists, 0u8 (absent folded-constant target), 5 empty lists.
         let w0: |codec_bytes|::WriteResult = write_zero_u32s(@mutable scratch.semantic_bytes[..], offset, 18u64);
         let w1: |codec_bytes|::WriteResult = match w0.ok {
@@ -11353,6 +11128,7 @@ machine encode_semantic_module(
             }
         }
     }
+
     machine write_boundary_decls(
         input: @CanonicalPublishInput,
         scratch: @mutable CanonicalPublishScratch,
@@ -11360,8 +11136,7 @@ machine encode_semantic_module(
         index: u64,
         remaining: u64
     ) -> |codec_bytes|::WriteResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             index >= scratch.checked_boundaries.length -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
@@ -11404,8 +11179,7 @@ machine encode_semantic_module(
         machine_index: u64
     ) -> |codec_bytes|::WriteResult
         requires machine_index <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
-        terminates by input.machine_count - machine_index
-    {
+        terminates by input.machine_count - machine_index {
         transition machine_index == input.machine_count {
             true -> {
                 let remaining: u64 = scratch.checked_boundary_count;
@@ -11422,7 +11196,9 @@ machine encode_semantic_module(
                         let contract_digest: [u8; 32] = compute_contract_digest(input, scratch, machine_index, path);
                         mutable body_decl: |machine_decl|::CheckedMachineDeclaration;
                         body_decl.
+
                         machine = scratch.machine_id_idx[machine_index];
+
                         body_decl.state = scratch.state_id_idx[machine_index];
                         body_decl.semantic_declaration = scratch.semantic_decl_idx[machine_index];
                         body_decl.parameter_count = spec.param_count;
@@ -11503,8 +11279,7 @@ machine encode_semantic_module(
             requires spec.first_param <= CANONICAL_MAX_PARAMS, spec.param_count <= CANONICAL_MAX_PARAMS - spec.first_param
             requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS
             requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-            terminates by order_count - order_off
-        {
+            terminates by order_count - order_off {
             transition order_off == order_count {
                 true -> scalar_off == spec.param_count && struct_off == (spec.structural_param_count as u64),
                 _ -> {
@@ -11568,8 +11343,7 @@ machine encode_semantic_module(
         remaining: u64
     ) -> |codec_bytes|::WriteResult
         requires idx <= ids.length, remaining <= ids.length - idx
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || idx >= ids.length {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             false -> {
@@ -11634,8 +11408,7 @@ machine encode_semantic_module(
         ordinal: u64
     ) -> |codec_bytes|::WriteResult
         requires ordinal <= total, total <= 4294967295
-        terminates by total - ordinal
-    {
+        terminates by total - ordinal {
         transition ordinal == total {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -11762,8 +11535,7 @@ machine encode_semantic_module(
         ordinal: u64
     ) -> |codec_bytes|::WriteResult
         requires ordinal <= total, total <= 4294967295
-        terminates by total - ordinal
-    {
+        terminates by total - ordinal {
         transition ordinal == total {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -11805,8 +11577,7 @@ machine encode_semantic_module(
         scratch: @mutable CanonicalPublishScratch,
         offset: u64
     ) -> |codec_bytes|::WriteResult
-        requires input.machine_count <= CANONICAL_MAX_MACHINES
-    {
+        requires input.machine_count <= CANONICAL_MAX_MACHINES {
         let owner_flags: @[u64] = @scratch.obligation_owners[..input.machine_count];
         let owners: u64 = owner_count(owner_flags, 0, 0);
         let has_owners: u8 = match owners != 0 {
@@ -12016,8 +11787,7 @@ machine encode_semantic_module(
             offset: u64
         ) -> u8
             requires offset <= count, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset == count {
                 true -> |decl_err|::CODEC_OK,
                 _ -> {
@@ -12054,8 +11824,7 @@ machine encode_semantic_module(
             offset: u64
         ) -> u8
             requires offset <= count, first <= input.structural_case_count, count <= input.structural_case_count - first, input.structural_case_count <= CANONICAL_MAX_STRUCTURAL_CASES, input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset == count {
                 true -> |decl_err|::CODEC_OK,
                 _ -> {
@@ -12089,8 +11858,7 @@ machine encode_semantic_module(
             type_index: u64
         ) -> u8
             requires type_index <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS, input.structural_case_count <= CANONICAL_MAX_STRUCTURAL_CASES
-            terminates by input.structural_type_count - type_index
-        {
+            terminates by input.structural_type_count - type_index {
             transition type_index == input.structural_type_count {
                 true -> |decl_err|::CODEC_OK,
                 _ -> {
@@ -12198,8 +11966,7 @@ machine encode_semantic_module(
             ref_index: u64
         ) -> u8
             requires ref_index <= input.structural_referent_count, input.structural_referent_count <= CANONICAL_MAX_STRUCTURAL_REFERENTS
-            terminates by input.structural_referent_count - ref_index
-        {
+            terminates by input.structural_referent_count - ref_index {
             transition ref_index == input.structural_referent_count {
                 true -> |decl_err|::CODEC_OK,
                 _ -> {
@@ -12254,8 +12021,7 @@ machine encode_semantic_module(
             out: @mutable [|sdomain|::EstablishmentRouteWire]
         )
             requires offset <= count, count <= out.length, first <= input.domain_route_count, count <= input.domain_route_count - first, input.domain_route_count <= CANONICAL_MAX_DOMAIN_ROUTES
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset == count {
                 true -> {},
                 _ -> {
@@ -12277,8 +12043,7 @@ machine encode_semantic_module(
             domain_index: u64
         ) -> u8
             requires domain_index <= input.structural_domain_count, input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= CANONICAL_MAX_DOMAIN_PREREQS, input.domain_route_count <= CANONICAL_MAX_DOMAIN_ROUTES
-            terminates by input.structural_domain_count - domain_index
-        {
+            terminates by input.structural_domain_count - domain_index {
             transition domain_index == input.structural_domain_count {
                 true -> |decl_err|::CODEC_OK,
                 _ -> {
@@ -12359,8 +12124,7 @@ machine encode_semantic_module(
             svc_index: u64
         ) -> u8
             requires svc_index <= input.service_count, input.service_count <= CANONICAL_MAX_SERVICES, input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS
-            terminates by input.service_count - svc_index
-        {
+            terminates by input.service_count - svc_index {
             transition svc_index == input.service_count {
                 true -> |decl_err|::CODEC_OK,
                 _ -> {
@@ -12421,8 +12185,7 @@ machine encode_semantic_module(
             dep_index: u64
         ) -> u8
             requires dep_index <= input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS, input.root_reach_dep_bound_count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS
-            terminates by input.root_reach_dep_count - dep_index
-        {
+            terminates by input.root_reach_dep_count - dep_index {
             transition dep_index == input.root_reach_dep_count {
                 true -> |decl_err|::CODEC_OK,
                 _ -> {
@@ -12455,8 +12218,7 @@ machine encode_semantic_module(
         out: @mutable [|acall|::BoundaryStructuralParamWire]
     )
         requires offset <= count, count <= out.length, first <= input.boundary_struct_param_count, count <= input.boundary_struct_param_count - first, input.boundary_struct_param_count <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> {},
             _ -> {
@@ -12481,8 +12243,7 @@ machine encode_semantic_module(
         out: @mutable [|acall|::BoundaryDomainReqWire]
     )
         requires offset <= count, count <= out.length, first <= input.boundary_require_count, count <= input.boundary_require_count - first, input.boundary_require_count <= CANONICAL_MAX_BOUNDARY_REQUIRES
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> {},
             _ -> {
@@ -12518,8 +12279,7 @@ machine encode_semantic_module(
         index: u64
     ) -> bool
         requires index <= input.candidate_count
-        terminates by input.candidate_count - index
-    {
+        terminates by input.candidate_count - index {
         transition {
             index == input.candidate_count -> true,
             index >= input.candidates.length || index >= scratch.candidate_keys.length -> false,
@@ -12612,8 +12372,7 @@ machine encode_semantic_module(
             requires input.boundary_struct_param_count <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
             requires input.boundary_require_count <= CANONICAL_MAX_BOUNDARY_REQUIRES
             requires input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS
-            terminates by input.boundary_machine_count - bm_index
-        {
+            terminates by input.boundary_machine_count - bm_index {
             transition bm_index == input.boundary_machine_count {
                 true -> |decl_err|::CODEC_OK,
                 _ -> {
@@ -12720,8 +12479,7 @@ machine encode_semantic_module(
             out: @mutable [|layout|::NativeNominalField]
         )
             requires offset <= count, count <= out.length, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset == count {
                 true -> {},
                 _ -> {
@@ -12742,8 +12500,7 @@ machine encode_semantic_module(
             type_index: u64
         ) -> u8
             requires type_index <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.structural_field_count <= CANONICAL_MAX_STRUCTURAL_FIELDS
-            terminates by input.structural_type_count - type_index
-        {
+            terminates by input.structural_type_count - type_index {
             transition type_index == input.structural_type_count {
                 true -> |decl_err|::CODEC_OK,
                 _ -> {
@@ -12783,8 +12540,7 @@ machine encode_semantic_module(
         row_index: u64
     ) -> |codec_bytes|::WriteResult
         requires row_index <= count, count <= CANONICAL_MAX_MACHINES
-        terminates by count - row_index
-    {
+        terminates by count - row_index {
         transition row_index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -12813,8 +12569,7 @@ machine encode_semantic_module(
         count: u64
     ) -> u64
         requires count <= i && i <= owner_flags.length
-        terminates by owner_flags.length - i
-    {
+        terminates by owner_flags.length - i {
         transition {
             i == owner_flags.length -> count,
             owner_flags[i] == 0 -> owner_count(owner_flags, i + 1, count),
@@ -12830,8 +12585,7 @@ machine encode_semantic_module(
         row_index: u64
     ) -> |codec_bytes|::WriteResult
         requires row_index <= owner_flags.length && owner_flags.length <= CANONICAL_MAX_MACHINES
-        terminates by owner_flags.length - row_index
-    {
+        terminates by owner_flags.length - row_index {
         transition {
             row_index == owner_flags.length -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             owners_only && owner_flags[row_index] == 0 -> write_ordinals(out, offset, owner_flags, owners_only, row_index + 1),
@@ -12852,8 +12606,7 @@ machine encode_semantic_module(
         machine_index: u64
     ) -> |codec_bytes|::WriteResult
         requires machine_index <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
-        terminates by input.machine_count - machine_index
-    {
+        terminates by input.machine_count - machine_index {
         transition machine_index == input.machine_count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -12925,8 +12678,7 @@ machine encode_semantic_module(
         op_offset: u64
     ) -> |codec_bytes|::WriteResult
         requires op_offset <= count, first_op <= CANONICAL_MAX_OPS, count <= CANONICAL_MAX_OPS - first_op
-        terminates by count - op_offset
-    {
+        terminates by count - op_offset {
         transition op_offset == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -12974,8 +12726,7 @@ machine encode_semantic_module(
         machine_index: u64
     ) -> |codec_bytes|::WriteResult
         requires machine_index <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
-        terminates by input.machine_count - machine_index
-    {
+        terminates by input.machine_count - machine_index {
         transition machine_index == input.machine_count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -13020,8 +12771,7 @@ machine encode_semantic_module(
         op_offset: u64
     ) -> |codec_bytes|::WriteResult
         requires op_offset <= count, first_op <= CANONICAL_MAX_OPS, count <= CANONICAL_MAX_OPS - first_op
-        terminates by count - op_offset
-    {
+        terminates by count - op_offset {
         transition op_offset == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -13177,8 +12927,7 @@ machine encode_semantic_module(
             id: u64,
             remaining: u64
         ) -> |codec_bytes|::WriteResult
-            terminates by remaining
-        {
+            terminates by remaining {
             let failure: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
             transition {
                 remaining == 0 -> |codec_bytes|::WriteResult { ok: index == checked.length, next_pos: offset },
@@ -13232,8 +12981,7 @@ machine encode_semantic_module(
         row_index: u64
     ) -> |codec_bytes|::WriteResult
         requires row_index <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
-        terminates by input.machine_count - row_index
-    {
+        terminates by input.machine_count - row_index {
         transition row_index == input.machine_count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -13307,8 +13055,7 @@ machine encode_semantic_module(
             requires offset <= count, count <= dest.length
             requires first <= input.rank_value_count, count <= input.rank_value_count - first
             requires input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset == count {
                 true -> {},
                 _ -> {
@@ -13332,8 +13079,7 @@ machine encode_semantic_module(
         ) -> |codec_bytes|::WriteResult
             requires idx <= count, first <= input.ranked_block_count, count <= input.ranked_block_count - first
             requires input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS, input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition idx == count {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
                 _ -> {
@@ -13366,8 +13112,7 @@ machine encode_semantic_module(
         ) -> |codec_bytes|::WriteResult
             requires idx <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
             requires input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition idx == count {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
                 _ -> {
@@ -13407,8 +13152,7 @@ machine encode_semantic_module(
             requires idx <= count, first <= input.ranked_component_count, count <= input.ranked_component_count - first
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_block_count <= CANONICAL_MAX_RANKED_BLOCKS
             requires input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition idx == count {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
                 _ -> {
@@ -13474,8 +13218,7 @@ machine encode_semantic_module(
         ) -> |codec_bytes|::WriteResult
             requires idx <= cnt, first <= input.structural_place_count, cnt <= input.structural_place_count - first
             requires input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
-            terminates by cnt - idx
-        {
+            terminates by cnt - idx {
             transition idx == cnt {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
                 _ -> {
@@ -13527,8 +13270,7 @@ machine encode_semantic_module(
             requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS
             requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS, input.path_qual_count <= CANONICAL_MAX_PATH_QUALS
             requires input.path_seg_count <= CANONICAL_MAX_PATH_SEGS, input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
-            terminates by cnt - idx
-        {
+            terminates by cnt - idx {
             transition idx == cnt {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
                 _ -> {
@@ -13598,8 +13340,7 @@ machine encode_semantic_module(
         ) -> |codec_bytes|::WriteResult
             requires idx <= cnt, first <= input.struct_arg_count, cnt <= input.struct_arg_count - first
             requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-            terminates by cnt - idx
-        {
+            terminates by cnt - idx {
             transition idx == cnt {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
                 _ -> {
@@ -13631,8 +13372,7 @@ machine encode_semantic_module(
         requires idx <= cnt, first <= input.cleanup_action_count, cnt <= input.cleanup_action_count - first
         requires input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS
         requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        terminates by cnt - idx
-    {
+        terminates by cnt - idx {
         transition idx == cnt {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -13699,8 +13439,7 @@ machine encode_semantic_module(
     ) -> |codec_bytes|::WriteResult
         requires idx <= cnt, first <= input.cleanup_action_count, cnt <= input.cleanup_action_count - first
         requires input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS
-        terminates by cnt - idx
-    {
+        terminates by cnt - idx {
         transition idx == cnt {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -13739,8 +13478,7 @@ machine encode_semantic_module(
     ) -> |codec_bytes|::WriteResult
         requires idx <= cnt_cs, first_cs <= input.case_succ_count, cnt_cs <= input.case_succ_count - first_cs
         requires input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS, input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS
-        terminates by cnt_cs - idx
-    {
+        terminates by cnt_cs - idx {
         transition idx == cnt_cs {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -13768,8 +13506,7 @@ machine encode_semantic_module(
         machine_index: u64
     ) -> |codec_bytes|::WriteResult
         requires machine_index <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
-        terminates by input.machine_count - machine_index
-    {
+        terminates by input.machine_count - machine_index {
         transition machine_index == input.machine_count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -13887,8 +13624,7 @@ machine encode_semantic_module(
         op_offset: u64
     ) -> |codec_bytes|::WriteResult
         requires op_offset <= count, first_op <= CANONICAL_MAX_OPS, count <= CANONICAL_MAX_OPS - first_op
-        terminates by count - op_offset
-    {
+        terminates by count - op_offset {
         transition op_offset == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -13994,8 +13730,7 @@ machine encode_semantic_module(
         sop: PublishedStructOp
     ) -> u8
         requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
-        requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-    {
+        requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS {
         let fa: u64 = sop.first_a as u64;
         let ca: u64 = sop.count_a as u64;
         mutable op_path: |places|::StructuralPathList;
@@ -14089,8 +13824,7 @@ machine encode_semantic_module(
         sop: PublishedStructOp
     ) -> u8
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS, input.name_len <= CANONICAL_MAX_NAMES
-    {
+        requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS, input.name_len <= CANONICAL_MAX_NAMES {
         let fa: u64 = sop.first_a as u64;
         let ca: u64 = sop.count_a as u64;
         let fb: u64 = sop.first_b as u64;
@@ -14230,8 +13964,7 @@ machine encode_semantic_module(
         sargs: @mutable [|spwire|::StructuralArgument]
     ) -> u8
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
-        requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS, input.arg_count <= CANONICAL_MAX_ARGS
-    {
+        requires input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS, input.arg_count <= CANONICAL_MAX_ARGS {
         let fa: u64 = sop.first_a as u64;
         let ca: u64 = sop.count_a as u64;
         let fb: u64 = sop.first_b as u64;
@@ -14565,8 +14298,7 @@ machine encode_semantic_module(
             idx: u64
         ) -> |codec_bytes|::WriteResult
             requires idx <= count, first <= |scalar|::MAX_BLOCK_PARAMS, count <= |scalar|::MAX_BLOCK_PARAMS - first
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition idx == count {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
                 _ -> {
@@ -14589,8 +14321,7 @@ machine encode_semantic_module(
             sargs: @mutable [|spwire|::StructuralArgument]
         ) -> |codec_bytes|::WriteResult
             requires op_offset <= count, first_op <= CANONICAL_MAX_OPS, count <= CANONICAL_MAX_OPS - first_op
-            terminates by count - op_offset
-        {
+            terminates by count - op_offset {
             transition op_offset == count {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
                 _ -> {
@@ -14617,8 +14348,7 @@ machine encode_semantic_module(
         ) -> |codec_bytes|::WriteResult
             requires idx <= cnt, first <= input.case_succ_count, cnt <= input.case_succ_count - first
             requires input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS, input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS
-            terminates by cnt - idx
-        {
+            terminates by cnt - idx {
             transition idx == cnt {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
                 _ -> {
@@ -14664,8 +14394,7 @@ machine encode_semantic_module(
             cln_first: u64,
             cln_cnt: u64
         ) -> |codec_bytes|::WriteResult
-            requires input.arg_count <= CANONICAL_MAX_ARGS
-        {
+            requires input.arg_count <= CANONICAL_MAX_ARGS {
             transition succ.edge != 0u64 && succ.target != 0u64 && succ.argument_start <= input.arg_count && succ.argument_count <= input.arg_count - succ.argument_start {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
@@ -14703,8 +14432,7 @@ machine encode_semantic_module(
             ext_idx: u64
         ) -> |codec_bytes|::WriteResult
             requires input.arg_count <= CANONICAL_MAX_ARGS
-            requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.external_exit_count <= CANONICAL_MAX_EXTERNAL_EXITS
-        {
+            requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.external_exit_count <= CANONICAL_MAX_EXTERNAL_EXITS {
             let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
             transition {
                 ext_idx < input.external_exit_count -> {
@@ -14933,8 +14661,7 @@ machine encode_semantic_module(
         index: u64
     ) -> |codec_bytes|::WriteResult
         requires index <= spec.block_count
-        terminates by spec.block_count - index
-    {
+        terminates by spec.block_count - index {
         let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
         transition {
             index == spec.block_count -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
@@ -15148,8 +14875,7 @@ machine encode_semantic_module(
         machine_index: u64,
         spec: PublishedMachineSpec
     ) -> |codec_bytes|::WriteResult
-        requires machine_index < CANONICAL_MAX_MACHINES
-    {
+        requires machine_index < CANONICAL_MAX_MACHINES {
         let ds: u64 = scratch.decl_start[machine_index];
         let de: u64 = scratch.decl_end[machine_index];
         transition !(ds < de && de <= offset && offset <= CANONICAL_MAX_SEMANTIC_BYTES) || spec.param_count > CANONICAL_MAX_PARAMS {
@@ -15253,8 +14979,7 @@ machine encode_semantic_module(
         byte_index: u64
     )
         requires byte_index <= count, src_offset <= buf.length, count <= buf.length - src_offset, dest_offset <= buf.length, count <= buf.length - dest_offset
-        terminates by count - byte_index
-    {
+        terminates by count - byte_index {
         transition byte_index < count {
             true -> {
                 buf[dest_offset + byte_index] = buf[src_offset + byte_index];
@@ -15273,8 +14998,7 @@ machine encode_semantic_module(
         param_offset: u64
     ) -> |codec_bytes|::WriteResult
         requires param_offset <= count, first_param <= CANONICAL_MAX_PARAMS, count <= CANONICAL_MAX_PARAMS - first_param
-        terminates by count - param_offset
-    {
+        terminates by count - param_offset {
         transition param_offset == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -15292,8 +15016,7 @@ machine encode_semantic_module(
         offset: u64,
         remaining: u64
     ) -> |codec_bytes|::WriteResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
@@ -15316,8 +15039,7 @@ machine encode_semantic_module(
         op_slot: u64,
         remaining: u64
     ) -> PublishedStructOp
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || op_slot >= input.op_count || op_slot >= input.ops.length -> PublishedStructOp { .. },
             input.ops[op_slot].kind != OP_STRUCTURAL_DISPATCH -> reference_producer(input, spec, source_place, op_slot + 1, remaining - 1),
@@ -15348,8 +15070,7 @@ machine encode_semantic_module(
         param_slot: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || param_slot >= input.structural_param_count || param_slot >= input.structural_params.length -> false,
             _ -> {
@@ -15370,8 +15091,7 @@ machine encode_semantic_module(
         index: u64
     ) -> bool
         requires index <= origins.place_ids.length
-        terminates by origins.place_ids.length - index
-    {
+        terminates by origins.place_ids.length - index {
         transition {
             index >= origins.count || index >= origins.place_ids.length -> false,
             origins.place_ids[index] == place_id -> true,
@@ -15419,8 +15139,7 @@ machine encode_semantic_module(
         matched: u64
     ) -> bool
         requires index <= CANONICAL_MAX_DECL_MIXED_PARAMS
-        terminates by CANONICAL_MAX_DECL_MIXED_PARAMS - index
-    {
+        terminates by CANONICAL_MAX_DECL_MIXED_PARAMS - index {
         let param: u64 = (callee.first_structural_param as u64) +| index;
         let actual: u64 = (call.first_a as u64) +| index;
         transition {
@@ -15444,8 +15163,7 @@ machine encode_semantic_module(
         cache: @mutable [ReferenceOriginList],
         fuel: u64
     ) -> bool
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             fuel == 0 || id == 0 || id > input.machine_count || id > input.machines.length || id > cache.length -> false,
             _ -> {
@@ -15534,8 +15252,7 @@ machine encode_semantic_module(
         index: u64
     ) -> |codec_bytes|::WriteResult
         requires index <= origins.place_ids.length
-        terminates by origins.place_ids.length - index
-    {
+        terminates by origins.place_ids.length - index {
         let invalid: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { next_pos: offset, .. };
         transition {
             index >= origins.count -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
@@ -15827,8 +15544,7 @@ machine clear_seen(
     index: u64
 )
     requires index <= seen.length
-    terminates by seen.length - index
-{
+    terminates by seen.length - index {
     transition index < seen.length {
         true -> {
             seen[index] = 0;
@@ -15845,8 +15561,7 @@ machine display_start(
     end: u64
 ) -> u64
     requires end <= path.length
-    terminates by end
-{
+    terminates by end {
     transition {
         end < 2 -> 0,
         path[end - 1] == 58 && path[end - 2] == 58 -> end,
@@ -15860,8 +15575,7 @@ machine collect_edges(
     index: u64
 )
     requires index <= input.candidate_count, input.candidate_count <= edges.length, input.candidate_count <= input.candidates.length
-    terminates by input.candidate_count - index
-{
+    terminates by input.candidate_count - index {
     transition index < input.candidate_count {
         false -> {},
         true -> {
@@ -15877,8 +15591,7 @@ machine publish_provenance(
     graph: @PublishedCalls,
     metadata: @mutable |pub_entry|::PublishedEntryMetadata
 ) -> bool
-    requires input.machine_count <= CANONICAL_MAX_MACHINES
-{
+    requires input.machine_count <= CANONICAL_MAX_MACHINES {
     transition {
         input.candidate_count > |candidates|::CAPACITY -> false,
         graph.count > graph.edges.length || !populate_provenance(input, metadata, 0) -> false,
@@ -15921,8 +15634,7 @@ machine populate_provenance(
     machine_index: u64
 ) -> bool
     requires machine_index <= input.machine_count, input.machine_count <= CANONICAL_MAX_MACHINES
-    terminates by input.machine_count - machine_index
-{
+    terminates by input.machine_count - machine_index {
     transition machine_index == input.machine_count {
         true -> true,
         _ -> {
@@ -16088,8 +15800,7 @@ machine encode_operation_evidence_seals(
     idx: u64
 ) -> |codec_bytes|::WriteResult
     requires idx <= CANONICAL_MAX_EVIDENCE_SEALS
-    terminates by CANONICAL_MAX_EVIDENCE_SEALS - idx
-{
+    terminates by CANONICAL_MAX_EVIDENCE_SEALS - idx {
     transition idx < input.evidence_seal_count && idx < CANONICAL_MAX_EVIDENCE_SEALS {
         false -> |codec_bytes|::WriteResult { ok: true, next_pos: pos },
         true -> {
@@ -16185,8 +15896,7 @@ public machine publish_source_psiart_v4(
         index: u64
     ) -> bool
         requires index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition {
             count > segments.length || field_count > fields.length || field_count > names.length -> false,
             index == count -> true,

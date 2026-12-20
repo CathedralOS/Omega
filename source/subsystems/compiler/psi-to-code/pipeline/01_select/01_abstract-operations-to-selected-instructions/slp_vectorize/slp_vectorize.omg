@@ -72,8 +72,7 @@ machine strip_bridges(
     id: u64
 ) -> u64
     requires id < nodes.length
-    terminates by id
-{
+    terminates by id {
     let node: TreeNode = nodes[id];
     transition is_bridge_op(node.op) && node.left < id {
         true -> strip_bridges(nodes, node.left),
@@ -107,8 +106,7 @@ machine match_stack(
     last_result: bool,
     steps: u64
 ) -> bool
-    terminates by steps
-{
+    terminates by steps {
     transition {
         returning && size == 0u64 -> last_result,
         steps == 0u64 || size == 0u64 || size > stack.length -> false,
@@ -289,8 +287,7 @@ machine clear_used(
     i: u64
 )
     requires i <= used.length
-    terminates by used.length - i
-{
+    terminates by used.length - i {
     transition i < used.length {
         true -> {
             used[i] = false;
@@ -305,8 +302,7 @@ machine all_used(
     i: u64
 ) -> bool
     requires i <= used.length
-    terminates by used.length - i
-{
+    terminates by used.length - i {
     transition i >= used.length {
         true -> true,
         _ -> {
@@ -329,8 +325,7 @@ machine check_lanes(
     count: u64
 ) -> u64
     requires lane <= stores.length
-    terminates by stores.length - lane
-{
+    terminates by stores.length - lane {
     transition {
         lane >= stores.length -> count,
         lane >= 16u64 || first.width > 8u32 -> 0u64,
@@ -364,8 +359,7 @@ machine binary_root(
     width: u32,
     depth: u64
 ) -> bool
-    terminates by id
-{
+    terminates by id {
     transition depth >= 9u64 || id >= nodes.length {
         true -> false,
         _ -> {
@@ -412,8 +406,7 @@ machine trace_stack(
     count: u64,
     steps: u64
 ) -> u64
-    terminates by steps
-{
+    terminates by steps {
     let invalid: u64 = 18446744073709551615u64;
     transition {
         size == 0u64 -> count,

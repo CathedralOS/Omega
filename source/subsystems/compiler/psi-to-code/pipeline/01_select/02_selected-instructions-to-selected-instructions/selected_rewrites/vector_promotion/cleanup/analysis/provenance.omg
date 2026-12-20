@@ -36,8 +36,7 @@ machine sat_add_u64(
     a: u64,
     b: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let room: u64 = U64_MAX - a;
     match b > room {
         true -> U64_MAX,
@@ -57,8 +56,7 @@ machine copy_u64_slice(
     requires dst_start <= dst.length && len <= dst.length - dst_start
     requires offset <= len
     terminates by len - offset
-    reaches none
-{
+    reaches none {
     match offset >= len {
         true -> {},
         false -> {
@@ -80,8 +78,7 @@ machine copy_work_slice(
     requires dst_start <= dst.length && len <= dst.length - dst_start
     requires offset <= len
     terminates by len - offset
-    reaches none
-{
+    reaches none {
     match offset >= len {
         true -> {},
         false -> {
@@ -101,8 +98,7 @@ machine op_pos_lt(
     b_pos: u64
 ) -> bool
     requires a_pos < ops.length && b_pos < ops.length
-    reaches none
-{
+    reaches none {
     let ka: u64 = ops[a_pos];
     let kb: u64 = ops[b_pos];
     ka < kb || (ka == kb && a_pos < b_pos)
@@ -116,8 +112,7 @@ machine sift_down_op_pos(
 )
     requires heap_len <= pos.length && heap_len <= ops.length && root < heap_len
     terminates by heap_len - root
-    reaches none
-{
+    reaches none {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -159,8 +154,7 @@ machine build_op_heap(
 )
     requires n <= pos.length && n <= ops.length && rem <= n
     terminates by rem
-    reaches none
-{
+    reaches none {
     match rem == 0u64 {
         true -> {},
         false -> {
@@ -178,8 +172,7 @@ machine drain_op_heap(
 )
     requires heap_len <= pos.length && heap_len <= ops.length
     terminates by heap_len
-    reaches none
-{
+    reaches none {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -201,8 +194,7 @@ machine init_positions_and_removed(
 )
     requires n <= pos.length && n <= removed.length && idx <= n
     terminates by n - idx
-    reaches none
-{
+    reaches none {
     match idx >= n {
         true -> {},
         false -> {
@@ -221,8 +213,7 @@ machine ops_contains_before(
 ) -> bool
     requires limit <= ops.length && idx <= limit
     terminates by limit - idx
-    reaches none
-{
+    reaches none {
     match idx >= limit {
         true -> false,
         false ->
@@ -242,8 +233,7 @@ machine coalesce_ops_small(
     requires total <= ops.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none
-{
+    reaches none {
     match cursor >= total {
         true -> kept,
         false -> {
@@ -271,8 +261,7 @@ machine mark_dup_ops_sorted(
     requires total <= ops.length && total <= pos.length && total <= removed.length
     requires idx <= total && first_pos < total
     terminates by total - idx
-    reaches none
-{
+    reaches none {
     match idx >= total {
         true -> {},
         false -> {
@@ -307,8 +296,7 @@ machine compact_ops_removed(
     requires total <= ops.length && total <= removed.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none
-{
+    reaches none {
     match cursor >= total {
         true -> kept,
         false ->
@@ -339,8 +327,7 @@ machine gather_ops_rev(
     requires rem <= spans.length && written <= out.length && prefix <= written
     ensures result.written <= out.length && result.prefix <= result.written
     terminates by rem
-    reaches none
-{
+    reaches none {
     transition (rem == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: prefix },
         false -> {
@@ -380,8 +367,7 @@ public machine merge_operations_transfers(
     pos_scratch: @mutable [u64],
     removed_scratch: @mutable [bool]
 ) -> MergeResult
-    reaches none
-{
+    reaches none {
     let gathered: GatherPrefix = gather_ops_rev(source_pool, source_spans, source_spans.length, out_ops, 0u64, 0u64);
     match !gathered.ok || target_ops.length > out_ops.length - gathered.written {
         true -> MergeResult { ok: false, len: 0u64 },
@@ -443,8 +429,7 @@ machine work_key_eq(
     a: WorkSettlementEntry,
     b: WorkSettlementEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.site_kind == b.site_kind && a.site_id == b.site_id
 }
 
@@ -454,8 +439,7 @@ machine work_pos_lt(
     b_pos: u64
 ) -> bool
     requires a_pos < work.length && b_pos < work.length
-    reaches none
-{
+    reaches none {
     let a: WorkSettlementEntry = work[a_pos];
     let b: WorkSettlementEntry = work[b_pos];
     a.site_kind < b.site_kind || (a.site_kind == b.site_kind && (a.site_id < b.site_id || (a.site_id == b.site_id && a_pos < b_pos)))
@@ -469,8 +453,7 @@ machine sift_down_work_pos(
 )
     requires heap_len <= pos.length && heap_len <= work.length && root < heap_len
     terminates by heap_len - root
-    reaches none
-{
+    reaches none {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -512,8 +495,7 @@ machine build_work_heap(
 )
     requires n <= pos.length && n <= work.length && rem <= n
     terminates by rem
-    reaches none
-{
+    reaches none {
     match rem == 0u64 {
         true -> {},
         false -> {
@@ -531,8 +513,7 @@ machine drain_work_heap(
 )
     requires heap_len <= pos.length && heap_len <= work.length
     terminates by heap_len
-    reaches none
-{
+    reaches none {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -555,8 +536,7 @@ machine work_find_before(
     requires limit <= work.length && idx <= limit
     ensures result <= limit
     terminates by limit - idx
-    reaches none
-{
+    reaches none {
     match idx >= limit {
         true -> limit,
         false ->
@@ -576,8 +556,7 @@ machine coalesce_work_small(
     requires total <= work.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none
-{
+    reaches none {
     match cursor >= total {
         true -> kept,
         false -> {
@@ -614,8 +593,7 @@ machine mark_dup_work_sorted(
     requires total <= work.length && total <= pos.length && total <= removed.length
     requires idx <= total && first_pos < total
     terminates by total - idx
-    reaches none
-{
+    reaches none {
     match idx >= total {
         true -> {},
         false -> {
@@ -658,8 +636,7 @@ machine compact_work_removed(
     requires total <= work.length && total <= removed.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none
-{
+    reaches none {
     match cursor >= total {
         true -> kept,
         false ->
@@ -684,8 +661,7 @@ machine gather_work_rev(
     requires rem <= spans.length && written <= out.length && prefix <= written
     ensures result.written <= out.length && result.prefix <= result.written
     terminates by rem
-    reaches none
-{
+    reaches none {
     transition (rem == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: prefix },
         false -> {
@@ -725,8 +701,7 @@ public machine merge_work_transfers(
     pos_scratch: @mutable [u64],
     removed_scratch: @mutable [bool]
 ) -> MergeResult
-    reaches none
-{
+    reaches none {
     let gathered: GatherPrefix = gather_work_rev(source_pool, source_spans, source_spans.length, out_work, 0u64, 0u64);
     match !gathered.ok || target_work.length > out_work.length - gathered.written {
         true -> MergeResult { ok: false, len: 0u64 },
@@ -783,8 +758,7 @@ machine is_sorted_u64(
 ) -> bool
     requires n <= vals.length && idx <= n
     terminates by n - idx
-    reaches none
-{
+    reaches none {
     match idx < n {
         false -> true,
         true -> {
@@ -808,8 +782,7 @@ machine sift_down_u64(
 )
     requires heap_len <= vals.length && root < heap_len
     terminates by heap_len - root
-    reaches none
-{
+    reaches none {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -846,8 +819,7 @@ machine build_u64_heap(
 )
     requires n <= vals.length && rem <= n
     terminates by rem
-    reaches none
-{
+    reaches none {
     match rem == 0u64 {
         true -> {},
         false -> {
@@ -864,8 +836,7 @@ machine drain_u64_heap(
 )
     requires heap_len <= vals.length
     terminates by heap_len
-    reaches none
-{
+    reaches none {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -888,8 +859,7 @@ machine dedup_sorted_u64(
     requires n <= vals.length && kept >= 1u64 && kept <= cursor && cursor <= n
     ensures result <= n
     terminates by n - cursor
-    reaches none
-{
+    reaches none {
     match cursor >= n {
         true -> kept,
         false -> {
@@ -913,8 +883,7 @@ public machine merge_u64_set_transfers(
     source_spans: @[SpanRange],
     out_set: @mutable [u64]
 ) -> MergeResult
-    reaches none
-{
+    reaches none {
     let gathered: GatherPrefix = gather_ops_rev(source_pool, source_spans, source_spans.length, out_set, 0u64, 0u64);
     match !gathered.ok || target_set.length > out_set.length - gathered.written {
         true -> MergeResult { ok: false, len: 0u64 },
@@ -958,8 +927,7 @@ public machine work_settles_only_claimed_sites(
     edges: @[u64],
     work: @[WorkSettlementEntry]
 ) -> bool
-    reaches none
-{
+    reaches none {
     check_loop(ops, edges, work, 0u64)
 
     machine check_loop(
@@ -970,8 +938,7 @@ public machine work_settles_only_claimed_sites(
     ) -> bool
         requires idx <= work_list.length
         terminates by work_list.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= work_list.length {
             true -> true,
             false -> {
@@ -1002,8 +969,7 @@ machine inlined_obl_eq(
     left: InlinedObligationEntry,
     right: InlinedObligationEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.machine_id == right.machine_id && left.obligation_id == right.obligation_id
 }
 
@@ -1011,8 +977,7 @@ machine inlined_obl_key_lt(
     left: InlinedObligationEntry,
     right: InlinedObligationEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.obligation_id < right.obligation_id)
 }
 
@@ -1022,8 +987,7 @@ machine inlined_obl_pos_lt(
     b_pos: u64
 ) -> bool
     requires a_pos < items.length && b_pos < items.length
-    reaches none
-{
+    reaches none {
     let left: InlinedObligationEntry = items[a_pos];
     let right: InlinedObligationEntry = items[b_pos];
     inlined_obl_key_lt(left, right) || (inlined_obl_eq(left, right) && a_pos < b_pos)
@@ -1041,8 +1005,7 @@ machine copy_inlined_obl_slice(
     requires dst_start <= dst.length && len <= dst.length - dst_start
     requires offset <= len
     terminates by len - offset
-    reaches none
-{
+    reaches none {
     match offset >= len {
         true -> {},
         false -> {
@@ -1062,8 +1025,7 @@ machine gather_inlined_obl_rev(
     requires rem <= spans.length && written <= out.length
     ensures !result.ok || (result.written >= written && result.written <= out.length)
     terminates by rem
-    reaches none
-{
+    reaches none {
     transition (rem == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: 0u64 },
         false -> {
@@ -1095,8 +1057,7 @@ machine inlined_obl_contains_before(
 ) -> bool
     requires limit <= items.length && idx <= limit
     terminates by limit - idx
-    reaches none
-{
+    reaches none {
     match idx >= limit {
         true -> false,
         false ->
@@ -1116,8 +1077,7 @@ machine dedup_inlined_obl_small(
     requires total <= items.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none
-{
+    reaches none {
     match cursor >= total {
         true -> kept,
         false -> {
@@ -1141,8 +1101,7 @@ machine sift_down_inlined_obl_pos(
 )
     requires heap_len <= pos.length && heap_len <= items.length && root < heap_len
     terminates by heap_len - root
-    reaches none
-{
+    reaches none {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -1188,8 +1147,7 @@ machine build_inlined_obl_heap(
 )
     requires n <= pos.length && n <= items.length && rem <= n
     terminates by rem
-    reaches none
-{
+    reaches none {
     match rem == 0u64 {
         true -> {},
         false -> {
@@ -1207,8 +1165,7 @@ machine drain_inlined_obl_heap(
 )
     requires heap_len <= pos.length && heap_len <= items.length
     terminates by heap_len
-    reaches none
-{
+    reaches none {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -1233,8 +1190,7 @@ machine mark_dup_inlined_obl_sorted(
 )
     requires total <= items.length && total <= pos.length && total <= removed.length && first_pos < total && idx <= total
     terminates by total - idx
-    reaches none
-{
+    reaches none {
     match idx >= total {
         true -> {},
         false -> {
@@ -1269,8 +1225,7 @@ machine compact_inlined_obl_removed(
     requires total <= items.length && total <= removed.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none
-{
+    reaches none {
     match cursor >= total {
         true -> kept,
         false ->
@@ -1297,8 +1252,7 @@ public machine merge_inlined_obligation_transfers(
     pos_scratch: @mutable [u64],
     removed_scratch: @mutable [bool]
 ) -> MergeResult
-    reaches none
-{
+    reaches none {
     match target_inlined.length > out_inlined.length {
         true -> MergeResult { ok: false, len: 0u64 },
         false -> {
@@ -1355,7 +1309,6 @@ public machine has_any_obligations(
     obligations: @[u64],
     inlined_obligations: @[InlinedObligationEntry]
 ) -> bool
-    reaches none
-{
+    reaches none {
     obligations.length > 0u64 || inlined_obligations.length > 0u64
 }

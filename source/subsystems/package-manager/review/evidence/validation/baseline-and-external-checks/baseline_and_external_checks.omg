@@ -122,8 +122,7 @@ machine find_callable_by_identity(
     callables: @[BaselineCallableRow],
     callable_identity: u64
 ) -> u64
-    ensures result <= callables.length
-{
+    ensures result <= callables.length {
     binary_search(callables, callable_identity, 0u64, callables.length)
 
     machine binary_search(
@@ -134,8 +133,7 @@ machine find_callable_by_identity(
     ) -> u64
         requires low_index <= callables.length && remaining_span <= callables.length - low_index
         ensures result <= callables.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -177,8 +175,7 @@ public machine validate_external_supply_associations(
         supply_index: u64
     ) -> u8
         requires supply_index <= supplies.length
-        terminates by supplies.length - supply_index
-    {
+        terminates by supplies.length - supply_index {
         transition supply_index < supplies.length {
             true -> {
                 let supply: ExternalSupplyRow = supplies[supply_index];
@@ -233,8 +230,7 @@ public machine validate_external_supply_associations(
     ) -> u64
         requires supply_cursor <= supplies.length
         ensures result <= supplies.length
-        terminates by supplies.length - supply_cursor
-    {
+        terminates by supplies.length - supply_cursor {
         transition supply_cursor < supplies.length {
             true ->
                 match supplies[supply_cursor].callable_identity < target_identity {
@@ -252,8 +248,7 @@ public machine validate_external_supply_associations(
         supply_cursor: u64
     ) -> u8
         requires callable_index <= callables.length && supply_cursor <= supplies.length
-        terminates by callables.length - callable_index
-    {
+        terminates by callables.length - callable_index {
         transition callable_index < callables.length {
             true -> {
                 let callable: BaselineCallableRow = callables[callable_index];
@@ -286,8 +281,7 @@ machine contains_sorted_u64(
         remaining_span: u64
     ) -> bool
         requires low_index <= values.length && remaining_span <= values.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -328,8 +322,7 @@ machine contains_sorted_dangerous_capability(
         remaining_span: u64
     ) -> bool
         requires low_index <= capabilities.length && remaining_span <= capabilities.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -377,8 +370,7 @@ public machine validate_dangerous_capabilities_and_slack(
     ) -> u64
         requires audit_cursor <= service_audits.length
         ensures result <= service_audits.length
-        terminates by service_audits.length - audit_cursor
-    {
+        terminates by service_audits.length - audit_cursor {
         transition audit_cursor < service_audits.length {
             true ->
                 match service_audits[audit_cursor] < target_service {
@@ -397,8 +389,7 @@ public machine validate_dangerous_capabilities_and_slack(
         audit_cursor: u64
     ) -> u8
         requires capability_index <= dangerous_capabilities.length && audit_cursor <= service_audits.length
-        terminates by dangerous_capabilities.length - capability_index
-    {
+        terminates by dangerous_capabilities.length - capability_index {
         transition capability_index < dangerous_capabilities.length {
             true -> {
                 let row: DangerousCapabilityRow = dangerous_capabilities[capability_index];
@@ -446,8 +437,7 @@ public machine validate_dangerous_capabilities_and_slack(
         slack_index: u64
     ) -> u8
         requires slack_index <= slack_uses.length
-        terminates by slack_uses.length - slack_index
-    {
+        terminates by slack_uses.length - slack_index {
         transition slack_index < slack_uses.length {
             true -> {
                 let row: AuthoritySlackRow = slack_uses[slack_index];
@@ -481,8 +471,7 @@ public machine validate_carried_type_dependencies(
         row_index: u64
     ) -> u8
         requires row_index <= carried_types.length
-        terminates by carried_types.length - row_index
-    {
+        terminates by carried_types.length - row_index {
         transition row_index < carried_types.length {
             true -> {
                 let row: CarriedTypeRow = carried_types[row_index];
@@ -546,8 +535,7 @@ public machine validate_symbolic_demand_against_owner_operator(
     ) -> u64
         requires low_index <= operators.length && remaining_span <= operators.length - low_index
         ensures result <= operators.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -582,8 +570,7 @@ public machine validate_symbolic_demand_against_owner_operator(
         requires parameter_start <= parameter_kinds.length
         requires parameter_count <= parameter_kinds.length - parameter_start
         requires argument_index <= requirement_binder_ordinals.length
-        terminates by requirement_binder_ordinals.length - argument_index
-    {
+        terminates by requirement_binder_ordinals.length - argument_index {
         transition argument_index < requirement_binder_ordinals.length {
             true -> {
                 let binder_ordinal: u64 = requirement_binder_ordinals[argument_index] as u64;
@@ -607,8 +594,7 @@ public machine validate_symbolic_demand_against_owner_operator(
         binder_offset: u64
     ) -> u8
         requires parameter_start <= parameter_kinds.length
-        requires binder_offset < parameter_kinds.length - parameter_start
-    {
+        requires binder_offset < parameter_kinds.length - parameter_start {
         let parameter_index: u64 = parameter_start + binder_offset;
         parameter_kinds[parameter_index]
     }

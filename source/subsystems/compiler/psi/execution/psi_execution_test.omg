@@ -24,8 +24,7 @@ public trait PsiExecutionTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -33,8 +32,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -96,8 +94,7 @@ public machine callable_reach_test(
     bufs: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable p: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
     require_true(|cr|::possibilities_is_bottom(p));
     require_true(!|cr|::possibilities_is_resolved(p));
@@ -240,8 +237,7 @@ public machine callable_values_test(
     bufs: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Contract 1 (src): pure, service_reach [10], terminates.
     mutable c1: |cv|::TerminalCallableContract = base_contract(1u32);
     c1.envelope.service_reach[0u64] = 10u32;
@@ -328,8 +324,7 @@ public machine roots_test(
     bufs: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let portable: |rt|::CheckedMachineDeclaration = base_decl(1001u64, 5001u64);
     let dup_decl: |rt|::CheckedMachineDeclaration = base_decl(2002u64, 5002u64);
 
@@ -425,8 +420,7 @@ machine fill_u32_range(
     base: u32
 )
     requires idx <= count && count <= out.length && count <= 128u64 && base <= 100000u32
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -444,8 +438,7 @@ machine fill_u64_range(
     base: u64
 )
     requires idx <= count && count <= out.length && count <= 128u64 && base <= 100000u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -461,8 +454,7 @@ machine fill_summary_rows(
     count: u64
 )
     requires idx <= count && count <= out.length && count <= 128u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -503,8 +495,7 @@ public machine callable_reach_unbounded_test(
     bufs: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable left_desc: [u32; 40];
     mutable right_desc: [u32; 40];
     mutable left_in: [u64; 40];
@@ -629,8 +620,7 @@ machine fill_decl_env_summaries(
     count: u64
 )
     requires idx <= count && count <= out.length && count <= 128u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -662,8 +652,7 @@ public machine callable_values_unbounded_test(
     bufs: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scalar_pool: [u32; 140];
     mutable struct_pool: [u64; 140];
     mutable reach_pool: [u32; 72];

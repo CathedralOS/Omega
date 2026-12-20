@@ -33,8 +33,7 @@ public machine layout(
         index: u64
     ) -> bool
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition {
             index == fields.length -> {
                 plan.bytes = align(plan.bytes, plan.alignment);
@@ -139,8 +138,7 @@ public machine pack_word(
         start: u64,
         previous: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> previous,
             index >= values.length -> |selected|::MAX_SELECTED_VREGS,
@@ -199,8 +197,7 @@ public machine unpack(
         index: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             index >= plan.types.length || index >= plan.offsets.length || destination >= |selected|::MAX_SELECTED_VREGS || raw >= |selected|::MAX_SELECTED_VREGS ->

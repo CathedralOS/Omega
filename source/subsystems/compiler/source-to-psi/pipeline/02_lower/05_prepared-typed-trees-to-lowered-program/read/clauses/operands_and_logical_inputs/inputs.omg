@@ -182,8 +182,7 @@ public machine find_origin_loop(
     root: u64
 ) -> u64
     requires index <= origins.length
-    terminates by origins.length - index
-{
+    terminates by origins.length - index {
     match index >= count || index >= origins.length {
         true -> origins.length,
         false ->
@@ -201,8 +200,7 @@ public machine any_root_leaf_mutable_loop(
     root: u64
 ) -> bool
     requires index <= leaves.length
-    terminates by leaves.length - index
-{
+    terminates by leaves.length - index {
     match index >= count || index >= leaves.length {
         true -> false,
         false -> {
@@ -225,8 +223,7 @@ public machine scan_leaves_for_path_loop(
     leaf_mutable: @mutable bool
 ) -> bool
     requires index <= leaves.length
-    terminates by leaves.length - index
-{
+    terminates by leaves.length - index {
     match index >= count || index >= leaves.length {
         true -> true,
         false -> {
@@ -338,8 +335,7 @@ public machine expanding_contains_domain_loop(
     key: DomainKey
 ) -> bool
     requires index <= expanding.length
-    terminates by expanding.length - index
-{
+    terminates by expanding.length - index {
     match index >= count || index >= expanding.length {
         true -> false,
         false -> {
@@ -502,8 +498,7 @@ public machine validate_projection_loop(
     prev_ordinal: u64
 ) -> u64
     requires index <= projection.length
-    terminates by projection.length - index
-{
+    terminates by projection.length - index {
     // Checks strictly increasing ordinals matching required_parameters symbols.
     match index >= proj_count || index >= projection.length {
         true -> inp_ok(),

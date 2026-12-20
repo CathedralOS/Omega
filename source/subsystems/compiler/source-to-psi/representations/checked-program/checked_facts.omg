@@ -79,8 +79,7 @@ machine fingerprints_equal(
     left: [u8; 32],
     right: [u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     compare_bytes(left, right, 0u64)
 
     machine compare_bytes(
@@ -90,8 +89,7 @@ machine fingerprints_equal(
     ) -> bool
         requires byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -107,8 +105,7 @@ machine checked_fact_less(
     left: CheckedFact,
     right: CheckedFact
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
         left.has_obligation != right.has_obligation -> !left.has_obligation,
@@ -121,8 +118,7 @@ machine withheld_less(
     left: WithheldGuaranteeFact,
     right: WithheldGuaranteeFact
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
         _ -> left.obligation_id < right.obligation_id
@@ -133,8 +129,7 @@ machine withheld_equal(
     left: WithheldGuaranteeFact,
     right: WithheldGuaranteeFact
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.machine_id == right.machine_id && left.obligation_id == right.obligation_id
 }
 
@@ -144,8 +139,7 @@ machine checked_facts_is_sorted(
 ) -> bool
     requires index <= facts.length
     reaches none
-    terminates by facts.length - index
-{
+    terminates by facts.length - index {
     match index < facts.length {
         false -> true,
         true -> {
@@ -170,8 +164,7 @@ machine copy_checked_facts_range(
 )
     requires pos <= end && end <= src.length && end <= dst.length
     reaches none
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> {},
         true -> {
@@ -193,8 +186,7 @@ machine merge_checked_facts_run(
     requires mid <= right && right <= src.length && right <= dst.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
     reaches none
-    terminates by right - out
-{
+    terminates by right - out {
     transition out < right {
         false -> {},
         true ->
@@ -239,8 +231,7 @@ machine merge_checked_facts_pass(
     requires len <= src.length && len <= dst.length && len <= 4611686018427387903u64
     requires width > 0u64 && width <= len && pos <= len
     reaches none
-    terminates by len - pos
-{
+    terminates by len - pos {
     transition len - pos <= width {
         true -> copy_checked_facts_range(src, dst, pos, len),
         false -> {
@@ -271,8 +262,7 @@ machine mergesort_checked_facts_rounds(
     requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
     requires width > 0u64 && width <= len
     reaches none
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     transition width >= len || rounds_left == 0u64 {
         true ->
             match in_b {
@@ -300,8 +290,7 @@ public machine sort_checked_facts_by_machine_with_scratch(
     scratch: @mutable [CheckedFact]
 )
     requires facts.length <= scratch.length
-    reaches none
-{
+    reaches none {
     let len: u64 = facts.length;
     transition len <= 1u64 || len > 4611686018427387903u64 {
         true -> {},
@@ -318,8 +307,7 @@ public machine sort_checked_facts_by_machine_with_scratch(
 public machine sort_checked_facts_by_machine(
     facts: @mutable [CheckedFact]
 )
-    reaches none
-{
+    reaches none {
     match facts.length <= 1u64 || checked_facts_is_sorted(@facts[..], 0u64) {
         true -> {},
         false -> sort_prefix(facts, 1u64)
@@ -332,8 +320,7 @@ public machine sort_checked_facts_by_machine(
     )
         requires position < facts.length
         reaches none
-        terminates by position
-    {
+        terminates by position {
         transition position > 0u64 {
             false -> {
                 facts[0u64] = candidate;
@@ -359,8 +346,7 @@ public machine sort_checked_facts_by_machine(
     )
         requires sorted_len <= facts.length
         reaches none
-        terminates by facts.length - sorted_len
-    {
+        terminates by facts.length - sorted_len {
         transition sorted_len < facts.length {
             false -> {},
             true -> {
@@ -378,8 +364,7 @@ machine withheld_is_sorted(
 ) -> bool
     requires index <= withheld.length
     reaches none
-    terminates by withheld.length - index
-{
+    terminates by withheld.length - index {
     match index < withheld.length {
         false -> true,
         true -> {
@@ -404,8 +389,7 @@ machine sift_down_withheld(
     requires heap_size <= withheld.length
     requires root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -443,8 +427,7 @@ machine build_withheld_heap_loop(
     requires fact_count <= withheld.length
     requires remaining_roots <= fact_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -461,8 +444,7 @@ machine extract_withheld_heap_loop(
 )
     requires heap_size <= withheld.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -482,8 +464,7 @@ public machine sort_and_dedup_withheld_guarantees(
     withheld: @mutable [WithheldGuaranteeFact]
 ) -> u64
     ensures result <= withheld.length
-    reaches none
-{
+    reaches none {
     let len: u64 = withheld.length;
     match len <= 1u64 {
         true -> len,
@@ -507,8 +488,7 @@ public machine sort_and_dedup_withheld_guarantees(
         requires write_index > 0u64 && write_index <= read_index && read_index <= withheld.length
         ensures result <= withheld.length
         reaches none
-        terminates by withheld.length - read_index
-    {
+        terminates by withheld.length - read_index {
         transition read_index < withheld.length {
             false -> write_index,
             true -> {
@@ -532,8 +512,7 @@ machine contains_published_seal(
     obligation_id: u64,
     fingerprint: [u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(published_seals, 0u64, machine_id, obligation_id, fingerprint)
 
     machine scan(
@@ -545,8 +524,7 @@ machine contains_published_seal(
     ) -> bool
         requires seal_index <= published_seals.length
         reaches none
-        terminates by published_seals.length - seal_index
-    {
+        terminates by published_seals.length - seal_index {
         transition seal_index < published_seals.length {
             false -> false,
             true -> {
@@ -565,8 +543,7 @@ machine contains_published_guarantee(
     machine_id: u32,
     obligation_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(published_guarantees, 0u64, machine_id, obligation_id)
 
     machine scan(
@@ -577,8 +554,7 @@ machine contains_published_guarantee(
     ) -> bool
         requires guarantee_index <= published_guarantees.length
         reaches none
-        terminates by published_guarantees.length - guarantee_index
-    {
+        terminates by published_guarantees.length - guarantee_index {
         transition guarantee_index < published_guarantees.length {
             false -> false,
             true -> {
@@ -597,8 +573,7 @@ public machine contains_withheld_guarantee(
     machine_id: u32,
     obligation_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let target: WithheldGuaranteeFact = WithheldGuaranteeFact { machine_id: machine_id, obligation_id: obligation_id };
     binary_search(withheld_guarantees, 0u64, withheld_guarantees.length, target)
 
@@ -610,8 +585,7 @@ public machine contains_withheld_guarantee(
     ) -> bool
         requires low_index <= high_index && high_index <= rows.length
         reaches none
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             false -> false,
             true -> {
@@ -656,8 +630,7 @@ public machine account_checked_fact_disposition(
     published_guarantees: @[PublishedGuaranteeView],
     sorted_withheld: @[WithheldGuaranteeFact]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match fact.transport_kind {
         0u8 ->
             match fact.has_obligation && fact.evidence_kind == EVIDENCE_SEALED_OBLIGATION && contains_published_seal(
@@ -698,8 +671,7 @@ public machine account_machine_publication_boundary(
     published_guarantees: @[PublishedGuaranteeView],
     sorted_withheld: @[WithheldGuaranteeFact]
 ) -> BoundaryAccountingSummary
-    reaches none
-{
+    reaches none {
     let unresolved_count: u64 = count_unresolved(unresolved_facts, 0u64, machine_id, 0u64);
     walk_facts(machine_id, facts, 0u64, published_seals, published_guarantees, sorted_withheld, 0u64, 0u64, 0u64, 0u64, unresolved_count)
 
@@ -711,8 +683,7 @@ public machine account_machine_publication_boundary(
     ) -> u64
         requires row_index <= rows.length && total <= row_index
         reaches none
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             false -> total,
             true ->
@@ -738,8 +709,7 @@ public machine account_machine_publication_boundary(
     ) -> BoundaryAccountingSummary
         requires row_index <= rows.length && preserved <= row_index && discharged <= row_index && other_accounted <= row_index && unexplained_loss <= row_index
         reaches none
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             false ->
                 BoundaryAccountingSummary {

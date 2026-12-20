@@ -13,8 +13,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -74,8 +73,7 @@ machine mk_cmp(
 // 1. ImplicationConclusions commutative Equal hashing + ExactFacts lookup & fallback bucket.
 public machine test_implication_and_exact_fact_tables()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_leaf: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
     // Nodes:
     //   0: Equal(v1, v2)
@@ -132,8 +130,7 @@ public machine test_implication_and_exact_fact_tables()
 // 2. Unanimous disjunction direct bounds + BoundFacts ordinal-preserving CSR merge cursor.
 public machine test_unanimous_disjunction_and_bound_merge()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
     // Arm 0 = Conjunction(v1 >= 0, v2 <= 5)  [v1 has lower, v2 has upper]
     // Arm 1 = Conjunction(v1 == 3, v2 >= 1)  [v1 has lower+upper, v2 has lower only]
@@ -191,8 +188,7 @@ public machine test_unanimous_disjunction_and_bound_merge()
 // 3. ProofSearchActivity continuation budget threshold transitions.
 public machine test_search_activity_budgets()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a0: |ft|::ProofSearchActivity = |ft|::activity_with_mode(|ft|::MODE_FULL);
     assert_true(|ft|::activity_index_expansion_terms(a0) == |ft|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS);
     assert_true(|ft|::activity_has_constant_search_budget(a0));
@@ -233,8 +229,7 @@ public machine test_search_activity_budgets()
 // 4. reach::beyond_rules: exact ops, XOR/wrapping, landed literals, low-bit mask, and unconstrained remainder.
 public machine test_reach_beyond_rules()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|rch|::is_contiguous_low_bit_mask(0u64));
     assert_true(|rch|::is_contiguous_low_bit_mask(63u64));
     assert_true(|rch|::is_contiguous_low_bit_mask(|rch|::INVALID_VAL));
@@ -517,8 +512,7 @@ public machine test_reach_beyond_rules()
 
 public machine test_earliest_literal_landing_index()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let axioms: [|rch|::AxiomLiteralEquation; 6] = [
         |rch|::AxiomLiteralEquation { subject_id: 2u64, is_integer_literal: false },
         |rch|::AxiomLiteralEquation { subject_id: 1u64, is_integer_literal: true },
@@ -548,8 +542,7 @@ public machine test_earliest_literal_landing_index()
 
 public machine test_build_bound_facts_csr_and_merge()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3 values (0, 1, 2); pairs in ascending fact order:
     //   v0 -> [0, 5], v1 -> [1, 4, 7], v2 -> [] (empty)
     let pairs: [|ft|::ValueFactPair; 5] = [
@@ -590,8 +583,7 @@ public machine test_build_bound_facts_csr_and_merge()
 
 public machine test_build_and_lookup_overflow_value_facts_csr()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable overflow_pairs: [|ft|::ValueFactPair; 6] = [
         |ft|::ValueFactPair { value_id: 50u64, fact_index: 8u64 },
         |ft|::ValueFactPair { value_id: 20u64, fact_index: 6u64 },
@@ -628,8 +620,7 @@ public machine test_build_and_lookup_overflow_value_facts_csr()
 
 public machine test_collect_all_disjunction_facts_and_multi_candidate_bounds()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_leaf: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
     // Nodes:
     //   0: v1 <= 5     (upper on v1)
@@ -699,8 +690,7 @@ public machine test_collect_all_disjunction_facts_and_multi_candidate_bounds()
 
 public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Terms:
     //   0: Value(0)
     //   1: Value(1) [unreached]
@@ -897,8 +887,7 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
 
 public machine test_wired_search_entrypoints()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::search_mix_u64(1u64, 2u64) != |ep|::search_mix_u64(1u64, 3u64));
     assert_true(|ep|::search_is_contiguous_low_bit_mask(7u64));
     assert_true(!|ep|::search_is_contiguous_low_bit_mask(5u64));
@@ -910,8 +899,7 @@ machine fill_deep_conj_chain(
     i: u64
 )
     requires nodes.length == 140u64 && children.length == 140u64 && i <= 139u64
-    terminates by 139u64 - i
-{
+    terminates by 139u64 - i {
     match i == 139u64 {
         true -> {},
         false -> {
@@ -936,8 +924,7 @@ machine fill_70_arm_disjunction(
     arm: u64
 )
     requires nodes.length == 142u64 && children.length == 210u64 && arm <= 70u64
-    terminates by 70u64 - arm
-{
+    terminates by 70u64 - arm {
     match arm == 70u64 {
         true -> {},
         false -> {
@@ -969,8 +956,7 @@ machine fill_140_exact_add_terms(
     i: u64
 )
     requires terms.length == 140u64 && i <= 140u64
-    terminates by 140u64 - i
-{
+    terminates by 140u64 - i {
     match i == 140u64 {
         true -> {},
         false -> {
@@ -1025,8 +1011,7 @@ machine fill_140_exact_add_terms(
 
 public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_arms()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `arm_direct_bound_directions_with_scratch` reaches leaf 139 (> 128 nodes) with 140-entry visited scratch.
     mutable deep_nodes: [|ft|::PropNode; 140];
     mutable deep_children: [u64; 140];
@@ -1177,8 +1162,7 @@ machine fill_sum_implications_loop(
     requires arm_count * 2u64 <= nodes.length
     requires arm_count <= fact_nodes.length
     requires arm_index <= arm_count
-    terminates by arm_count - arm_index
-{
+    terminates by arm_count - arm_index {
     match arm_index < arm_count {
         false -> {},
         true -> {
@@ -1237,8 +1221,7 @@ machine fill_bool_slice_loop(
     fill_value: bool
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> {},
         true -> {
@@ -1250,8 +1233,7 @@ machine fill_bool_slice_loop(
 
 public machine test_large_sum_match_implication_filtering_avoids_cubic_cliff()
     satisfies SearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 200-variant enum transition (`#22971`): arm 0 is active (`v_0 == true`, discharged)
     // and all 199 sibling arms have unambiguous `v_j == false`, so 199 implications are
     // skipped in O(1) each and 0 implications are hashed when `has_implication_premise == false`.

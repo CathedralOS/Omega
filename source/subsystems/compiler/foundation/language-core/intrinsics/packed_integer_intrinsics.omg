@@ -340,8 +340,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition left_bytes.length != right_bytes.length {
         true -> false,
         _ -> compare_from(left_bytes, right_bytes, 0u64)
@@ -354,8 +353,7 @@ machine bytes_equal(
     ) -> bool
         requires left_bytes.length == right_bytes.length, byte_index <= left_bytes.length
         reaches none
-        terminates by left_bytes.length - byte_index
-    {
+        terminates by left_bytes.length - byte_index {
         transition {
             byte_index >= left_bytes.length -> true,
             left_bytes[byte_index] != right_bytes[byte_index] -> false,
@@ -367,31 +365,27 @@ machine bytes_equal(
 machine found_primitive(
     primitive: u16
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     PackedIntegerResult { found: true, primitive: primitive }
 }
 
 machine missing_primitive(
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     PackedIntegerResult { found: false, primitive: 0u16 }
 }
 
 public machine packed_integer_is_valid(
     primitive: u16
 ) -> bool
-    reaches none
-{
+    reaches none {
     (primitive as u64) < PACKED_INTEGER_PRIMITIVE_COUNT
 }
 
 public machine packed_integer_from_ordinal(
     ordinal: u64
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition ordinal < PACKED_INTEGER_PRIMITIVE_COUNT {
         true -> found_primitive(ordinal as u16),
         _ -> missing_primitive()
@@ -401,8 +395,7 @@ public machine packed_integer_from_ordinal(
 machine packed_integer_mnemonic_block_0(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive {
         0u16 -> "vpaddw",
         1u16 -> "vpsubw",
@@ -443,8 +436,7 @@ machine packed_integer_mnemonic_block_0(
 machine packed_integer_mnemonic_block_1(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive {
         32u16 -> "vpaddd_i32",
         33u16 -> "vpmulld",
@@ -485,8 +477,7 @@ machine packed_integer_mnemonic_block_1(
 machine packed_integer_mnemonic_block_2(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive {
         64u16 -> "vpunpckhdq_u32x4",
         65u16 -> "vpunpcklqdq_u32x4",
@@ -527,8 +518,7 @@ machine packed_integer_mnemonic_block_2(
 machine packed_integer_mnemonic_block_3(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive {
         96u16 -> "vpsubd",
         97u16 -> "vpaddusb",
@@ -569,8 +559,7 @@ machine packed_integer_mnemonic_block_3(
 machine packed_integer_mnemonic_block_4(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive {
         128u16 -> "vcmpleps",
         129u16 -> "vcmpeqpd",
@@ -611,8 +600,7 @@ machine packed_integer_mnemonic_block_4(
 machine packed_integer_mnemonic_block_5(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive {
         160u16 -> "vpor_u16x8",
         161u16 -> "vpxor_u16x8",
@@ -653,8 +641,7 @@ machine packed_integer_mnemonic_block_5(
 machine packed_integer_mnemonic_block_6(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive {
         192u16 -> "vpxor_u8x32",
         193u16 -> "vpand_u8x32",
@@ -695,8 +682,7 @@ machine packed_integer_mnemonic_block_6(
 machine packed_integer_mnemonic_block_7(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive {
         224u16 -> "vpcmpgtuw",
         225u16 -> "vuhsubw",
@@ -737,8 +723,7 @@ machine packed_integer_mnemonic_block_7(
 machine packed_integer_mnemonic_block_8(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive {
         256u16 -> "hsum_f32x4",
         257u16 -> "hmin_f32x4",
@@ -779,8 +764,7 @@ machine packed_integer_mnemonic_block_8(
 machine packed_integer_mnemonic_block_9(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive {
         288u16 -> "max_f32x8",
         289u16 -> "vcvttps2dq_f32x8",
@@ -813,8 +797,7 @@ machine packed_integer_mnemonic_block_9(
 public machine packed_integer_mnemonic(
     primitive: u16
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match primitive >> 5u16 {
         0u16 -> packed_integer_mnemonic_block_0(primitive),
         1u16 -> packed_integer_mnemonic_block_1(primitive),
@@ -833,8 +816,7 @@ public machine packed_integer_mnemonic(
 machine lookup_packed_len_4(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpor") -> found_primitive(PACKED_BIT_OR_U8X16),
         _ -> missing_primitive()
@@ -844,8 +826,7 @@ machine lookup_packed_len_4(
 machine lookup_packed_len_5(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vmovq") -> found_primitive(PACKED_LOAD_I16X4_ZERO_EXTEND),
         bytes_equal(mnemonic, "vpand") -> found_primitive(PACKED_BIT_AND_I16X8),
@@ -858,8 +839,7 @@ machine lookup_packed_len_5(
 machine lookup_packed_len_6_part_0(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpaddw") -> found_primitive(PACKED_WRAPPING_ADD_I16X8),
         bytes_equal(mnemonic, "vpsubw") -> found_primitive(PACKED_WRAPPING_SUB_I16X8),
@@ -884,8 +864,7 @@ machine lookup_packed_len_6_part_0(
 machine lookup_packed_len_6_part_1(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vsubpd") -> found_primitive(PACKED_SUB_F64X2),
         bytes_equal(mnemonic, "vmulpd") -> found_primitive(PACKED_MUL_F64X2),
@@ -910,8 +889,7 @@ machine lookup_packed_len_6_part_1(
 machine lookup_packed_len_6_part_2(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vminpd") -> found_primitive(PACKED_MIN_F64X2),
         bytes_equal(mnemonic, "vmaxpd") -> found_primitive(PACKED_MAX_F64X2),
@@ -929,8 +907,7 @@ machine lookup_packed_len_6_part_2(
 machine lookup_packed_len_6(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     let part_0: PackedIntegerResult = lookup_packed_len_6_part_0(mnemonic);
     let part_1: PackedIntegerResult = lookup_packed_len_6_part_1(mnemonic);
     let part_2: PackedIntegerResult = lookup_packed_len_6_part_2(mnemonic);
@@ -945,8 +922,7 @@ machine lookup_packed_len_6(
 machine lookup_packed_len_7_part_0(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpminsw") -> found_primitive(PACKED_MIN_I16X8),
         bytes_equal(mnemonic, "vpmullw") -> found_primitive(PACKED_WRAPPING_MUL_I16X8),
@@ -971,8 +947,7 @@ machine lookup_packed_len_7_part_0(
 machine lookup_packed_len_7_part_1(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpmaxuw") -> found_primitive(PACKED_MAX_U16X8),
         bytes_equal(mnemonic, "vpminsd") -> found_primitive(PACKED_MIN_I32X4),
@@ -992,8 +967,7 @@ machine lookup_packed_len_7_part_1(
 machine lookup_packed_len_7(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     let part_0: PackedIntegerResult = lookup_packed_len_7_part_0(mnemonic);
     let part_1: PackedIntegerResult = lookup_packed_len_7_part_1(mnemonic);
     transition {
@@ -1006,8 +980,7 @@ machine lookup_packed_len_7(
 machine lookup_packed_len_8_part_0(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpcmpgtw") -> found_primitive(PACKED_CMP_GT_I16X8),
         bytes_equal(mnemonic, "vfmaddps") -> found_primitive(PACKED_FMA_F32X4),
@@ -1032,8 +1005,7 @@ machine lookup_packed_len_8_part_0(
 machine lookup_packed_len_8_part_1(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vcmpltps") -> found_primitive(PACKED_CMP_LT_F32X4),
         bytes_equal(mnemonic, "vcmpleps") -> found_primitive(PACKED_CMP_LE_F32X4),
@@ -1049,8 +1021,7 @@ machine lookup_packed_len_8_part_1(
 machine lookup_packed_len_8(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     let part_0: PackedIntegerResult = lookup_packed_len_8_part_0(mnemonic);
     let part_1: PackedIntegerResult = lookup_packed_len_8_part_1(mnemonic);
     transition {
@@ -1063,8 +1034,7 @@ machine lookup_packed_len_8(
 machine lookup_packed_len_9_part_0(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpmovzxbw") -> found_primitive(PACKED_WIDEN_U8X8_TO_I16X8),
         bytes_equal(mnemonic, "vpackuswb") -> found_primitive(PACKED_NARROW_I16X8_TO_U8X8_SATURATING),
@@ -1089,8 +1059,7 @@ machine lookup_packed_len_9_part_0(
 machine lookup_packed_len_9_part_1(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vsdot_add") -> found_primitive(PACKED_SDOT_ADD_I8X16_TO_I32X4),
         bytes_equal(mnemonic, "vpcmpgeuw") -> found_primitive(PACKED_CMP_GE_U16X8),
@@ -1104,8 +1073,7 @@ machine lookup_packed_len_9_part_1(
 machine lookup_packed_len_9(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     let part_0: PackedIntegerResult = lookup_packed_len_9_part_0(mnemonic);
     let part_1: PackedIntegerResult = lookup_packed_len_9_part_1(mnemonic);
     transition {
@@ -1118,8 +1086,7 @@ machine lookup_packed_len_9(
 machine lookup_packed_len_10_part_0(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpunpcklwd") -> found_primitive(PACKED_UNPACK_LOW_WORDS),
         bytes_equal(mnemonic, "vpunpckhwd") -> found_primitive(PACKED_UNPACK_HIGH_WORDS),
@@ -1144,8 +1111,7 @@ machine lookup_packed_len_10_part_0(
 machine lookup_packed_len_10_part_1(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpor_i8x16") -> found_primitive(PACKED_BIT_OR_I8X16),
         bytes_equal(mnemonic, "vpor_u8x32") -> found_primitive(PACKED_BIT_OR_U8X32),
@@ -1165,8 +1131,7 @@ machine lookup_packed_len_10_part_1(
 machine lookup_packed_len_10(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     let part_0: PackedIntegerResult = lookup_packed_len_10_part_0(mnemonic);
     let part_1: PackedIntegerResult = lookup_packed_len_10_part_1(mnemonic);
     transition {
@@ -1179,8 +1144,7 @@ machine lookup_packed_len_10(
 machine lookup_packed_len_11_part_0(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpunpcklqdq") -> found_primitive(PACKED_UNPACK_LOW_QUADWORDS),
         bytes_equal(mnemonic, "vpunpckhqdq") -> found_primitive(PACKED_UNPACK_HIGH_QUADWORDS),
@@ -1205,8 +1169,7 @@ machine lookup_packed_len_11_part_0(
 machine lookup_packed_len_11_part_1(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vuaddl_u8x8") -> found_primitive(PACKED_WIDEN_ADD_U8X8_TO_I16X8),
         bytes_equal(mnemonic, "vumull_u8x8") -> found_primitive(PACKED_WIDEN_MUL_U8X8_TO_U16X8),
@@ -1225,8 +1188,7 @@ machine lookup_packed_len_11_part_1(
 machine lookup_packed_len_11(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     let part_0: PackedIntegerResult = lookup_packed_len_11_part_0(mnemonic);
     let part_1: PackedIntegerResult = lookup_packed_len_11_part_1(mnemonic);
     transition {
@@ -1239,8 +1201,7 @@ machine lookup_packed_len_11(
 machine lookup_packed_len_12_part_0(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vconcat_u8x8") -> found_primitive(PACKED_CONCAT_U8X8),
         bytes_equal(mnemonic, "vpandn_u32x4") -> found_primitive(PACKED_BIT_AND_NOT_U32X4),
@@ -1265,8 +1226,7 @@ machine lookup_packed_len_12_part_0(
 machine lookup_packed_len_12_part_1(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vsmaxv_i16x8") -> found_primitive(PACKED_REDUCE_MAX_I16X8),
         bytes_equal(mnemonic, "vuminv_u16x8") -> found_primitive(PACKED_REDUCE_MIN_U16X8),
@@ -1285,8 +1245,7 @@ machine lookup_packed_len_12_part_1(
 machine lookup_packed_len_12(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     let part_0: PackedIntegerResult = lookup_packed_len_12_part_0(mnemonic);
     let part_1: PackedIntegerResult = lookup_packed_len_12_part_1(mnemonic);
     transition {
@@ -1299,8 +1258,7 @@ machine lookup_packed_len_12(
 machine lookup_packed_len_13(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpshufd_f32x4") -> found_primitive(PACKED_SHUFFLE_F32X4),
         bytes_equal(mnemonic, "vpaddw_i16x16") -> found_primitive(PACKED_WRAPPING_ADD_I16X16),
@@ -1321,8 +1279,7 @@ machine lookup_packed_len_13(
 machine lookup_packed_len_14_part_0(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpmovzxbw_low4") -> found_primitive(PACKED_WIDEN_U8X4_TO_I16X8),
         bytes_equal(mnemonic, "vpackuswb_low4") -> found_primitive(PACKED_NARROW_I16X8_TO_U8X4_SATURATING),
@@ -1347,8 +1304,7 @@ machine lookup_packed_len_14_part_0(
 machine lookup_packed_len_14_part_1(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpmulhw_i16x16") -> found_primitive(PACKED_MUL_HIGH_I16X16),
         bytes_equal(mnemonic, "vpalignr_u8x32") -> found_primitive(PACKED_ALIGN_RIGHT_BYTES_U8X32),
@@ -1360,8 +1316,7 @@ machine lookup_packed_len_14_part_1(
 machine lookup_packed_len_14(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     let part_0: PackedIntegerResult = lookup_packed_len_14_part_0(mnemonic);
     let part_1: PackedIntegerResult = lookup_packed_len_14_part_1(mnemonic);
     transition {
@@ -1374,8 +1329,7 @@ machine lookup_packed_len_14(
 machine lookup_packed_len_15_part_0(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpackssdw_i16x8") -> found_primitive(PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING),
         bytes_equal(mnemonic, "vpackuswb_u8x16") -> found_primitive(PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING),
@@ -1400,8 +1354,7 @@ machine lookup_packed_len_15_part_0(
 machine lookup_packed_len_15_part_1(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vcvtdq2ps_i32x8") -> found_primitive(PACKED_CONVERT_I32X8_TO_F32X8),
         bytes_equal(mnemonic, "vpcmpgtw_i16x16") -> found_primitive(PACKED_CMP_GT_I16X16),
@@ -1413,8 +1366,7 @@ machine lookup_packed_len_15_part_1(
 machine lookup_packed_len_15(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     let part_0: PackedIntegerResult = lookup_packed_len_15_part_0(mnemonic);
     let part_1: PackedIntegerResult = lookup_packed_len_15_part_1(mnemonic);
     transition {
@@ -1427,8 +1379,7 @@ machine lookup_packed_len_15(
 machine lookup_packed_len_16_part_0(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vwiden_low_i16x8") -> found_primitive(PACKED_WIDEN_LOW_I16X8_TO_I32X4),
         bytes_equal(mnemonic, "vpunpckldq_u32x4") -> found_primitive(PACKED_UNPACK_LOW_DOUBLEWORDS_U32X4),
@@ -1453,8 +1404,7 @@ machine lookup_packed_len_16_part_0(
 machine lookup_packed_len_16_part_1(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpunpckhbw_u8x16") -> found_primitive(PACKED_UNPACK_HIGH_BYTES_U8X16),
         bytes_equal(mnemonic, "vpunpcklwd_u8x16") -> found_primitive(PACKED_UNPACK_LOW_WORDS_U8X16),
@@ -1468,8 +1418,7 @@ machine lookup_packed_len_16_part_1(
 machine lookup_packed_len_16(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     let part_0: PackedIntegerResult = lookup_packed_len_16_part_0(mnemonic);
     let part_1: PackedIntegerResult = lookup_packed_len_16_part_1(mnemonic);
     transition {
@@ -1482,8 +1431,7 @@ machine lookup_packed_len_16(
 machine lookup_packed_len_17(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vinterleave4_u8x8") -> found_primitive(PACKED_INTERLEAVE4_U8X8),
         bytes_equal(mnemonic, "vwiden_high_i16x8") -> found_primitive(PACKED_WIDEN_HIGH_I16X8_TO_I32X4),
@@ -1508,8 +1456,7 @@ machine lookup_packed_len_17(
 machine lookup_packed_len_18(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vinterleave3_u8x16") -> found_primitive(PACKED_INTERLEAVE3_U8X16),
         bytes_equal(mnemonic, "vinterleave4_u8x16") -> found_primitive(PACKED_INTERLEAVE4_U8X16),
@@ -1523,8 +1470,7 @@ machine lookup_packed_len_18(
 machine lookup_packed_len_20(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vdeinterleave3_u8x16") -> found_primitive(PACKED_DEINTERLEAVE3_U8X16),
         bytes_equal(mnemonic, "vdeinterleave4_u8x16") -> found_primitive(PACKED_DEINTERLEAVE4_U8X16),
@@ -1543,8 +1489,7 @@ machine lookup_packed_len_20(
 machine lookup_packed_len_21(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vwiden_dup_u8x4_i16x8") -> found_primitive(PACKED_WIDEN_DUP_U8X4_TO_I16X8),
         bytes_equal(mnemonic, "vpunpcklbw_zero_u8x32") -> found_primitive(PACKED_WIDEN_LOW_IN_LANES_U8X32_TO_I16X16),
@@ -1556,8 +1501,7 @@ machine lookup_packed_len_21(
 machine lookup_packed_len_22(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vextracti128_low_u8x32") -> found_primitive(PACKED_LOW_HALF_U8X32),
         bytes_equal(mnemonic, "vextracti128_low_i32x8") -> found_primitive(PACKED_LOW_HALF_I32X8),
@@ -1569,8 +1513,7 @@ machine lookup_packed_len_22(
 machine lookup_packed_len_23(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vextracti128_high_u8x32") -> found_primitive(PACKED_HIGH_HALF_U8X32),
         bytes_equal(mnemonic, "vextracti128_low_i16x16") -> found_primitive(PACKED_LOW_HALF_I16X16),
@@ -1583,8 +1526,7 @@ machine lookup_packed_len_23(
 machine lookup_packed_len_24(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpackssdw_in_lanes_i32x8") -> found_primitive(PACKED_PACK_I32X8_PAIR_IN_LANES_TO_I16X16_SATURATING),
         bytes_equal(mnemonic, "vpbroadcastq_pair_i16x16") -> found_primitive(PACKED_BROADCAST_PAIR_I16X4_TO_I16X16),
@@ -1596,8 +1538,7 @@ machine lookup_packed_len_24(
 machine lookup_packed_len_25(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(mnemonic, "vpackuswb_in_lanes_i16x16") -> found_primitive(PACKED_NARROW_PAIR_IN_LANES_I16X16_TO_U8X32_SATURATING),
         _ -> missing_primitive()
@@ -1607,8 +1548,7 @@ machine lookup_packed_len_25(
 public machine packed_integer_from_mnemonic(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none
-{
+    reaches none {
     match mnemonic.length {
         4u64 -> lookup_packed_len_4(mnemonic),
         5u64 -> lookup_packed_len_5(mnemonic),
@@ -1638,8 +1578,7 @@ public machine packed_integer_from_mnemonic(
 machine packed_integer_inputs_block_0(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         0u16 -> 2u64,
         1u16 -> 2u64,
@@ -1680,8 +1619,7 @@ machine packed_integer_inputs_block_0(
 machine packed_integer_inputs_block_1(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         32u16 -> 2u64,
         33u16 -> 2u64,
@@ -1722,8 +1660,7 @@ machine packed_integer_inputs_block_1(
 machine packed_integer_inputs_block_2(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         64u16 -> 2u64,
         65u16 -> 2u64,
@@ -1764,8 +1701,7 @@ machine packed_integer_inputs_block_2(
 machine packed_integer_inputs_block_3(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         96u16 -> 2u64,
         97u16 -> 2u64,
@@ -1806,8 +1742,7 @@ machine packed_integer_inputs_block_3(
 machine packed_integer_inputs_block_4(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         128u16 -> 2u64,
         129u16 -> 2u64,
@@ -1848,8 +1783,7 @@ machine packed_integer_inputs_block_4(
 machine packed_integer_inputs_block_5(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         160u16 -> 2u64,
         161u16 -> 2u64,
@@ -1890,8 +1824,7 @@ machine packed_integer_inputs_block_5(
 machine packed_integer_inputs_block_6(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         192u16 -> 2u64,
         193u16 -> 2u64,
@@ -1932,8 +1865,7 @@ machine packed_integer_inputs_block_6(
 machine packed_integer_inputs_block_7(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         224u16 -> 2u64,
         225u16 -> 2u64,
@@ -1974,8 +1906,7 @@ machine packed_integer_inputs_block_7(
 machine packed_integer_inputs_block_8(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         256u16 -> 1u64,
         257u16 -> 1u64,
@@ -2016,8 +1947,7 @@ machine packed_integer_inputs_block_8(
 machine packed_integer_inputs_block_9(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         288u16 -> 2u64,
         289u16 -> 1u64,
@@ -2050,8 +1980,7 @@ machine packed_integer_inputs_block_9(
 public machine packed_integer_inputs(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive >> 5u16 {
         0u16 -> packed_integer_inputs_block_0(primitive),
         1u16 -> packed_integer_inputs_block_1(primitive),
@@ -2070,8 +1999,7 @@ public machine packed_integer_inputs(
 public machine packed_integer_immediates(
     primitive: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     match primitive {
         8u16 -> 1u64,
         34u16 -> 1u64,
@@ -2104,8 +2032,7 @@ public machine packed_integer_immediates(
 public machine packed_integer_interleaved_lanes(
     primitive: u16
 ) -> InterleavedLanesResult
-    reaches none
-{
+    reaches none {
     match primitive {
         2u16 -> InterleavedLanesResult {
                 found: true,
@@ -2140,15 +2067,13 @@ public machine packed_integer_interleaved_lanes(
 
 public machine packed_integer_contract_file(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "hardware/assembly_packed_integer.omg"
 }
 
 public machine packed_integer_contract_bundled_file(
 ) -> u8
-    reaches none
-{
+    reaches none {
     |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER
 }
 
@@ -2156,8 +2081,7 @@ public machine packed_integer_classify_bundled(
     bundled_file: u8,
     declaration: @[u8]
 ) -> PackedSealedClassification
-    reaches none
-{
+    reaches none {
     transition bundled_file == |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER {
         true -> {
             let lookup: PackedIntegerResult = packed_integer_from_mnemonic(declaration);

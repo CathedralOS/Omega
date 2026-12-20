@@ -20,8 +20,7 @@ public machine selected_target(
     index: u64
 ) -> u64
     requires index <= ops.length
-    terminates by ops.length - index
-{
+    terminates by ops.length - index {
     transition {
         index >= ops.length -> 0,
         value == 0 -> 0,
@@ -76,8 +75,7 @@ machine has_inputs(
     graph: @|scope|::ScalarGraph,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || remaining > graph.rows.length -> false,
         graph.rows[remaining - 1].decl.invoked_parameter != 0 -> true,
@@ -97,8 +95,7 @@ machine gather(
     index: u64
 ) -> bool
     requires index <= graph.count
-    terminates by graph.count - index
-{
+    terminates by graph.count - index {
     transition {
         index == graph.count -> true,
         index >= graph.rows.length || index >= summary.machines.length || index >= formals.length -> false,
@@ -143,8 +140,7 @@ machine collect(
     index: u64
 ) -> bool
     requires index <= ops.length
-    terminates by ops.length - index
-{
+    terminates by ops.length - index {
     transition {
         index == ops.length -> true,
         !|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE ->
@@ -247,8 +243,7 @@ machine bind(
     ceilings: @[bool],
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         remaining > formals.length || remaining > descriptors.length || remaining > inputs.length || remaining > ceilings.length -> false,
@@ -260,7 +255,9 @@ machine bind(
                 ceilings[slot] || inputs[slot] != 0 || target >= graph.count || target >= graph.rows.length -> false,
                 _ -> {
                     formals[slot].target = graph.rows[target].decl.
+
                     machine;
+
                     bind(graph, formals, descriptors, inputs, ceilings, slot)
                 }
             }
@@ -272,8 +269,7 @@ machine unique(
     mask: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> |reach|::MAX_MASK_MACHINES,
         mask == |reach|::bit_u64(remaining - 1) -> remaining - 1,

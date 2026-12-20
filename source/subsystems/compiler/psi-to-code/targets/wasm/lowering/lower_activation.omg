@@ -96,8 +96,7 @@ machine clamp_min_8(
     raw_bytes: u64
 ) -> u64
     requires raw_bytes <= MAX_CORO_INPUT_BYTES
-    ensures result >= 8u64 && result <= MAX_CORO_INPUT_BYTES
-{
+    ensures result >= 8u64 && result <= MAX_CORO_INPUT_BYTES {
     match raw_bytes >= 8u64 {
         true -> raw_bytes,
         _ -> 8u64
@@ -108,8 +107,7 @@ machine align_up_8_checked(
     value: u64
 ) -> u64
     requires value <= MAX_CORO_INPUT_BYTES
-    ensures result >= value && result <= value + 8u64 && result <= MAX_CORO_RETAINED_BYTES
-{
+    ensures result >= value && result <= value + 8u64 && result <= MAX_CORO_RETAINED_BYTES {
     let rem: u64 = value & 7u64;
     match rem == 0u64 {
         true -> value,
@@ -121,8 +119,7 @@ machine align_up_16_checked(
     value: u64
 ) -> u64
     requires value <= MAX_CORO_INPUT_BYTES
-    ensures result >= value && result <= value + 16u64 && result <= MAX_CORO_RETAINED_BYTES
-{
+    ensures result >= value && result <= value + 16u64 && result <= MAX_CORO_RETAINED_BYTES {
     let rem: u64 = value & 15u64;
     match rem == 0u64 {
         true -> value,
@@ -137,8 +134,7 @@ machine sum_struct_arg_bytes_loop(
 ) -> StructArgSumResult
     requires arg_index <= struct_arg_sizes.length && cursor <= MAX_CORO_INPUT_BYTES
     ensures result.cursor <= MAX_CORO_INPUT_BYTES
-    terminates by struct_arg_sizes.length - arg_index
-{
+    terminates by struct_arg_sizes.length - arg_index {
     transition arg_index < struct_arg_sizes.length {
         false -> StructArgSumResult { ok: true, cursor: cursor },
         _ -> {
@@ -255,8 +251,7 @@ machine push_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
@@ -305,8 +300,7 @@ public machine emit_split_activation_claim(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let gt_op: u8 = match is_memory64 {
         true -> |am|::OP_I64_GT_U,
         _ -> |am|::OP_I32_GT_U
@@ -358,8 +352,7 @@ public machine emit_merge_activation_claim(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let ne_op: u8 = match is_memory64 {
         true -> |am|::OP_I64_NE,
         _ -> |am|::OP_I32_NE
@@ -400,8 +393,7 @@ machine store_fixed_tag_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length && byte_off <= total_bytes && base_offset <= 0xFFFFFFFFu64
     ensures result.count <= out_ops.length
-    terminates by total_bytes - byte_off
-{
+    terminates by total_bytes - byte_off {
     transition byte_off < total_bytes {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
@@ -496,8 +488,7 @@ public machine emit_store_fixed_tag(
     tag_val: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     store_fixed_tag_loop(out_ops, start_cursor, sret_ptr_local, tag_field.byte_offset as u64, tag_field.byte_width, 0u32, tag_val)
 }
 
@@ -597,8 +588,7 @@ public machine emit_establish_activation_claim_unchecked(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let and_op: u8 = match is_memory64 {
         true -> |am|::OP_I64_AND,
         _ -> |am|::OP_I32_AND
@@ -679,8 +669,7 @@ public machine emit_establish_activation_claim(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match !is_memory64 && bound >= 0xFFFFFFFFu64 {
         true -> emit_establish_activation_claim_unchecked(out_ops, start_cursor, requested_local, out_ptr_local, out_len_local, out_ok_local, false),
         _ -> {
@@ -737,8 +726,7 @@ public machine emit_split_activation_claim_unchecked(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let sub_op: u8 = match is_memory64 {
         true -> |am|::OP_I64_SUB,
         _ -> OP_I32_SUB_TAG
@@ -776,8 +764,7 @@ public machine emit_merge_activation_claim_unchecked(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 6u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -801,8 +788,7 @@ public machine emit_load_uint_to_i64(
     bytes: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ptr_local));
     match r1.ok {
         false -> r1,
@@ -839,8 +825,7 @@ public machine emit_store_addr_field(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 3u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -863,8 +848,7 @@ public machine emit_store_slice_field(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && dst_offset <= 0xFFFFFFFFFFFFFFF7u64
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let ptr_sz: u64 = match is_memory64 {
         true -> 8u64,
         _ -> 4u64
@@ -886,8 +870,7 @@ public machine emit_zero_struct(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match size == 0u64 {
         true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
         _ ->
@@ -911,8 +894,7 @@ machine emit_ptr_plus_offset(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ptr_local));
     match r1.ok {
         false -> r1,
@@ -944,8 +926,7 @@ public machine emit_copy_bytes(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match bytes == 0u64 {
         true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
         _ -> {
@@ -984,8 +965,7 @@ public machine emit_store_scalar_to_mem(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let raw_op: u8 = |lss|::scalar_store_opcode(scalar_kind, int_bits, is_memory64);
     let store_kind: u8 = match raw_op == |lss|::WASM_MEM_OP_I32_STORE8 {
         true -> |am|::OP_I32_STORE8,
@@ -1030,8 +1010,7 @@ machine emit_store_addr_as_u64(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
     match r1.ok {
         false -> r1,
@@ -1068,8 +1047,7 @@ public machine emit_init_coro_header(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r0: |am|::EmitStreamResult = emit_zero_struct(out_ops, start_cursor, ctrl_ptr_local, CORO_HEADER_BYTES, is_memory64);
     match r0.ok {
         false -> r0,
@@ -1133,8 +1111,7 @@ machine emit_local_get_slice_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length && arg_index <= arg_locals.length
     ensures result.count <= out_ops.length
-    terminates by arg_locals.length - arg_index
-{
+    terminates by arg_locals.length - arg_index {
     transition arg_index < arg_locals.length {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
@@ -1153,8 +1130,7 @@ machine emit_capacity_guard_prefix(
     spec: FixedActivationCallSpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let lt_u_op: u8 = match spec.is_memory64 {
         true -> |am|::OP_I64_LT_U,
         _ -> |am|::OP_I32_LT_U
@@ -1181,8 +1157,7 @@ machine emit_read_outcome_and_anchor(
     spec: FixedActivationCallSpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 6u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -1202,8 +1177,7 @@ machine emit_fixed_prepare_body(
     spec: FixedActivationCallSpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r0: |am|::EmitStreamResult = emit_zero_struct(out_ops, start_cursor, spec.buf_ptr_local, MINIMUM_STATE_BUFFER_BYTES, spec.is_memory64);
     match r0.ok {
         false -> r0,
@@ -1227,8 +1201,7 @@ machine emit_fixed_step_split_body(
     arg_locals: @[u32]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 10u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -1285,8 +1258,7 @@ machine emit_fixed_park_body(
     arg_locals: @[u32]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 9u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -1338,8 +1310,7 @@ machine emit_fixed_resume_body(
     arg_locals: @[u32]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition arg_locals.length > 0u64 {
         true -> {
             let reply: u32 = arg_locals[0u64];
@@ -1382,8 +1353,7 @@ machine emit_fixed_open_lease_body(
     spec: FixedActivationCallSpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.buf_ptr_local));
     match r1.ok {
         false -> r1,
@@ -1420,8 +1390,7 @@ machine emit_fixed_lease_get_body(
     spec: FixedActivationCallSpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 5u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -1446,8 +1415,7 @@ public machine emit_fixed_activation_call(
     arg_locals: @[u32]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_pre: |am|::EmitStreamResult = emit_capacity_guard_prefix(out_ops, start_cursor, spec);
     match r_pre.ok {
         false -> r_pre,

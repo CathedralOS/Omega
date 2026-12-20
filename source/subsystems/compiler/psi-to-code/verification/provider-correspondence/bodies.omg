@@ -65,8 +65,7 @@ machine find_checked_body_iter(
     first_idx: u64
 ) -> CheckedBodySelectionOutcome
     requires idx <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     transition (idx >= candidates.length) {
         true -> {
             transition (found_count == 1u64) {

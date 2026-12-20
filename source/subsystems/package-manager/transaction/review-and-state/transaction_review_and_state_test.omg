@@ -14,8 +14,7 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    ensures actual == expected
-{
+    ensures actual == expected {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_eq_bool(
     expected: bool
 )
     crashes? Trap
-    ensures actual == expected
-{
+    ensures actual == expected {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -41,8 +39,7 @@ machine assert_eq_bool(
 
 public machine test_change_decisions_prepare_and_resume_budgets()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pad: |trs|::TargetReviewRow = |trs|::TargetReviewRow {
         rendered_bytes: 0u64,
         disk_present: true,
@@ -106,8 +103,7 @@ public machine test_change_decisions_prepare_and_resume_budgets()
 
 public machine test_source_diff_document_budgeting()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pad: |trs|::SourceDiffPatchRow = |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 0u64, fallback_bytes: 0u64 };
     let rows: [|trs|::SourceDiffPatchRow; 8] = [
         // Fits within 500-byte limit: 100 header + 250 = 350
@@ -130,8 +126,7 @@ public machine test_source_diff_document_budgeting()
 
 public machine test_old_source_recovery_routing()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact candidate match reuses candidate without touching cache or Git
     let reuse: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
         candidate_matches_resolution: true,
@@ -181,8 +176,7 @@ public machine test_old_source_recovery_routing()
 
 public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let digest_hex: [u8; 64] = [
         97u8,
         48u8,
@@ -343,8 +337,7 @@ public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
 
 public machine test_budget_wraparound_unknown_outcome_and_count_overflow_fail_closed()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pad: |trs|::TargetReviewRow = |trs|::TargetReviewRow {
         rendered_bytes: 0u64,
         disk_present: true,
@@ -455,8 +448,7 @@ machine bytes_eq_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true -> {
@@ -482,8 +474,7 @@ machine bytes_eq(
 
 public machine test_source_review_document_and_report_assembly()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool layout:
     //  0..5:   "alpha"
     //  5..9:   "beta"
@@ -602,8 +593,7 @@ public machine test_source_review_document_and_report_assembly()
 
 public machine test_change_decisions_report_and_state_paths()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. State review document names, paths, and discard report messages.
     mutable path_buf: [u8; 128];
     let rev_name: |cdr|::FormatPathOutcome = |cdr|::format_review_document_name("linux_x86_64", @mutable path_buf[..]);
@@ -767,8 +757,7 @@ public machine test_change_decisions_report_and_state_paths()
 
 public machine test_unified_review_and_state_entrypoints()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // change_decisions_render: review document naming positive + fail-closed tiny buffer.
     mutable name_buf: [u8; 64];
     mutable tiny: [u8; 4];
@@ -836,8 +825,7 @@ machine fill_review_rows_40_loop(
     idx: u64
 )
     requires count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -858,8 +846,7 @@ machine fill_diff_rows_40_loop(
     idx: u64
 )
     requires count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -871,8 +858,7 @@ machine fill_diff_rows_40_loop(
 
 public machine test_prepare_decisions_and_source_diff_budget_in_slice_40_rows()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 targets (5x legacy 8-row cap): fresh prepare sums 40 * 100 = 4000 bytes
     mutable rrows: [|trs|::TargetReviewRow; 40];
     fill_review_rows_40_loop(@mutable rrows[..], 40u64, 0u64);

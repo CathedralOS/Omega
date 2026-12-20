@@ -93,8 +93,7 @@ machine find_interned_node(
         node_index: u64
     ) -> FindNodeResult
         requires eff <= nodes.length && eff <= (|lv|::U32_MAX as u64) && node_index <= eff
-        terminates by eff - node_index
-    {
+        terminates by eff - node_index {
         transition node_index < eff {
             true ->
                 match term_node_eq(nodes[node_index], target) {
@@ -134,8 +133,7 @@ machine zero_u8_len(
     slot_index: u64
 )
     requires len <= buf.length && slot_index <= len
-    terminates by len - slot_index
-{
+    terminates by len - slot_index {
     transition slot_index < len {
         true -> {
             buf[slot_index] = 0u8;
@@ -151,8 +149,7 @@ machine zero_u32_len(
     slot_index: u64
 )
     requires len <= buf.length && slot_index <= len
-    terminates by len - slot_index
-{
+    terminates by len - slot_index {
     transition slot_index < len {
         true -> {
             buf[slot_index] = 0u32;
@@ -168,8 +165,7 @@ machine zero_bool_len(
     slot_index: u64
 )
     requires len <= buf.length && slot_index <= len
-    terminates by len - slot_index
-{
+    terminates by len - slot_index {
     transition slot_index < len {
         true -> {
             buf[slot_index] = false;
@@ -189,8 +185,7 @@ machine rebuild_node_from_map(
     map: @[u32],
     cc: u64
 ) -> |tw|::TermNode
-    requires cc <= 4u64
-{
+    requires cc <= 4u64 {
     let c0: u32 = match cc > 0u64 && (node.c0 as u64) < map.length {
         true -> map[node.c0 as u64],
         _ -> node.c0
@@ -281,8 +276,7 @@ public machine share_term_in_place_into(
         requires eff <= postorder.length && eff <= seen_handles.length
         requires stack_h.length >= 1u64 && stack_h.length <= stack_leave.length
         requires top <= stack_h.length && post_len <= postorder.length && (root as u64) < eff
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 {
             true -> ShareInPlaceResult {
                     status: ABS_ERR_STACK_OVERFLOW,
@@ -424,8 +418,7 @@ public machine share_term_in_place_into(
         requires cc <= 4u64 && child_index <= cc && stack_h.length <= stack_leave.length
         requires top <= stack_h.length
         ensures result <= stack_h.length
-        terminates by cc - child_index
-    {
+        terminates by cc - child_index {
         transition child_index < cc && top < stack_h.length {
             true -> {
                 stack_h[top] = |tw|::term_child_at(node, child_index);
@@ -444,8 +437,7 @@ public machine share_term_in_place_into(
         seen_index: u64
     ) -> FindNodeResult
         requires seen_len <= seen_handles.length && seen_index <= seen_len
-        terminates by seen_len - seen_index
-    {
+        terminates by seen_len - seen_index {
         transition seen_index < seen_len {
             true -> {
                 let h: u32 = seen_handles[seen_index];
@@ -473,8 +465,7 @@ public machine share_term_in_place_into(
     ) -> ShareInPlaceResult
         requires post_len <= postorder.length && post_index <= post_len
         requires seen_len <= seen_handles.length && (root as u64) < canonical.length
-        terminates by post_len - post_index
-    {
+        terminates by post_len - post_index {
         transition post_index < post_len {
             true -> {
                 let h: u32 = postorder[post_index];
@@ -670,8 +661,7 @@ public machine import_term_into_arena_into(
         requires cc <= 4u64 && rem <= cc && stack_h.length <= stack_leave.length
         requires top <= stack_h.length
         ensures result <= stack_h.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 && top < stack_h.length {
             true -> {
                 let k: u64 = rem - 1u64;
@@ -700,8 +690,7 @@ public machine import_term_into_arena_into(
         requires eff <= visited.length && eff <= mapped.length
         requires stack_h.length >= 1u64 && stack_h.length <= stack_leave.length
         requires top <= stack_h.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 {
             true -> BatchImportResult {
                     status: ABS_ERR_STACK_OVERFLOW,
@@ -911,8 +900,7 @@ public machine plan_abstraction_bindings_into(
     ) -> BindingPlanResult
         requires decls.length <= sel_kind.length && decls.length <= sel_ord.length
         requires selected.length <= 4294967295u64 && selected_index <= selected.length
-        terminates by selected.length - selected_index
-    {
+        terminates by selected.length - selected_index {
         transition selected_index < selected.length {
             true -> {
                 let d: u32 = selected[selected_index];
@@ -974,8 +962,7 @@ public machine plan_abstraction_bindings_into(
     ) -> u8
         requires eff <= nodes.length && eff <= term_deps.length
         requires decl_prefix <= dep_decls.length
-        requires stack_h.length >= 1u64 && stack_h.length <= stack_leave.length
-    {
+        requires stack_h.length >= 1u64 && stack_h.length <= stack_leave.length {
         match (root as u64) >= eff {
             true -> ABS_ERR_DUMMY_TERM,
             _ -> {
@@ -996,8 +983,7 @@ public machine plan_abstraction_bindings_into(
             requires cc <= 4u64 && child_index <= cc && stack_h.length <= stack_leave.length
             requires top <= stack_h.length
             ensures result <= stack_h.length
-            terminates by cc - child_index
-        {
+            terminates by cc - child_index {
             transition child_index < cc && top < stack_h.length {
                 true -> {
                     stack_h[top] = |tw|::term_child_at(node, child_index);
@@ -1015,8 +1001,7 @@ public machine plan_abstraction_bindings_into(
             child_index: u64
         ) -> bool
             requires cc <= 4u64 && child_index <= cc
-            terminates by cc - child_index
-        {
+            terminates by cc - child_index {
             transition child_index < cc {
                 true -> {
                     let c: u64 = |tw|::term_child_at(node, child_index) as u64;
@@ -1043,8 +1028,7 @@ public machine plan_abstraction_bindings_into(
             requires eff <= nodes.length && eff <= term_deps.length
             requires decl_prefix <= dep_decls.length
             requires stack_h.length >= 1u64 && stack_h.length <= stack_leave.length && top <= stack_h.length
-            terminates by remaining_steps
-        {
+            terminates by remaining_steps {
             transition remaining_steps == 0u64 {
                 true -> ABS_ERR_STACK_OVERFLOW,
                 _ -> {
@@ -1163,8 +1147,7 @@ public machine plan_abstraction_bindings_into(
         requires decls.length <= 4294967295u64 && decls.length <= out_bindings.length && decl_index <= decls.length
         requires decls.length <= sel_kind.length && decls.length <= sel_ord.length && decls.length <= dep_decls.length
         requires stack_h.length >= 1u64 && stack_h.length <= stack_leave.length
-        terminates by decls.length - decl_index
-    {
+        terminates by decls.length - decl_index {
         transition decl_index < decls.length {
             true -> {
                 let decl: |tw|::Declaration = decls[decl_index];
@@ -1413,8 +1396,7 @@ public machine rewrite_abstracted_term_into(
         requires w_kind.length <= w_ctx.length && w_kind.length <= w_depth.length
         requires top <= w_kind.length
         ensures result.top <= w_kind.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 && top < w_kind.length {
             true -> {
                 let k: u64 = rem - 1u64;
@@ -1454,8 +1436,7 @@ public machine rewrite_abstracted_term_into(
         requires w_kind.length <= w_ctx.length && w_kind.length <= w_depth.length && w_kind.length <= w_first.length
         requires values.length >= 1u64
         requires top <= w_kind.length && vlen <= values.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition top > 0u64 {
             true ->
                 match remaining_steps == 0u32 {
@@ -2034,8 +2015,7 @@ public machine quantify_declaration_parameters_into(
         binding_index: u64
     )
         requires count <= 4294967295u64 && count <= bindings.length && binding_index <= count
-        terminates by count - binding_index
-    {
+        terminates by count - binding_index {
         transition binding_index < count {
             true -> {
                 bindings[binding_index] = AbsBinding {
@@ -2056,8 +2036,7 @@ public machine quantify_declaration_parameters_into(
         selected_index: u64
     ) -> BindingPlanResult
         requires decls.length <= bindings.length && selected.length <= 4294967295u64 && selected_index <= selected.length
-        terminates by selected.length - selected_index
-    {
+        terminates by selected.length - selected_index {
         transition selected_index < selected.length {
             true -> {
                 let d: u32 = selected[selected_index];
@@ -2126,8 +2105,7 @@ public machine quantify_declaration_parameters_into(
         values: @mutable [u32]
     ) -> RewriteResult
         requires rem <= selected.length && selected.length <= 4294967295u64
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let ord: u64 = rem - 1u64;

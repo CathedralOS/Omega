@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_write_and_reference_presentation()
     satisfies ScalarFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|sf|::FieldQualRow; 2] = [
         |sf|::FieldQualRow {
             field_id: 10u64,
@@ -66,8 +64,7 @@ public machine test_write_and_reference_presentation()
 
 public machine test_storage_interpretation_membership_walk()
     satisfies ScalarFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|sf|::FieldQualRow; 1] = [|sf|::FieldQualRow { field_id: 7u64, scalar_type: 64u64, qual_set_id: 1u64, dom_start: 0u64, dom_count: 1u64, qual_set_present: true }];
     // Node 1 (plain record), Node 2 (record with qualified field 7), Node 3 (array of Node 2)
     let nodes: [|sf|::TypeGraphNode; 3] = [
@@ -123,8 +120,7 @@ public machine test_storage_interpretation_membership_walk()
 
 public machine test_contains_membership_dense_bitset_and_sparse_cycle()
     satisfies ScalarFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Cycle across dense (id=10, id=200) and sparse overflow (id=500) type nodes.
     let rows: [|sf|::FieldQualRow; 1] = [|sf|::FieldQualRow { field_id: 99u64, scalar_type: 1u64, qual_set_id: 1u64, qual_set_present: true, dom_start: 0u64, dom_count: 1u64 }];
     let nodes: [|sf|::TypeGraphNode; 3] = [
@@ -202,8 +198,7 @@ public machine test_contains_membership_dense_bitset_and_sparse_cycle()
 
 public machine test_contains_membership_and_storage_interpretation_into_unbounded()
     satisfies ScalarFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build an 80-node cyclic composite graph (> 64 nodes) with sparse type IDs 10000..10079.
     mutable nodes: [|sf|::TypeGraphNode; 80];
     mutable edges: [|sf|::TypeFieldEdge; 80];
@@ -274,8 +269,7 @@ public machine test_contains_membership_and_storage_interpretation_into_unbounde
         idx: u64
     )
         requires nodes_out.length == 80u64 && edges_out.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {

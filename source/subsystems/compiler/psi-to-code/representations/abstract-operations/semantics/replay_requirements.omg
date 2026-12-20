@@ -30,8 +30,7 @@ public machine requires_graph_storage_replay(
         i: u64
     ) -> bool
         requires i <= ops.length
-        terminates by ops.length - i
-    {
+        terminates by ops.length - i {
         transition i < ops.length {
             true -> {
                 transition operation_requires_graph_storage_replay(ops[i]) {

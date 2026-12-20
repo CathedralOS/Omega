@@ -98,8 +98,7 @@ machine find_unique_op_step(
     found_kind: u8
 ) -> UniqueOpResult
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx == rows.length {
         true -> {
             transition found_count == 1u64 {

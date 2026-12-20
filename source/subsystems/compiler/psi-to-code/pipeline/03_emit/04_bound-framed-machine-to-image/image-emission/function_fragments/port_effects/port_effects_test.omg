@@ -8,16 +8,14 @@ public trait PortEffectsTests {
 public data PortEffectsTestFn = machine() crashes? Trap;
 
 public machine run_port_effects_test<const Test: PortEffectsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -43,8 +41,7 @@ machine empty_effect(
 
 public machine test_port_effect_placement_and_ordering()
     satisfies PortEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Native block layout places ordinal 5 before ordinal 2; output must restore authored order [2, 5].
     let origins: [|pe|::PhysicalPortWrite; 2] = [
         |pe|::PhysicalPortWrite {
@@ -168,8 +165,7 @@ public machine test_port_effect_placement_and_ordering()
 
 public machine test_native_code_layout_selections()
     satisfies PortEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|pe|::ImageAddressRow; 3] = [
         |pe|::ImageAddressRow { is_native_code_layout: false, address_id: 1u64 },
         |pe|::ImageAddressRow { is_native_code_layout: true, address_id: 10u64 },
@@ -191,8 +187,7 @@ public machine test_native_code_layout_selections()
 
 public machine test_port_origin_range_soa()
     satisfies PortEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: [u64; 0] = [];
     assert_true(|pe|::port_origins_sorted(@empty[..]));
     let r_empty: |pe|::OriginRange = |pe|::find_machine_origin_range_soa(@empty[..], 5u64);

@@ -38,8 +38,7 @@ machine write_staged_name_checked(
     output: @mutable [u8]
 ) -> |rf|::FormatNameResult
     requires file_name.length <= 1048576u64
-    requires digit_count >= 1u64 && digit_count <= 20u64
-{
+    requires digit_count >= 1u64 && digit_count <= 20u64 {
     let after_name_offset: u64 = 1u64 + file_name.length;
     let process_id_start: u64 = after_name_offset + 1u64;
     let process_id_end: u64 = process_id_start + digit_count;
@@ -85,8 +84,7 @@ machine mark_rollback_loop(
 ) -> u64
     requires installed_count <= members.length
     requires member_index <= installed_count
-    terminates by installed_count - member_index
-{
+    terminates by installed_count - member_index {
     transition member_index < installed_count {
         true ->
             match member_index < rolled_back_destinations.length {
@@ -108,8 +106,7 @@ machine install_batch_loop(
 ) -> BatchInstallOutcome
     requires member_count <= members.length
     requires member_index <= member_count
-    terminates by member_count - member_index
-{
+    terminates by member_count - member_index {
     transition member_index < member_count {
         true -> {
             let member: StagedInstallMember = members[member_index];
@@ -174,8 +171,7 @@ machine scan_acl_tags_loop(
 ) -> u8
     requires tag_count <= tags.length
     requires tag_index <= tag_count
-    terminates by tag_count - tag_index
-{
+    terminates by tag_count - tag_index {
     transition tag_index < tag_count {
         true -> {
             let entry_tag: i32 = tags[tag_index];

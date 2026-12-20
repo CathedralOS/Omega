@@ -92,8 +92,7 @@ machine sift_down_adapters(
     heap_size: u64
 )
     requires heap_size <= adapters.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -129,8 +128,7 @@ machine build_adapters_heap(
     adapter_count: u64
 )
     requires adapter_count <= adapters.length && remaining_roots <= adapter_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -146,8 +144,7 @@ machine drain_adapters_heap(
     heap_size: u64
 )
     requires heap_size <= adapters.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -165,8 +162,7 @@ machine sort_adapters_heapsort(
     adapters: @mutable [SelectedProviderAdapter],
     adapter_count: u64
 )
-    requires adapter_count <= adapters.length
-{
+    requires adapter_count <= adapters.length {
     match adapter_count <= 1u64 {
         true -> {},
         false -> {
@@ -182,8 +178,7 @@ machine has_dup_adapter_iter(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -202,8 +197,7 @@ machine collect_adapters_iter(
     written: u64
 ) -> RetainAdaptersOutcome
     requires idx <= inputs.length && written <= out_rows.length
-    terminates by inputs.length - idx
-{
+    terminates by inputs.length - idx {
     transition (idx >= inputs.length) {
         true -> RetainAdaptersOutcome { status: PB_OK, count: written },
         false -> {
@@ -273,8 +267,7 @@ machine contains_digest_iter(
     idx: u64
 ) -> bool
     requires idx <= digests.length
-    terminates by digests.length - idx
-{
+    terminates by digests.length - idx {
     transition (idx >= digests.length) {
         true -> false,
         false -> {
@@ -294,8 +287,7 @@ machine filter_imports_iter(
     write_idx: u64
 ) -> u64
     requires len <= rows.length && read_idx <= len && write_idx <= read_idx
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition (read_idx >= len) {
         true -> write_idx,
         false -> {
@@ -317,8 +309,7 @@ public machine adapters_without_imports(
     len: u64,
     imported: @[u64]
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     transition (imported.length == 0u64) {
         true -> len,
         false -> filter_imports_iter(rows, len, imported, 0u64, 0u64)

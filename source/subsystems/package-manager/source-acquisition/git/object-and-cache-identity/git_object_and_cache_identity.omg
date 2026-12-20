@@ -104,8 +104,7 @@ machine format_dec_loop(
     value: u64
 ) -> u64
     requires cursor <= 20u64
-    terminates by cursor
-{
+    terminates by cursor {
     transition (cursor > 0u64) {
         true -> {
             let next_cur: u64 = cursor - 1u64;
@@ -183,8 +182,7 @@ machine check_hex_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= hex.length
-    terminates by hex.length - idx
-{
+    terminates by hex.length - idx {
     transition (idx >= hex.length) {
         true -> true,
         false -> {
@@ -238,8 +236,7 @@ machine decode_pairs_slice_loop(
 ) -> bool
     requires end_pairs <= 32u64
     requires pair_idx <= end_pairs
-    terminates by end_pairs - pair_idx
-{
+    terminates by end_pairs - pair_idx {
     transition (pair_idx >= end_pairs) {
         true -> true,
         false -> {
@@ -266,8 +263,7 @@ machine decode_pairs_slice_loop(
 machine expected_hex_len(
     alg: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     transition (alg == ALG_SHA1) {
         true -> 40u64,
         false -> 64u64
@@ -277,8 +273,7 @@ machine expected_hex_len(
 machine expected_byte_len(
     alg: u64
 ) -> u64
-    ensures result <= 32u64
-{
+    ensures result <= 32u64 {
     transition (alg == ALG_SHA1) {
         true -> 20u64,
         false -> 32u64
@@ -367,8 +362,7 @@ machine bytes_eq_slice_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition (idx >= a.length) {
         true -> true,
         false -> {

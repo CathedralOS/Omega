@@ -14,8 +14,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_true(
 // 1. arrival_for_edge and predicate_row lookups across jump and conditional terminators.
 public machine test_arrival_and_predicate_row()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cond_term: |sc|::TerminatorInfo = |sc|::TerminatorInfo {
         kind: |sc|::TERM_CONDITIONAL,
         edge0: 10u64,
@@ -55,8 +53,7 @@ public machine test_arrival_and_predicate_row()
 // 2. available_place, available_value, and in_scope (dominance, entry reads, disallowed structural facts).
 public machine test_availability_and_in_scope()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Block 0 dominates Block 1 and Block 2; Block 1 does NOT dominate Block 2.
     let doms: [|sc|::DomInterval; 3] = [
         |sc|::DomInterval { enter: 0u64, exit: 5u64 },
@@ -202,8 +199,7 @@ public machine test_availability_and_in_scope()
 // 3. Connective flattening/short-circuiting and O(S + L) common-conjunct factoring across arms.
 public machine test_connective_and_joined_predicate_factoring()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nodes:
     // 0: Truth
     // 1: Falsehood
@@ -346,8 +342,7 @@ public machine test_connective_and_joined_predicate_factoring()
 // 4. Simultaneous rename_leaf_if_changed avoids false changes and swaps values simultaneously.
 public machine test_rename_leaf_if_changed()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fact: |sc|::PropNode = |sc|::PropNode {
         kind: |sc|::PROP_SCALAR_FACT,
         tag: 7u64,
@@ -378,8 +373,7 @@ public machine test_rename_leaf_if_changed()
 // 5. ForwardedViewRoots and MonotoneInputBounds CSR worklists.
 public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // View-root dependency graph (5 places):
     //   0: Formal(formal=10, exact=true) -> 1 (exact=true)
     //   1 -> 2 (exact=true), 2 -> 1 (exact=false subslice back-edge!)
@@ -488,8 +482,7 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
 
 public machine test_dominance_entry_rows_append_and_collect()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable counts: |inf|::DominanceBlockCounts = |inf|::DominanceBlockCounts { entry_count: 0u64, op_count: 2u64 };
     mutable entry_rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let op_rows: [|inf|::BlockOpRow; 2] = [
@@ -516,8 +509,7 @@ public machine test_dominance_entry_rows_append_and_collect()
 
 public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_bad_nodes()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|sc|::PropNode; 3] = [
         |sc|::PropNode {
             kind: |sc|::PROP_SCALAR_FACT,
@@ -583,8 +575,7 @@ public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_b
 // 9. Multi-block intrusive u32 DominanceRowIndex + CSR walk and fail-closed twin checks.
 public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3-block dominator chain: 0 -> 1 -> 2 (idom: [NONE, 0, 1]).
     let idom: [u32; 3] = [|inf|::NO_DOMINATOR_U32, 0u32, 1u32];
     mutable head: [u32; 3] = [0u32, 0u32, 0u32];
@@ -768,8 +759,7 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
 
 public machine test_wired_joins_entrypoints()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable root: |inf|::ViewRootState;
     root.kind = 1u8;
     root.formal_place = 7u64;
@@ -786,8 +776,7 @@ public machine test_wired_joins_entrypoints()
 
 public machine test_precomputed_edge_bound_slots_and_fail_closed()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     assert_true(|inf|::init_precomputed_edge_slots(4u64, @mutable slots[..]));
     assert_true(!|inf|::init_precomputed_edge_slots(5u64, @mutable slots[..]));
@@ -823,8 +812,7 @@ public machine test_precomputed_edge_bound_slots_and_fail_closed()
 
 public machine test_streamed_forwarded_view_arrivals_and_fail_closed()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let tracked: [bool; 4] = [true, true, true, false];
     mutable has_arrival: [bool; 4] = [false, false, false, false];
     mutable roots: [|inf|::ViewRootState; 4] = [
@@ -955,8 +943,7 @@ machine fill_72_conjunct_nodes(
     requires children.length >= 144u64
     requires parts.length >= 72u64
     requires index <= 72u64
-    terminates by 72u64 - index
-{
+    terminates by 72u64 - index {
     transition index < 72u64 {
         false -> {},
         true -> {
@@ -980,8 +967,7 @@ machine fill_72_conjunct_nodes(
 
 public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let places: [|sc|::PlaceRootInfo; 1] = [|sc|::PlaceRootInfo { kind: |sc|::PLACE_PARAM, owner_block: 0u64, position: 0u64, matches_formal: true }];
     let values: [|sc|::ValueRowInfo; 1] = [|sc|::ValueRowInfo { origin_kind: |sc|::VAL_MACHINE_PARAM, scalar_kind: |sc|::SCALAR_INT_OR_FLOAT, owner_block: 0u64, root_place: 0u64, op_allowed_bool: false, op_block: 0u64 }];
     let doms: [|sc|::DomInterval; 1] = [|sc|::DomInterval { enter: 0u64, exit: 1u64 }];
@@ -1108,8 +1094,7 @@ machine fill_reverse_conjunct_leaves_step(
     requires idx <= 48u64
     requires nodes.length == 48u64
     requires parts.length == 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition idx < 48u64 {
         false -> {},
         true -> {
@@ -1135,8 +1120,7 @@ machine verify_sorted_u64_48_step(
 ) -> bool
     requires idx <= 48u64
     requires arr.length >= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition idx < 48u64 {
         false -> true,
         true ->
@@ -1149,8 +1133,7 @@ machine verify_sorted_u64_48_step(
 
 public machine test_normalize_connective_reverse_leaves_heapsort()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|sc|::PropNode; 48];
     mutable parts: [u64; 48];
     fill_reverse_conjunct_leaves_step(@mutable nodes[..], @mutable parts[..], 0u64);
@@ -1197,8 +1180,7 @@ data LargeJoinsWorklistScratch {
 
 public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bounds()
     satisfies JoinsScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeJoinsWorklistScratch;
     fill_4200_chain(
         @mutable scratch.offsets[..],
@@ -1278,8 +1260,7 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
     )
         requires offsets.length == 4201u64 && targets.length == 4199u64 && exacts.length == 4199u64 && preserves.length == 4199u64
         requires roots.length == 4200u64 && bound_masks.length == 4200u64 && in_worklist.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {

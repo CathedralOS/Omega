@@ -15,8 +15,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -43,8 +42,7 @@ machine contains(
     index: u64
 ) -> bool
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition {
         index >= entries.length -> false,
         entries[index] == symbol -> true,
@@ -61,8 +59,7 @@ machine fixture(
     accepted: bool
 )
     requires split <= bytes.length
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     match same_scope {
         true -> {},
@@ -116,8 +113,7 @@ machine fixture(
 
 public machine test_qualified_pattern_selected()
     satisfies QualifiedPatternTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     fixture(
         "use a.omg as src; machine inspect(x: |src|::Mode) -> bool { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool); case Idle; }",
         176,
@@ -140,8 +136,7 @@ public machine test_qualified_pattern_selected()
 
 public machine test_qualified_pattern_refused()
     satisfies QualifiedPatternTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     fixture(
         "use a.omg as src; data Mode { case Ready(ok: bool); case Idle; } machine inspect(x: |src|::Mode) -> bool { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Pending(ok: bool); case Idle; }",
         223,

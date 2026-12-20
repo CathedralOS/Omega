@@ -10,8 +10,7 @@ public data TerminalAuthorityPolicyTestFn = machine() crashes? Trap reaches none
 
 public machine run_terminal_authority_policy_test<const Test: TerminalAuthorityPolicyTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -40,8 +38,7 @@ machine require_true(
 public machine test_intrinsic_classification_and_host_cohorts()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let base: |tap|::TerminalAuthorityPolicy = |tap|::current_terminal_authority_policy();
     require_true(base.status == |tap|::POLICY_OK);
     require_true(base.row_count == 0);
@@ -118,8 +115,7 @@ public machine test_intrinsic_classification_and_host_cohorts()
 public machine test_explicit_rows_validation_sorting_and_merge()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable rows: [|tap|::PolicyRow; 16];
     // Out-of-order canonical keys 500 then 200 to exercise insertion sort + binary search.
     rows[0].mechanism.kind = |tap|::MECH_SYSCALL;
@@ -248,8 +244,7 @@ machine fill_unbounded_policy_rows(
     index: u64
 )
     requires index <= 24 && rows.length >= 24
-    terminates by 24 - index
-{
+    terminates by 24 - index {
     transition index < 24 {
         true -> {
             // Insert in reverse canonical_key order (240..10 step 10) to exercise heapsort past 16.
@@ -272,8 +267,7 @@ machine fill_unbounded_reviewed_rows(
     index: u64
 )
     requires index <= 10 && rows.length >= 10
-    terminates by 10 - index
-{
+    terminates by 10 - index {
     transition index < 10 {
         true -> {
             mutable row: |tap|::PolicyRow;
@@ -305,8 +299,7 @@ machine fill_unbounded_reviewed_rows(
 public machine test_unbounded_terminal_authority_policy_slices()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable raw_rows: [|tap|::PolicyRow; 24];
     mutable policy_rows: [|tap|::PolicyRow; 24];
     mutable reviewed_rows: [|tap|::PolicyRow; 10];
@@ -363,8 +356,7 @@ machine fill_dedup_reviewed_28(
     index: u64
 )
     requires index <= 28 && rows.length >= 28
-    terminates by 28 - index
-{
+    terminates by 28 - index {
     transition index < 28 {
         true -> {
             mutable row: |tap|::PolicyRow;
@@ -415,8 +407,7 @@ machine fill_dedup_reviewed_28(
 public machine test_dedup_merge_and_verified_classify_48()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable raw_base: [|tap|::PolicyRow; 24];
     mutable base_rows: [|tap|::PolicyRow; 24];
     mutable reviewed: [|tap|::PolicyRow; 28];

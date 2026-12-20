@@ -27,8 +27,7 @@ public machine oracle_holds_for(
     bytes: @[u64],
     byte_len: u64
 ) -> bool
-    requires byte_len <= bytes.length
-{
+    requires byte_len <= bytes.length {
     |fb|::oracle_holds_for(predicate, bytes, byte_len)
 }
 
@@ -51,7 +50,6 @@ public machine eval_prop_into(
     byte_len: u64,
     vals: @mutable [bool]
 ) -> bool
-    requires byte_len <= bytes.length
-{
+    requires byte_len <= bytes.length {
     |fb|::eval_prop_into(nodes, node_count, children, prop_id, bytes, byte_len, vals)
 }

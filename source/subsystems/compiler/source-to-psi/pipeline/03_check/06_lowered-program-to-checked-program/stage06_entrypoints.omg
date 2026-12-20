@@ -192,8 +192,7 @@ public machine stage06_calls_validate_generic_storage(
 ) -> u8
     requires type_count <= types.length
     requires source_count <= sources.length
-    requires binder_count <= generic_binders.length
-{
+    requires binder_count <= generic_binders.length {
     |s6_calls|::calls_validate_generic_storage(type_count, source_count, binder_count, types, sources, generic_binders)
 }
 
@@ -210,8 +209,7 @@ public machine stage06_calls_prepare_machine_inputs(
     requires machine_count <= out_inputs.length
     requires source_count <= sources.length
     requires req_count <= requirements.length
-    requires carried_count <= carried_specializations.length
-{
+    requires carried_count <= carried_specializations.length {
     |s6_calls|::calls_prepare_machine_inputs(machine_count, source_count, req_count, carried_count, sources, requirements, carried_specializations, out_inputs)
 }
 
@@ -220,8 +218,7 @@ public machine stage06_calls_lookup_machine_input(
     machine_count: u64,
     inputs: @[|s6_calls_min|::MachineInputRow]
 ) -> |s6_calls_min|::MachineInputLookup
-    requires machine_count <= inputs.length
-{
+    requires machine_count <= inputs.length {
     |s6_calls|::calls_lookup_machine_input(machine_id, machine_count, inputs)
 }
 
@@ -239,8 +236,7 @@ public machine stage06_calls_validate_nominal_calls(
 ) -> |s6_calls_nom|::NominalValidationResult
     requires machine_count <= machines.length
     requires type_count <= nominal_types.length
-    requires call_count <= nominal_calls.length
-{
+    requires call_count <= nominal_calls.length {
     |s6_calls|::calls_validate_nominal_calls(
         machine_count,
         type_count,
@@ -271,8 +267,7 @@ public machine stage06_effects_check_well_formed_reach(
 ) -> |s6_eff_cc|::CeilingRefusal
     requires row_count <= service_row.length
     requires decl_count <= service_decls.length
-    requires row_count < 18446744073709551615u64
-{
+    requires row_count < 18446744073709551615u64 {
     |s6_eff_cc|::check_well_formed_reach(service_row, row_count, service_decls, decl_count, parent_ids, machine_id, construct_kind, construct_id)
 }
 
@@ -295,8 +290,7 @@ public machine stage06_effects_validate_fx_control(
     requires block_count <=
     blocks.length
     requires block_count <= entry_states.length
-    requires worklist.length > 0u64
-{
+    requires worklist.length > 0u64 {
     |s6_eff_fx|::validate_fx_control(block_count, entry_idx, blocks, ops, succs, entry_states, worklist)
 }
 
@@ -326,8 +320,7 @@ public machine stage06_effects_validate_gs_regime(
     requires block_count <=
     blocks.length
     requires block_count <= entry_states.length
-    requires worklist.length > 0u64
-{
+    requires worklist.length > 0u64 {
     |s6_eff_gs|::validate_gs_regime(block_count, entry_idx, enters_with_user_gs, blocks, ops, succs, entry_states, worklist)
 }
 
@@ -342,8 +335,7 @@ public machine stage06_effects_has_reachable_normal_return(
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length
-    requires stack.length > 0u64
-{
+    requires stack.length > 0u64 {
     |s6_eff_op|::has_reachable_normal_return(block_count, entry_idx, blocks, succs, reachable, stack)
 }
 
@@ -357,8 +349,7 @@ public machine stage06_effects_validate_service_row(
 ) -> u8
     requires row_len <= row.length
     requires decl_count <= decls.length
-    requires row_len < 18446744073709551615u64
-{
+    requires row_len < 18446744073709551615u64 {
     |s6_eff_op|::validate_service_row(row, row_len, decls, decl_count, parent_ids, check_parents)
 }
 
@@ -410,8 +401,7 @@ public machine stage06_call_progress_tarjan_scc_csr(
     requires edge_count <= edge_to.length && edge_count <= edge_next.length && edge_count <= edge_kind.length
     requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
     requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
-    requires node_count <= scc_id.length && node_count < scc_size.length
-{
+    requires node_count <= scc_id.length && node_count < scc_size.length {
     |s6_call_progress|::tarjan_scc_csr(
         node_count,
         edge_count,
@@ -459,8 +449,7 @@ public machine stage06_deadlock_check_csr(
     stack_edge: @mutable [u64]
 ) -> u8
     requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
-    requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length
-{
+    requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length {
     |s6_deadlock|::check_deadlock_csr(lock_count, offsets, targets, color, stack_node, stack_edge)
 }
 
@@ -498,8 +487,7 @@ public machine stage06_waiting_guarantees_seed(
     waits: @mutable |s6_waiting|::Waiting,
     needed: bool
 ) -> bool
-    requires slot <= count && count <= |lpir|::MAX_LOWERED_MACHINES
-{
+    requires slot <= count && count <= |lpir|::MAX_LOWERED_MACHINES {
     |s6_waiting|::seed(program, typed, slot, count, waits, needed)
 }
 
@@ -579,8 +567,7 @@ public machine stage06_counterexample_carrier_hi(
 public machine stage06_equality_preorder_weight(
     tree_depth: u64
 ) -> u64
-    requires tree_depth <= 30u64
-{
+    requires tree_depth <= 30u64 {
     |s6_eq_entry|::equality_preorder_weight(tree_depth)
 }
 

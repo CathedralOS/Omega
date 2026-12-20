@@ -15,8 +15,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -43,8 +41,7 @@ machine assert_equal_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -56,8 +53,7 @@ machine assert_equal_u64(
 // 1. Iterative literal initializer validation admits scalars, payloadless cases, and nested aggregates.
 public machine test_iterative_literal_initializer_validation()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|initializer_destination_and_literals|::LiteralInitializerNode; 4];
     nodes[0u64] = |initializer_destination_and_literals|::LiteralInitializerNode {
         node_kind: |initializer_destination_and_literals|::LITERAL_NODE_STRUCT,
@@ -111,8 +107,7 @@ public machine test_iterative_literal_initializer_validation()
 // 2. Destination propagation checks nominal identity and collects landed numeric leaves through fields.
 public machine test_destination_propagation_and_name_path_eligibility()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 0: Constrained -> Type 1: Nominal(42) with field 7 -> Type 2: BuiltinNumeric
     mutable type_nodes: [|initializer_destination_and_literals|::DestinationTypeNode; 3];
     type_nodes[0u64] = |initializer_destination_and_literals|::DestinationTypeNode {
@@ -228,8 +223,7 @@ public machine test_destination_propagation_and_name_path_eligibility()
 // 3. Sorted struct literal field roster validation preserves duplicate-before-unknown precedence.
 public machine test_struct_literal_field_roster_validation()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable declared_hashes: [u64; 3];
     declared_hashes[0u64] = 10u64;
     declared_hashes[1u64] = 20u64;
@@ -273,8 +267,7 @@ public machine test_struct_literal_field_roster_validation()
 // 4. Scalar leaf classification and normalized constant argument custody verification.
 public machine test_scalar_leaf_and_normalized_argument_custody()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(
         |initializer_leaves_and_normalized_arguments|::scalar_leaf_requires_evaluation(
             |initializer_leaves_and_normalized_arguments|::LEAF_ATOM_INTEGER,
@@ -321,8 +314,7 @@ public machine test_scalar_leaf_and_normalized_argument_custody()
 // 5. Generic binding stack resolution and constraint/alias unwrapping detect cycles cleanly.
 public machine test_payload_binding_resolution_and_unwrapping()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: Constrained -> 1 (AliasUse -> 2 (Named param 10))
     // Node 3: Named param 20 -> concrete Named 99 (Node 4)
     mutable nodes: [|custody_reconciliation_and_payload|::PayloadTypeRefNode; 5];
@@ -383,8 +375,7 @@ public machine test_payload_binding_resolution_and_unwrapping()
 // 6. Declaration integer alias chains validate carrier identity and detect cycles.
 public machine test_declaration_integer_chain_validation()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable decls: [|custody_reconciliation_and_payload|::ConstDeclChainNode; 4];
     decls[0u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
         symbol: 1u32,
@@ -445,8 +436,7 @@ public machine test_declaration_integer_chain_validation()
 // 7. Custody set equality, duplicate checks, capped missing prefixes, and initializer lane replacement.
 public machine test_custody_reconciliation_and_lane_replacement()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable expected: [u64; 3];
     expected[0u64] = 100u64;
     expected[1u64] = 200u64;
@@ -541,8 +531,7 @@ public machine test_custody_reconciliation_and_lane_replacement()
 // 8. Constant call target classification distinguishes trait requirements, logical bindings, machine states, and deferred math defs.
 public machine test_constant_call_target_classification()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let trait_req: |dependency_traversal_and_classification|::CallDispatchAction = |dependency_traversal_and_classification|::classify_constant_call_target(|dependency_traversal_and_classification|::CallTargetInput {
         symbol_kind: |dependency_traversal_and_classification|::SYM_KIND_STATE,
         parent_kind: |dependency_traversal_and_classification|::SYM_KIND_OTHER,
@@ -590,8 +579,7 @@ public machine test_constant_call_target_classification()
 // 9. Builtin call query gating and single-pass unique overload family reconciliation.
 public machine test_constant_call_queries_and_overload_selection()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |dependency_traversal_and_classification|::classify_constant_call_query(
             |dependency_traversal_and_classification|::BUILTIN_CODE_LAYOUT,
@@ -667,8 +655,7 @@ public machine test_constant_call_queries_and_overload_selection()
 // 10. Iterative expression/type dependency closure enforces DeclarationReadiness and fixed-core exemptions.
 public machine test_constant_dependency_closure_traversal()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: Expr (initializer op) -> edges [1, 2, 3]
     // Node 1: Data -> edge [4]
     // Node 2: User MathDef -> edge [4] (only followed in DeclarationReadiness)
@@ -762,8 +749,7 @@ public machine test_constant_dependency_closure_traversal()
 
 public machine test_scalar_fold_shared_vs_split_custody_plan()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable all_shared: [u8; 3];
     all_shared[0u64] = |scalar_fold_shared_custody|::CUSTODY_SHARED;
     all_shared[1u64] = |scalar_fold_shared_custody|::CUSTODY_SHARED;
@@ -783,8 +769,7 @@ public machine test_scalar_fold_shared_vs_split_custody_plan()
 
 public machine test_scalar_fold_leaf_fast_path_and_forest_slot_borrowing()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |scalar_fold_shared_custody|::classify_closed_scalar_root(true, |scalar_fold_shared_custody|::ROOT_NODE_INTEGER) as u32,
         |scalar_fold_shared_custody|::LEAF_MODE_DIRECT_INTEGER as u32
@@ -826,8 +811,7 @@ public machine test_scalar_fold_leaf_fast_path_and_forest_slot_borrowing()
 
 public machine test_closed_application_precheck_and_scope_bypass()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |closed_application_arguments|::classify_closed_application_precheck(false, true, 1u64, 1u64, false, false) as u32,
         |closed_application_arguments|::APP_PREP_SKIP_NOT_GENERIC_DATA as u32
@@ -883,8 +867,7 @@ public machine test_closed_application_precheck_and_scope_bypass()
 
 public machine test_closed_application_const_arg_dispatch_and_mono_cache()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |closed_application_arguments|::classify_const_argument_node(
             |closed_application_arguments|::ARG_NODE_NAMED,
@@ -951,8 +934,7 @@ public machine test_closed_application_const_arg_dispatch_and_mono_cache()
 
 public machine test_wired_all_constants_normalization_entrypoints()
     satisfies Stage02ConstantsNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. closed_application_arguments.omg
     assert_equal_u32(
         |cne|::cn_classify_closed_application_precheck(false, false, 0u64, 0u64, false, false) as u32,

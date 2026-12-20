@@ -47,8 +47,7 @@ machine sift_down_hoist(
     heap_size: u64
 )
     requires heap_size <= candidates.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -84,8 +83,7 @@ machine build_hoist_heap(
     candidate_count: u64
 )
     requires candidate_count <= candidates.length && remaining_roots <= candidate_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -101,8 +99,7 @@ machine drain_hoist_heap(
     heap_size: u64
 )
     requires heap_size <= candidates.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -120,8 +117,7 @@ machine sort_hoist_heapsort(
     candidates: @mutable [HoistCandidate],
     candidate_count: u64
 )
-    requires candidate_count <= candidates.length
-{
+    requires candidate_count <= candidates.length {
     match candidate_count <= 1u64 {
         true -> {},
         false -> {
@@ -145,8 +141,7 @@ machine hoisted_key_exists(
     scan: u64
 ) -> bool
     requires hoisted_len <= hoisted.length && scan <= hoisted_len
-    terminates by hoisted_len - scan
-{
+    terminates by hoisted_len - scan {
     transition scan < hoisted_len {
         true -> {
             match same_hoist_key(hoisted[scan], cand) {
@@ -168,8 +163,7 @@ machine select_hoist_loop(
     actions: u64
 ) -> HoistSelectionResult
     requires len <= cands.length && idx <= len && distinct <= hoisted.length && actions <= idx
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let cand: HoistCandidate = cands[idx];
@@ -198,8 +192,7 @@ public machine select_float_hoist_candidates(
     budget: u64,
     hoisted_out: @mutable [HoistCandidate]
 ) -> HoistSelectionResult
-    requires len <= cands.length
-{
+    requires len <= cands.length {
     match len > 1u64 {
         true -> {
             sort_hoist_heapsort(cands, len);
@@ -248,8 +241,7 @@ machine settlement_at_or_after(
     idx: u64
 ) -> bool
     requires idx <= settlement_indices.length
-    terminates by settlement_indices.length - idx
-{
+    terminates by settlement_indices.length - idx {
     transition idx < settlement_indices.length {
         true -> {
             match settlement_indices[idx] >= call_idx {
@@ -268,8 +260,7 @@ machine walk_scalar_copies_back(
     cur_reg: u32
 ) -> TailCallMatch
     requires cursor <= insts.length
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0u64 {
         true -> {
             let prev_idx: u64 = cursor - 1u64;

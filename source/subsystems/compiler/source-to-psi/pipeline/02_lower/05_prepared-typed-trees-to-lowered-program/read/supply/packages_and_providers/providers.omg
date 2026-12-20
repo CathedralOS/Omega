@@ -290,8 +290,7 @@ machine sym_present_loop(
     target: |pkg|::SymbolKey
 ) -> bool
     requires idx <= list.length
-    terminates by list.length - idx
-{
+    terminates by list.length - idx {
     match idx < count && idx < list.length {
         true ->
             match |pkg|::sym_key_eq(list[idx], target) {
@@ -339,8 +338,7 @@ machine insert_u64_unique_loop(
     idx: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     let cur: u64 = $count;
     match idx < cur && idx < arr.length {
         true ->
@@ -380,8 +378,7 @@ machine shift_u64_right(
     idx: u64,
     slot: u64
 ) -> bool
-    terminates by idx
-{
+    terminates by idx {
     match idx > slot && idx < arr.length {
         true -> {
             let prev: u64 = idx - 1u64;
@@ -399,8 +396,7 @@ machine collect_conformance_services_loop(
     reach_count: @mutable u64
 ) -> u64
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match idx < machine_info.conformance_count && idx < 4u64 {
         true -> {
             let b: NativeBindingResult = native_binding(machine_info, idx);
@@ -433,8 +429,7 @@ machine find_machine_boundary_loop(
     source: |pkg|::SymbolKey
 ) -> u64
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match idx < boundary_count && idx < boundaries.length {
         true -> {
             let b: BoundaryEntry = boundaries[idx];
@@ -459,8 +454,7 @@ machine row_exists_loop(
     satisfaction: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < row_count && idx < rows.length {
         true ->
             match |pkg|::sym_key_eq(rows[idx].source, source) && rows[idx].satisfaction == satisfaction {
@@ -478,8 +472,7 @@ machine row_for_source_exists_loop(
     source: |pkg|::SymbolKey
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < row_count && idx < rows.length {
         true ->
             match |pkg|::sym_key_eq(rows[idx].source, source) {
@@ -570,8 +563,7 @@ machine boundary_demands_req_loop(
     req: |pkg|::SymbolKey
 ) -> bool
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match idx < boundary_count && idx < boundaries.length {
         true ->
             match |pkg|::sym_key_eq(boundaries[idx].source, req) {
@@ -592,8 +584,7 @@ machine prepare_machine_conformances_loop(
     row_count: @mutable u64
 ) -> u64
     requires conf_idx <= 4u64
-    terminates by 4u64 - conf_idx
-{
+    terminates by 4u64 - conf_idx {
     match conf_idx < m.conformance_count && conf_idx < 4u64 {
         true -> {
             let req: |pkg|::SymbolKey = m.conformance_req_symbols[conf_idx];
@@ -646,8 +637,7 @@ machine prepare_machines_loop(
     row_count: @mutable u64
 ) -> u64
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx < machine_count && idx < machines.length {
         true -> {
             let m: NativeProviderMachine = machines[idx];
@@ -677,8 +667,7 @@ machine verify_selected_loop(
     row_count: u64
 ) -> u64
     requires idx <= selected.length
-    terminates by selected.length - idx
-{
+    terminates by selected.length - idx {
     match idx < selected_count && idx < selected.length {
         true ->
             match row_for_source_exists_loop(rows, row_count, 0u64, selected[idx]) {

@@ -34,8 +34,7 @@ public trait ProjectServicesAndCommandStateTests {
 public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Bufs;
     Test(@mutable bufs);
 }
@@ -43,8 +42,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -57,8 +55,7 @@ public machine test_services_requests_handoffs_and_frames(
     bufs: @mutable Bufs
 )
     satisfies ProjectServicesAndCommandStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Ascending append fast path: (Product, 0), (Product, 1), (Build, 0)
     let c1: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
         @mutable bufs.reqs[..],
@@ -313,8 +310,7 @@ public machine test_command_admission_targets_and_completion(
     bufs: @mutable Bufs
 )
     satisfies ProjectServicesAndCommandStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Command admission guards
     require_true(|ps|::validate_command_admission(|ps|::CMD_RESUME_INSTALL, true, false, false, false, false) == |ps|::ADMIT_ERR_INPUTS_OVERRIDE);
     require_true(|ps|::validate_command_admission(|ps|::CMD_RESUME_INSTALL, false, true, false, false, false) == |ps|::ADMIT_ERR_RESUME_TARGETS);
@@ -366,8 +362,7 @@ public machine test_check_handoffs_cache_and_capture_batch_policy(
     bufs: @mutable Bufs
 )
     satisfies ProjectServicesAndCommandStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Capture batch width clamping (1..=12, `#19965`) & disposable Product open/release policy (#17018 & #19965).
     require_true(|ps|::select_capture_batch_width(true, false, 16u64) == 1u64);
     require_true(|ps|::select_capture_batch_width(false, true, 16u64) == 1u64);
@@ -439,8 +434,7 @@ machine init_256_command_targets_loop(
     idx: u64
 )
     requires req.length == 256u64 && acc.length == 128u64 && idx <= 256u64
-    terminates by 256u64 - idx
-{
+    terminates by 256u64 - idx {
     transition idx < 256u64 {
         false -> {},
         true -> {
@@ -464,8 +458,7 @@ public machine test_augment_command_targets_heapsort_256_reverse_and_dedup(
     bufs: @mutable Bufs
 )
     satisfies ProjectServicesAndCommandStateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable req256: [u64; 256];
     mutable acc128: [u64; 128];
     mutable out320: [u64; 320];

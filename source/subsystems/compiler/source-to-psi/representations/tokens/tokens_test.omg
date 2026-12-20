@@ -23,8 +23,7 @@ public trait TokensTests {
 public data TokensTestFn = machine(bufs: @mutable TokensTestBufs) crashes? Trap;
 
 public machine with_tokens_bufs<const Test: TokensTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TokensTestBufs;
     Test(@mutable bufs);
 }
@@ -32,17 +31,17 @@ public machine with_tokens_bufs<const Test: TokensTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -52,8 +51,7 @@ public machine test_keywords_and_punctuation_longest_match(
     bufs: @mutable TokensTestBufs
 )
     satisfies TokensTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_all_keywords(0u8);
     require_true(!|kw|::keyword_from_lexeme("identifier").found);
     require_true(!|kw|::keyword_from_lexeme("").found);
@@ -78,8 +76,7 @@ public machine test_keywords_and_punctuation_longest_match(
     )
         requires i <= |kw|::KW_COUNT
         crashes? Trap
-        terminates by |kw|::KW_COUNT - i
-    {
+        terminates by |kw|::KW_COUNT - i {
         transition i < |kw|::KW_COUNT {
             true -> {
                 let lex: @[u8] = |kw|::keyword_lexeme(i);
@@ -96,8 +93,7 @@ public machine test_keywords_and_punctuation_longest_match(
     )
         requires i <= |punct|::PUNCT_COUNT
         crashes? Trap
-        terminates by |punct|::PUNCT_COUNT - i
-    {
+        terminates by |punct|::PUNCT_COUNT - i {
         transition i < |punct|::PUNCT_COUNT {
             true -> {
                 let lex: @[u8] = |punct|::punctuation_lexeme(i);
@@ -114,8 +110,7 @@ public machine test_keywords_and_punctuation_longest_match(
 machine fill(
     stream: @mutable |tokens|::CompactTokenStream
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |tokens|::stream_init(stream, 22u32);
     require_true(|tokens|::stream_push_raw(stream, |tokens|::KIND_IDENTIFIER, 0u32));
     require_true(|tokens|::stream_push_raw(stream, |tokens|::KIND_WHITESPACE, 5u32));
@@ -132,8 +127,7 @@ public machine test_token_stream_storage_and_equality(
     bufs: @mutable TokensTestBufs
 )
     satisfies TokensTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "alpha beta\"\\x00\\xFF\"\"\"";
     |tokens|::stream_init(@mutable bufs.stream_a, 22u32);
     require_true(|tokens|::stream_push_raw(@mutable bufs.stream_a, |tokens|::KIND_IDENTIFIER, 0u32));
@@ -179,8 +173,7 @@ public machine test_wired_all_tokens_entrypoints(
     bufs: @mutable TokensTestBufs
 )
     satisfies TokensTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _s: @mutable |tokens|::CompactTokenStream = @mutable bufs.stream_a;
 
     // 1. compact.omg

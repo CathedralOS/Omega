@@ -92,8 +92,7 @@ machine contains_u32_in_prefix(
 ) -> bool
     requires len <= buf.length
     requires cursor <= len
-    terminates by len - cursor
-{
+    terminates by len - cursor {
     transition cursor == len {
         true -> false,
         false -> {
@@ -114,8 +113,7 @@ machine collect_unique_owned_members_checked_loop(
     requires cursor <= rows.length
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor == rows.length {
         true -> CollectOwnedMembersResult { ok: true, count: out_len },
         false -> {
@@ -148,8 +146,7 @@ public machine collect_missing_owned_members_checked(
     rows: @[ConformanceRowSpec],
     missing_out: @mutable [u32]
 ) -> CollectOwnedMembersResult
-    ensures result.count <= missing_out.length
-{
+    ensures result.count <= missing_out.length {
     collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64)
 }
 
@@ -159,8 +156,7 @@ public machine collect_missing_owned_members(
     rows: @[ConformanceRowSpec],
     missing_out: @mutable [u32]
 ) -> u64
-    ensures result <= missing_out.length
-{
+    ensures result <= missing_out.length {
     collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64).count
 }
 
@@ -174,8 +170,7 @@ machine scan_capture_groups(
     found_handle: u32
 ) -> CaptureGroupLookup
     requires cursor <= groups.length
-    terminates by groups.length - cursor
-{
+    terminates by groups.length - cursor {
     transition cursor == groups.length {
         true ->
             CaptureGroupLookup {

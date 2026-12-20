@@ -144,8 +144,7 @@ public machine resolve_trampolines_and_elide_into(
     ) -> bool
         requires block_count <= exits.length && block_count <= next_indices.length && block_count <= exit_block_indices.length && block_count ==
         blocks.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             true -> {
                 let block: TrampolineBlock = blocks[block_index];
@@ -194,8 +193,7 @@ public machine resolve_trampolines_and_elide_into(
             && current_index < block_count
             && path_length <= path_scratch.length
         ensures result.path_len <= path_scratch.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             true -> {
                 let current_exit: TrampolineExit = exits[current_index];
@@ -280,8 +278,7 @@ public machine resolve_trampolines_and_elide_into(
         resolved_block_index: u64
     )
         requires path_length <= path_scratch.length && path_index <= path_length
-        terminates by path_length - path_index
-    {
+        terminates by path_length - path_index {
         transition path_index < path_length {
             true -> {
                 let node_index: u64 = path_scratch[path_index];
@@ -311,8 +308,7 @@ public machine resolve_trampolines_and_elide_into(
             && block_count <= exit_block_indices.length
             && block_count <= path_scratch.length
             && start_index <= block_count
-        terminates by block_count - start_index
-    {
+        terminates by block_count - start_index {
         transition start_index < block_count {
             true -> {
                 match exits[start_index].state == STATE_FORWARD {
@@ -344,8 +340,7 @@ public machine resolve_trampolines_and_elide_into(
         block_count: u64
     )
         requires block_count <= exits.length && block_count <= exit_block_indices.length && block_count ==
-        blocks.length
-    {
+        blocks.length {
         step(exits, exit_block_indices, blocks, block_count, block_count)
 
         machine step(
@@ -361,8 +356,7 @@ public machine resolve_trampolines_and_elide_into(
             requires remaining_blocks <=
             blocks.length && at_end_limit <=
             blocks.length
-            terminates by remaining_blocks
-        {
+            terminates by remaining_blocks {
             transition remaining_blocks > 0u64 {
                 true -> {
                     let block_index: u64 = remaining_blocks - 1u64;
@@ -459,8 +453,7 @@ public machine insert_block_offset_into(
     ) -> u64
         requires high_index <= entries.length && low_index <= high_index
         ensures result <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             false -> low_index,
             true -> {
@@ -485,8 +478,7 @@ public machine insert_block_offset_into(
         position: u64
     )
         requires slot_index <= position && position < entries.length
-        terminates by position - slot_index
-    {
+        terminates by position - slot_index {
         transition position > slot_index {
             true -> {
                 entries[position] = entries[position - 1u64];
@@ -530,8 +522,7 @@ public machine lookup_block_offset_slice(
         block_id: u32
     ) -> |cb|::OptU64
         requires high_index <= entries.length && low_index <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             false -> |cb|::OptU64 { some: false, value: 0u64 },
             true -> {
@@ -593,8 +584,7 @@ machine probe_widened_overflow_contains(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step
-{
+    terminates by overflow_slots.length - probe_step {
     transition (probe_step < overflow_slots.length) {
         false -> false,
         true -> {
@@ -627,8 +617,7 @@ machine probe_widened_overflow_insert(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step
-{
+    terminates by overflow_slots.length - probe_step {
     transition (probe_step < overflow_slots.length) {
         false -> false,
         true -> {

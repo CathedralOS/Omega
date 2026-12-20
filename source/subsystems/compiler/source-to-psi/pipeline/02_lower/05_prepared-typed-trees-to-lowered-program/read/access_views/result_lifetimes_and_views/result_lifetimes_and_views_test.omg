@@ -11,8 +11,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_region_resolution_and_storage_paths()
     satisfies Stage05ResultLifetimesAndViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r_p0: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 0u64);
     let r_p1: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 1u64);
     let r_fix: |rl|::RegionKey = |rl|::make_region_fixed(7u32);
@@ -85,8 +83,7 @@ public machine test_region_resolution_and_storage_paths()
 
 public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     satisfies Stage05ResultLifetimesAndViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|rl|::TypeShapeEntry; 16];
     // 0: Scalar
     types[0u64].id = 0u64;
@@ -164,8 +161,7 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
 
 public machine test_declared_reference_outputs_and_anchors()
     satisfies Stage05ResultLifetimesAndViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r_a: |rl|::RegionKey = |rl|::make_region_param(2u32, 1u32, 0u64);
     let slot_path: |rl|::StructuralPath = |rl|::path_push(|rl|::path_push(|rl|::empty_path(), |rl|::seg_field(), 1u64), |rl|::seg_fixed_index(), 0u64);
     let fam_path: |rl|::StructuralPath = |rl|::declared_storage_path(slot_path);
@@ -213,8 +209,7 @@ public machine test_declared_reference_outputs_and_anchors()
 
 public machine test_source_view_resolution()
     satisfies Stage05ResultLifetimesAndViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let missing_ref: |sv|::SourceViewInput = |sv|::SourceViewInput {
         reference_valid: false,
         is_slice_application: false,
@@ -275,8 +270,7 @@ public machine test_source_view_resolution()
 
 public machine test_selected_results_gate_and_loan_index_range()
     satisfies Stage05ResultLifetimesAndViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|rl|::should_validate_selected_results(0u64));
     assert_true(|rl|::should_validate_selected_results(2u64));
 
@@ -316,8 +310,7 @@ public machine test_selected_results_gate_and_loan_index_range()
 
 public machine test_result_lifetimes_and_views_entrypoints_wiring()
     satisfies Stage05ResultLifetimesAndViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k1: |rl|::RegionKey = |entry|::make_region_fixed(3u32);
     let k2: |rl|::RegionKey = |entry|::make_region_fixed(4u32);
     assert_true(|entry|::region_key_eq(k1, k1) && !|entry|::region_key_eq(k1, k2));
@@ -339,8 +332,7 @@ machine fill_sub_chain(
 )
     requires count <= subs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -368,8 +360,7 @@ machine init_deep_spine_levels(
     requires types.length >= 3u64
     requires max_level <= types.length - 3u64
     requires level <= max_level
-    terminates by max_level - level
-{
+    terminates by max_level - level {
     let tid: u64 = 2u64 + level;
     types[tid].id = tid;
     types[tid].shape_kind = |rl|::shape_record();
@@ -416,8 +407,7 @@ machine fill_ref_output_slots_and_inputs(
     requires slot_count <= slots.length
     requires slot_count + slot_count <= inputs.length
     requires idx <= slot_count
-    terminates by slot_count - idx
-{
+    terminates by slot_count - idx {
     match idx == slot_count {
         true -> {},
         false -> {
@@ -460,8 +450,7 @@ machine check_ref_outputs(
 ) -> bool
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> true,
         false ->
@@ -474,8 +463,7 @@ machine check_ref_outputs(
 
 public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     satisfies Stage05ResultLifetimesAndViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Acyclic region substitution chain of length 12 (> legacy 9-step cap).
     let r_start: |rl|::RegionKey = |rl|::make_region_param(5u32, 1u32, 0u64);
     let r_end: |rl|::RegionKey = |rl|::make_region_fixed(99u32);

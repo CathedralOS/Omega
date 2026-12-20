@@ -747,8 +747,7 @@ machine segments_equal_step(
     requires right_start <= segments.length
     requires segment_count <= segments.length - right_start
     requires segment_offset <= segment_count
-    terminates by segment_count - segment_offset
-{
+    terminates by segment_count - segment_offset {
     match segment_offset < segment_count {
         false -> true,
         true -> {
@@ -806,8 +805,7 @@ machine segments_has_kind_step(
     requires segment_start <= segments.length
     requires segment_count <= segments.length - segment_start
     requires segment_offset <= segment_count
-    terminates by segment_count - segment_offset
-{
+    terminates by segment_count - segment_offset {
     match segment_offset < segment_count {
         false -> false,
         true -> {
@@ -831,8 +829,7 @@ machine segments_last_of_kind_step(
     requires segment_start <= segments.length
     requires segment_count <= segments.length - segment_start
     requires segment_offset <= segment_count
-    terminates by segment_count - segment_offset
-{
+    terminates by segment_count - segment_offset {
     match segment_offset < segment_count {
         false -> found_position,
         true -> {
@@ -864,8 +861,7 @@ machine holder_authorized_and_surviving_step(
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
-    terminates by holder_count - holder_offset
-{
+    terminates by holder_count - holder_offset {
     match seen_authorized && seen_surviving {
         true -> true,
         false ->
@@ -939,8 +935,7 @@ machine count_leading_inline_steps(
     requires step_count <= contents_steps.length - step_start
     requires step_offset <= step_count
     ensures step_offset <= result && result <= step_count
-    terminates by step_count - step_offset
-{
+    terminates by step_count - step_offset {
     match step_offset < step_count {
         false -> step_offset,
         true -> {
@@ -962,8 +957,7 @@ machine tail_all_element_steps(
     requires step_start <= contents_steps.length
     requires step_count <= contents_steps.length - step_start
     requires step_offset <= step_count
-    terminates by step_count - step_offset
-{
+    terminates by step_count - step_offset {
     match step_offset < step_count {
         false -> true,
         true -> {
@@ -1105,8 +1099,7 @@ machine borrows_stored_view_reborrow_step(
     requires carrier_index < formed_count
     requires candidate_index <= formed_count
     requires dfs_stack.length >= 1u64
-    terminates by formed_count - candidate_index
-{
+    terminates by formed_count - candidate_index {
     match candidate_index < formed_count {
         false -> false,
         true -> {
@@ -1184,8 +1177,7 @@ public machine borrows_stored_view_through(
     requires formed_count <= visited.length
     requires payload_index < formed_count
     requires carrier_index < formed_count
-    requires dfs_stack.length >= 1u64
-{
+    requires dfs_stack.length >= 1u64 {
     let payload_loan: FormedLoanRecord = formed_records[payload_index];
     let carrier_loan: FormedLoanRecord = formed_records[carrier_index];
     let basic_eligible: bool = !payload_loan.has_invocation && !payload_loan.has_returned_by && payload_loan.lender_kind == |conflicts_mod|::LENDER_INCOMING
@@ -1233,8 +1225,7 @@ machine slot_steps_start_with_segments_step(
     requires segment_start <= segments.length
     requires prefix_count <= segments.length - segment_start
     requires compare_offset <= prefix_count
-    terminates by prefix_count - compare_offset
-{
+    terminates by prefix_count - compare_offset {
     match compare_offset < prefix_count {
         false -> true,
         true -> {
@@ -1313,8 +1304,7 @@ machine releases_view_slot_step(
 ) -> bool
     requires operation_count <= block_operations.length
     requires operation_index <= operation_count
-    terminates by operation_count - operation_index
-{
+    terminates by operation_count - operation_index {
     match operation_index < operation_count {
         false -> false,
         true -> {
@@ -1345,8 +1335,7 @@ public machine releases_view_slot(
     target_slot: LineageSlice,
     segments: @[|conflicts_mod|::PathSegment]
 ) -> bool
-    requires operation_count <= block_operations.length
-{
+    requires operation_count <= block_operations.length {
     releases_view_slot_step(block_operations, operation_count, 0u64, target_block, target_position, target_slot, segments)
 }
 
@@ -1436,8 +1425,7 @@ machine all_origins_match_kind_step(
 ) -> bool
     requires origin_count <= origins.length
     requires origin_index <= origin_count
-    terminates by origin_count - origin_index
-{
+    terminates by origin_count - origin_index {
     match origin_index < origin_count {
         false -> true,
         true -> {
@@ -1470,8 +1458,7 @@ machine check_native_external_origins_step(
 ) -> bool
     requires origin_count <= origins.length
     requires origin_index <= origin_count
-    terminates by origin_count - origin_index
-{
+    terminates by origin_count - origin_index {
     match origin_index < origin_count {
         false -> seen_native,
         true -> {
@@ -1497,8 +1484,7 @@ public machine classify_external_referent(
     origin_count: u64,
     provider_permission_valid: bool
 ) -> ExternalReferentResult
-    requires origin_count <= origins.length
-{
+    requires origin_count <= origins.length {
     let parent_result: ReferenceParentResult = find_reference_parent(raw_lineage, segments, parent_shape_is_reference, parent_access, referent_type);
     match parent_result.status != STATUS_OK || !parent_result.found || parent_result.has_runtime_selector || parent_result.parent_access == |conflicts_mod|::STRUCT_OWNED
             || origin_count == 0u64 {
@@ -1561,8 +1547,7 @@ public machine classify_provider_referent(
     origin_count: u64,
     provider_permission_valid: bool
 ) -> ExternalReferentResult
-    requires origin_count <= origins.length
-{
+    requires origin_count <= origins.length {
     let external_result: ExternalReferentResult = classify_external_referent(
         raw_lineage,
         segments,
@@ -1614,8 +1599,7 @@ machine count_local_native_slice_origins_step(
     requires origin_index <= origin_count
     requires native_count <= origin_index
     ensures result.part_count <= origin_count
-    terminates by origin_count - origin_index
-{
+    terminates by origin_count - origin_index {
     match origin_index < origin_count {
         false ->
             CaptureOriginFold {
@@ -1680,8 +1664,7 @@ machine fold_remaining_capture_origins_step(
     requires origin_count <= origins.length
     requires origin_index <= origin_count
     requires accumulator.part_count <= origin_count
-    terminates by origin_count - origin_index
-{
+    terminates by origin_count - origin_index {
     match accumulator.status != STATUS_OK || origin_index >= origin_count {
         true -> accumulator,
         false -> {
@@ -1811,8 +1794,7 @@ public machine capture_payload_origins(
     provider_permission_valid: bool,
     descriptor_unestablished: bool
 ) -> PayloadCaptureResult
-    requires origin_count <= origins.length
-{
+    requires origin_count <= origins.length {
     match descriptor_unestablished {
         true ->
             PayloadCaptureResult {
@@ -2336,8 +2318,7 @@ machine all_call_arguments_owned_step(
 ) -> bool
     requires argument_count <= arguments.length
     requires argument_index <= argument_count
-    terminates by argument_count - argument_index
-{
+    terminates by argument_count - argument_index {
     match argument_index < argument_count {
         false -> true,
         true -> {
@@ -2381,8 +2362,7 @@ machine collect_narrower_retained_loans_step(
     ensures retained_index <= result.next_retained_index
     ensures result.next_retained_index <= retained_count
     ensures result.next_formed_count <= out_formed.length
-    terminates by retained_count - retained_index
-{
+    terminates by retained_count - retained_index {
     match retained_index < retained_count {
         false -> NarrowerRetainedStepResult {
                 status: STATUS_OK,
@@ -2537,8 +2517,7 @@ machine collect_call_loans_step(
     requires occurrence_count <= occurrence_next.length
     requires formed_count <= out_formed.length
     ensures result.formed_count <= out_formed.length
-    terminates by argument_count - argument_index
-{
+    terminates by argument_count - argument_index {
     match argument_index < argument_count {
         false ->
             match retained_index < retained_count {
@@ -2753,8 +2732,7 @@ public machine collect_call_loans(
     requires occurrence_count <= occurrence_rows.length
     requires occurrence_count <= occurrence_next.length
     requires initial_formed_count <= out_formed.length
-    ensures result.formed_count <= out_formed.length
-{
+    ensures result.formed_count <= out_formed.length {
     match all_call_arguments_owned_step(arguments, argument_count, 0u64) {
         true ->
             match retained_count > 0u64 {
@@ -3070,8 +3048,7 @@ machine is_length_op_in_window_step(
 ) -> bool
     requires operation_count <= block_operations.length
     requires operation_index <= operation_count
-    terminates by operation_count - operation_index
-{
+    terminates by operation_count - operation_index {
     match query_block == formation_block && formation_position < query_position && query_position < subslice_position {
         false -> false,
         true ->
@@ -3115,8 +3092,7 @@ machine flow_uses_place_elsewhere_step(
     requires flow_use_count <= flow_uses.length
     requires use_index <= flow_use_count
     requires operation_count <= block_operations.length
-    terminates by flow_use_count - use_index
-{
+    terminates by flow_use_count - use_index {
     match use_index < flow_use_count {
         false -> false,
         true -> {
@@ -3162,8 +3138,7 @@ machine successor_args_use_place_step(
 ) -> bool
     requires successor_argument_count <= successor_argument_places.length
     requires argument_index <= successor_argument_count
-    terminates by successor_argument_count - argument_index
-{
+    terminates by successor_argument_count - argument_index {
     match argument_index < successor_argument_count {
         false -> false,
         true ->
@@ -3190,8 +3165,7 @@ machine scan_immediate_subslice_step(
     requires operation_index <= operation_count
     requires flow_use_count <= flow_uses.length
     requires successor_argument_count <= successor_argument_places.length
-    terminates by operation_count - operation_index
-{
+    terminates by operation_count - operation_index {
     match operation_index < operation_count {
         false -> ImmediateSubsliceResult {
                 found: false,
@@ -3295,8 +3269,7 @@ public machine find_immediate_subslice(
 ) -> ImmediateSubsliceResult
     requires operation_count <= block_operations.length
     requires flow_use_count <= flow_uses.length
-    requires successor_argument_count <= successor_argument_places.length
-{
+    requires successor_argument_count <= successor_argument_places.length {
     scan_immediate_subslice_step(
         place_identifier,
         formation_block,
@@ -3362,8 +3335,7 @@ public machine form_reference_loan(
     immediate_subslice: ImmediateSubsliceResult
 ) -> ReferenceLoanResult
     requires occurrence_count <= occurrence_rows.length
-    requires occurrence_count <= occurrence_next.length
-{
+    requires occurrence_count <= occurrence_next.length {
     match !is_reference_loan_operation(formation_input.operation_kind) {
         true -> reference_loan_error(STATUS_OK, |conflicts_mod|::CONFLICT_NONE),
         false ->
@@ -3444,8 +3416,7 @@ machine live_positions_contains_step(
     requires live_start <= live_positions.length
     requires live_count <= live_positions.length - live_start
     requires position_offset <= live_count
-    terminates by live_count - position_offset
-{
+    terminates by live_count - position_offset {
     match position_offset < live_count {
         false -> false,
         true -> {
@@ -3469,8 +3440,7 @@ machine holders_surviving_nonempty_step(
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
-    terminates by holder_count - holder_offset
-{
+    terminates by holder_count - holder_offset {
     match holder_offset < holder_count {
         false -> false,
         true -> {
@@ -3539,8 +3509,7 @@ machine position_pairs_is_sorted_loop(
 ) -> bool
     requires pair_count <= pairs.length
     requires idx <= pair_count
-    terminates by pair_count - idx
-{
+    terminates by pair_count - idx {
     transition idx >= pair_count {
         true -> true,
         false ->
@@ -3557,8 +3526,7 @@ machine position_pairs_sift_down(
     heap_len: u64
 )
     requires heap_len <= pairs.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     transition root < remaining_after_root {
         true -> {
@@ -3598,8 +3566,7 @@ machine position_pairs_heapify_loop(
     pair_count: u64
 )
     requires pair_count <= pairs.length && idx <= pair_count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -3615,8 +3582,7 @@ machine position_pairs_extract_loop(
     end: u64
 )
     requires end <= pairs.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -3636,8 +3602,7 @@ machine sort_position_pairs_step(
     _pair_index: u64
 ) -> u64
     requires pair_count <= pairs.length
-    requires _pair_index <= pair_count
-{
+    requires _pair_index <= pair_count {
     match pair_count > 1u64 && !position_pairs_is_sorted_loop(pairs, pair_count, 1u64) {
         true -> {
             position_pairs_heapify_loop(pairs, pair_count / 2u64, pair_count);
@@ -3658,8 +3623,7 @@ machine dedup_position_pairs_step(
     requires write_count <= read_index
     requires read_index <= pair_count
     ensures result <= pair_count
-    terminates by pair_count - read_index
-{
+    terminates by pair_count - read_index {
     match read_index < pair_count {
         false -> write_count,
         true -> {
@@ -3684,8 +3648,7 @@ machine sort_and_dedup_position_pairs(
     pair_count: u64
 ) -> u64
     requires pair_count <= pairs.length
-    ensures result <= pair_count
-{
+    ensures result <= pair_count {
     match pair_count <= 1u64 {
         true -> pair_count,
         false -> {
@@ -3704,8 +3667,7 @@ machine loan_has_any_authorized_holder_step(
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
-    terminates by holder_count - holder_offset
-{
+    terminates by holder_count - holder_offset {
     match holder_offset < holder_count {
         false -> false,
         true ->
@@ -3730,8 +3692,7 @@ machine append_active_loan_holders_step(
     requires holder_offset <= holder_count
     requires entry_count <= active_entries.length
     ensures result.entry_count <= active_entries.length
-    terminates by holder_count - holder_offset
-{
+    terminates by holder_count - holder_offset {
     match holder_offset < holder_count {
         false -> ActiveIndexBuildResult { status: STATUS_OK, entry_count: entry_count },
         true -> {
@@ -3770,8 +3731,7 @@ machine fill_absent_u64_step(
 ) -> u64
     requires fill_count <= target_slice.length
     requires slot_index <= fill_count
-    terminates by fill_count - slot_index
-{
+    terminates by fill_count - slot_index {
     match slot_index < fill_count {
         false -> slot_index,
         true -> {
@@ -3794,8 +3754,7 @@ machine build_active_loan_index_step(
     requires loan_index <= formed_count
     requires entry_count <= active_entries.length
     ensures result.entry_count <= active_entries.length
-    terminates by formed_count - loan_index
-{
+    terminates by formed_count - loan_index {
     match loan_index < formed_count {
         false -> ActiveIndexBuildResult { status: STATUS_OK, entry_count: entry_count },
         true -> {
@@ -3864,8 +3823,7 @@ public machine build_active_loan_index(
     active_entries: @mutable [PositionLoanPair]
 ) -> ActiveIndexBuildResult
     requires formed_count <= formed_records.length
-    ensures result.entry_count <= active_entries.length
-{
+    ensures result.entry_count <= active_entries.length {
     let obligation_length: u64 = by_obligation.length;
     let _cleared_obligations: u64 = fill_absent_u64_step(by_obligation, obligation_length, 0u64);
     let collected: ActiveIndexBuildResult = build_active_loan_index_step(formed_records, formed_count, 0u64, holders, by_obligation, active_entries, 0u64);
@@ -3890,8 +3848,7 @@ machine lower_bound_active_entries(
     requires lower_bound <= upper_bound
     requires upper_bound <= entry_count
     ensures result <= entry_count
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     match lower_bound < upper_bound {
         false -> lower_bound,
         true -> {
@@ -3925,8 +3882,7 @@ machine upper_bound_active_entries(
     requires upper_bound <= entry_count
     ensures lower_bound <= result
     ensures result <= entry_count
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     match lower_bound < upper_bound {
         false -> lower_bound,
         true -> {
@@ -3962,8 +3918,7 @@ public machine lookup_active_loans_at(
 ) -> PositionBucketRange
     requires entry_count <= active_entries.length
     ensures result.start_index <= result.end_index
-    ensures result.end_index <= entry_count
-{
+    ensures result.end_index <= entry_count {
     let start_index: u64 = lower_bound_active_entries(active_entries, entry_count, 0u64, entry_count, target_block, target_position);
     let end_index: u64 = upper_bound_active_entries(active_entries, entry_count, start_index, entry_count, target_block, target_position);
     PositionBucketRange { start_index: start_index, end_index: end_index }
@@ -3991,8 +3946,7 @@ machine advance_position_group_step(
     ensures result.next_scan_index <= pair_count
     ensures write_index <= result.next_write_index
     ensures result.next_write_index <= out_indices.length
-    terminates by pair_count - scan_index
-{
+    terminates by pair_count - scan_index {
     match scan_index < pair_count {
         false -> AdvancePositionGroupResult {
                 status: STATUS_OK,
@@ -4042,8 +3996,7 @@ machine compress_position_buckets_step(
     ensures result.bucket_count <= out_positions.length
     ensures result.bucket_count <= out_ranges.length
     ensures result.index_count <= out_indices.length
-    terminates by pair_count - group_start
-{
+    terminates by pair_count - group_start {
     match group_start < pair_count {
         false -> BucketBuildResult {
                 status: STATUS_OK,
@@ -4118,8 +4071,7 @@ public machine build_position_buckets(
     requires pair_count <= pairs.length
     ensures result.bucket_count <= out_positions.length
     ensures result.bucket_count <= out_ranges.length
-    ensures result.index_count <= out_indices.length
-{
+    ensures result.index_count <= out_indices.length {
     match pair_count == 0u64 {
         true -> BucketBuildResult { status: STATUS_OK, bucket_count: 0u64, index_count: 0u64 },
         false -> {
@@ -4142,8 +4094,7 @@ machine binary_search_position_bucket(
     requires bucket_count <= ranges.length
     requires lower_bound <= upper_bound
     requires upper_bound <= bucket_count
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     match lower_bound < upper_bound {
         false -> PositionBucketRange { start_index: 0u64, end_index: 0u64 },
         true -> {
@@ -4177,8 +4128,7 @@ public machine lookup_position_bucket(
     target_position: u64
 ) -> PositionBucketRange
     requires bucket_count <= positions.length
-    requires bucket_count <= ranges.length
-{
+    requires bucket_count <= ranges.length {
     binary_search_position_bucket(positions, ranges, bucket_count, 0u64, bucket_count, target_block, target_position)
 }
 
@@ -4203,8 +4153,7 @@ machine invocation_pairs_is_sorted_loop(
 ) -> bool
     requires pair_count <= pairs.length
     requires idx <= pair_count
-    terminates by pair_count - idx
-{
+    terminates by pair_count - idx {
     transition idx >= pair_count {
         true -> true,
         false ->
@@ -4221,8 +4170,7 @@ machine invocation_pairs_sift_down(
     heap_len: u64
 )
     requires heap_len <= pairs.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     transition root < remaining_after_root {
         true -> {
@@ -4262,8 +4210,7 @@ machine invocation_pairs_heapify_loop(
     pair_count: u64
 )
     requires pair_count <= pairs.length && idx <= pair_count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -4279,8 +4226,7 @@ machine invocation_pairs_extract_loop(
     end: u64
 )
     requires end <= pairs.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -4300,8 +4246,7 @@ machine sort_invocation_pairs_step(
     _pair_index: u64
 ) -> u64
     requires pair_count <= pairs.length
-    requires _pair_index <= pair_count
-{
+    requires _pair_index <= pair_count {
     match pair_count > 1u64 && !invocation_pairs_is_sorted_loop(pairs, pair_count, 1u64) {
         true -> {
             invocation_pairs_heapify_loop(pairs, pair_count / 2u64, pair_count);
@@ -4326,8 +4271,7 @@ machine append_live_holding_pairs_step(
     requires live_offset <= live_count
     requires holding_pair_count <= holding_pairs.length
     ensures result.entry_count <= holding_pairs.length
-    terminates by live_count - live_offset
-{
+    terminates by live_count - live_offset {
     match live_offset < live_count {
         false -> ActiveIndexBuildResult { status: STATUS_OK, entry_count: holding_pair_count },
         true ->
@@ -4371,8 +4315,7 @@ machine append_surviving_holding_pairs_step(
     requires holder_offset <= holder_count
     requires holding_pair_count <= holding_pairs.length
     ensures result.entry_count <= holding_pairs.length
-    terminates by holder_count - holder_offset
-{
+    terminates by holder_count - holder_offset {
     match holder_offset < holder_count {
         false -> ActiveIndexBuildResult { status: STATUS_OK, entry_count: holding_pair_count },
         true -> {
@@ -4444,8 +4387,7 @@ machine collect_post_retention_pairs_step(
     ensures result.holding_pair_count <= scratch_holding_pairs.length
     ensures result.formed_pair_count <= scratch_formed_pairs.length
     ensures result.invocation_count <= by_invocation.length
-    terminates by formed_count - loan_index
-{
+    terminates by formed_count - loan_index {
     match loan_index < formed_count {
         false ->
             PostRetentionCollectCounts {
@@ -4605,8 +4547,7 @@ public machine build_post_retention_index(
     ensures result.formed_bucket_count <= formed_positions.length
     ensures result.formed_bucket_count <= formed_ranges.length
     ensures result.formed_index_count <= formed_indices.length
-    ensures result.invocation_count <= by_invocation.length
-{
+    ensures result.invocation_count <= by_invocation.length {
     let collected: PostRetentionCollectCounts = collect_post_retention_pairs_step(
         formed_records,
         formed_count,
@@ -4685,8 +4626,7 @@ machine lower_bound_invocation_pairs(
     requires lower_bound <= upper_bound
     requires upper_bound <= invocation_count
     ensures result <= invocation_count
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     match lower_bound < upper_bound {
         false -> lower_bound,
         true -> {
@@ -4723,8 +4663,7 @@ machine append_invocation_earlier_step(
     requires scan_index <= invocation_count
     requires output_count <= out_earlier.length
     ensures result.count <= out_earlier.length
-    terminates by invocation_count - scan_index
-{
+    terminates by invocation_count - scan_index {
     match scan_index < invocation_count {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
@@ -4764,8 +4703,7 @@ machine append_bucket_earlier_step(
     requires scan_index <= range_end
     requires output_count <= out_earlier.length
     ensures result.count <= out_earlier.length
-    terminates by range_end - scan_index
-{
+    terminates by range_end - scan_index {
     match scan_index < range_end {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
@@ -4805,8 +4743,7 @@ machine append_formed_at_live_positions_step(
     requires formed_bucket_count <= formed_ranges.length
     requires output_count <= out_earlier.length
     ensures result.count <= out_earlier.length
-    terminates by live_count - live_offset
-{
+    terminates by live_count - live_offset {
     match live_offset < live_count {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
@@ -4872,8 +4809,7 @@ machine append_formed_at_surviving_positions_step(
     requires formed_bucket_count <= formed_ranges.length
     requires output_count <= out_earlier.length
     ensures result.count <= out_earlier.length
-    terminates by holder_count - holder_offset
-{
+    terminates by holder_count - holder_offset {
     match holder_offset < holder_count {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
@@ -4922,8 +4858,7 @@ machine u64_is_sorted_loop(
 ) -> bool
     requires value_count <= values.length
     requires idx <= value_count
-    terminates by value_count - idx
-{
+    terminates by value_count - idx {
     transition idx >= value_count {
         true -> true,
         false ->
@@ -4940,8 +4875,7 @@ machine u64_sift_down(
     heap_len: u64
 )
     requires heap_len <= values.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     transition root < remaining_after_root {
         true -> {
@@ -4981,8 +4915,7 @@ machine u64_heapify_loop(
     value_count: u64
 )
     requires value_count <= values.length && idx <= value_count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -4998,8 +4931,7 @@ machine u64_extract_loop(
     end: u64
 )
     requires end <= values.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -5019,8 +4951,7 @@ machine sort_u64_step(
     _value_index: u64
 ) -> u64
     requires value_count <= values.length
-    requires _value_index <= value_count
-{
+    requires _value_index <= value_count {
     match value_count > 1u64 && !u64_is_sorted_loop(values, value_count, 1u64) {
         true -> {
             u64_heapify_loop(values, value_count / 2u64, value_count);
@@ -5041,8 +4972,7 @@ machine dedup_u64_step(
     requires write_count <= read_index
     requires read_index <= value_count
     ensures result <= value_count
-    terminates by value_count - read_index
-{
+    terminates by value_count - read_index {
     match read_index < value_count {
         false -> write_count,
         true -> {
@@ -5085,8 +5015,7 @@ public machine collect_concurrent_earlier_loans(
     requires formed_bucket_count <= formed_positions.length
     requires formed_bucket_count <= formed_ranges.length
     requires invocation_count <= by_invocation.length
-    ensures result.count <= out_earlier.length
-{
+    ensures result.count <= out_earlier.length {
     let after_invocation: ConcurrentEarlierResult = match loan_record.has_invocation {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: 0u64 },
         true -> {
@@ -5246,8 +5175,7 @@ machine build_block_site_offsets_step(
     requires block_count <= block_layouts.length
     requires block_count <= block_operation_offsets.length
     requires block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     match block_index < block_count {
         false -> PreparedBlockLayoutResult { status: STATUS_OK, total_operation_count: running_total },
         true -> {
@@ -5289,8 +5217,7 @@ public machine build_block_site_offsets(
     block_operation_offsets: @mutable [u64]
 ) -> PreparedBlockLayoutResult
     requires block_count <= block_layouts.length
-    requires block_count <= block_operation_offsets.length
-{
+    requires block_count <= block_operation_offsets.length {
     let slot_length: u64 = block_slots.length;
     let _cleared_slots: u64 = fill_absent_u64_step(block_slots, slot_length, 0u64);
     build_block_site_offsets_step(block_layouts, block_count, 0u64, block_slots, block_operation_offsets, 0u64)
@@ -5319,8 +5246,7 @@ machine collect_prepared_release_ops_step(
     requires input_index <= input_count
     requires output_count <= out_releases.length
     ensures result.release_count <= out_releases.length
-    terminates by input_count - input_index
-{
+    terminates by input_count - input_index {
     match input_index < input_count {
         false -> ReleaseOpsBuildResult { status: STATUS_OK, release_count: output_count },
         true -> {
@@ -5363,8 +5289,7 @@ public machine collect_prepared_release_ops(
     out_releases: @mutable [PreparedReleaseOpRecord]
 ) -> ReleaseOpsBuildResult
     requires input_count <= release_inputs.length
-    ensures result.release_count <= out_releases.length
-{
+    ensures result.release_count <= out_releases.length {
     match !has_retained_loans {
         true -> ReleaseOpsBuildResult { status: STATUS_OK, release_count: 0u64 },
         false -> collect_prepared_release_ops_step(release_inputs, input_count, 0u64, segments, out_releases, 0u64)
@@ -5499,8 +5424,7 @@ machine binary_search_cleanup_effect(
     requires lower_bound <= upper_bound
     requires upper_bound <= entry_count
     ensures result.entry_index <= entry_count
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     match lower_bound < upper_bound {
         false -> CleanupLookupResult { found: false, entry_index: lower_bound },
         true -> {
@@ -5533,8 +5457,7 @@ public machine lookup_cleanup_effect(
     target_ordinal: u64
 ) -> CleanupLookupResult
     requires entry_count <= entries.length
-    ensures result.entry_index <= entry_count
-{
+    ensures result.entry_index <= entry_count {
     binary_search_cleanup_effect(entries, entry_count, 0u64, entry_count, target_edge, target_ordinal)
 }
 

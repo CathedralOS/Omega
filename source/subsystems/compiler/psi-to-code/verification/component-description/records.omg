@@ -325,8 +325,7 @@ public machine intern_bytes_slice_checked(
         byte_index: u64
     )
         requires start <= text_pool.length && length <= text_pool.length - start && length <= source.length && byte_index <= length
-        terminates by length - byte_index
-    {
+        terminates by length - byte_index {
         match byte_index < length {
             true -> {
                 text_pool[start + byte_index] = source[byte_index];
@@ -385,8 +384,7 @@ public machine span_cmp_checked_slice(
             && right_length <= pool.length - right_start
             && byte_index <= left_length
             && byte_index <= right_length
-        terminates by left_length - byte_index
-    {
+        terminates by left_length - byte_index {
         match byte_index < left_length && byte_index < right_length {
             true -> {
                 let left_byte: u8 = pool[left_start + byte_index];
@@ -426,8 +424,7 @@ public machine span_cmp_checked(
     a: ByteSpan,
     b: ByteSpan
 ) -> SpanCmpResult
-    requires pool.length == CAP_TEXT_POOL
-{
+    requires pool.length == CAP_TEXT_POOL {
     span_cmp_checked_slice(pool, a, b)
 }
 
@@ -436,8 +433,7 @@ public machine span_cmp(
     a: ByteSpan,
     b: ByteSpan
 ) -> i8
-    requires pool.length == CAP_TEXT_POOL
-{
+    requires pool.length == CAP_TEXT_POOL {
     span_cmp_checked_slice(pool, a, b).ordering
 }
 
@@ -445,8 +441,7 @@ public machine digest32_cmp(
     a: @[u8],
     b: @[u8]
 ) -> i8
-    requires a.length == 32u64 && b.length == 32u64
-{
+    requires a.length == 32u64 && b.length == 32u64 {
     cmp_loop(a, b, 0u64)
 
     machine cmp_loop(
@@ -455,8 +450,7 @@ public machine digest32_cmp(
         i: u64
     ) -> i8
         requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         match i < 32u64 {
             true ->
                 match a[i] < b[i] {

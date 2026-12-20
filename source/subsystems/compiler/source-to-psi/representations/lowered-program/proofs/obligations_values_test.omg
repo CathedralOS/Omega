@@ -25,8 +25,7 @@ public trait ObligationsValuesTests {
 public data ObligationsValuesTestFn = machine(bufs: @mutable ObligationsValuesBufs) crashes? Trap;
 
 public machine with_obligations_values_bufs<const Test: ObligationsValuesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ObligationsValuesBufs;
     Test(@mutable bufs);
 }
@@ -34,17 +33,17 @@ public machine with_obligations_values_bufs<const Test: ObligationsValuesTestFn>
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -55,8 +54,7 @@ machine push_all_kinds(
     point: |obl|::ProgramPoint
 ) -> bool
     requires k <= |obl|::OBL_KIND_COUNT
-    terminates by |obl|::OBL_KIND_COUNT - k
-{
+    terminates by |obl|::OBL_KIND_COUNT - k {
     transition k < |obl|::OBL_KIND_COUNT {
         true -> {
             let row: |obl|::ObligationRow = |obl|::ObligationRow {
@@ -82,8 +80,7 @@ machine count_incomplete_causes(
     acc: u64
 ) -> u64
     requires k <= |rf|::UNPROVED_CAUSE_COUNT && acc <= 7u64
-    terminates by |rf|::UNPROVED_CAUSE_COUNT - k
-{
+    terminates by |rf|::UNPROVED_CAUSE_COUNT - k {
     transition k < |rf|::UNPROVED_CAUSE_COUNT {
         true -> {
             let inc: u64 = match |rf|::unproved_cause_is_incomplete(k) {
@@ -103,8 +100,7 @@ public machine test_obligations_classification(
     bufs: @mutable ObligationsValuesBufs
 )
     satisfies ObligationsValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |obl|::obligation_table_init(@mutable bufs.obligations);
     let pt: |obl|::ProgramPoint = |obl|::ProgramPoint {
         kind: |obl|::PT_BLOCK_ENTRY,
@@ -141,8 +137,7 @@ public machine test_values_and_knowledge(
     bufs: @mutable ObligationsValuesBufs
 )
     satisfies ObligationsValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let mp: |val|::ValueOrigin = |val|::ValueOrigin {
         kind: |val|::ORIGIN_MACHINE_PARAMETER,
         primary_id: 0u64,
@@ -196,8 +191,7 @@ public machine test_formal_value_columns(
     bufs: @mutable ObligationsValuesBufs
 )
     satisfies ObligationsValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The zero-initialized middle slots have no scalar value.
     bufs.shapes[0u64] = |contracts|::classify_formal_scalar(false, true, true, 4294967295u64);
     bufs.shapes[1u64] = |contracts|::classify_formal_scalar(true, false, false, 0u64);
@@ -214,8 +208,7 @@ public machine test_refusals_and_crash_summaries(
     bufs: @mutable ObligationsValuesBufs
 )
     satisfies ObligationsValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(count_incomplete_causes(0u8, 0u64) == 4u64);
     let direct: |rf|::Refusal = |rf|::Refusal {
         reason: |rf|::REASON_UNPROVED,
@@ -267,8 +260,7 @@ machine fill_crash_summaries_reverse(
 )
     requires current_id >= min_id && min_id >= 1u64
     terminates by current_id - min_id
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|rf|::crash_summary_upsert(tbl, current_id, current_id));
     transition current_id == min_id {
         true -> {},
@@ -281,8 +273,7 @@ machine dirty_u64_slots(
     i: u64
 )
     requires i <= slots.length
-    terminates by slots.length - i
-{
+    terminates by slots.length - i {
     transition i == slots.length {
         true -> {},
         false -> {
@@ -301,8 +292,7 @@ machine push_210_obligations_slice(
     requires i <= 210u64 && len <= rows.length
     ensures result <= rows.length
     terminates by 210u64 - i
-    crashes? Trap
-{
+    crashes? Trap {
     transition i == 210u64 {
         true -> len,
         false -> {
@@ -334,8 +324,7 @@ machine push_50_knowledge_slice(
 ) -> |kn|::MachineKnowledgeSliceState
     requires i <= 50u64 && base_sub <= 1000000u64
     terminates by 50u64 - i
-    crashes? Trap
-{
+    crashes? Trap {
     transition i == 50u64 {
         true -> state,
         false -> {
@@ -360,8 +349,7 @@ machine upsert_crash_slices_loop(
 ) -> |rf|::CrashSummarySliceState
     requires i <= total && total <= 1000000u64
     terminates by total - i
-    crashes? Trap
-{
+    crashes? Trap {
     transition i == total {
         true -> state,
         false -> {
@@ -377,8 +365,7 @@ public machine test_unbounded_obligations_knowledge_and_crash_summary_slices(
     bufs: @mutable ObligationsValuesBufs
 )
     satisfies ObligationsValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Obligations slice: 210 rows (> 128 legacy cap; 10 full rounds of 21 kinds -> 50 conserved, 70 preceding).
     mutable obl_rows: [|obl|::ObligationRow; 210];
     let pt: |obl|::ProgramPoint = |obl|::ProgramPoint {

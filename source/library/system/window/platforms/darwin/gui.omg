@@ -37,22 +37,26 @@ public boundary trait ObjectiveC {
     ) -> u64
         requires name[255] == 0
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     machine register_selector(
         name: @[u8; 256]
     ) -> u64
         requires name[255] == 0
         reaches none;
+
     machine send(
         recv: u64,
         sel: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     machine send_scalar(
         recv: u64,
         sel: u64,
         arg: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     machine send_delayed(
         recv: u64,
         sel: u64,
@@ -61,6 +65,7 @@ public boundary trait ObjectiveC {
         delay: f64
     )
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     machine send_rect(
         recv: u64,
         sel: u64,
@@ -73,6 +78,7 @@ public boundary trait ObjectiveC {
         c: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     machine send_image_size(
         recv: u64,
         sel: u64,
@@ -81,6 +87,7 @@ public boundary trait ObjectiveC {
         h: f64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     machine send_string<const Count: u64>(
         recv: u64,
         sel: u64,
@@ -89,6 +96,7 @@ public boundary trait ObjectiveC {
         requires Count > 0
         requires text[Count - 1] == 0
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     // Pass a NUL-terminated UTF-8 byte buffer (such as `initWithUTF8String:`
     // for window titles). Earlier embedded NUL bytes are allowed; Objective-C
     // reads up to the first NUL.
@@ -100,6 +108,7 @@ public boundary trait ObjectiveC {
         requires Count > 0
         requires text[Count - 1] == 0
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     machine send_scalar4(
         recv: u64,
         sel: u64,
@@ -109,6 +118,7 @@ public boundary trait ObjectiveC {
         d: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     // Autorelease pool (`objc_autoreleasePoolPush` / `objc_autoreleasePoolPop`).
     // The event loop runs outside any Cocoa-managed pool, so dequeued
     // autoreleased `NSEvent` objects would leak every frame without one.
@@ -116,6 +126,7 @@ public boundary trait ObjectiveC {
     machine pool_push(
     ) -> u64
         reaches none;
+
     machine pool_pop(
         pool: u64
     ) -> u64
@@ -127,10 +138,12 @@ public boundary trait CoreGraphics {
     machine color_space_rgb(
     ) -> u64
         reaches none;
+
     machine color_space_release(
         space: u64
     )
         reaches none;
+
     // `CGEventSourceKeyState(state_id, keycode) -> bool`: check whether a
     // physical key is down (backs `macos_key_state` below).
     machine event_source_key_state(
@@ -146,8 +159,7 @@ public boundary trait CoreGraphics {
 machine macos_objc_class(
     name: @[u8]
 ) -> u64
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
+    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     mutable terminated: [u8; 256];
     let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
     terminated[255] = 0;
@@ -160,8 +172,7 @@ machine macos_objc_class(
 machine macos_objc_selector(
     name: @[u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     mutable terminated: [u8; 256];
     let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
     terminated[255] = 0;
@@ -189,6 +200,7 @@ public data Window {
     ksel: u64;
     pool: u64;
 }
+
 // `title` borrows a NUL-terminated UTF-8 buffer of any non-zero length.
 // `NSString` copies the text before this returns, so `Window` keeps no borrow.
 public machine macos_window_create<const Count: u64>(
@@ -202,8 +214,7 @@ public machine macos_window_create<const Count: u64>(
 ) -> Window
     requires Count > 0
     requires title[Count - 1] == 0
-    reaches |native_execution|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
+    reaches |native_execution|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let loaded: bool = AppKit::load();
     let rx: f64 = |float_operations|::F64::from_i32(x);
     let ry: f64 = |float_operations|::F64::from_i32(y);
@@ -324,11 +335,11 @@ public machine macos_window_create<const Count: u64>(
         pool: pool
     }
 }
+
 public machine macos_window_destroy(
     window: Window
 )
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
+    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let close_name: [u8; 6] = "close\0";
     let close_selector: u64 = macos_objc_selector(@close_name[..]);
     mutable ignored: u64 = ObjectiveC::send(window.window, close_selector);
@@ -338,6 +349,7 @@ public machine macos_window_destroy(
     CoreGraphics::color_space_release(window.space);
     ignored = ObjectiveC::pool_pop(window.pool);
 }
+
 public machine macos_window_get_dc(
     window_state: @Window,
     window: u64
@@ -345,18 +357,19 @@ public machine macos_window_get_dc(
     transition {
         _ -> ret(window)
     }
+
     machine ret(
         window: u64
     ) -> u64 {
         window
     }
 }
+
 public machine macos_window_msg_peek(
     window_state: @mutable Window,
     message: [u64; 6]
 ) -> u32
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
+    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     // Cycle the rolling autorelease pool opened at window_create: the pop
     // drains the PREVIOUS peek's autoreleased NSEvent (already dispatched by
     // then), the push opens the scope this peek's event lands in. The date,
@@ -370,15 +383,18 @@ public machine macos_window_msg_peek(
         true -> got(),
         _ -> ret()
     }
+
     machine got(
     ) -> u32 {
         1
     }
+
     machine ret(
     ) -> u32 {
         0
     }
 }
+
 public machine macos_window_msg_translate(
     window_state: @Window,
     message: [u64; 6]
@@ -386,25 +402,26 @@ public machine macos_window_msg_translate(
     let r32: u32 = 1;
     r32
 }
+
 public machine macos_window_msg_dispatch(
     window_state: @Window,
     message: [u64; 6]
 ) -> u64
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
+    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let rc: u64 = ObjectiveC::send_scalar(window_state.app, window_state.dsel, window_state.evt);
     rc
 }
+
 public machine macos_window_is_window(
     window_state: @Window,
     window: u64
 ) -> u32
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
+    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let rc: u64 = ObjectiveC::send(window, window_state.vsel);
     let r32: u32 = |numeric|::narrow_u64_to_u32_wrapping(rc);
     r32
 }
+
 public machine macos_window_blit(
     window_state: @Window,
     device: u64,
@@ -415,8 +432,7 @@ public machine macos_window_blit(
     pixels: [i32; 4096],
     info: [i32; 11]
 ) -> u32
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
+    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     macos_window_present(window_state, source_width, source_height, @pixels[0..4096])
 }
 
@@ -426,13 +442,13 @@ public machine macos_window_present(
     source_height: u32,
     pixels: @[i32]
 ) -> u32
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
+    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let count: u64 = (source_width as u64) * (source_height as u64);
     transition source_width > 0 && source_width <= 8192 && source_height > 0 && source_height <= 8192 && pixels.length == count && pixels.length > 0 {
         true -> present(window_state, source_width, source_height, pixels),
         _ -> (0)
     }
+
     machine present(
         window_state: @Window,
         source_width: u32,
@@ -441,8 +457,7 @@ public machine macos_window_present(
     ) -> u32
         requires source_width > 0 && source_width <= 8192
         requires source_height > 0 && source_height <= 8192
-        requires pixels.length == (source_width as u64) * (source_height as u64)
-    {
+        requires pixels.length == (source_width as u64) * (source_height as u64) {
         let cgimg: u64 = |image|::macos_image_snapshot(source_width, source_height, pixels, window_state.space);
         transition cgimg != 0 {
             true -> image(window_state, source_width, source_height, cgimg),
@@ -456,8 +471,7 @@ public machine macos_window_present(
         source_height: u32,
         cgimg: u64
     ) -> u32
-        requires cgimg != 0
-    {
+        requires cgimg != 0 {
         let fbwf: f64 = |float_operations|::F64::from_u32(source_width);
         let fbhf: f64 = |float_operations|::F64::from_u32(source_height);
         let cbuf30: [u8; 8] = "NSImage\0";
@@ -477,8 +491,7 @@ public machine macos_window_present(
     machine failed_image(
         cgimg: u64
     ) -> u32
-        requires cgimg != 0
-    {
+        requires cgimg != 0 {
         |image|::MacosImageObjects::release_image(cgimg);
         0
     }
@@ -489,8 +502,7 @@ public machine macos_window_present(
         cgimg: u64,
         nsimg: u64
     ) -> u32
-        requires cgimg != 0 && nsimg != 0
-    {
+        requires cgimg != 0 && nsimg != 0 {
         let cbuf33: [u8; 10] = "setImage:\0";
         let sel: u64 = macos_objc_selector(@cbuf33[..]);
         let rc: u64 = ObjectiveC::send_scalar(window_state.view, sel, nsimg);
@@ -507,8 +519,7 @@ public machine macos_window_present(
 public machine macos_window_foreground_window(
     window_state: @Window
 ) -> u64
-    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-{
+    reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let current: u64 = ObjectiveC::send(window_state.app, window_state.ksel);
     current
 }
@@ -522,6 +533,7 @@ public machine macos_map_keycode(
         true -> k51(),
         _ -> t13(virtual_key)
     }
+
     machine t13(
         virtual_key: u32
     ) -> u64 {
@@ -530,6 +542,7 @@ public machine macos_map_keycode(
             _ -> t27(virtual_key)
         }
     }
+
     machine t27(
         virtual_key: u32
     ) -> u64 {
@@ -538,6 +551,7 @@ public machine macos_map_keycode(
             _ -> t32(virtual_key)
         }
     }
+
     machine t32(
         virtual_key: u32
     ) -> u64 {
@@ -546,6 +560,7 @@ public machine macos_map_keycode(
             _ -> t37(virtual_key)
         }
     }
+
     machine t37(
         virtual_key: u32
     ) -> u64 {
@@ -554,6 +569,7 @@ public machine macos_map_keycode(
             _ -> t38(virtual_key)
         }
     }
+
     machine t38(
         virtual_key: u32
     ) -> u64 {
@@ -562,6 +578,7 @@ public machine macos_map_keycode(
             _ -> t39(virtual_key)
         }
     }
+
     machine t39(
         virtual_key: u32
     ) -> u64 {
@@ -570,6 +587,7 @@ public machine macos_map_keycode(
             _ -> t40(virtual_key)
         }
     }
+
     machine t40(
         virtual_key: u32
     ) -> u64 {
@@ -578,6 +596,7 @@ public machine macos_map_keycode(
             _ -> t48(virtual_key)
         }
     }
+
     machine t48(
         virtual_key: u32
     ) -> u64 {
@@ -586,6 +605,7 @@ public machine macos_map_keycode(
             _ -> t49(virtual_key)
         }
     }
+
     machine t49(
         virtual_key: u32
     ) -> u64 {
@@ -594,6 +614,7 @@ public machine macos_map_keycode(
             _ -> t50(virtual_key)
         }
     }
+
     machine t50(
         virtual_key: u32
     ) -> u64 {
@@ -602,6 +623,7 @@ public machine macos_map_keycode(
             _ -> t51(virtual_key)
         }
     }
+
     machine t51(
         virtual_key: u32
     ) -> u64 {
@@ -610,6 +632,7 @@ public machine macos_map_keycode(
             _ -> t52(virtual_key)
         }
     }
+
     machine t52(
         virtual_key: u32
     ) -> u64 {
@@ -618,6 +641,7 @@ public machine macos_map_keycode(
             _ -> t53(virtual_key)
         }
     }
+
     machine t53(
         virtual_key: u32
     ) -> u64 {
@@ -626,6 +650,7 @@ public machine macos_map_keycode(
             _ -> t54(virtual_key)
         }
     }
+
     machine t54(
         virtual_key: u32
     ) -> u64 {
@@ -634,6 +659,7 @@ public machine macos_map_keycode(
             _ -> t55(virtual_key)
         }
     }
+
     machine t55(
         virtual_key: u32
     ) -> u64 {
@@ -642,6 +668,7 @@ public machine macos_map_keycode(
             _ -> t56(virtual_key)
         }
     }
+
     machine t56(
         virtual_key: u32
     ) -> u64 {
@@ -650,6 +677,7 @@ public machine macos_map_keycode(
             _ -> t57(virtual_key)
         }
     }
+
     machine t57(
         virtual_key: u32
     ) -> u64 {
@@ -658,6 +686,7 @@ public machine macos_map_keycode(
             _ -> t65(virtual_key)
         }
     }
+
     machine t65(
         virtual_key: u32
     ) -> u64 {
@@ -666,6 +695,7 @@ public machine macos_map_keycode(
             _ -> t67(virtual_key)
         }
     }
+
     machine t67(
         virtual_key: u32
     ) -> u64 {
@@ -674,6 +704,7 @@ public machine macos_map_keycode(
             _ -> t68(virtual_key)
         }
     }
+
     machine t68(
         virtual_key: u32
     ) -> u64 {
@@ -682,6 +713,7 @@ public machine macos_map_keycode(
             _ -> t77(virtual_key)
         }
     }
+
     machine t77(
         virtual_key: u32
     ) -> u64 {
@@ -690,6 +722,7 @@ public machine macos_map_keycode(
             _ -> t82(virtual_key)
         }
     }
+
     machine t82(
         virtual_key: u32
     ) -> u64 {
@@ -698,6 +731,7 @@ public machine macos_map_keycode(
             _ -> t83(virtual_key)
         }
     }
+
     machine t83(
         virtual_key: u32
     ) -> u64 {
@@ -706,6 +740,7 @@ public machine macos_map_keycode(
             _ -> t87(virtual_key)
         }
     }
+
     machine t87(
         virtual_key: u32
     ) -> u64 {
@@ -714,6 +749,7 @@ public machine macos_map_keycode(
             _ -> t106(virtual_key)
         }
     }
+
     machine t106(
         virtual_key: u32
     ) -> u64 {
@@ -722,6 +758,7 @@ public machine macos_map_keycode(
             _ -> t107(virtual_key)
         }
     }
+
     machine t107(
         virtual_key: u32
     ) -> u64 {
@@ -730,6 +767,7 @@ public machine macos_map_keycode(
             _ -> t109(virtual_key)
         }
     }
+
     machine t109(
         virtual_key: u32
     ) -> u64 {
@@ -738,6 +776,7 @@ public machine macos_map_keycode(
             _ -> t111(virtual_key)
         }
     }
+
     machine t111(
         virtual_key: u32
     ) -> u64 {
@@ -746,6 +785,7 @@ public machine macos_map_keycode(
             _ -> t187(virtual_key)
         }
     }
+
     machine t187(
         virtual_key: u32
     ) -> u64 {
@@ -754,126 +794,157 @@ public machine macos_map_keycode(
             _ -> unmapped()
         }
     }
+
     machine k0(
     ) -> u64 {
         0
     }
+
     machine k1(
     ) -> u64 {
         1
     }
+
     machine k2(
     ) -> u64 {
         2
     }
+
     machine k8(
     ) -> u64 {
         8
     }
+
     machine k13(
     ) -> u64 {
         13
     }
+
     machine k15(
     ) -> u64 {
         15
     }
+
     machine k18(
     ) -> u64 {
         18
     }
+
     machine k19(
     ) -> u64 {
         19
     }
+
     machine k20(
     ) -> u64 {
         20
     }
+
     machine k21(
     ) -> u64 {
         21
     }
+
     machine k22(
     ) -> u64 {
         22
     }
+
     machine k23(
     ) -> u64 {
         23
     }
+
     machine k24(
     ) -> u64 {
         24
     }
+
     machine k25(
     ) -> u64 {
         25
     }
+
     machine k26(
     ) -> u64 {
         26
     }
+
     machine k28(
     ) -> u64 {
         28
     }
+
     machine k29(
     ) -> u64 {
         29
     }
+
     machine k36(
     ) -> u64 {
         36
     }
+
     machine k46(
     ) -> u64 {
         46
     }
+
     machine k49(
     ) -> u64 {
         49
     }
+
     machine k51(
     ) -> u64 {
         51
     }
+
     machine k53(
     ) -> u64 {
         53
     }
+
     machine k67(
     ) -> u64 {
         67
     }
+
     machine k69(
     ) -> u64 {
         69
     }
+
     machine k75(
     ) -> u64 {
         75
     }
+
     machine k78(
     ) -> u64 {
         78
     }
+
     machine k123(
     ) -> u64 {
         123
     }
+
     machine k124(
     ) -> u64 {
         124
     }
+
     machine k125(
     ) -> u64 {
         125
     }
+
     machine k126(
     ) -> u64 {
         126
     }
+
     machine unmapped(
     ) -> u64 {
         65535
@@ -883,18 +954,19 @@ public machine macos_map_keycode(
 public machine macos_key_state(
     virtual_key: u32
 ) -> u64
-    reaches |presentation|::GlobalInputObservation
-{
+    reaches |presentation|::GlobalInputObservation {
     let keycode: u64 = macos_map_keycode(virtual_key);
     let result: u64 = CoreGraphics::event_source_key_state(1, keycode);
     transition keycode == 65535 {
         true -> not_down(),
         _ -> ret(result)
     }
+
     machine not_down(
     ) -> u64 {
         0
     }
+
     machine ret(
         result: u64
     ) -> u64 {
@@ -907,9 +979,11 @@ public boundary trait DarwinClock {
         clock_id: u32
     ) -> u64
         reaches |time|::ClockObservation;
+
     machine mach_absolute_time(
     ) -> u64
         reaches |time|::ClockObservation;
+
     machine poll(
         fds: u64,
         nfds: u64,
@@ -924,8 +998,7 @@ public boundary trait DarwinClock {
 public machine macos_sleep(
     milliseconds: u32
 )
-    reaches |time|::ExecutionDelay
-{
+    reaches |time|::ExecutionDelay {
     let timeout: i32 = |numeric|::narrow_u32_to_i32_wrapping(milliseconds);
     let result: i32 = DarwinClock::poll(0, 0, timeout);
 }
@@ -933,8 +1006,7 @@ public machine macos_sleep(
 // CLOCK_MONOTONIC milliseconds since boot, retaining the low 32 bits.
 public machine macos_get_tick_count(
 ) -> u32
-    reaches |time|::ClockObservation
-{
+    reaches |time|::ClockObservation {
     let nanoseconds: u64 = DarwinClock::clock_ns(6);
     let milliseconds: u64 = nanoseconds / 1000000;
     |numeric|::narrow_u64_to_u32_wrapping(milliseconds)
@@ -942,8 +1014,7 @@ public machine macos_get_tick_count(
 
 public machine macos_perf_counter(
 ) -> u64
-    reaches |time|::ClockObservation
-{
+    reaches |time|::ClockObservation {
     DarwinClock::clock_ns(6)
 }
 

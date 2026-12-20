@@ -8,25 +8,24 @@ public trait ActivationProgressTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_fixed_point_and_cfg_cycle_progress()
     satisfies ActivationProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_dyn: [u64; 0] = [];
     let zcur: |ap|::DfsCursor = |ap|::DfsCursor { node: 0u64, edge_off: 0u64 };
 
@@ -224,8 +223,7 @@ public machine test_fixed_point_and_cfg_cycle_progress()
 
 public machine test_inter_machine_unranked_call_cycle()
     satisfies ActivationProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_dyn: [u64; 0] = [];
     let empty_succs: [u64; 0] = [];
     let zcur: |ap|::DfsCursor = |ap|::DfsCursor { node: 0u64, edge_off: 0u64 };
@@ -419,8 +417,7 @@ public machine test_inter_machine_unranked_call_cycle()
 
 public machine test_tarjan_unranked_call_cycle_scc()
     satisfies ActivationProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0 (ranked) <-> 1 (ranked) -> 2 (unranked) -> 3 (ranked) -> 4 (unranked)
     let offsets: [u64; 6] = [0u64, 1u64, 3u64, 4u64, 5u64, 5u64];
     let targets: [u64; 5] = [1u64, 0u64, 2u64, 3u64, 4u64];
@@ -442,8 +439,7 @@ public machine test_tarjan_unranked_call_cycle_scc()
 
 public machine test_scc_unranked_call_cycle_semantics()
     satisfies ActivationProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_dyn: [u64; 0] = [];
     let empty_succs: [u64; 0] = [];
     let zcur: |ap|::DfsCursor = |ap|::DfsCursor { node: 0u64, edge_off: 0u64 };
@@ -753,8 +749,7 @@ machine fill_deep_tarjan_chain(
     requires node_count <= low.length
     requires node_count <= on_stack.length
     requires node_count <= 1000u64
-    terminates by node_count - node_cursor
-{
+    terminates by node_count - node_cursor {
     transition node_cursor == node_count {
         true -> {
             offsets[node_count] = node_count;
@@ -775,8 +770,7 @@ machine fill_deep_tarjan_chain(
 
 public machine test_tarjan_unranked_call_cycle_scc_unbounded_scratch_past_64_cap()
     satisfies ActivationProgressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: DeepTarjanScratch = DeepTarjanScratch { .. };
     fill_deep_tarjan_chain(
         @mutable scratch.edge_offsets[..],

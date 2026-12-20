@@ -92,8 +92,7 @@ machine clamp_u64(
     v: u64,
     cap: u64
 ) -> u64
-    ensures result <= cap
-{
+    ensures result <= cap {
     match v <= cap {
         true -> v,
         false -> cap
@@ -116,8 +115,7 @@ public machine scalar_term_arity_slice(
         projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         node_index: u64
     ) -> u64
-        requires node_index < nodes.length
-    {
+        requires node_index < nodes.length {
         let kind: u8 = nodes[node_index].kind;
         match |scalar_terms|::full_scalar_is_unary_kind(kind) {
             true -> 1u64,
@@ -155,8 +153,7 @@ public machine scalar_term_arity_slice(
         acc: u64
     ) -> u64
         requires position <= end && acc <= position && end <= projections.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> acc,
             true ->
@@ -467,8 +464,7 @@ public machine cmp_path_slice_ranges_slice(
         offset: u64
     ) -> u8
         requires offset <= left.length && offset <= right.length
-        terminates by left.length - offset
-    {
+        terminates by left.length - offset {
         match offset < left.length && offset < right.length {
             false -> cmp_u64(left.length, right.length),
             true -> {
@@ -514,8 +510,7 @@ public machine hash_path_slice_range_slice(
         end: u64
     ) -> u64
         requires position <= end && end <= segments.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> acc,
             true -> scan(hash_canonical_segment(acc, segments[position]), segments, position + 1u64, end)
@@ -543,8 +538,7 @@ machine push_step_slice(
     stack_len: u64,
     step: ExprPairStep
 ) -> u64
-    ensures result <= steps.length
-{
+    ensures result <= steps.length {
     match stack_len < steps.length {
         true -> {
             steps[stack_len] = step;
@@ -627,8 +621,7 @@ public machine scalar_term_cmp_into(
         remaining_steps: u64
     ) -> u8
         requires stack_len <= steps.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match $overflowed {
             true -> EXPR_CMP_ERROR,
             false ->
@@ -713,8 +706,7 @@ public machine scalar_term_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
-    {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length {
         let left_kind: u8 = left_nodes[left_idx].kind;
         let right_kind: u8 = right_nodes[right_idx].kind;
         let rank_ord: u8 = cmp_u64(scalar_term_rank(left_kind) as u64, scalar_term_rank(right_kind) as u64);
@@ -762,8 +754,7 @@ public machine scalar_term_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
-    {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length {
         match |scalar_terms|::full_scalar_is_leaf_kind(kind) {
             true -> {
                 let leaf_ord: u8 = cmp_leaf_nodes(
@@ -919,8 +910,7 @@ public machine scalar_term_cmp_into(
         right_idx: u64,
         kind: u8
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length
-    {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
         match kind {
             1u8 -> {
                 let id_ord: u8 = cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
@@ -1020,8 +1010,7 @@ public machine scalar_term_cmp_into(
         right_path_segments: @[|scalar_terms|::CanonicalPathSegment],
         right_idx: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length
-    {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
         let ver_ord: u8 = cmp_u64(left_nodes[left_idx].field_version as u64, right_nodes[right_idx].field_version as u64);
         match ver_ord != EXPR_CMP_EQ {
             true -> ver_ord,
@@ -1051,8 +1040,7 @@ public machine scalar_term_cmp_into(
         right_limbs: @[u64],
         right_idx: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length
-    {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
         let ty_ord: u8 = cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type);
         match ty_ord != EXPR_CMP_EQ {
             true -> ty_ord,
@@ -1073,8 +1061,7 @@ public machine scalar_term_cmp_into(
         right_idx: u64,
         kind: u8
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length
-    {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
         match kind {
             10u8 -> EXPR_CMP_EQ,
             16u8 -> cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type),
@@ -1092,8 +1079,7 @@ public machine scalar_term_cmp_into(
         right_idx: u64,
         kind: u8
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length
-    {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
         match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
             true -> EXPR_CMP_EQ,
             false ->
@@ -1110,8 +1096,7 @@ public machine scalar_term_cmp_into(
         right_nodes: @[|scalar_terms|::FullScalarNode],
         right_idx: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length
-    {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
         let first_ord: u8 = cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type);
         match first_ord != EXPR_CMP_EQ {
             true -> first_ord,
@@ -1138,8 +1123,7 @@ public machine scalar_term_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
-    {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length {
         let head_ord: u8 = cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
         match head_ord != EXPR_CMP_EQ {
             true -> head_ord,
@@ -1211,8 +1195,7 @@ public machine scalar_term_cmp_into(
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
         ensures result <= steps.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -1252,8 +1235,7 @@ public machine scalar_term_cmp_into(
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
         ensures result <= steps.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -1386,8 +1368,7 @@ machine push_hash_node_slice(
     stack_len: u64,
     node_index: u16
 ) -> u64
-    ensures result <= hash_stack.length
-{
+    ensures result <= hash_stack.length {
     match stack_len < hash_stack.length {
         true -> {
             hash_stack[stack_len] = node_index;
@@ -1437,8 +1418,7 @@ public machine scalar_term_hash_into_slice(
         remaining_steps: u64
     ) -> u64
         requires stack_len <= hash_stack.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match remaining_steps == 0u64 || stack_len == 0u64 {
             true -> state,
             false -> {
@@ -1490,8 +1470,7 @@ public machine scalar_term_hash_into_slice(
         stack_len: u64,
         next_steps: u64
     ) -> u64
-        requires node_idx < nodes.length && stack_len < hash_stack.length
-    {
+        requires node_idx < nodes.length && stack_len < hash_stack.length {
         let kind: u8 = nodes[node_idx].kind;
         let with_kind: u64 = hash_mix_u8(state, kind);
         match |scalar_terms|::full_scalar_is_leaf_kind(kind) {
@@ -1551,8 +1530,7 @@ public machine scalar_term_hash_into_slice(
         node_idx: u64,
         kind: u8
     ) -> u64
-        requires node_idx < nodes.length
-    {
+        requires node_idx < nodes.length {
         match kind {
             1u8 -> hash_scalar_type(hash_mix_u64(state, nodes[node_idx].identifier), nodes[node_idx].scalar_type),
             3u8 -> hash_mix_u64(hash_mix_u8(state, nodes[node_idx].float_format), nodes[node_idx].float_bits),
@@ -1601,8 +1579,7 @@ public machine scalar_term_hash_into_slice(
         remaining: u64
     ) -> u64
         requires remaining <= limbs.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u64 -> state,
             _ -> hash_limbs(hash_mix_u64(state, limbs[remaining - 1u64]), limbs, remaining - 1u64)
@@ -1615,8 +1592,7 @@ public machine scalar_term_hash_into_slice(
         path_segments: @[|scalar_terms|::CanonicalPathSegment],
         node_idx: u64
     ) -> u64
-        requires node_idx < nodes.length
-    {
+        requires node_idx < nodes.length {
         let after_root: u64 = hash_mix_u64(hash_mix_u8(state, nodes[node_idx].field_version), nodes[node_idx].identifier);
         hash_path_slice_range_slice(after_root, path_segments, nodes[node_idx].child_start as u64, nodes[node_idx].child_len as u64)
     }
@@ -1627,8 +1603,7 @@ public machine scalar_term_hash_into_slice(
         node_idx: u64,
         kind: u8
     ) -> u64
-        requires node_idx < nodes.length
-    {
+        requires node_idx < nodes.length {
         match kind {
             10u8 -> state,
             16u8 -> hash_integer_type(state, nodes[node_idx].primary_int_type),
@@ -1645,8 +1620,7 @@ public machine scalar_term_hash_into_slice(
         node_idx: u64,
         kind: u8
     ) -> u64
-        requires node_idx < nodes.length
-    {
+        requires node_idx < nodes.length {
         match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
             true -> state,
             false ->
@@ -1671,8 +1645,7 @@ public machine scalar_term_hash_into_slice(
         stack_len: u64,
         next_steps: u64
     ) -> u64
-        requires node_idx < nodes.length && stack_len < hash_stack.length
-    {
+        requires node_idx < nodes.length && stack_len < hash_stack.length {
         let start: u64 = nodes[node_idx].child_start as u64;
         let count: u64 = nodes[node_idx].child_len as u64;
         let header: u64 = hash_scalar_type(hash_mix_u64(hash_mix_u64(state, nodes[node_idx].identifier), count), nodes[node_idx].scalar_type);
@@ -1699,8 +1672,7 @@ public machine scalar_term_hash_into_slice(
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= hash_stack.length
         ensures result <= hash_stack.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -1736,8 +1708,7 @@ public machine scalar_term_hash_into_slice(
         end: u64
     ) -> u64
         requires position <= end && end <= projections.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> acc,
             true -> {
@@ -1762,8 +1733,7 @@ public machine scalar_term_hash_into_slice(
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= hash_stack.length
         ensures result <= hash_stack.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -1913,8 +1883,7 @@ public machine integer_math_cmp_into(
         remaining_steps: u64
     ) -> u8
         requires stack_len <= math_steps.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match $overflowed {
             true -> EXPR_CMP_ERROR,
             false ->
@@ -1981,8 +1950,7 @@ public machine integer_math_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_math_nodes.length && right_idx < right_math_nodes.length && stack_len < math_steps.length
-    {
+        requires left_idx < left_math_nodes.length && right_idx < right_math_nodes.length && stack_len < math_steps.length {
         let left_kind: u8 = left_math_nodes[left_idx].kind;
         let right_kind: u8 = right_math_nodes[right_idx].kind;
         let rank_ord: u8 = cmp_u64(integer_math_rank(left_kind) as u64, integer_math_rank(right_kind) as u64);
@@ -2303,8 +2271,7 @@ public machine integer_math_hash_into_slice(
         remaining_steps: u64
     ) -> u64
         requires stack_len <= math_hash_stack.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match remaining_steps == 0u64 || stack_len == 0u64 {
             true -> state,
             false -> {
@@ -2365,8 +2332,7 @@ public machine integer_math_hash_into_slice(
         stack_len: u64,
         next_steps: u64
     ) -> u64
-        requires node_idx < math_nodes.length && stack_len < math_hash_stack.length
-    {
+        requires node_idx < math_nodes.length && stack_len < math_hash_stack.length {
         let kind: u8 = math_nodes[node_idx].kind;
         let with_kind: u64 = hash_mix_u8(state, kind);
         match kind {
@@ -2615,8 +2581,7 @@ public machine clone_or_substitute_scalar_arena_into(
         limit: u64
     ) -> u8
         requires node_index <= limit && limit <= src_nodes.length && limit <= remap_nodes.length && limit <= mapped_flags.length
-        terminates by limit - node_index
-    {
+        terminates by limit - node_index {
         match node_index < limit {
             false -> |scalar_terms|::SCALAR_OK,
             true -> {
@@ -2698,8 +2663,7 @@ public machine clone_or_substitute_scalar_arena_into(
         replacement_dest_node: u16,
         node_index: u64
     ) -> u8
-        requires node_index < src_nodes.length && node_index < remap_nodes.length && node_index < mapped_flags.length
-    {
+        requires node_index < src_nodes.length && node_index < remap_nodes.length && node_index < mapped_flags.length {
         let original: |scalar_terms|::FullScalarNode = src_nodes[node_index];
         transition {
             enable_substitute && original.kind == |scalar_terms|::SCALAR_KIND_VALUE && original.identifier == replace_value_id -> {
@@ -2767,8 +2731,7 @@ public machine clone_or_substitute_scalar_arena_into(
         node_index: u64,
         rebuilt: |scalar_terms|::ScalarBuildResult
     ) -> u8
-        requires node_index < remap_nodes.length && node_index < mapped_flags.length
-    {
+        requires node_index < remap_nodes.length && node_index < mapped_flags.length {
         match rebuilt.status == |scalar_terms|::SCALAR_OK {
             true -> {
                 remap_nodes[node_index] = rebuilt.node_index;
@@ -2809,8 +2772,7 @@ public machine clone_or_substitute_scalar_arena_into(
         original: |scalar_terms|::FullScalarNode,
         node_index: u64
     ) -> u8
-        requires node_index < remap_nodes.length && node_index < mapped_flags.length
-    {
+        requires node_index < remap_nodes.length && node_index < mapped_flags.length {
         let dest_slot: u64 = $dst_node_len;
         match dest_slot >= dst_nodes.length || dest_slot > 65535u64 {
             true -> |scalar_terms|::SCALAR_ERR_CAPACITY,
@@ -2952,8 +2914,7 @@ public machine clone_or_substitute_scalar_arena_into(
         parent_index: u64
     )
         requires offset <= src.length && src.length <= dst.length
-        terminates by src.length - offset
-    {
+        terminates by src.length - offset {
         match offset < src.length {
             false -> {},
             true -> {
@@ -2972,8 +2933,7 @@ public machine clone_or_substitute_scalar_arena_into(
         parent_index: u64
     )
         requires offset <= src.length && src.length <= dst.length
-        terminates by src.length - offset
-    {
+        terminates by src.length - offset {
         match offset < src.length {
             false -> {},
             true -> {
@@ -2996,8 +2956,7 @@ public machine clone_or_substitute_scalar_arena_into(
         offset: u64
     )
         requires offset <= src.length && src.length <= dst.length
-        terminates by src.length - offset
-    {
+        terminates by src.length - offset {
         match offset < src.length {
             false -> {},
             true -> {
@@ -3137,8 +3096,7 @@ public machine normalize_scalar_arena_into(
             && limit <= eval_integers.length
             && limit <= eval_booleans.length
             && limit <= eval_magnitudes.length
-        terminates by limit - node_index
-    {
+        terminates by limit - node_index {
         match node_index < limit {
             false -> folded_count,
             true -> {
@@ -3212,8 +3170,7 @@ public machine normalize_scalar_arena_into(
             && limit <= nodes.length
             && node_index < eval_integers.length
             && node_index < eval_booleans.length
-            && node_index < eval_magnitudes.length
-    {
+            && node_index < eval_magnitudes.length {
         match kind != |scalar_terms|::SCALAR_KIND_INTEGER && eval_integers[node_index].some {
             true -> {
                 mutable literal: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
@@ -3277,8 +3234,7 @@ public machine normalize_scalar_arena_into(
         overflowed: @mutable bool,
         node_index: u64
     ) -> bool
-        requires node_index < limit && limit <= nodes.length
-    {
+        requires node_index < limit && limit <= nodes.length {
         let left_node: u16 = nodes[node_index].left_node;
         let right_node: u16 = nodes[node_index].right_node;
         let llen: u64 = clamp_u64(limb_len, limbs.length);

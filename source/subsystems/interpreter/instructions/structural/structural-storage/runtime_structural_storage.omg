@@ -81,8 +81,7 @@ machine lower_bound_identity_loop(
     requires lo <= count
     requires span <= count - lo
     ensures result <= count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -113,8 +112,7 @@ machine check_lent_overlap_loop(
     changed_seg1: u64
 ) -> u8
     requires lent_len <= lent.length && idx <= lent_len
-    terminates by lent_len - idx
-{
+    terminates by lent_len - idx {
     transition (idx >= lent_len) {
         true -> SS_OK,
         false -> {
@@ -148,8 +146,7 @@ public machine require_guest_storage_mutation(
     changed_seg0: u64,
     changed_seg1: u64
 ) -> u8
-    requires lent_len <= lent.length
-{
+    requires lent_len <= lent.length {
     transition (lent_len == 0u64) {
         true -> SS_OK,
         false -> {
@@ -182,8 +179,7 @@ machine invalidate_atoms_loop(
     acc: u64
 ) -> u64
     requires atom_len <= atoms.length && idx <= atom_len
-    terminates by atom_len - idx
-{
+    terminates by atom_len - idx {
     transition (idx >= atom_len) {
         true -> acc,
         false -> {
@@ -220,8 +216,7 @@ public machine invalidate_host_atoms(
     changed_seg0: u64,
     changed_seg1: u64
 ) -> u64
-    requires atom_len <= atoms.length
-{
+    requires atom_len <= atoms.length {
     transition (atom_len == 0u64) {
         true -> 0u64,
         false -> {
@@ -243,8 +238,7 @@ machine export_atom_scan_loop(
     saw_modified_ancestor: bool
 ) -> ExportAtomResult
     requires atom_len <= atoms.length && idx <= atom_len
-    terminates by atom_len - idx
-{
+    terminates by atom_len - idx {
     transition (idx >= atom_len) {
         true -> {
             transition (saw_modified_ancestor) {
@@ -316,8 +310,7 @@ public machine export_host_atom(
     val_seg0: u64,
     val_seg1: u64
 ) -> ExportAtomResult
-    requires atom_len <= atoms.length
-{
+    requires atom_len <= atoms.length {
     transition (atom_len == 0u64) {
         true -> ExportAtomResult {
                 status: SS_OK,
@@ -343,8 +336,7 @@ machine forward_atom_scan_loop(
     val_seg1: u64
 ) -> ExportAtomResult
     requires atom_len <= atoms.length && idx <= atom_len
-    terminates by atom_len - idx
-{
+    terminates by atom_len - idx {
     transition (idx >= atom_len) {
         true -> ExportAtomResult {
                 status: SS_OK,
@@ -385,8 +377,7 @@ public machine forward_host_atom(
     val_seg0: u64,
     val_seg1: u64
 ) -> ExportAtomResult
-    requires atom_len <= atoms.length
-{
+    requires atom_len <= atoms.length {
     transition (atom_len == 0u64) {
         true -> ExportAtomResult {
                 status: SS_OK,
@@ -453,8 +444,7 @@ machine lower_bound_place_loop(
     requires lo <= count
     requires span <= count - lo
     ensures result <= count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -483,8 +473,7 @@ machine contains_exact_place(
     target_seg0: u64,
     target_seg1: u64
 ) -> bool
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     let idx: u64 = lower_bound_place_loop(rows, count, 0u64, count, target_id, target_len, target_seg0, target_seg1);
     match idx < count {
         false -> false,
@@ -505,8 +494,7 @@ machine linear_place_prefix_loop(
     seg1: u64
 ) -> bool
     requires count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> false,
         false -> {
@@ -528,8 +516,7 @@ machine ancestor_prefix_lookup_loop(
     seg1: u64
 ) -> bool
     requires count <= rows.length && prefix_len <= 2u64
-    terminates by prefix_len
-{
+    terminates by prefix_len {
     let s0: u64 = match prefix_len >= 1u64 {
         true -> seg0,
         false -> 0u64
@@ -560,8 +547,7 @@ public machine has_place_prefix_in(
     seg0: u64,
     seg1: u64
 ) -> bool
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count == 0u64 || path_len > 2u64 {
         true -> false,
         false ->

@@ -104,8 +104,7 @@ machine arguments_match(
     remaining: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u32 = arguments.count -| remaining;
     let a: u64 = handle_at(arguments, index);
     let p: u64 = handle_at(formals, index);
@@ -266,8 +265,7 @@ machine clauses(
     index: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         index >= items.length || items[index].facts.count != 0 -> false,
@@ -399,6 +397,7 @@ machine literal_bound(
         }
     }
 }
+
 machine same_bounds(
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
@@ -406,8 +405,7 @@ machine same_bounds(
     actual: |rel|::PageHandleSpan,
     remaining: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let offset: u32 = required.count -| remaining;
     let first: u64 = handle_at(required, offset);
     let second: u64 = handle_at(actual, offset);
@@ -427,6 +425,7 @@ machine same_bounds(
         }
     }
 }
+
 machine requirements(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -438,8 +437,7 @@ machine requirements(
     remaining: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u32 = signatures.count -| remaining;
     let id: u64 = handle_at(signatures, index);
     transition {
@@ -508,8 +506,7 @@ machine member(
     remaining: u32,
     found: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u32 = members.count -| remaining;
     let id: u64 = handle_at(members, index);
     transition {
@@ -553,8 +550,7 @@ machine ceilings(
     remaining: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u32 = refinements.count -| remaining;
     let at: u64 = handle_at(refinements, index);
     transition {
@@ -593,8 +589,7 @@ machine check_axes(
     remaining: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u32 = clauses.count -| remaining;
     let id: u64 = handle_at(clauses, index);
     transition {

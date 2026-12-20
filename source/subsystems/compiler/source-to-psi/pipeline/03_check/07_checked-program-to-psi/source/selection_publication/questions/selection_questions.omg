@@ -27,20 +27,25 @@ public data BuildSiteKey [copy] {
 
 public data BuildSiteRow [copy] {
     key: BuildSiteKey;
+
     machine: u64;
+
     operation: u64;
     boundary: u64;
 }
 
 public data BuildSiteLookup [copy] {
     found: bool;
+
     machine: u64;
+
     operation: u64;
     boundary: u64;
 }
 
 public data CallOriginRow [copy] {
     machine: u64;
+
     site_id: u64;
     owner_symbol: u64;
     source_node: u64;
@@ -172,8 +177,7 @@ machine requirements_are_sorted_loop(
     requires row_count <= rows.length
     requires current_index > 0u64
     requires current_index <= row_count
-    terminates by row_count - current_index
-{
+    terminates by row_count - current_index {
     match current_index < row_count {
         false -> true,
         true ->
@@ -191,8 +195,7 @@ machine sift_down_requirements(
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -233,8 +236,7 @@ machine build_requirements_heap(
 )
     requires heap_length <= rows.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -250,8 +252,7 @@ machine extract_requirements_heap(
     heap_length: u64
 )
     requires heap_length <= rows.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -269,8 +270,7 @@ machine sort_requirements_heapsort(
     rows: @mutable [RequirementSelectionRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -291,8 +291,7 @@ machine dedup_and_verify_requirements_loop(
     requires write_count <= read_index
     requires write_count > 0u64
     ensures result.count <= row_count
-    terminates by row_count - read_index
-{
+    terminates by row_count - read_index {
     match read_index < row_count {
         false -> CanonicalizeOutcome { refusal_code: 0u64, count: write_count },
         true -> {
@@ -318,8 +317,7 @@ public machine canonicalize_requirement_selections(
     row_count: u64
 ) -> CanonicalizeOutcome
     requires row_count <= rows.length
-    ensures result.count <= row_count
-{
+    ensures result.count <= row_count {
     match row_count <= 1u64 {
         true -> CanonicalizeOutcome { refusal_code: 0u64, count: row_count },
         false -> {
@@ -342,8 +340,7 @@ machine lookup_requirement_loop(
 ) -> RequirementLookup
     requires low_index <= rows.length
     requires remaining_span <= rows.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> RequirementLookup { found: false, selection_digest: 0u64 },
         false -> {
@@ -382,8 +379,7 @@ public machine lookup_requirement_selection(
     required_contract: u64,
     implementation_machine: u64
 ) -> RequirementLookup
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     let target: RequirementSelectionRow = RequirementSelectionRow {
         caller_machine: caller_machine,
         required_contract: required_contract,
@@ -401,8 +397,7 @@ machine build_sites_are_sorted_loop(
     requires site_count <= sites.length
     requires current_index > 0u64
     requires current_index <= site_count
-    terminates by site_count - current_index
-{
+    terminates by site_count - current_index {
     match current_index < site_count {
         false -> true,
         true ->
@@ -420,8 +415,7 @@ machine sift_down_build_sites(
 )
     requires heap_length <= sites.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -462,8 +456,7 @@ machine build_build_sites_heap(
 )
     requires heap_length <= sites.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -479,8 +472,7 @@ machine extract_build_sites_heap(
     heap_length: u64
 )
     requires heap_length <= sites.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -498,8 +490,7 @@ machine sort_build_sites_heapsort(
     sites: @mutable [BuildSiteRow],
     site_count: u64
 )
-    requires site_count <= sites.length
-{
+    requires site_count <= sites.length {
     match site_count <= 1u64 {
         true -> {},
         false -> {
@@ -517,8 +508,7 @@ machine has_duplicate_build_site_loop(
     requires site_count <= sites.length
     requires current_index > 0u64
     requires current_index <= site_count
-    terminates by site_count - current_index
-{
+    terminates by site_count - current_index {
     match current_index < site_count {
         false -> false,
         true ->
@@ -533,8 +523,7 @@ public machine finalize_build_sites(
     sites: @mutable [BuildSiteRow],
     site_count: u64
 ) -> u64
-    requires site_count <= sites.length
-{
+    requires site_count <= sites.length {
     match site_count <= 1u64 {
         true -> 0u64,
         false -> {
@@ -560,8 +549,7 @@ machine lookup_build_site_loop(
 ) -> BuildSiteLookup
     requires low_index <= sites.length
     requires remaining_span <= sites.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> BuildSiteLookup { found: false, machine: 0u64, operation: 0u64, boundary: 0u64 },
         false -> {
@@ -603,8 +591,7 @@ public machine lookup_build_site(
     site_count: u64,
     target_key: BuildSiteKey
 ) -> BuildSiteLookup
-    requires site_count <= sites.length
-{
+    requires site_count <= sites.length {
     lookup_build_site_loop(sites, 0u64, site_count, target_key)
 }
 
@@ -616,8 +603,7 @@ machine call_origins_are_sorted_loop(
     requires origin_count <= origins.length
     requires current_index > 0u64
     requires current_index <= origin_count
-    terminates by origin_count - current_index
-{
+    terminates by origin_count - current_index {
     match current_index < origin_count {
         false -> true,
         true -> {
@@ -638,8 +624,7 @@ machine sift_down_call_origins(
 )
     requires heap_length <= origins.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -690,8 +675,7 @@ machine build_call_origins_heap(
 )
     requires heap_length <= origins.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -707,8 +691,7 @@ machine extract_call_origins_heap(
     heap_length: u64
 )
     requires heap_length <= origins.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -726,8 +709,7 @@ machine sort_call_origins_heapsort(
     origins: @mutable [CallOriginRow],
     origin_count: u64
 )
-    requires origin_count <= origins.length
-{
+    requires origin_count <= origins.length {
     match origin_count <= 1u64 {
         true -> {},
         false -> {
@@ -741,8 +723,7 @@ public machine sort_call_origins_guarded(
     origins: @mutable [CallOriginRow],
     origin_count: u64
 ) -> bool
-    requires origin_count <= origins.length
-{
+    requires origin_count <= origins.length {
     match origin_count <= 1u64 {
         true -> false,
         false ->
@@ -766,8 +747,7 @@ machine call_origin_partition_point_loop(
     requires low_index <= origins.length
     requires remaining_span <= origins.length - low_index
     ensures result <= origins.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -801,8 +781,7 @@ public machine lookup_unique_call_origin(
     machine_id: u64,
     site_id: u64
 ) -> UniqueCallOriginLookup
-    requires origin_count <= sorted_origins.length
-{
+    requires origin_count <= sorted_origins.length {
     let start_index: u64 = call_origin_partition_point_loop(sorted_origins, 0u64, origin_count, machine_id, site_id);
     match start_index < origin_count {
         false -> UniqueCallOriginLookup { status_code: 1u64, owner_symbol: 0u64, source_node: 0u64 },
@@ -838,8 +817,7 @@ machine cleanup_bindings_are_sorted_loop(
     requires binding_count <= bindings.length
     requires current_index > 0u64
     requires current_index <= binding_count
-    terminates by binding_count - current_index
-{
+    terminates by binding_count - current_index {
     match current_index < binding_count {
         false -> true,
         true ->
@@ -857,8 +835,7 @@ machine sift_down_cleanup_bindings(
 )
     requires heap_length <= bindings.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -899,8 +876,7 @@ machine build_cleanup_bindings_heap(
 )
     requires heap_length <= bindings.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -916,8 +892,7 @@ machine extract_cleanup_bindings_heap(
     heap_length: u64
 )
     requires heap_length <= bindings.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -935,8 +910,7 @@ machine sort_cleanup_bindings_heapsort(
     bindings: @mutable [CleanupBindingRow],
     binding_count: u64
 )
-    requires binding_count <= bindings.length
-{
+    requires binding_count <= bindings.length {
     match binding_count <= 1u64 {
         true -> {},
         false -> {
@@ -954,8 +928,7 @@ machine has_duplicate_cleanup_carrier_loop(
     requires binding_count <= bindings.length
     requires current_index > 0u64
     requires current_index <= binding_count
-    terminates by binding_count - current_index
-{
+    terminates by binding_count - current_index {
     match current_index < binding_count {
         false -> false,
         true ->
@@ -970,8 +943,7 @@ public machine finalize_cleanup_bindings(
     bindings: @mutable [CleanupBindingRow],
     binding_count: u64
 ) -> u64
-    requires binding_count <= bindings.length
-{
+    requires binding_count <= bindings.length {
     match binding_count <= 1u64 {
         true -> 0u64,
         false -> {
@@ -998,8 +970,7 @@ machine lookup_cleanup_binding_loop(
 ) -> CleanupLookup
     requires low_index <= bindings.length
     requires remaining_span <= bindings.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> CleanupLookup { status_code: 1u64, author: 0u64, question: 0u64 },
         false -> {
@@ -1045,8 +1016,7 @@ public machine verify_cleanup_binding(
     carrier: u64,
     expected_target: u64
 ) -> CleanupLookup
-    requires binding_count <= bindings.length
-{
+    requires binding_count <= bindings.length {
     lookup_cleanup_binding_loop(bindings, 0u64, binding_count, carrier, expected_target)
 }
 
@@ -1058,8 +1028,7 @@ machine component_heads_strictly_sorted_loop(
     requires head_count <= heads.length
     requires current_index > 0u64
     requires current_index <= head_count
-    terminates by head_count - current_index
-{
+    terminates by head_count - current_index {
     match current_index < head_count {
         false -> true,
         true ->
@@ -1074,8 +1043,7 @@ public machine validate_component_heads_strict_order(
     heads: @[ComponentHeadRow],
     head_count: u64
 ) -> bool
-    requires head_count <= heads.length
-{
+    requires head_count <= heads.length {
     match head_count <= 1u64 {
         true -> true,
         false -> component_heads_strictly_sorted_loop(heads, head_count, 1u64)
@@ -1090,8 +1058,7 @@ machine successor_edges_are_sorted_loop(
     requires edge_count <= edges.length
     requires current_index > 0u64
     requires current_index <= edge_count
-    terminates by edge_count - current_index
-{
+    terminates by edge_count - current_index {
     match current_index < edge_count {
         false -> true,
         true ->
@@ -1109,8 +1076,7 @@ machine sift_down_successor_edges(
 )
     requires heap_length <= edges.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -1151,8 +1117,7 @@ machine build_successor_edges_heap(
 )
     requires heap_length <= edges.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1168,8 +1133,7 @@ machine extract_successor_edges_heap(
     heap_length: u64
 )
     requires heap_length <= edges.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -1187,8 +1151,7 @@ machine sort_successor_edges_heapsort(
     edges: @mutable [SuccessorEdgeRow],
     edge_count: u64
 )
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     match edge_count <= 1u64 {
         true -> {},
         false -> {
@@ -1202,8 +1165,7 @@ public machine sort_successor_edges_guarded(
     edges: @mutable [SuccessorEdgeRow],
     edge_count: u64
 ) -> bool
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     match edge_count <= 1u64 {
         true -> false,
         false ->
@@ -1226,8 +1188,7 @@ machine lookup_successor_block_loop(
     requires low_index <= edges.length
     requires remaining_span <= edges.length - low_index
     ensures result <= edges.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> edges.length,
         false -> {
@@ -1267,8 +1228,7 @@ machine lookup_component_head_loop(
 ) -> FoldedTargetLookup
     requires low_index <= heads.length
     requires remaining_span <= heads.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> FoldedTargetLookup { found: false, head_block: 0u64, original_machine: 0u64 },
         false -> {
@@ -1312,8 +1272,7 @@ public machine resolve_folded_call_target(
     edge_id: u64
 ) -> FoldedTargetLookup
     requires edge_count <= sorted_edges.length
-    requires head_count <= sorted_heads.length
-{
+    requires head_count <= sorted_heads.length {
     let edge_index: u64 = lookup_successor_block_loop(sorted_edges, 0u64, edge_count, edge_id);
     match edge_index < edge_count {
         false -> FoldedTargetLookup { found: false, head_block: 0u64, original_machine: 0u64 },

@@ -251,8 +251,7 @@ machine single_def_loop(
     first_bad: bool
 ) -> SingleDefResult
     requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> {
             transition found_count == 0u32 {
@@ -303,8 +302,7 @@ machine local_slot_scan(
     idx: u64
 ) -> bool
     requires idx <= places.length
-    terminates by places.length - idx
-{
+    terminates by places.length - idx {
     transition idx >= places.length {
         true -> false,
         false -> {
@@ -379,8 +377,7 @@ machine fold_indexed_rows_loop(
 ) -> |cb|::OptU64
     requires span_start <= idx && idx <= span_end && span_end <= sorted_rows.length
     requires carrier_count <= carriers.length
-    terminates by span_end - idx
-{
+    terminates by span_end - idx {
     transition idx >= span_end {
         true -> |cb|::OptU64 { some: true, value: landed },
         false -> {
@@ -577,8 +574,7 @@ machine find_constraint_row_loop(
     idx: u64
 ) -> OptU32
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx >= rows.length {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
@@ -618,8 +614,7 @@ machine collect_two_uses_loop(
     op1_vreg: u32
 ) -> SourceResult
     requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> {
             transition count == 2u32 && op0_idx == 0u16 && op1_idx == 1u16 {
@@ -723,8 +718,7 @@ machine check_single_use0_constraint_loop(
     ok0: bool
 ) -> bool
     requires start <= idx && idx <= end && end <= cops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> count == 1u32 && ok0,
         false -> {
@@ -752,8 +746,7 @@ machine collect_single_use0_inst_loop(
     vreg: u32
 ) -> SourceResult
     requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> {
             transition count == 1u32 && op_idx == 0u16 {
@@ -961,8 +954,7 @@ machine registers_untouched_loop(
     output: u32
 ) -> u8
     requires start <= idx && idx <= end && end <= ops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> LF_OK,
         false -> {
@@ -1004,8 +996,7 @@ machine edge_bindings_preserve_loop(
     output: u32
 ) -> u8
     requires start <= idx && idx <= end && end <= bindings.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> LF_OK,
         false -> {
@@ -1040,8 +1031,7 @@ machine edge_payloads_preserve_loop(
     output: u32
 ) -> u8
     requires start <= idx && idx <= end && end <= payload_params.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> LF_OK,
         false -> {
@@ -1098,8 +1088,7 @@ machine edge_binds_param_uniquely_loop(
     arg_matches: bool
 ) -> bool
     requires start <= idx && idx <= end && end <= bindings.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> found_count == 1u32 && arg_matches,
         false -> {
@@ -1128,8 +1117,7 @@ machine pred_edges_bind_param_loop(
     expected_arg: u32
 ) -> bool
     requires start <= idx && idx <= end && end <= edges.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         false -> {
@@ -1171,8 +1159,7 @@ machine all_preds_bind_param_loop(
     requires
     blocks.length <= resolved_has.length &&
     blocks.length <= resolved_val.length
-    terminates by pred_end - idx
-{
+    terminates by pred_end - idx {
     transition idx >= pred_end {
         true -> true,
         false -> {
@@ -1229,8 +1216,7 @@ machine merged_parameter_loop(
     requires
     blocks.length <= resolved_has.length &&
     blocks.length <= resolved_val.length
-    terminates by vregs.length - vidx
-{
+    terminates by vregs.length - vidx {
     transition vidx >= vregs.length {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
@@ -1334,8 +1320,7 @@ machine candidate_accesses_loop(
     interfered: bool
 ) -> CandidateAccessesResult
     requires idx <= span_end && span_end <= sorted_rows.length
-    terminates by span_end - idx
-{
+    terminates by span_end - idx {
     transition idx >= span_end {
         true -> CandidateAccessesResult {
                 has_row: has_row,
@@ -1468,8 +1453,7 @@ machine scan_block_backwards_loop(
     rem: u64
 ) -> BlockBackScanResult
     requires block_insts_start <= insts.length && rem <= insts.length - block_insts_start
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> BlockBackScanResult {
                 status: LF_OK,
@@ -1627,8 +1611,7 @@ machine audit_head_tail_loop(
     end: u64
 ) -> u8
     requires idx <= end && end <= insts.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> LF_OK,
         false -> {
@@ -1814,8 +1797,7 @@ machine scan_pred_consensus_loop(
     cand: u32
 ) -> PredConsensus
     requires start <= idx && idx <= end && end <= csr_preds.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true ->
             PredConsensus {
@@ -1878,8 +1860,7 @@ machine phase1_sweep_loop(
     progressed: bool
 ) -> bool
     requires def_count <= deferred_blocks.length && idx <= def_count
-    terminates by def_count - idx
-{
+    terminates by def_count - idx {
     transition idx >= def_count {
         true -> progressed,
         false -> {
@@ -1964,8 +1945,7 @@ machine phase1_fixed_point(
     fuel: u64
 )
     requires def_count <= deferred_blocks.length && block_index < resolved_has.length
-    terminates by fuel
-{
+    terminates by fuel {
     transition fuel == 0u64 || resolved_has[block_index] {
         true -> {},
         false -> {
@@ -2007,8 +1987,7 @@ machine phase2_sweep_loop(
     blocks.length <= merged_has.length &&
     blocks.length <= merged_val.length &&
     blocks.length <= conflicted.length
-    terminates by def_count - idx
-{
+    terminates by def_count - idx {
     transition idx >= def_count {
         true -> progressed,
         false -> {
@@ -2248,8 +2227,7 @@ machine phase2_fixed_point(
     blocks.length <= merged_has.length &&
     blocks.length <= merged_val.length &&
     blocks.length <= conflicted.length
-    terminates by fuel
-{
+    terminates by fuel {
     transition fuel == 0u64 {
         true -> {},
         false -> {
@@ -2320,8 +2298,7 @@ machine push_matching_edges_loop(
 ) -> PushPredEdgesResult
     requires es <= idx && idx <= ee && ee <= edges.length
     requires crossed_len <= crossed.length
-    terminates by ee - idx
-{
+    terminates by ee - idx {
     transition idx >= ee {
         true -> PushPredEdgesResult { status: LF_OK, crossed_len: crossed_len, pending_len: 0u64 },
         false -> {
@@ -2371,8 +2348,7 @@ machine walk_predecessors_loop(
     requires ps <= idx && idx <= pe && pe <= csr_preds.length
     requires pending_len <= pending_block.length && pending_len <= pending_end.length
     requires crossed_len <= crossed.length
-    terminates by pe - idx
-{
+    terminates by pe - idx {
     transition idx >= pe {
         true -> PushPredEdgesResult {
                 status: LF_OK,
@@ -2546,8 +2522,7 @@ machine walk_cfg_backward_loop(
     requires walked_len <= walked.length && deferred_len <= deferred.length
     requires between_len <= between.length && crossed_len <= crossed.length
     requires pending_len <= pending_block.length && pending_len <= pending_end.length
-    terminates by fuel
-{
+    terminates by fuel {
     transition pending_len == 0u64 {
         true -> WalkCfgResult {
                 status: LF_OK,
@@ -2845,8 +2820,7 @@ machine mark_open_blocks_loop(
     open_arr: @mutable [bool]
 )
     requires def_count <= deferred.length && idx <= def_count
-    terminates by def_count - idx
-{
+    terminates by def_count - idx {
     transition idx >= def_count {
         true -> {},
         false -> {
@@ -2876,8 +2850,7 @@ machine check_crossed_edges_loop(
     output: u32
 ) -> u8
     requires crossed_len <= crossed.length && idx <= crossed_len
-    terminates by crossed_len - idx
-{
+    terminates by crossed_len - idx {
     transition idx >= crossed_len {
         true -> LF_OK,
         false -> {
@@ -2936,8 +2909,7 @@ machine check_inst_range_untouched_loop(
     output: u32
 ) -> u8
     requires idx <= end && end <= insts.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> LF_OK,
         false -> {
@@ -2962,8 +2934,7 @@ machine check_between_ranges_loop(
     output: u32
 ) -> u8
     requires between_len <= between.length && idx <= between_len
-    terminates by between_len - idx
-{
+    terminates by between_len - idx {
     transition idx >= between_len {
         true -> LF_OK,
         false -> {
@@ -3011,8 +2982,7 @@ machine check_walked_terminators_loop(
     output: u32
 ) -> u8
     requires walked_len <= walked.length && idx <= walked_len
-    terminates by walked_len - idx
-{
+    terminates by walked_len - idx {
     transition idx >= walked_len {
         true -> LF_OK,
         false -> {
@@ -3084,8 +3054,7 @@ machine copy_pred_slice_loop(
     requires src_start <= src_idx && src_idx <= src_end && src_end <= csr_preds.length
     requires dst_pos <= dst.length
     ensures result.pos <= dst.length
-    terminates by src_end - src_idx
-{
+    terminates by src_end - src_idx {
     transition src_idx >= src_end {
         true -> CopyPredResult { ok: true, pos: dst_pos },
         false -> {
@@ -3112,8 +3081,7 @@ machine build_deferred_pred_csr_loop(
 ) -> bool
     requires def_count <= deferred.length && idx <= def_count && def_count < def_pred_offsets.length
     requires cursor <= def_pred_blocks.length
-    terminates by def_count - idx
-{
+    terminates by def_count - idx {
     transition idx >= def_count {
         true -> {
             def_pred_offsets[def_count] = cursor;
@@ -3154,8 +3122,7 @@ machine zero_block_scratch(
         && count <= open_arr.length
         && count <= conflicted.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             visited[idx] = false;

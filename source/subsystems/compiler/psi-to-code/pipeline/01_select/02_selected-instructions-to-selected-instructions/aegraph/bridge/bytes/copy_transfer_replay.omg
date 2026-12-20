@@ -273,8 +273,7 @@ machine transfer_mixed_price_loop(
     acc: u32
 ) -> TransferPriceResult
     requires inst_index <= instructions.length
-    terminates by instructions.length - inst_index
-{
+    terminates by instructions.length - inst_index {
     match inst_index < instructions.length {
         false -> TransferPriceResult { status: XFER_STATUS_OK, total_bytes: acc },
         true -> {
@@ -303,8 +302,7 @@ machine check_effects_slice_loop(
     inst_index: u64
 ) -> u8
     requires inst_index <= rows.length
-    terminates by rows.length - inst_index
-{
+    terminates by rows.length - inst_index {
     match inst_index < rows.length {
         false -> XFER_STATUS_OK,
         true -> {
@@ -341,8 +339,7 @@ machine u32_in_prefix_loop(
     slot_index: u64
 ) -> bool
     requires slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     match slot_index < count && slot_index < values.length {
         false -> false,
         true ->
@@ -359,8 +356,7 @@ machine find_orig_by_dest_loop(
     inst_index: u64
 ) -> u64
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> original.length,
         true ->
@@ -377,8 +373,7 @@ machine any_later_reads_reg_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= retained.length
-    terminates by retained.length - inst_index
-{
+    terminates by retained.length - inst_index {
     match inst_index < retained.length {
         false -> false,
         true ->
@@ -395,8 +390,7 @@ machine orig_has_inst_id_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true ->
@@ -414,8 +408,7 @@ machine verify_identities_loop(
     seen_ids: @mutable [u32]
 ) -> u8
     requires inst_index <= retained.length
-    terminates by retained.length - inst_index
-{
+    terminates by retained.length - inst_index {
     match inst_index < retained.length {
         false -> XFER_STATUS_OK,
         true -> {
@@ -483,8 +476,7 @@ machine find_premise_bits_loop(
     out_bits: @mutable u64
 ) -> bool
     requires slot_index <= premises.length
-    terminates by premises.length - slot_index
-{
+    terminates by premises.length - slot_index {
     match slot_index < premises.length {
         false -> false,
         true ->
@@ -545,8 +537,7 @@ machine find_reg_in_slice_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     match slot_index < count && slot_index < regs.length {
         false -> count,
         true ->
@@ -564,8 +555,7 @@ machine find_expr_in_slice_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     match slot_index < count && slot_index < exprs.length {
         false -> count,
         true ->
@@ -618,8 +608,7 @@ machine count_internal_reads_loop(
     acc: u32
 ) -> u32
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> acc,
         true -> {
@@ -654,8 +643,7 @@ machine build_original_classes_loop(
     counts: @mutable TransferSliceCounts
 ) -> u8
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> XFER_STATUS_OK,
         true -> {
@@ -790,8 +778,7 @@ machine all_uses_are_dead_copies_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> true,
         true -> {
@@ -817,8 +804,7 @@ machine prune_dead_copy_sources_loop(
     write_index: u64
 ) -> u64
     requires read_index <= source_count && write_index <= read_index
-    terminates by source_count - read_index
-{
+    terminates by source_count - read_index {
     match read_index < source_count && read_index < source_regs.length && read_index < source_exprs.length {
         false -> write_index,
         true -> {
@@ -844,8 +830,7 @@ machine all_sources_in_classes_loop(
     slot_index: u64
 ) -> bool
     requires slot_index <= source_count
-    terminates by source_count - slot_index
-{
+    terminates by source_count - slot_index {
     match slot_index < source_count && slot_index < source_exprs.length {
         false -> true,
         true ->
@@ -863,8 +848,7 @@ machine find_first_output_for_root_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= output_count
-    terminates by output_count - slot_index
-{
+    terminates by output_count - slot_index {
     match slot_index < output_count && slot_index < output_roots.length {
         false -> output_count,
         true ->
@@ -884,8 +868,7 @@ machine last_read_in_original_loop(
     out_pos: @mutable u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> {
             $out_pos = best_pos;
@@ -906,8 +889,7 @@ machine count_outputs_before_pos_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= output_count
-    terminates by output_count - slot_index
-{
+    terminates by output_count - slot_index {
     match slot_index < output_count && slot_index < output_positions.length {
         false -> slot_index,
         true ->
@@ -934,8 +916,7 @@ machine scan_class_sources_loop(
     tied: @mutable bool
 )
     requires source_index <= source_count
-    terminates by source_count - source_index
-{
+    terminates by source_count - source_index {
     transition source_index < source_count && source_index < source_regs.length && source_index < source_exprs.length {
         true -> {
             match expr_equal(source_exprs[source_index], class_expr) {
@@ -994,8 +975,7 @@ machine any_original_zero_materialize_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= original.length
-    terminates by original.length - inst_index
-{
+    terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true ->
@@ -1023,8 +1003,7 @@ machine build_expected_actions_loop(
     expected_actions: @mutable [TransferExpectedAction]
 ) -> u8
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     match class_index < class_count && class_index < classes.length && class_index < expected_actions.length {
         false -> XFER_STATUS_OK,
         true -> {
@@ -1194,8 +1173,7 @@ machine clear_written_mask_loop(
     slot_index: u64
 )
     requires slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index < count && slot_index < mask.length {
         true -> {
             mask[slot_index] = false;
@@ -1213,8 +1191,7 @@ machine any_written_output_at_or_after_loop(
     slot_index: u64
 ) -> bool
     requires slot_index <= output_count
-    terminates by output_count - slot_index
-{
+    terminates by output_count - slot_index {
     match slot_index < output_count && slot_index < written_mask.length && slot_index < output_positions.length {
         false -> false,
         true ->
@@ -1269,8 +1246,7 @@ machine verify_retained_dataflow_loop(
     written_mask: @mutable [bool]
 ) -> u8
     requires inst_index <= retained.length
-    terminates by retained.length - inst_index
-{
+    terminates by retained.length - inst_index {
     match inst_index < retained.length {
         false -> XFER_STATUS_OK,
         true -> {
@@ -1380,8 +1356,7 @@ machine any_retained_uses_loop(
     inst_index: u64
 ) -> bool
     requires inst_index <= retained.length
-    terminates by retained.length - inst_index
-{
+    terminates by retained.length - inst_index {
     match inst_index < retained.length {
         false -> false,
         true ->
@@ -1683,8 +1658,7 @@ machine copy_source(
     register_id: u32
 ) -> TransferExpr
     requires remaining <= rows.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> TransferExpr { kind: EXPR_INPUT, val0: register_id as u64, val1: 0u32 },
         false -> {
@@ -1711,8 +1685,7 @@ machine check_copy_destinations(
     position: u64
 ) -> bool
     requires position <= rows.length
-    terminates by rows.length - position
-{
+    terminates by rows.length - position {
     match position < rows.length {
         false -> true,
         true -> {

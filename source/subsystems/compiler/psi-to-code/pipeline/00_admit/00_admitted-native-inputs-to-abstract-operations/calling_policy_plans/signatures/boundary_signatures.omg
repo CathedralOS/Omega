@@ -142,22 +142,19 @@ public machine empty_opaque_path(
 machine path_summary_error(
     status: u32
 ) -> BoundaryShapePathSummary
-    ensures result.path_len == 0u64
-{
+    ensures result.path_len == 0u64 {
     BoundaryShapePathSummary { path_len: 0u64, status: status, found: false }
 }
 
 machine path_summary_not_found(
 ) -> BoundaryShapePathSummary
-    ensures result.path_len == 0u64
-{
+    ensures result.path_len == 0u64 {
     BoundaryShapePathSummary { path_len: 0u64, status: OPAQUE_MOVE_OK, found: false }
 }
 
 machine path_summary_found_empty(
 ) -> BoundaryShapePathSummary
-    ensures result.path_len == 0u64
-{
+    ensures result.path_len == 0u64 {
     BoundaryShapePathSummary { path_len: 0u64, status: OPAQUE_MOVE_OK, found: true }
 }
 
@@ -180,8 +177,7 @@ machine zero_u8_slice_loop(
     idx: u64
 )
     requires idx <= count && count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = 0u8;
@@ -197,8 +193,7 @@ machine zero_bool_slice_loop(
     idx: u64
 )
     requires idx <= count && count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = false;
@@ -215,8 +210,7 @@ machine copy_path_elements_loop(
     idx: u64
 )
     requires idx <= len && len <= src.length && len <= dst.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             dst[idx] = src[idx];
@@ -303,8 +297,7 @@ machine boundary_shape_path_dfs_into(
     requires saved_path_len <= out_path.length
     requires rem_nodes <= 65536u64 && rem_work <= 1000000000u64
     ensures result.path_len <= out_path.length
-    terminates by 65537u64 * rem_nodes + rem_work
-{
+    terminates by 65537u64 * rem_nodes + rem_work {
     transition sp == 0u64 {
         true -> BoundaryShapePathSummary {
                 path_len: saved_path_len,
@@ -560,8 +553,7 @@ public machine boundary_shape_path_into(
     out_path: @mutable [OpaquePathElement],
     node_state: @mutable [u8]
 ) -> BoundaryShapePathSummary
-    ensures result.path_len <= out_path.length
-{
+    ensures result.path_len <= out_path.length {
     let root_u64: u64 = root as u64;
     let target_u64: u64 = target as u64;
     transition {
@@ -693,8 +685,7 @@ machine has_prior_identity_loop(
     target_identity: u64
 ) -> bool
     requires limit <= params.length && scan <= limit
-    terminates by limit - scan
-{
+    terminates by limit - scan {
     transition scan < limit {
         true -> {
             transition params[scan].identity == target_identity {
@@ -718,8 +709,7 @@ machine build_projection_into_loop(
     dispatch_native_ordinal: u64
 ) -> NativeCallProjectionOutcome
     requires semantic_parameter_count <= seen_formals.length && ordinal <= params.length && seen_count <= ordinal
-    terminates by params.length - ordinal
-{
+    terminates by params.length - ordinal {
     transition ordinal < params.length {
         false -> {
             transition seen_count != semantic_parameter_count {
@@ -923,8 +913,7 @@ machine scan_parameters_for_opaque_into_loop(
 ) -> ParameterOccurrenceSummary
     requires idx <= parameters.length && acc.carrying_count <= 2u64 && acc.carrying_path_len <= out_path.length
     ensures result.carrying_path_len <= out_path.length
-    terminates by parameters.length - idx
-{
+    terminates by parameters.length - idx {
     transition idx < parameters.length {
         false -> acc,
         true -> {
@@ -1030,8 +1019,7 @@ machine find_matching_native_param_loop(
     acc: NativeParamMatchScan
 ) -> NativeParamMatchScan
     requires idx <= native_parameters.length && acc.matching_count <= 2u64
-    terminates by native_parameters.length - idx
-{
+    terminates by native_parameters.length - idx {
     transition idx < native_parameters.length {
         false -> acc,
         true -> {
@@ -1061,8 +1049,7 @@ machine find_matching_native_param_loop(
 machine movement_summary_error(
     status: u32
 ) -> OpaqueMovementSummary
-    ensures result.path_len == 0u64
-{
+    ensures result.path_len == 0u64 {
     OpaqueMovementSummary {
         wire_ordinal: 0u64,
         path_len: 0u64,
@@ -1094,8 +1081,7 @@ public machine resolve_opaque_representation_movement_into(
     node_state: @mutable [u8],
     seen_formals_scratch: @mutable [bool]
 ) -> OpaqueMovementSummary
-    ensures result.path_len <= out_path.length
-{
+    ensures result.path_len <= out_path.length {
     let init_scan: ParameterOccurrenceSummary = ParameterOccurrenceSummary {
         carrying_count: 0u64,
         carrying_path_len: 0u64,
@@ -1275,8 +1261,7 @@ machine validate_opaque_movements_into_loop(
     seen_formals_scratch: @mutable [bool]
 ) -> u32
     requires idx <= opaque_shape_roots.length
-    terminates by opaque_shape_roots.length - idx
-{
+    terminates by opaque_shape_roots.length - idx {
     transition idx < opaque_shape_roots.length {
         false -> OPAQUE_MOVE_OK,
         true -> {

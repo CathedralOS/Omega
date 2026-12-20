@@ -8,16 +8,14 @@ public trait HostedUnitEntryTests {
 }
 
 public machine run_hosted_unit_entry_test<const Test: HostedUnitEntryTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -31,8 +29,7 @@ machine put_u16_le(
     off: u64,
     val: u16
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match off <= 0xffffffffffffffffu64 - 2u64 {
         true -> {},
         false -> {
@@ -54,8 +51,7 @@ machine put_u32_le(
     off: u64,
     val: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match off <= 0xffffffffffffffffu64 - 4u64 {
         true -> {},
         false -> {
@@ -79,8 +75,7 @@ machine put_u64_le(
     off: u64,
     val: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let lo: u32 = (val & 0xffffffffu64) as u32;
     let hi: u32 = ((val >> 32u64) & 0xffffffffu64) as u32;
     put_u32_le(buf, off, lo);
@@ -95,8 +90,7 @@ machine put_u64_le(
 
 public machine test_surface_stack_and_region_checks()
     satisfies HostedUnitEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s1: |hue|::U64Result = |hue|::unit_entry_surface(|hue|::TARGET_MACOS_ARM64);
     assert_true(s1.ok && s1.value == |hue|::SURFACE_DARWIN_UNIT);
 
@@ -156,8 +150,7 @@ public machine test_surface_stack_and_region_checks()
 
 public machine test_pe_elf_macho_and_x86_owned_entry_checks()
     satisfies HostedUnitEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. PE32+ x64 minimal valid image.
     mutable pe: [u8; 256];
     pe[0] = 77u8;
@@ -277,8 +270,7 @@ public machine test_pe_elf_macho_and_x86_owned_entry_checks()
 
 public machine test_fail_closed_targets_and_binary_header_bounds()
     satisfies HostedUnitEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsupported or unknown target rejected by call_overhead_checked and compute_owned_stack_bytes.
     assert_true(!|hue|::call_overhead_checked(|hue|::TARGET_UNSUPPORTED).ok);
     assert_true(!|hue|::call_overhead_checked(99u64).ok);
@@ -337,8 +329,7 @@ public machine test_fail_closed_targets_and_binary_header_bounds()
 
 public machine test_unique_compiler_region_soa()
     satisfies HostedUnitEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let origins: [u8; 4] = [1u8, 0u8, 1u8, 1u8];
     let offsets: [u64; 4] = [0u64, 16u64, 16u64, 64u64];
     let byte_counts: [u64; 4] = [16u64, 20u64, 20u64, 8u64];

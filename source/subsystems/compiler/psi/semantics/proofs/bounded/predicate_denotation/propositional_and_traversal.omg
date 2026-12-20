@@ -129,8 +129,7 @@ machine roster_record_checked(
 ) -> RosterRecordResult
     requires indices.length == props.length
     requires count <= indices.length
-    ensures result.count <= indices.length
-{
+    ensures result.count <= indices.length {
     scan_checked(indices, props, count, index, prop_id, 0u64)
 
     machine scan_checked(
@@ -145,8 +144,7 @@ machine roster_record_checked(
         requires count <= indices.length
         requires i <= count
         ensures result.count <= indices.length
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true ->
                 match indices[i] == index && props[i] == prop_id {
@@ -176,8 +174,7 @@ public machine roster_record(
 ) -> u64
     requires indices.length == props.length
     requires count <= indices.length
-    ensures result <= indices.length
-{
+    ensures result <= indices.length {
     let rec: RosterRecordResult = roster_record_checked(indices, props, count, index, prop_id);
     rec.count
 }
@@ -193,8 +190,7 @@ public machine prop_eq_slice(
     rhs_stack: @mutable [u32],
     max_steps: u64
 ) -> bool
-    requires lhs_stack.length == rhs_stack.length
-{
+    requires lhs_stack.length == rhs_stack.length {
     match lhs_stack.length == 0u64 {
         true -> false,
         _ -> {
@@ -220,8 +216,7 @@ public machine prop_eq_slice(
         requires len <= prop_children.length - astart && len <= prop_children.length - bstart
         requires idx <= len
         ensures result.sp <= lhs_stack.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true ->
                 match sp < lhs_stack.length {
@@ -246,8 +241,7 @@ public machine prop_eq_slice(
     ) -> bool
         requires lhs_stack.length == rhs_stack.length
         requires sp <= lhs_stack.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition sp > 0u64 && remaining_steps > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
@@ -365,8 +359,7 @@ machine check_conjuncts_loop(
     requires len <= prop_children.length - estart && len <= proof_children.length - cstart
     requires i <= len
     requires prop_lhs_stack.length == prop_rhs_stack.length
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let child_node: u64 = proof_children[cstart + i] as u64;
@@ -416,8 +409,7 @@ machine check_branches_loop(
     requires len <= proof_children.length - bstart
     requires i <= len
     requires prop_lhs_stack.length == prop_rhs_stack.length
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let bnode: u64 = proof_children[bstart + i] as u64;
@@ -474,8 +466,7 @@ machine check_step_locally(
     requires ax_idx.length == ax_prop.length && ax_count <= ax_idx.length
     requires local_count <= local.length
     requires prop_lhs_stack.length == prop_rhs_stack.length
-    ensures result.ambient_count <= amb_idx.length && result.axiom_count <= ax_idx.length
-{
+    ensures result.ambient_count <= amb_idx.length && result.axiom_count <= ax_idx.length {
     let nid: u64 = node_id as u64;
     match nid >= steps.length {
         true -> LocalCheckOutcome {
@@ -916,8 +907,7 @@ machine zero_memo(
 )
     requires count <= verified_global.length && count <= verified_scope.length
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             verified_global[i] = false;
@@ -959,8 +949,7 @@ public machine verify_proof_dag_slice(
 ) -> TraversalAcceptance
     requires amb_idx.length == amb_prop.length
     requires ax_idx.length == ax_prop.length
-    requires prop_lhs_stack.length == prop_rhs_stack.length
-{
+    requires prop_lhs_stack.length == prop_rhs_stack.length {
     match verified_global.length < steps.length || verified_scope.length < steps.length || scope_stack.length == 0u64 || uses_local_stack.length == 0u64
             || pending.length == 0u64 {
         true -> fail(TRAV_ERR_STACK_OVERFLOW, 0u64, 0u64, 0u64, 0u64, 0u64),
@@ -1067,8 +1056,7 @@ public machine verify_proof_dag_slice(
         requires uses_local_depth >= 1u64 && uses_local_depth <= uses_local_stack.length
         requires sp <= pending.length
         requires prop_lhs_stack.length == prop_rhs_stack.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition sp > 0u64 && remaining_steps > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
@@ -2144,8 +2132,7 @@ public machine verify_proof_dag(
     semantic_axioms: @[u32],
     root_node: u32
 ) -> TraversalAcceptance
-    requires steps.length <= MAX_PROOF_NODES
-{
+    requires steps.length <= MAX_PROOF_NODES {
     mutable amb_idx: [u32; 32];
     mutable amb_prop: [u32; 32];
     mutable ax_idx: [u32; 32];

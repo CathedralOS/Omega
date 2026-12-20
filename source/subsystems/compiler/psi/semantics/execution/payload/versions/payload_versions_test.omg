@@ -10,8 +10,7 @@ public trait PsiSemanticsPayloadVersionsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine scalar_capture_dataflow_test()
     satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG: 0 (source) -> 1 (no def) -> 2 (obs); also edge 0 -> 2 directly
     let steps: [|ver|::CaptureStepRow; 3] = [
         |ver|::CaptureStepRow {
@@ -129,8 +127,7 @@ public machine scalar_capture_dataflow_test()
 
 public machine version_flow_modes_test()
     satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Steps: 0 (modifies_home = true) -> 1 (clean) -> 2 (obs)
     let steps: [|ver|::VersionStepRow; 3] = [
         |ver|::VersionStepRow { modifies_home: true, edge_start: 0u64, edge_len: 1u64 },
@@ -188,8 +185,7 @@ public machine version_flow_modes_test()
 
 public machine scalar_captures_arrivals_and_transfers_test()
     satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|cap|::ValueTypeEntry; 2] = [
         |cap|::ValueTypeEntry { value_id: 10u64, scalar_type_tag: 1u64 },
         |cap|::ValueTypeEntry { value_id: 20u64, scalar_type_tag: 2u64 }
@@ -222,8 +218,7 @@ public machine scalar_captures_arrivals_and_transfers_test()
 
 public machine dense_version_flow_and_entry_fast_path_test()
     satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Entry fast-path verdict (`#20047`).
     assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, false, false, false, true) == |ver|::ENTRY_FAST_PATH_PRESERVED);
     assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, false, false, false, false) == |ver|::ENTRY_FAST_PATH_ABSENT);
@@ -323,8 +318,7 @@ public machine dense_version_flow_and_entry_fast_path_test()
 
 public machine test_wired_all_payload_versions_entrypoints()
     satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entrypoints|::payload_versions_classify_resident_value_transfer(false, false, false) == |cap|::TRANSFER_NONE);
     assert_true(|entrypoints|::payload_versions_classify_resident_value_transfer(true, false, false) == |cap|::TRANSFER_COMPLETE);
     assert_true(|entrypoints|::payload_versions_classify_resident_value_transfer(true, false, true) == |cap|::TRANSFER_UNRESOLVED_ADDR);

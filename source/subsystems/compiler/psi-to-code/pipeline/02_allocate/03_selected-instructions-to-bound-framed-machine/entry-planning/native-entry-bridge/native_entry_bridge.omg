@@ -207,8 +207,7 @@ machine stack_touches_u32(
     frame_bytes: u32,
     commit_granule: u64
 ) -> u32
-    requires commit_granule > 0u64
-{
+    requires commit_granule > 0u64 {
     let fb_u64: u64 = frame_bytes as u64;
     let touches_u64: u64 = match fb_u64 > commit_granule {
         false -> 0u64,
@@ -234,8 +233,7 @@ machine scan_params_step(
     requires end <= inbound_params.length
     requires end <= joins.length
     requires cursor_idx <= end
-    terminates by end - cursor_idx
-{
+    terminates by end - cursor_idx {
     match cursor_idx < end {
         false ->
             ParamScanResult {
@@ -374,8 +372,7 @@ machine alloc_snapshots_step(
     requires end <= joins.length
     requires cursor_idx <= end
     requires desc_count <= cursor_idx
-    terminates by end - cursor_idx
-{
+    terminates by end - cursor_idx {
     match cursor_idx < end {
         false -> SnapshotAllocResult {
                 status: |pr|::NEB_OK,
@@ -477,8 +474,7 @@ machine alloc_preserved_step(
 ) -> PreservedScanResult
     requires reg_id <= 64u64
     requires count <= preserved_out.length
-    terminates by 64u64 - reg_id
-{
+    terminates by 64u64 - reg_id {
     match reg_id < 64u64 {
         false -> PreservedScanResult { status: |pr|::NEB_OK, cursor: frame_cursor, count: count },
         true -> {
@@ -573,8 +569,7 @@ machine emit_preserved_saves_step(
 ) -> EmitOpResult
     requires end <= preserved.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> EmitOpResult { status: |pr|::NEB_OK, op_count: op_count },
         true -> {
@@ -606,8 +601,7 @@ machine emit_preserved_restores_step(
     op_count: u64
 ) -> EmitOpResult
     requires remaining <= preserved.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> EmitOpResult { status: |pr|::NEB_OK, op_count: op_count },
         false -> {
@@ -643,8 +637,7 @@ public machine plan_native_entry_bridge(
 ) -> BridgePlanResult
     requires param_count <= internal_params.length
     requires param_count <= inbound_params.length
-    requires param_count <= joins.length
-{
+    requires param_count <= joins.length {
     let proto: |pr|::EntryProtocolResult = |pr|::select_entry_protocol(
         req.arch,
         req.inbound_control,
@@ -742,8 +735,7 @@ machine plan_ordinary_tail(
     after_snaps: u32,
     ops_out: @mutable [BridgeOpRow]
 ) -> BridgePlanResult
-    requires req.stack_commit_granule > 0u64
-{
+    requires req.stack_commit_granule > 0u64 {
     let c_res: |pr|::CheckedU32 = match req.internal_has_result {
         false -> |pr|::CheckedU32 { ok: true, value: after_snaps },
         true -> {
@@ -976,8 +968,7 @@ machine emit_push_saved_gprs_step(
     op_count: u64
 ) -> EmitOpResult
     requires cursor <= 15u64
-    terminates by 15u64 - cursor
-{
+    terminates by 15u64 - cursor {
     match cursor < 15u64 {
         false -> EmitOpResult { status: |pr|::NEB_OK, op_count: op_count },
         true -> {
@@ -1007,8 +998,7 @@ machine emit_pop_saved_gprs_step(
     op_count: u64
 ) -> EmitOpResult
     requires remaining <= 15u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> EmitOpResult { status: |pr|::NEB_OK, op_count: op_count },
         false -> {
@@ -1042,8 +1032,7 @@ machine emit_arrival_gprs_step(
     op_count: u64
 ) -> EmitOpResult
     requires frame_idx <= 15u64
-    terminates by 15u64 - frame_idx
-{
+    terminates by 15u64 - frame_idx {
     match frame_idx < 15u64 {
         false -> EmitOpResult { status: |pr|::NEB_OK, op_count: op_count },
         true -> {
@@ -1100,8 +1089,7 @@ machine emit_arrival_hw_words_step(
     op_count: u64
 ) -> EmitOpResult
     requires word_idx <= 5u64
-    terminates by 5u64 - word_idx
-{
+    terminates by 5u64 - word_idx {
     match word_idx < 5u64 {
         false -> EmitOpResult { status: |pr|::NEB_OK, op_count: op_count },
         true -> {
@@ -1228,8 +1216,7 @@ machine plan_installed_active_body(
     scr: |pr|::ScratchPairResult,
     ops_out: @mutable [BridgeOpRow]
 ) -> BridgePlanResult
-    requires req.stack_commit_granule > 0u64
-{
+    requires req.stack_commit_granule > 0u64 {
     let base_cur: u32 = req.internal_shadow_bytes as u32;
     let copy_end: |pr|::CheckedU32 = match dst_param.is_indirect && dst_param.has_copy_offset {
         false -> |pr|::CheckedU32 { ok: true, value: base_cur },

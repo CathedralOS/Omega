@@ -114,8 +114,7 @@ machine scan_raw_resident_cells(
     cell_count: u64
 ) -> u32
     requires cell_index <= cell_count
-    terminates by cell_count - cell_index
-{
+    terminates by cell_count - cell_index {
     match cell_index == cell_count {
         true -> RESIDENCE_OK,
         false ->
@@ -154,8 +153,7 @@ machine segments_match_prefix(
     prefix_length: u64
 ) -> bool
     requires compared_count <= prefix_length
-    terminates by prefix_length - compared_count
-{
+    terminates by prefix_length - compared_count {
     match compared_count == prefix_length {
         true -> true,
         false ->
@@ -190,8 +188,7 @@ machine scan_enclosing_original_roots(
     best_path_length: u64
 ) -> RootSelectionResult
     requires entry_index <= root_count
-    terminates by root_count - entry_index
-{
+    terminates by root_count - entry_index {
     match entry_index == root_count || entry_index >= roots.length {
         true -> RootSelectionResult {
                 found: best_found,
@@ -318,8 +315,7 @@ machine active_types_contain(
     candidate_type_id: u64
 ) -> bool
     requires active_index <= active_count
-    terminates by active_count - active_index
-{
+    terminates by active_count - active_index {
     match active_index == active_count || active_index >= active_type_ids.length {
         true -> false,
         false ->
@@ -742,8 +738,7 @@ public machine validate_prepare_original_storage_responses(
         index: u64
     ) -> u32
         requires index <= requests.length
-        terminates by requests.length - index
-    {
+        terminates by requests.length - index {
         transition index < requests.length {
             false -> RESIDENCE_OK,
             true -> {
@@ -776,8 +771,7 @@ public machine validate_prepare_original_storage_responses(
         index: u64
     ) -> u32
         requires limit <= table.length && index <= limit
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             false -> RESIDENCE_OK,
             true -> {
@@ -800,8 +794,7 @@ public machine validate_prepare_original_storage_responses(
         index: u64
     ) -> u32
         requires index <= staged_raw_cells.length
-        terminates by staged_raw_cells.length - index
-    {
+        terminates by staged_raw_cells.length - index {
         transition index < staged_raw_cells.length {
             false -> RESIDENCE_OK,
             true -> {
@@ -837,8 +830,7 @@ public machine validate_original_storage_roots_batch(
         index: u64
     ) -> u32
         requires limit <= table.length && index <= limit
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             false -> RESIDENCE_OK,
             true -> {
@@ -872,8 +864,7 @@ public machine validate_original_storage_roots_batch(
         index: u64
     ) -> u32
         requires index <= staged_roots.length
-        terminates by staged_roots.length - index
-    {
+        terminates by staged_roots.length - index {
         transition index < staged_roots.length {
             false -> RESIDENCE_OK,
             true -> {
@@ -914,8 +905,7 @@ public machine validate_original_loan_buffer_attachments(
         index: u64
     ) -> u64
         requires index <= buffer_argument_indices.length
-        terminates by buffer_argument_indices.length - index
-    {
+        terminates by buffer_argument_indices.length - index {
         transition index < buffer_argument_indices.length {
             false -> buffer_argument_indices.length,
             true ->
@@ -934,8 +924,7 @@ public machine validate_original_loan_buffer_attachments(
         attached_count: u64
     ) -> LoanAttachmentResult
         requires index <= requests.length && attached_count <= out_attached_buffers.length
-        terminates by requests.length - index
-    {
+        terminates by requests.length - index {
         transition index < requests.length {
             false -> LoanAttachmentResult { status: RESIDENCE_OK, attached_count: attached_count },
             true -> {

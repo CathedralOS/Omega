@@ -209,8 +209,7 @@ machine aligned_strict_loop(
     idx: u64
 ) -> bool
     requires selected.length == layout.length && selected.length == protocol.length && idx <= selected.length
-    terminates by selected.length - idx
-{
+    terminates by selected.length - idx {
     transition idx < selected.length {
         true -> {
             let m: u64 = selected[idx];
@@ -514,8 +513,7 @@ machine copy_bytes_loop(
     idx: u64
 ) -> bool
     requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             dst[dst_start + idx] = src[src_start + idx];
@@ -538,8 +536,7 @@ machine emit_instructions_loop(
     out_span_pos: u64
 ) -> EmitSummary
     requires idx <= rows.length && idx <= origins.length && out_byte_pos <= out_bytes.length && out_span_pos <= out_spans.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && idx < rows.length && idx < origins.length {
         true -> {
             let row: ResolvedFormRow = rows[idx];
@@ -660,8 +657,7 @@ machine emit_blocks_loop(
     requires b_idx <=
     blocks.length && out_byte_pos <= out_bytes.length && out_span_pos <= out_spans.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     transition b_idx < blocks.length {
         true -> {
             let blk: BlockLayoutRow = blocks[b_idx];
@@ -784,8 +780,7 @@ machine bytes_equal_loop(
     idx: u64
 ) -> bool
     requires a_off <= a.length && len <= a.length - a_off && b_off <= b.length && len <= b.length - b_off && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true ->
             match a[a_off + idx] == b[b_off + idx] {
@@ -925,8 +920,7 @@ machine validate_spans_loop(
     offset: u64
 ) -> u8
     requires idx <= rows.length && rows.length == origins.length && rows.length == spans.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true -> {
             let row: ResolvedFormRow = rows[idx];
@@ -974,8 +968,7 @@ machine block_origin_ids_sorted_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= block_ids.length
-    terminates by block_ids.length - idx
-{
+    terminates by block_ids.length - idx {
     match idx < block_ids.length {
         false -> true,
         true ->
@@ -1004,8 +997,7 @@ machine lower_bound_block_origin_id(
     requires lo <= block_ids.length
     requires len <= block_ids.length - lo
     ensures result <= block_ids.length
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> lo,
         false -> {
@@ -1031,8 +1023,7 @@ machine find_block_origin_linear(
 ) -> u64
     requires idx <= block_ids.length
     ensures result <= block_ids.length
-    terminates by block_ids.length - idx
-{
+    terminates by block_ids.length - idx {
     match idx < block_ids.length {
         false -> block_ids.length,
         true ->
@@ -1052,8 +1043,7 @@ public machine lookup_block_origin_index(
     target_id: u32,
     is_sorted: bool
 ) -> u64
-    ensures result <= block_ids.length
-{
+    ensures result <= block_ids.length {
     match hint_index < block_ids.length && block_ids[hint_index] == target_id {
         true -> hint_index,
         false ->

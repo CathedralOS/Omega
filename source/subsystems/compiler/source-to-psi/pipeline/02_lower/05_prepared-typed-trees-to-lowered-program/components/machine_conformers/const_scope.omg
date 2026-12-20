@@ -54,8 +54,7 @@ public machine has_invalid_or_dup_symbol_loop(
     strictly_sorted: bool
 ) -> u64
     requires idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     match idx >= binders.length {
         true ->
             match strictly_sorted {
@@ -81,8 +80,7 @@ public machine any_duplicate_pair_inner(
     idx: u64
 ) -> bool
     requires idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     match idx >= binders.length {
         true -> false,
         false ->
@@ -98,8 +96,7 @@ public machine any_duplicate_pair_loop(
     idx: u64
 ) -> bool
     requires idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     match idx >= binders.length {
         true -> false,
         false ->
@@ -174,8 +171,7 @@ public machine validate_const_binders_with_scratch(
         idx: u64
     )
         requires binders.length <= dst.length && idx <= binders.length
-        terminates by binders.length - idx
-    {
+        terminates by binders.length - idx {
         transition idx < binders.length {
             false -> {},
             true -> {
@@ -191,8 +187,7 @@ public machine validate_const_binders_with_scratch(
         end: u64
     )
         requires root < end && end <= arr.length
-        terminates by end - root
-    {
+        terminates by end - root {
         let remaining_after_root: u64 = (end - root) - 1u64;
         transition root < remaining_after_root {
             false -> {},
@@ -228,8 +223,7 @@ public machine validate_const_binders_with_scratch(
         remaining: u64
     )
         requires len <= arr.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -245,8 +239,7 @@ public machine validate_const_binders_with_scratch(
         end: u64
     )
         requires end <= arr.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             false -> {},
             true -> {
@@ -266,8 +259,7 @@ public machine validate_const_binders_with_scratch(
         idx: u64
     ) -> bool
         requires len <= arr.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> false,
             true ->
@@ -287,8 +279,7 @@ public machine count_formal_value_ids_loop(
     requires idx <= formals.length
     requires acc <= idx
     terminates by formals.length - idx
-    ensures result <= formals.length
-{
+    ensures result <= formals.length {
     match idx >= formals.length {
         true -> acc,
         false -> {
@@ -312,8 +303,7 @@ public machine emit_const_bindings_loop(
     requires idx <= binders.length
     requires out_count <= out.length
     terminates by binders.length - idx
-    ensures result.binding_count <= out.length
-{
+    ensures result.binding_count <= out.length {
     let max_u64: u64 = 18446744073709551615u64;
     match idx >= binders.length {
         true -> ConstPrepareResult {
@@ -373,8 +363,7 @@ public machine prepare_const_scope(
     has_declared_result: bool,
     out: @mutable [ConstBindingOut]
 ) -> ConstPrepareResult
-    ensures result.binding_count <= out.length
-{
+    ensures result.binding_count <= out.length {
     match validate_const_binders(binders) != CS_OK {
         true -> ConstPrepareResult {
                 status: CS_FOREIGN,
@@ -437,8 +426,7 @@ public machine find_eq_by_symbol_loop(
     requires rigid_count <= rigid_indices.length
     requires idx <= rigid_count
     terminates by rigid_count - idx
-    ensures result <= rigid_count
-{
+    ensures result <= rigid_count {
     match idx >= rigid_count {
         true -> rigid_count,
         false -> {
@@ -460,8 +448,7 @@ public machine collect_rigid_equations_loop(
     requires idx <= eqs.length
     requires rigid_count <= rigid_indices.length
     terminates by eqs.length - idx
-    ensures result.order_count <= rigid_indices.length
-{
+    ensures result.order_count <= rigid_indices.length {
     match idx >= eqs.length {
         true -> TopoResult { status: CS_OK, order_count: rigid_count },
         false -> {
@@ -511,8 +498,7 @@ public machine push_dep_nodes_checked(
     requires stack_node.length == stack_fin.length
     requires sp <= stack_node.length
     terminates by end - cur
-    ensures result.sp <= stack_node.length
-{
+    ensures result.sp <= stack_node.length {
     match cur >= end {
         true -> PushDepResult { ok: true, sp: sp },
         false -> {
@@ -550,8 +536,7 @@ public machine push_dep_nodes_loop(
     requires end <= dep_pool.length
     requires stack_node.length == stack_fin.length
     requires sp <= stack_node.length
-    ensures result <= stack_node.length
-{
+    ensures result <= stack_node.length {
     let pushed: PushDepResult = push_dep_nodes_checked(eqs, dep_pool, rigid_indices, rigid_count, cur, end, stack_node, stack_fin, sp);
     pushed.sp
 }
@@ -575,8 +560,7 @@ public machine topo_dfs_loop(
     requires sp <= stack_node.length
     requires order_count <= order.length
     terminates by steps
-    ensures result.order_count <= order.length
-{
+    ensures result.order_count <= order.length {
     match sp == 0u64 {
         true -> TopoResult { status: CS_OK, order_count: order_count },
         false ->
@@ -709,8 +693,7 @@ public machine topo_roots_loop(
     requires order_count <= order.length
     requires root <= rigid_count
     terminates by rigid_count - root
-    ensures result.order_count <= order.length
-{
+    ensures result.order_count <= order.length {
     match root >= rigid_count {
         true -> TopoResult { status: CS_OK, order_count: order_count },
         false ->
@@ -748,8 +731,7 @@ machine zero_u64_prefix(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -772,8 +754,7 @@ public machine assume_type_equations_with_scratch(
     stack_fin: @mutable [bool],
     order: @mutable [u64]
 ) -> TopoResult
-    ensures result.order_count <= order.length
-{
+    ensures result.order_count <= order.length {
     match eqs.length == 0u64 {
         true -> TopoResult { status: CS_OK, order_count: 0u64 },
         false -> {
@@ -801,8 +782,7 @@ public machine assume_type_equations(
     dep_pool: @[u64],
     order: @mutable [u64]
 ) -> TopoResult
-    ensures result.order_count <= order.length
-{
+    ensures result.order_count <= order.length {
     match eqs.length == 0u64 {
         true -> TopoResult { status: CS_OK, order_count: 0u64 },
         false -> {

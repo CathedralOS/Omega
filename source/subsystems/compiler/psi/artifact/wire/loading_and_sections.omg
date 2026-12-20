@@ -162,8 +162,7 @@ public machine bytes32_eq(
         byte_index: u64
     ) -> bool
         requires a.length == 32u64 && b.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -186,8 +185,7 @@ machine copy_bytes32_into(
     dst: @mutable [u8],
     src: @[u8]
 )
-    requires dst.length == 32u64 && src.length == 32u64
-{
+    requires dst.length == 32u64 && src.length == 32u64 {
     copy_loop(dst, src, 0u64)
 
     machine copy_loop(
@@ -196,8 +194,7 @@ machine copy_bytes32_into(
         byte_index: u64
     )
         requires dst.length == 32u64 && src.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 dst[byte_index] = src[byte_index];
@@ -211,8 +208,7 @@ machine copy_bytes32_into(
 public machine read_bytes32_from(
     src: @[u8]
 ) -> [u8; 32]
-    requires src.length == 32u64
-{
+    requires src.length == 32u64 {
     mutable out: [u8; 32] = bytes32_zero();
     read_loop(src, @mutable out, 0u64);
     out
@@ -223,8 +219,7 @@ public machine read_bytes32_from(
         byte_index: u64
     )
         requires src.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 out[byte_index] = src[byte_index];
@@ -628,8 +623,7 @@ public machine opt_exec_record_encode(
         byte_index: u64
     )
         requires byte_index <= buf.length
-        terminates by buf.length - byte_index
-    {
+        terminates by buf.length - byte_index {
         transition byte_index < buf.length {
             true -> {
                 buf[byte_index] = 0u8;
@@ -646,8 +640,7 @@ public machine opt_exec_record_encode(
         count: u64
     )
         requires dst.length == 111u64 && src.length == 25u64 && count <= 25u64 && byte_index <= count
-        terminates by count - byte_index
-    {
+        terminates by count - byte_index {
         transition byte_index < count {
             true -> {
                 dst[OPT_EXEC_HEADER_LEN + byte_index] = src[byte_index];
@@ -863,8 +856,7 @@ public machine debug_files_strictly_increasing(
         prev_id: u32
     ) -> bool
         requires file_index <= files.length
-        terminates by files.length - file_index
-    {
+        terminates by files.length - file_index {
         transition file_index < files.length {
             true -> {
                 let id: u32 = files[file_index].id;
@@ -931,8 +923,7 @@ public machine debug_find_file_binary(
         remaining_span: u64
     ) -> DebugFileLookupResult
         requires low_index <= files.length, remaining_span <= files.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;

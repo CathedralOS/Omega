@@ -50,8 +50,7 @@ public data BinderRenamingResult [copy] {
 public machine call_closure_is_analyzable(
     flags: ModuleReachFlags
 ) -> bool
-    reaches none
-{
+    reaches none {
     !flags.has_callbacks && !flags.has_interrupts && !flags.has_task_activations
 }
 
@@ -64,8 +63,7 @@ public machine compute_call_closure(
     edges: @[CallEdge],
     visited: @mutable [bool]
 ) -> ClosureResult
-    reaches none
-{
+    reaches none {
     match call_closure_is_analyzable(flags) {
         false -> ClosureResult { status: CLOSURE_UNANALYZABLE, reached_count: 0u64 },
         true ->
@@ -95,8 +93,7 @@ public machine compute_call_closure(
     ) -> bool
         requires idx <= rs.length
         reaches none
-        terminates by rs.length - idx
-    {
+        terminates by rs.length - idx {
         match idx < rs.length {
             false -> true,
             true -> {
@@ -120,8 +117,7 @@ public machine compute_call_closure(
     ) -> u8
         requires idx <= es.length
         reaches none
-        terminates by es.length - idx
-    {
+        terminates by es.length - idx {
         match idx < es.length {
             false ->
                 match changed {
@@ -163,8 +159,7 @@ public machine compute_call_closure(
         remaining: u64
     ) -> bool
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> true,
             false -> {
@@ -189,8 +184,7 @@ public machine compute_call_closure(
         requires idx <= vis.length
         requires acc <= idx
         reaches none
-        terminates by vis.length - idx
-    {
+        terminates by vis.length - idx {
         match idx < vis.length {
             false -> acc,
             true ->
@@ -209,8 +203,7 @@ public machine service_display_name_is_unique(
     names: @[u32],
     position: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match position < names.length {
         false -> false,
         true -> {
@@ -231,8 +224,7 @@ public machine service_display_name_is_unique(
         requires idx <= ns.length
         requires acc <= idx
         reaches none
-        terminates by ns.length - idx
-    {
+        terminates by ns.length - idx {
         match idx < ns.length {
             false -> acc,
             true ->
@@ -252,8 +244,7 @@ public machine mask_external_provider_candidates(
     external_requirements: @[u32],
     absent_identity: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     match external_requirements.length == 0u64 {
         true -> 0u64,
         false -> scan(candidates, external_requirements, absent_identity, 0u64, 0u64)
@@ -266,8 +257,7 @@ public machine mask_external_provider_candidates(
     ) -> bool
         requires idx <= haystack.length
         reaches none
-        terminates by haystack.length - idx
-    {
+        terminates by haystack.length - idx {
         match idx < haystack.length {
             false -> false,
             true ->
@@ -288,8 +278,7 @@ public machine mask_external_provider_candidates(
         requires idx <= rows.length
         requires masked <= idx
         reaches none
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx < rows.length {
             false -> masked,
             true -> {
@@ -313,8 +302,7 @@ public machine binder_renaming_distinct(
     callee: u32,
     caller: u32
 ) -> BinderRenamingResult
-    reaches none
-{
+    reaches none {
     let none_result: BinderRenamingResult = BinderRenamingResult {
         found: false,
         callee_index: 0u32,
@@ -361,8 +349,7 @@ public machine binder_renaming_distinct(
     ) -> u64
         requires idx <= rows.length
         reaches none
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx < rows.length {
             false -> rows.length,
             true ->

@@ -19,8 +19,7 @@ public trait ScratchTests {
 public data ScratchTestFn = machine(bufs: @mutable ScratchTestBufs) crashes? Trap;
 
 public machine with_scratch_bufs<const Test: ScratchTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ScratchTestBufs;
     Test(@mutable bufs);
 }
@@ -28,17 +27,17 @@ public machine with_scratch_bufs<const Test: ScratchTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -47,8 +46,7 @@ machine push_rev_range(
     s: @mutable |sc|::SortedScratchSet,
     rem: u64
 )
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         true -> {
             _ = |sc|::sorted_scratch_push_raw(s, rem - 1u64);
@@ -64,8 +62,7 @@ machine check_range_contains(
     n: u64
 ) -> bool
     requires i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match |sc|::sorted_scratch_contains(s, i) {
@@ -82,8 +79,7 @@ machine insert_overflow_batch_map(
     limit: u64
 )
     requires offset <= limit && limit <= 40u64
-    terminates by limit - offset
-{
+    terminates by limit - offset {
     transition offset < limit {
         true -> {
             let key: u32 = (10000u64 + offset * 7u64) as u32;
@@ -100,8 +96,7 @@ machine remove_even_overflow_batch(
     limit: u64
 ) -> bool
     requires offset <= limit && limit <= 40u64
-    terminates by limit - offset
-{
+    terminates by limit - offset {
     transition offset < limit {
         true -> {
             let key: u32 = (10000u64 + offset * 7u64) as u32;
@@ -126,8 +121,7 @@ machine verify_overflow_batch_after_remove(
     limit: u64
 ) -> bool
     requires offset <= limit && limit <= 40u64
-    terminates by limit - offset
-{
+    terminates by limit - offset {
     transition offset < limit {
         true -> {
             let key: u32 = (10000u64 + offset * 7u64) as u32;
@@ -149,8 +143,7 @@ public machine test_stamp_set_map_and_sorted_scratch(
     bufs: @mutable ScratchTestBufs
 )
     satisfies ScratchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // StampSet: dense + overflow + clear + generation wraparound
     |sc|::stamp_set_init(@mutable bufs.set);
     |sc|::stamp_set_prepare_len(@mutable bufs.set, 16u64);
@@ -259,8 +252,7 @@ machine insert_dense_set_batch(
     requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length && idx <= limit && limit <= 512u64
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
     terminates by limit - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < limit {
         false -> {},
         true -> {
@@ -287,8 +279,7 @@ machine insert_overflow_map_slice_batch(
         && limit <= 200u64
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
     terminates by limit - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < limit {
         false -> {},
         true -> {
@@ -316,8 +307,7 @@ machine remove_even_overflow_slice_batch(
         && idx <= limit
         && limit <= 200u64
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> true,
         true -> {
@@ -350,8 +340,7 @@ machine verify_overflow_slice_after_remove(
         && state.dense_len <= stamps.length
         && idx <= limit
         && limit <= 200u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> true,
         true -> {
@@ -377,8 +366,7 @@ machine push_rev_sorted_slice(
     requires cursor.len <= items.length
     ensures cursor.len <= items.length
     terminates by rem
-    crashes? Trap
-{
+    crashes? Trap {
     transition rem > 0u64 {
         false -> {},
         true -> {
@@ -395,8 +383,7 @@ machine check_sorted_slice_range(
     limit: u64
 ) -> bool
     requires len <= items.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> true,
         true ->
@@ -411,8 +398,7 @@ public machine test_unbounded_scratch_slices_past_caps(
     bufs: @mutable ScratchTestBufs
 )
     satisfies ScratchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. StampSet past legacy SCRATCH_MAX_DENSE = 256 (300 dense entries) and SCRATCH_MAX_OVERFLOW = 64.
     mutable set_stamps: [u32; 300];
     mutable set_overflow: [u32; 128];

@@ -107,8 +107,7 @@ public machine scan_straight_line_deferred_local(
     requires
     blocks.length <= 4294967295u64
     requires visited_stamp.length ==
-    blocks.length
-{
+    blocks.length {
     walk_blocks(blocks, instructions, start_block_index, start_inst_offset, deferred_eligible, false, visited_stamp, walk_stamp, blocks.length + 1u64)
 
     machine walk_blocks(
@@ -124,8 +123,7 @@ public machine scan_straight_line_deferred_local(
     ) -> DeferredLocalWalkResult
         requires visited_stamp.length ==
         blocks.length
-        terminates by remaining_blocks
-    {
+        terminates by remaining_blocks {
         transition remaining_blocks > 0u64 {
             false -> DeferredLocalWalkResult {
                     outcome: DeferredLocalWalkOutcome::None,
@@ -226,8 +224,7 @@ public machine scan_straight_line_deferred_local(
         deferred_eligible: bool
     ) -> BlockScanStep
         requires inst_index <= inst_end && inst_end <= instructions.length
-        terminates by inst_end - inst_index
-    {
+        terminates by inst_end - inst_index {
         transition inst_index < inst_end {
             false ->
                 BlockScanStep {
@@ -336,8 +333,7 @@ public machine check_same_block_leaf_copy_alias(
     terminator_mentions_target: bool,
     escapes_to_other_block: bool
 ) -> bool
-    requires def_inst_index < block_instructions.length
-{
+    requires def_inst_index < block_instructions.length {
     match terminator_mentions_target {
         true -> false,
         false -> {
@@ -373,8 +369,7 @@ public machine check_same_block_leaf_copy_alias(
     ) -> u64
         requires start_index <= end_index && end_index <= insts.length
         ensures result <= insts.length
-        terminates by end_index - start_index
-    {
+        terminates by end_index - start_index {
         transition end_index > start_index {
             false -> 0u64,
             true -> {
@@ -394,8 +389,7 @@ public machine check_same_block_leaf_copy_alias(
         end_index: u64
     ) -> bool
         requires scan_index <= end_index && end_index <= insts.length
-        terminates by end_index - scan_index
-    {
+        terminates by end_index - scan_index {
         transition scan_index < end_index {
             false -> false,
             true -> {
@@ -414,8 +408,7 @@ public machine check_same_block_leaf_copy_alias(
         end_index: u64
     ) -> bool
         requires scan_index <= end_index && end_index <= insts.length
-        terminates by end_index - scan_index
-    {
+        terminates by end_index - scan_index {
         transition scan_index < end_index {
             false -> false,
             true -> {
@@ -451,8 +444,7 @@ public machine trace_exclusive_indirect_return_chain(
         scan_index: u64
     ) -> HopLookup
         requires scan_index <= deferred_hops.length
-        terminates by deferred_hops.length - scan_index
-    {
+        terminates by deferred_hops.length - scan_index {
         transition scan_index < deferred_hops.length {
             false -> HopLookup {
                     sole_use_ok: false,
@@ -489,8 +481,7 @@ public machine trace_exclusive_indirect_return_chain(
         acc: HopLookup
     ) -> HopLookup
         requires scan_index <= events.length
-        terminates by events.length - scan_index
-    {
+        terminates by events.length - scan_index {
         transition scan_index < events.length {
             false -> acc,
             true -> {
@@ -553,8 +544,7 @@ public machine trace_exclusive_indirect_return_chain(
         return_place_id: u32,
         remaining_hops: u64
     ) -> bool
-        terminates by remaining_hops
-    {
+        terminates by remaining_hops {
         transition remaining_hops > 0u64 {
             false -> false,
             true -> {
@@ -659,8 +649,7 @@ machine entries_sorted_by_place_id_step(
     idx: u64
 ) -> bool
     requires 1u64 <= idx && idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition idx < entries.length {
         true ->
             match entries[idx - 1u64].place_id <= entries[idx].place_id {
@@ -711,8 +700,7 @@ public machine find_place_mention_range(
     ) -> u64
         requires lo <= entries.length
         requires span <= entries.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> lo,
             true -> {
@@ -745,8 +733,7 @@ public machine find_place_mention_range(
     ) -> u64
         requires lo <= entries.length
         requires span <= entries.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> lo,
             true -> {
@@ -807,8 +794,7 @@ public machine place_escapes_same_block_window(
         site_index: u64
     ) -> bool
         requires site_index <= opaque_sites.length
-        terminates by opaque_sites.length - site_index
-    {
+        terminates by opaque_sites.length - site_index {
         transition site_index < opaque_sites.length {
             false -> false,
             true -> {
@@ -829,8 +815,7 @@ public machine place_escapes_same_block_window(
         def_inst_index: u32
     ) -> bool
         requires entry_index <= end_index && end_index <= entries.length
-        terminates by end_index - entry_index
-    {
+        terminates by end_index - entry_index {
         transition entry_index < end_index {
             false -> false,
             true -> {

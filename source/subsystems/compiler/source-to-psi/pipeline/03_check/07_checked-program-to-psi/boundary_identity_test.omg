@@ -40,8 +40,7 @@ machine locator(
 // parameter. Reassigning the storage slot alone cannot change either.
 public machine test_distinguish_same_member_with_different_locator_applications()
     satisfies BoundaryIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     let get: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";
     let register: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(17),integer(0))";
@@ -62,8 +61,7 @@ public machine test_distinguish_same_member_with_different_locator_applications(
     machine verify_identity(
         value: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         transition value.length >= 1518 {
             false -> {
                 crash Trap;
@@ -89,8 +87,7 @@ public machine test_distinguish_same_member_with_different_locator_applications(
 
 public machine test_reject_missing_or_borrowed_argument_identity()
     satisfies BoundaryIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     |codec|::reset_publish_input(@mutable bufs.workspace.input);
     let coordinate: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";

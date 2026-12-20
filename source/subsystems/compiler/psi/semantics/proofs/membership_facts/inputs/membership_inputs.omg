@@ -151,8 +151,7 @@ public machine bind_formal_input(
         idx: u64
     ) -> u64
         requires idx <= haystack.length
-        terminates by haystack.length - idx
-    {
+        terminates by haystack.length - idx {
         transition idx < haystack.length {
             false -> haystack.length,
             true ->
@@ -209,8 +208,7 @@ public machine selected_alternative_span_with_limit(
         idx: u64
     ) -> u64
         requires idx <= places.length
-        terminates by places.length - idx
-    {
+        terminates by places.length - idx {
         transition idx < places.length {
             false -> places.length,
             true ->
@@ -226,8 +224,7 @@ public machine selected_alternative_span_with_limit(
         idx: u64
     ) -> u64
         requires idx <= path.length
-        terminates by path.length - idx
-    {
+        terminates by path.length - idx {
         transition idx < path.length {
             false -> path.length,
             true ->
@@ -278,8 +275,7 @@ public machine expand_selected_alternatives_into(
         requires split_pos < path_buf.length
         requires array_len <= out_indices.length
         requires pos <= array_len
-        terminates by array_len - pos
-    {
+        terminates by array_len - pos {
         transition pos < array_len {
             false -> pos,
             true -> {
@@ -343,8 +339,7 @@ public machine domain_supplies_into(
     ) -> bool
         requires len <= buf.length
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> false,
             true ->
@@ -367,8 +362,7 @@ public machine domain_supplies_into(
         requires tail <= visited.length
         requires ei <= edges.length
         ensures result.tail >= tail && result.tail <= visited.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> DomainExpandStep { ok: true, found: false, tail: tail },
             true -> {
@@ -406,8 +400,7 @@ public machine domain_supplies_into(
     ) -> DomainSupplyResult
         requires head <= tail
         requires tail <= visited.length
-        terminates by visited.length - head
-    {
+        terminates by visited.length - head {
         transition head < tail {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
@@ -455,8 +448,7 @@ public machine check_input_entailment_into(
         idx: u64
     ) -> DomainSupplyResult
         requires idx <= provided.length
-        terminates by provided.length - idx
-    {
+        terminates by provided.length - idx {
         transition idx < provided.length {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
@@ -484,8 +476,7 @@ public machine check_input_entailment_into(
         idx: u64
     ) -> DomainSupplyResult
         requires idx <= declared.length
-        terminates by declared.length - idx
-    {
+        terminates by declared.length - idx {
         transition idx < declared.length {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
@@ -518,8 +509,7 @@ public machine check_input_entailment_into(
         idx: u64
     ) -> InputEntailmentResult
         requires idx <= sel_rows.length
-        terminates by sel_rows.length - idx
-    {
+        terminates by sel_rows.length - idx {
         transition idx < sel_rows.length {
             false -> InputEntailmentResult { ok: true, entails: true },
             true -> {

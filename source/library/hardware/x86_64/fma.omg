@@ -11,8 +11,7 @@ public machine mm_fmadd_ps(
     multiplier: @|reg|::M128,
     addend: @|reg|::M128
 ) -> |reg|::M128
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma) {
     mutable output: [f32; 4];
     vfmaddps(@write output, multiplicand, multiplier, addend);
     |reg|::M128 { lanes: output }
@@ -24,8 +23,7 @@ asm machine vfmaddps(
     right: @|reg|::M128,
     third: @|reg|::M128
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma) {
     vfmaddps $destination, left.lanes, right.lanes, third.lanes;
     ret;
 }
@@ -36,8 +34,7 @@ public machine mm_fmadd_pd(
     multiplier: @|reg|::M128d,
     addend: @|reg|::M128d
 ) -> |reg|::M128d
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma) {
     mutable output: [f64; 2];
     vfmaddpd(@write output, multiplicand, multiplier, addend);
     |reg|::M128d { lanes: output }
@@ -49,8 +46,7 @@ asm machine vfmaddpd(
     right: @|reg|::M128d,
     third: @|reg|::M128d
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma) {
     vfmaddpd $destination, left.lanes, right.lanes, third.lanes;
     ret;
 }
@@ -61,8 +57,7 @@ public machine mm256_fmadd_ps(
     multiplier: @|reg|::M256,
     addend: @|reg|::M256
 ) -> |reg|::M256
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && |x86_64|::cpu_supports(|x86_64|::Feature::Fma) {
     mutable output: [f32; 8];
     fma_f32x8(@write output, addend, multiplicand, multiplier);
     |reg|::M256 { lanes: output }
@@ -74,8 +69,7 @@ asm machine fma_f32x8(
     right: @|reg|::M256,
     third: @|reg|::M256
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && |x86_64|::cpu_supports(|x86_64|::Feature::Fma) {
     fma_f32x8 $destination, left.lanes, right.lanes, third.lanes;
     ret;
 }

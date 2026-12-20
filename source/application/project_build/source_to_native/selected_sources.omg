@@ -72,8 +72,7 @@ machine collect(
     used: u64
 ) -> u64
     requires index <= |catalog|::FILE_COUNT + |catalog|::IMPORT_CAPACITY
-    terminates by |catalog|::FILE_COUNT + |catalog|::IMPORT_CAPACITY - index
-{
+    terminates by |catalog|::FILE_COUNT + |catalog|::IMPORT_CAPACITY - index {
     transition {
         used >= roots.length -> used,
         index < |catalog|::FILE_COUNT -> {

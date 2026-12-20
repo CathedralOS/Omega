@@ -110,8 +110,7 @@ public machine monomial_cmp(
         i: u64
     ) -> i8
         requires al <= MAX_MONOMIAL_VARS && bl <= MAX_MONOMIAL_VARS && i <= al && i <= bl
-        terminates by al - i
-    {
+        terminates by al - i {
         transition i < al && i < bl {
             true ->
                 match a.vars[i] < b.vars[i] {
@@ -171,8 +170,7 @@ public machine monomial_mul(
         k: u64
     ) -> MonomialMulResult
         requires al <= MAX_MONOMIAL_VARS && bl <= MAX_MONOMIAL_VARS && ai <= al && bi <= bl && k <= MAX_MONOMIAL_VARS
-        terminates by MAX_MONOMIAL_VARS - k
-    {
+        terminates by MAX_MONOMIAL_VARS - k {
         transition ai < al || bi < bl {
             true ->
                 match k >= MAX_MONOMIAL_VARS {
@@ -361,8 +359,7 @@ machine nf_add_term(
         n: u64
     )
         requires i <= n && n <= MAX_POLY_TERMS && rc >= -COEFF_LIMIT && rc <= COEFF_LIMIT
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match f.monomials[i].len > MAX_MONOMIAL_VARS {
@@ -437,8 +434,7 @@ machine nf_add_term(
         n: u64
     )
         requires pos < n && n <= MAX_POLY_TERMS
-        terminates by n - pos
-    {
+        terminates by n - pos {
         transition pos + 1u64 < n {
             true -> {
                 f.monomials[pos] = f.monomials[pos + 1u64];
@@ -455,8 +451,7 @@ machine nf_add_term(
         stop: u64
     )
         requires stop <= pos && pos < MAX_POLY_TERMS
-        terminates by pos - stop
-    {
+        terminates by pos - stop {
         transition pos > stop {
             true -> {
                 let prev: u64 = pos - 1u64;
@@ -493,8 +488,7 @@ public machine nf_merge(
         n: u64
     )
         requires i <= n && n <= MAX_POLY_TERMS
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n && dst.ok {
             true -> {
                 let c0: i64 = added.coeffs[i];
@@ -546,8 +540,7 @@ public machine nf_product(
         out: @mutable NormalForm
     )
         requires li <= ln && ln <= MAX_POLY_TERMS && rn <= MAX_POLY_TERMS
-        terminates by ln - li
-    {
+        terminates by ln - li {
         transition li < ln && out.ok {
             true -> {
                 inner(left.monomials[li], left.coeffs[li], right, has_modulus, modulus, 0u64, rn, out);
@@ -568,8 +561,7 @@ public machine nf_product(
         out: @mutable NormalForm
     )
         requires ri <= rn && rn <= MAX_POLY_TERMS
-        terminates by rn - ri
-    {
+        terminates by rn - ri {
         transition ri < rn && out.ok {
             true -> {
                 let rc: i64 = right.coeffs[ri];
@@ -618,8 +610,7 @@ public machine nf_eq(
         n: u64
     ) -> bool
         requires i <= n && n <= MAX_POLY_TERMS
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match a.monomials[i].len <= MAX_MONOMIAL_VARS && b.monomials[i].len <= MAX_MONOMIAL_VARS && a.coeffs[i] == b.coeffs[i] && monomial_cmp(
@@ -732,8 +723,7 @@ public machine monomial_span_cmp(
         requires a_start <= a_vars.length && a_len <= a_vars.length - a_start
         requires b_start <= b_vars.length && b_len <= b_vars.length - b_start
         requires i <= a_len && i <= b_len
-        terminates by a_len - i
-    {
+        terminates by a_len - i {
         transition i < a_len && i < b_len {
             true -> {
                 let av: u32 = a_vars[a_start + i];
@@ -814,8 +804,7 @@ public machine monomial_span_mul_into(
         requires b_start <= b_vars.length && bl <= b_vars.length - b_start && bl <= 9223372036854775807u64
         requires out_start <= out_pos && out_pos <= out_vars.length
         requires ai <= al && bi <= bl
-        terminates by ((al - ai) + (bl - bi))
-    {
+        terminates by ((al - ai) + (bl - bi)) {
         transition ai < al || bi < bl {
             false -> MonomialSpanResult {
                     ok: true,
@@ -994,8 +983,7 @@ machine copy_span_into(
         requires src_start <= src_vars.length && len <= src_vars.length - src_start
         requires dst_start <= dst_vars.length && len <= dst_vars.length - dst_start
         requires i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             false -> {},
             true -> {
@@ -1085,8 +1073,7 @@ public machine nf_merge_into(
         requires left_terms.length <= 9223372036854775807u64 && right_terms.length <= 9223372036854775807u64
         requires li <= left_terms.length && ri <= right_terms.length
         requires out_count <= out_terms.length && factor_len <= out_vars.length
-        terminates by ((left_terms.length - li) + (right_terms.length - ri))
-    {
+        terminates by ((left_terms.length - li) + (right_terms.length - ri)) {
         let fail: PolySliceResult = PolySliceResult { ok: false, term_count: 0u64, factor_len: 0u64 };
         transition li < left_terms.length || ri < right_terms.length {
             false -> PolySliceResult { ok: true, term_count: out_count, factor_len: factor_len },
@@ -1590,8 +1577,7 @@ public machine nf_product_into(
             requires a_start <= vars.length && a_len <= vars.length - a_start
             requires b_start <= vars.length && b_len <= vars.length - b_start
             requires i <= a_len && i <= b_len
-            terminates by a_len - i
-        {
+            terminates by a_len - i {
             transition i < a_len && i < b_len {
                 true -> {
                     let av: u32 = vars[a_start + i];
@@ -1640,8 +1626,7 @@ public machine nf_product_into(
     ) -> u64
         requires limit <= terms.length && start <= limit && span <= limit - start
         ensures result <= limit
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> start,
             true -> {
@@ -1670,8 +1655,7 @@ public machine nf_product_into(
     )
         requires out_terms.length == out_coeffs.length
         requires pos < n && n <= out_terms.length
-        terminates by n - pos
-    {
+        terminates by n - pos {
         transition pos + 1u64 < n {
             false -> {},
             true -> {
@@ -1690,8 +1674,7 @@ public machine nf_product_into(
     )
         requires out_terms.length == out_coeffs.length
         requires stop <= pos && pos < out_terms.length
-        terminates by pos - stop
-    {
+        terminates by pos - stop {
         transition pos > stop {
             false -> {},
             true -> {
@@ -1729,8 +1712,7 @@ public machine nf_product_into(
         requires ri <= right_terms.length
         requires out_count <= out_terms.length && factor_len <= out_vars.length
         ensures result.term_count <= out_terms.length && result.factor_len <= out_vars.length
-        terminates by right_terms.length - ri
-    {
+        terminates by right_terms.length - ri {
         let fail: PolySliceResult = PolySliceResult { ok: false, term_count: 0u64, factor_len: 0u64 };
         transition ri < right_terms.length {
             false -> PolySliceResult { ok: true, term_count: out_count, factor_len: factor_len },
@@ -1909,8 +1891,7 @@ public machine nf_product_into(
         requires out_terms.length == out_coeffs.length && out_vars.length == out_exps.length
         requires li <= left_terms.length
         requires out_count <= out_terms.length && factor_len <= out_vars.length
-        terminates by left_terms.length - li
-    {
+        terminates by left_terms.length - li {
         transition li < left_terms.length {
             false -> PolySliceResult { ok: true, term_count: out_count, factor_len: factor_len },
             true -> {
@@ -1993,8 +1974,7 @@ public machine nf_eq_slice(
         requires a_terms.length == a_coeffs.length && b_terms.length == b_coeffs.length && a_terms.length == b_terms.length
         requires a_vars.length == a_exps.length && b_vars.length == b_exps.length
         requires i <= a_terms.length
-        terminates by a_terms.length - i
-    {
+        terminates by a_terms.length - i {
         transition i < a_terms.length {
             false -> true,
             true -> {

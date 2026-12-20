@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_admit_record_array_runs_sum_and_clauses()
     satisfies CompileTimeCallsSchemaInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Integer admission edge cases (signed and unsigned bit widths).
     require_true(|si|::integer_admits(|si|::IntSpec { is_signed: true, width_bits: 8u8 }, -128i64));
     require_true(|si|::integer_admits(|si|::IntSpec { is_signed: true, width_bits: 8u8 }, 127i64));
@@ -276,8 +274,7 @@ public machine test_admit_record_array_runs_sum_and_clauses()
 
 public machine test_admit_refusals()
     satisfies CompileTimeCallsSchemaInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_spec: |si|::IntSpec = |si|::IntSpec { is_signed: false, width_bits: 32u8 };
     let qualified_formals: [|si|::EntryFormalParam; 1] = [|si|::EntryFormalParam { position: 0u32, access: |si|::ACCESS_BORROWED, structural_type: 0u32, qualifications_len: 0u32, projected_qualifications_len: 0u32, additional_input_qualifications_len: 0u32 }];
     let owned_formals: [|si|::EntryFormalParam; 1] = [|si|::EntryFormalParam { position: 0u32, access: |si|::ACCESS_OWNED, structural_type: 0u32, qualifications_len: 0u32, projected_qualifications_len: 0u32, additional_input_qualifications_len: 0u32 }];
@@ -347,8 +344,7 @@ machine fill_array_values_loop(
     count: u64
 )
     requires count <= 128u64 && count + 1u64 <= values.length && count <= items.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -373,8 +369,7 @@ machine dirty_visited_loop(
     idx: u64
 )
     requires idx <= visited.length
-    terminates by visited.length - idx
-{
+    terminates by visited.length - idx {
     transition idx < visited.length {
         false -> {},
         true -> {
@@ -386,8 +381,7 @@ machine dirty_visited_loop(
 
 public machine test_admit_unbounded_array_and_scratch_reuse()
     satisfies CompileTimeCallsSchemaInputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_spec: |si|::IntSpec = |si|::IntSpec { is_signed: false, width_bits: 8u8 };
     let formals: [|si|::EntryFormalParam; 1] = [|si|::EntryFormalParam { position: 0u32, access: |si|::ACCESS_OWNED, structural_type: 0u32, qualifications_len: 0u32, projected_qualifications_len: 0u32, additional_input_qualifications_len: 0u32 }];
     let types: [|si|::SchemaTypeDecl; 2] = [

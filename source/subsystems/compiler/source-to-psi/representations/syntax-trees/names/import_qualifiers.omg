@@ -24,8 +24,7 @@ public machine file_qualifiers(
     generation: u32,
     span: |rel|::PageHandleSpan
 ) -> @[FileQualifier]
-    crashes? Trap
-{
+    crashes? Trap {
     let first: u64 = span.start.arena_index as u64;
     let count: u64 = span.count as u64;
     transition {
@@ -47,8 +46,7 @@ public machine insert_file_qualifiers(
     qualifiers: @[FileQualifier]
 ) -> |rel|::PageHandleSpan
     requires (used as u64) <= page.length, qualifiers.length <= page.length - (used as u64)
-    requires qualifiers.length <= 4294967295u64 - (used as u64)
-{
+    requires qualifiers.length <= 4294967295u64 - (used as u64) {
     match used < 4294967295u32 && qualifiers.length > 0u64 {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
@@ -66,8 +64,7 @@ public machine insert_file_qualifiers(
         index: u64
     )
         requires index <= qualifiers.length, qualifiers.length <= output.length
-        terminates by qualifiers.length - index
-    {
+        terminates by qualifiers.length - index {
         transition index < qualifiers.length {
             true -> {
                 output[index] = qualifiers[index];
@@ -85,8 +82,7 @@ public machine used_in_build(
     has_target_root: bool,
     qualifiers: @[FileQualifier]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(has_target_root, qualifiers, 0u64)
 
     machine scan(
@@ -96,8 +92,7 @@ public machine used_in_build(
     ) -> bool
         reaches none
         requires qualifier_index <= qualifiers.length
-        terminates by qualifiers.length - qualifier_index
-    {
+        terminates by qualifiers.length - qualifier_index {
         match qualifier_index == qualifiers.length {
             true -> false,
             false -> {

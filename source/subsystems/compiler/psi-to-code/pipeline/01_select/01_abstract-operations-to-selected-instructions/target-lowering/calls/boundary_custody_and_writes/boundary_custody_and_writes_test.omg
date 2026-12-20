@@ -12,8 +12,7 @@ public data BoundaryCustodyAndWritesTestFn = machine() crashes? Trap reaches non
 
 public machine run_boundary_custody_and_writes_test<const Test: BoundaryCustodyAndWritesTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -21,20 +20,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -42,8 +40,7 @@ machine require_true(
 public machine test_builtin_boundary_and_accessor_lowering()
     satisfies BoundaryCustodyAndWritesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // LinuxWriteLine on ELF x86_64 passes; Mach-O fails closed.
     mutable linux_wl: |bcw|::BuiltinBoundaryCallSpec;
     linux_wl.realization = |bcw|::REAL_LINUX_WRITE_LINE;
@@ -173,8 +170,7 @@ public machine test_builtin_boundary_and_accessor_lowering()
 public machine test_run_custody_and_byte_writes()
     satisfies BoundaryCustodyAndWritesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Incremental run_field_offsets without prefix re-walk + overflow guard.
     let offs: |bcw|::RunFieldOffsets = |bcw|::compute_run_field_offsets(16u64, 8u64, 0u64, 8u64, 24u64);
     require_true(offs.error == |bcw|::ERR_OK);
@@ -319,8 +315,7 @@ public machine test_run_custody_and_byte_writes()
 public machine test_operation_dispatch_scalar_arrays_packed_simd_and_floats()
     satisfies BoundaryCustodyAndWritesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable site: |odl|::RowSiteState;
 
     // 1. EstablishScalarArray: positive + missing storage + element mismatch
@@ -427,8 +422,7 @@ public machine test_operation_dispatch_scalar_arrays_packed_simd_and_floats()
 public machine test_operation_dispatch_boundary_calls_interrupt_install_and_selected_origin()
     satisfies BoundaryCustodyAndWritesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable site: |odl|::RowSiteState;
 
     // 1. StaticInterrupt::Install with 7-arg scope (Validate: 1 Shared; Work: Shared + Mutable)
@@ -502,8 +496,7 @@ public machine test_operation_dispatch_boundary_calls_interrupt_install_and_sele
 public machine test_wired_boundary_custody_and_writes_entrypoints()
     satisfies BoundaryCustodyAndWritesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable call_spec: |bcw|::BuiltinBoundaryCallSpec;
     require_true(|ep|::boundary_custody_validate_builtin_call(@call_spec) != |bcw|::ERR_OK);
     mutable site: |odl|::RowSiteState;
@@ -514,8 +507,7 @@ public machine test_wired_boundary_custody_and_writes_entrypoints()
 public machine test_unbounded_boundary_custody_and_operation_dispatch()
     satisfies BoundaryCustodyAndWritesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Accessor validation with 20 receipts (> legacy MAX_RECEIPTS = 16)
     let acc_hdr: |bcw|::AccessorAccessHeader = |bcw|::AccessorAccessHeader {
         source_type: 100u64,
@@ -652,8 +644,7 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -668,8 +659,7 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
         idx: u64
     )
         requires pool.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         transition idx < 40u64 {
             false -> {},
             true -> {
@@ -687,8 +677,7 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
         idx: u64
     )
         requires buf.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx
-    {
+        terminates by 20u64 - idx {
         transition idx < 20u64 {
             false -> {},
             true -> {
@@ -707,8 +696,7 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
         idx: u64
     )
         requires resolved.length == scalars.length && idx <= resolved.length
-        terminates by resolved.length - idx
-    {
+        terminates by resolved.length - idx {
         transition idx < resolved.length {
             false -> {},
             true -> {
@@ -728,8 +716,7 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
         idx: u64
     ) -> bool
         requires resolved.length == scalars.length && idx <= 20u64
-        terminates by 20u64 - idx
-    {
+        terminates by 20u64 - idx {
         transition idx < 20u64 {
             false -> true,
             true -> {
@@ -760,8 +747,7 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
         idx: u64
     ) -> bool
         requires arr_res.length == arr_sc.length && idx <= 20u64
-        terminates by 20u64 - idx
-    {
+        terminates by 20u64 - idx {
         transition idx < 20u64 {
             false -> true,
             true -> {
@@ -795,8 +781,7 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
 public machine test_wired_boundary_custody_paths_home_and_packed_simd_slices()
     satisfies BoundaryCustodyAndWritesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. boundary_custody_paths_may_overlap_slices: prefix overlap, empty overlap, disjoint sibling
     let prefix_path: [u64; 2] = [3u64, 7u64];
     let child_path: [u64; 4] = [3u64, 7u64, 11u64, 19u64];

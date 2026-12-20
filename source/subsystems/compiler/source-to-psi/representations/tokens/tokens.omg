@@ -27,8 +27,7 @@ public machine tokens_scan_top_level(
     delimiter: u8,
     scope: |delim|::ScanScope
 ) -> u64
-    ensures result <= kinds.length
-{
+    ensures result <= kinds.length {
     |delim|::scan_top_level(kinds, delimiter, scope)
 }
 

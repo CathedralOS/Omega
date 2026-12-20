@@ -295,8 +295,7 @@ public machine carrier_is_narrow(
 public machine carrier_bits(
     carrier: u8
 ) -> u16
-    ensures result >= 8u16 && result <= 64u16
-{
+    ensures result >= 8u16 && result <= 64u16 {
     match carrier {
         0u8 -> 8u16,
         1u8 -> 16u16,
@@ -405,8 +404,7 @@ public machine saturating_form_byte_count(
 public machine saturating_form_operand_count(
     form: u8
 ) -> u64
-    ensures result >= 3u64 && result <= 4u64
-{
+    ensures result >= 3u64 && result <= 4u64 {
     match form == SAT_FORM_ADD_U64 || form == SAT_FORM_SUB_UNSIGNED {
         true -> 3u64,
         _ -> 4u64
@@ -465,8 +463,7 @@ machine range_check_bytes(
     kind: u8,
     param: u16
 ) -> u16
-    ensures result <= 11u16
-{
+    ensures result <= 11u16 {
     match kind {
         0u8 -> 0u16,
         1u8 -> {
@@ -494,8 +491,7 @@ machine div_guard_of(
 public machine div_guard_bytes(
     guard: u8
 ) -> u16
-    ensures result <= 10u16
-{
+    ensures result <= 10u16 {
     match guard {
         1u8 -> 8u16,
         2u8 -> 10u16,

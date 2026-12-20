@@ -14,8 +14,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -26,8 +25,7 @@ machine require_true(
 
 public machine test_enum_exclusion_binary_search_admission_and_refusals()
     satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let occurrences: [|exclusions|::EnumExclusionOccurrenceKey; 3] = [
         |exclusions|::EnumExclusionOccurrenceKey {
             author_symbol_id: 10u64,
@@ -130,8 +128,7 @@ public machine test_enum_exclusion_binary_search_admission_and_refusals()
 
 public machine test_service_exclusion_admission_and_validation()
     satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let candidates: [|exclusions|::ServiceExclusionCandidate; 1] = [|exclusions|::ServiceExclusionCandidate { shape_valid: true, operand_count: 1u64, has_application_argument: false, resolved_visible_trait: true, is_boundary_trait: true, lifetime_parameter_count: 0u64, type_parameter_count: 0u64, has_complete_portable_identity: true, service_symbol_id: 500u64, service_identity_id: 9001u64 }];
     let events: [|exclusions|::ExecutedServiceExclusionEvent; 2] = [
         |exclusions|::ExecutedServiceExclusionEvent {
@@ -177,8 +174,7 @@ public machine test_service_exclusion_admission_and_validation()
 
 public machine test_canonicalize_application_sources_and_reopen_anchors()
     satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ambient_a: [|retained|::SourceFileDescriptor; 1] = [|retained|::SourceFileDescriptor { source_id: 0u64, path_id: 100u64, package_root_id: 10u64, has_package_identity: true, package_identity_id: 777u64, dependency_scope: |retained|::SCOPE_BUILD, origin_kind: |retained|::ORIGIN_USER, resolution_stratum: |retained|::STRATUM_BASE, source_length: 16u64, source_digest_id: 4242u64, is_selected: true }];
     let ambient_b: [|retained|::SourceFileDescriptor; 2] = [
         |retained|::SourceFileDescriptor {
@@ -304,8 +300,7 @@ public machine test_canonicalize_application_sources_and_reopen_anchors()
 
 public machine test_reopen_toolchain_library_in_both_scopes()
     satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let original: |retained|::SourceFileDescriptor = |retained|::SourceFileDescriptor {
         source_id: 5,
         path_id: 100,
@@ -338,8 +333,7 @@ public machine test_reopen_toolchain_library_in_both_scopes()
 
 public machine test_wired_all_policy_exclusions_and_retained_applications_entrypoints()
     satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // behavior_exclusions.omg through facade
     require_true(|ep|::vocabulary_case_count(|exclusions|::VOCABULARY_CRASH_CAUSE) == |exclusions|::CRASH_CAUSE_CASE_COUNT);
     require_true(|ep|::vocabulary_case_count(|exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS) == |exclusions|::PHYSICAL_AUTHORITY_CLASS_CASE_COUNT);
@@ -375,8 +369,7 @@ machine init_service_exclusions_40_loop(
     idx: u64
 )
     requires idx <= 40u64 && cands.length == 40u64 && events.length == 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     match idx == 40u64 {
         true -> {},
         false -> {
@@ -415,8 +408,7 @@ machine init_retained_files_24_loop(
     idx: u64
 )
     requires idx <= 24u64 && ambient.length == 24u64 && receiving.length == 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     match idx == 24u64 {
         true -> {},
         false -> {
@@ -456,8 +448,7 @@ machine init_spans_40_loop(
     idx: u64
 )
     requires idx <= 40u64 && spans.length == 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     match idx == 40u64 {
         true -> {},
         false -> {
@@ -474,8 +465,7 @@ machine init_spans_40_loop(
 
 public machine test_policy_exclusions_and_retained_applications_into_exceed_legacy_caps()
     satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 40 distinct service exclusions (> MAX_ADMITTED_EXCLUSIONS = 32).
     mutable cands40: [|exclusions|::ServiceExclusionCandidate; 40];
     mutable events40: [|exclusions|::ExecutedServiceExclusionEvent; 40];

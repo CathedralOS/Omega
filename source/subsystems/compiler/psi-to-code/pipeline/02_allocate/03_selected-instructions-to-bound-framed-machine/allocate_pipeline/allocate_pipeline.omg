@@ -128,8 +128,7 @@ machine place_inputs(
         index: u64
     ) -> bool
         requires index <= count && count <= |bound_ir|::MAX_PARAMETERS
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> true,
             true -> {
@@ -166,8 +165,7 @@ machine parameter_inputs(
         index: u64
     )
         requires index <= bits.length && bits.length <= |bound_ir|::MAX_PARAMETERS
-        terminates by bits.length - index
-    {
+        terminates by bits.length - index {
         transition index < bits.length {
             true -> {
                 bits[index] = function.parameter_carriers[index].bits;
@@ -285,8 +283,7 @@ machine init_vreg_state(
         slot: u64
     )
         requires slot <= MAX_PHYS_POOL
-        terminates by MAX_PHYS_POOL - slot
-    {
+        terminates by MAX_PHYS_POOL - slot {
         let reg: u8 = |alpha|::ARGUMENT_FIRST +% (slot as u8);
         transition slot < MAX_PHYS_POOL && reg < |alpha|::CALLEE_SAVED_END {
             true -> {
@@ -305,8 +302,7 @@ machine init_vreg_state(
         vreg_index: u64
     )
         requires vreg_index <= MAX_TRACKED_VREGS
-        terminates by MAX_TRACKED_VREGS - vreg_index
-    {
+        terminates by MAX_TRACKED_VREGS - vreg_index {
         transition vreg_index < MAX_TRACKED_VREGS {
             true -> {
                 target.domain_of[vreg_index] = MAX_DOMAINS;
@@ -324,8 +320,7 @@ machine init_vreg_state(
         pool_index: u64
     )
         requires pool_index <= MAX_PHYS_POOL
-        terminates by MAX_PHYS_POOL - pool_index
-    {
+        terminates by MAX_PHYS_POOL - pool_index {
         transition pool_index < MAX_PHYS_POOL {
             true -> {
                 target.pool_reg_codes[pool_index] = |bound_ir|::PHYS_REG_NONE;
@@ -358,8 +353,7 @@ machine mark_pool_reg_used(
         limit: u64
     )
         requires slot_index <= limit && limit <= MAX_PHYS_POOL
-        terminates by limit - slot_index
-    {
+        terminates by limit - slot_index {
         transition slot_index < limit {
             true ->
                 match target.pool_reg_codes[slot_index] == wanted_preg {
@@ -419,8 +413,7 @@ machine initialize_views(
     slot: u64
 )
     requires slot <= MAX_PHYS_POOL
-    terminates by MAX_PHYS_POOL - slot
-{
+    terminates by MAX_PHYS_POOL - slot {
     transition slot < state.pool_len && slot < MAX_PHYS_POOL {
         false -> {},
         true -> {
@@ -449,8 +442,7 @@ machine connect_previous(
     peer: u64
 ) -> bool
     requires peer <= domain && domain < MAX_DOMAINS
-    terminates by domain - peer
-{
+    terminates by domain - peer {
     transition peer < domain {
         false -> true,
         true -> {
@@ -473,8 +465,7 @@ machine build_domains(
     domain: u64
 ) -> bool
     requires domain <= MAX_DOMAINS
-    terminates by MAX_DOMAINS - domain
-{
+    terminates by MAX_DOMAINS - domain {
     transition domain < state.problem.domain_count && domain < MAX_DOMAINS {
         false -> true,
         true -> {
@@ -510,8 +501,7 @@ machine pinned_mask(
     slot: u64
 ) -> u64
     requires slot <= MAX_PHYS_POOL
-    terminates by MAX_PHYS_POOL - slot
-{
+    terminates by MAX_PHYS_POOL - slot {
     transition slot < MAX_PHYS_POOL && slot < state.pool_len {
         false -> 0u64,
         true ->
@@ -532,8 +522,7 @@ machine exclude_views(
     mask: u64
 )
     requires domain <= MAX_DOMAINS
-    terminates by MAX_DOMAINS - domain
-{
+    terminates by MAX_DOMAINS - domain {
     transition domain < MAX_DOMAINS && affected != 0 {
         false -> {},
         true -> {
@@ -563,8 +552,7 @@ machine compatible(
     word: u64
 ) -> bool
     requires word <= DOMAIN_WORDS
-    terminates by DOMAIN_WORDS - word
-{
+    terminates by DOMAIN_WORDS - word {
     transition {
         word == DOMAIN_WORDS -> true,
         (occupants.words[word] & conflicts.words[word]) != 0 -> false,
@@ -578,8 +566,7 @@ machine block_conflicts(
     word: u64
 )
     requires word <= DOMAIN_WORDS
-    terminates by DOMAIN_WORDS - word
-{
+    terminates by DOMAIN_WORDS - word {
     transition word < DOMAIN_WORDS {
         false -> {},
         true -> {
@@ -597,8 +584,7 @@ machine choose_slot(
     slot: u64
 ) -> u64
     requires domain < MAX_DOMAINS && slot <= MAX_PHYS_POOL
-    terminates by MAX_PHYS_POOL - slot
-{
+    terminates by MAX_PHYS_POOL - slot {
     transition {
         slot == MAX_PHYS_POOL -> MAX_PHYS_POOL,
         (choices & (1u64 << slot)) != 0 && (slots.blocked[slot].words[domain >> 6] & (1u64 << (domain & 63))) == 0 && compatible(@slots.occupants[slot], conflicts, 0) ->
@@ -613,8 +599,7 @@ machine assign_direct(
     domain: u64
 ) -> bool
     requires domain <= MAX_DOMAINS
-    terminates by MAX_DOMAINS - domain
-{
+    terminates by MAX_DOMAINS - domain {
     transition domain < state.problem.domain_count && domain < MAX_DOMAINS {
         false -> true,
         true -> {
@@ -652,8 +637,7 @@ machine copies_coalesced(
     remaining: u64
 ) -> bool
     requires remaining <= 1024u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> true,
         true -> {
@@ -705,8 +689,7 @@ machine place_with_exchanges(
         domain: u64
     ) -> bool
         requires count <= MAX_DOMAINS && domain <= count
-        terminates by count - domain
-    {
+        terminates by count - domain {
         transition domain < count {
             false -> true,
             true -> {
@@ -729,8 +712,7 @@ machine crossing_clique(
     needed: u64
 ) -> bool
     requires domain <= MAX_DOMAINS
-    terminates by MAX_DOMAINS - domain
-{
+    terminates by MAX_DOMAINS - domain {
     transition {
         needed == 0u64 -> true,
         domain >= MAX_DOMAINS -> false,
@@ -745,8 +727,7 @@ machine crossing_clique(
         peer: u64
     ) -> bool
         requires peer <= domain && domain < MAX_DOMAINS
-        terminates by domain - peer
-    {
+        terminates by domain - peer {
         transition {
             peer == domain -> true,
             needs_saved_home(graph, peer) && !conflicts(graph, domain, peer) -> false,
@@ -761,8 +742,7 @@ machine crossing_count(
     count: u64
 ) -> u64
     requires word <= DOMAIN_WORDS
-    terminates by DOMAIN_WORDS - word
-{
+    terminates by DOMAIN_WORDS - word {
     transition word < DOMAIN_WORDS {
         false -> count,
         true -> crossing_count(crossing, word + 1, count +% |exact|::popcount_u64(crossing.words[word]))
@@ -859,8 +839,7 @@ machine dense_span(
     end: u64
 ) -> bool
     requires slot <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by end - slot
-{
+    terminates by end - slot {
     transition slot < end {
         false -> true,
         true ->
@@ -878,8 +857,7 @@ machine block_index(
     wanted: u64,
     dense: bool
 ) -> u64
-    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start
-{
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start {
     transition {
         !dense -> scan_block(program, start, count, wanted, 0),
         wanted > start && wanted <= start + count -> (wanted - 1) - start,
@@ -895,8 +873,7 @@ machine scan_block(
     index: u64
 ) -> u64
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> count,
         true ->
@@ -915,8 +892,7 @@ machine add_successor(
     source: u64,
     target: u64
 ) -> bool
-    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start
-{
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start {
     let successor: u64 = block_index(program, start, count, target, graph.dense);
     let edge: u64 = graph.edge_count;
     transition successor < count && edge < MAX_FLOW_EDGES {
@@ -941,8 +917,7 @@ machine add_terminator(
     count: u64,
     source: u64
 ) -> bool
-    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && source < count
-{
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && source < count {
     let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[start + source];
     let kind: u8 = term.terminator_kind;
     transition graph.dense || scan_block(program, start, count, program.blocks[start + source].block_id, 0u64) == source {
@@ -990,8 +965,7 @@ machine call_operand_bits(
     bits: u64
 ) -> u64
     requires i <= arguments.length
-    terminates by arguments.length - i
-{
+    terminates by arguments.length - i {
     transition i < arguments.length {
         true -> call_operand_bits(state, word, arguments, i + 1, bits | domain_bit(state, arguments[i], word)),
         false -> bits
@@ -1015,8 +989,7 @@ machine scan_reverse(
         && block < |selected_ir|::MAX_SELECTED_BLOCKS
         && start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && remaining <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {
             match !emit {
@@ -1176,8 +1149,7 @@ machine scan_blocks(
     emit: bool
 ) -> bool
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && block <= count && word < DOMAIN_WORDS
-    terminates by count - block
-{
+    terminates by count - block {
     transition block < count && block < |selected_ir|::MAX_SELECTED_BLOCKS {
         false -> block == count,
         true -> {
@@ -1212,8 +1184,7 @@ machine solve_words(
     word: u64
 ) -> bool
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word <= DOMAIN_WORDS
-    terminates by DOMAIN_WORDS - word
-{
+    terminates by DOMAIN_WORDS - word {
     // Even a function with no definitions needs its CFG validated once.
     transition {
         word == DOMAIN_WORDS || (word != 0 && word * 64 >= state.problem.domain_count) -> true,
@@ -1229,8 +1200,7 @@ machine solve_word(
     count: u64,
     word: u64
 ) -> bool
-    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word < DOMAIN_WORDS
-{
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word < DOMAIN_WORDS {
     let edges: u64 = state.graph.edge_count;
     let entry: u64 = state.graph.entry;
     transition edges <= MAX_FLOW_EDGES && entry < count && entry < |selected_ir|::MAX_SELECTED_BLOCKS && scan_blocks(
@@ -1303,8 +1273,7 @@ machine bind_call_arguments(
     i: u64
 ) -> bool
     requires i <= vregs.length && vregs.length <= arguments.length
-    terminates by vregs.length - i
-{
+    terminates by vregs.length - i {
     transition i < vregs.length {
         false -> true,
         true -> {
@@ -1451,8 +1420,7 @@ machine allocate_destination_vreg(
         peer: u64
     ) -> bool
         requires domain < MAX_DOMAINS && peer <= domain
-        terminates by domain - peer
-    {
+        terminates by domain - peer {
         transition peer < domain {
             false -> true,
             true -> {
@@ -1489,8 +1457,7 @@ machine allocate_destination_vreg(
         domain: u64
     ) -> u64
         requires slot_index <= limit && limit <= MAX_PHYS_POOL
-        terminates by limit - slot_index
-    {
+        terminates by limit - slot_index {
         transition slot_index < limit {
             true ->
                 match available_for_spills(target, domain, slot_index) {
@@ -1511,8 +1478,7 @@ machine unpin_crossing_parameters(
     domain: u64
 )
     requires domain <= |bound_ir|::MAX_PARAMETERS
-    terminates by |bound_ir|::MAX_PARAMETERS - domain
-{
+    terminates by |bound_ir|::MAX_PARAMETERS - domain {
     transition domain < |bound_ir|::MAX_PARAMETERS && domain < state.problem.domain_count && (state.graph.parameters.words[0] & (1u64 << domain)) != 0u64 {
         false -> {},
         true -> {
@@ -1550,8 +1516,7 @@ machine publish_parameter_moves(
     mask: u64
 ) -> u64
     requires function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= |bound_ir|::MAX_PARAMETERS
-    terminates by |bound_ir|::MAX_PARAMETERS - index
-{
+    terminates by |bound_ir|::MAX_PARAMETERS - index {
     transition index < |bound_ir|::MAX_PARAMETERS && (state.graph.parameters.words[0] & (1u64 << index)) != 0u64 {
         false -> mask,
         true -> {
@@ -1581,8 +1546,7 @@ machine bind_domains(
     domain: u64
 ) -> bool
     requires domain <= MAX_DOMAINS
-    terminates by MAX_DOMAINS - domain
-{
+    terminates by MAX_DOMAINS - domain {
     transition domain < state.problem.domain_count {
         false -> true,
         true -> {
@@ -1613,8 +1577,7 @@ machine prebind_parameters(
     state: @mutable VregAllocationState
 ) -> bool
     requires param_index <= param_count
-    terminates by param_count - param_index
-{
+    terminates by param_count - param_index {
     transition param_index < param_count {
         false -> true,
         true -> {
@@ -1665,8 +1628,7 @@ machine entry_first_offset(
     entry: u64
 ) -> u64
     requires offset < count
-    ensures result < count
-{
+    ensures result < count {
     transition {
         offset == 0u64 && entry < count -> entry,
         offset == entry -> 0u64,
@@ -1718,8 +1680,7 @@ machine plan_preservation(
     ) -> u64
         requires count <= slot && slot <= MAX_PHYS_POOL &&
         registers.length == MAX_PHYS_POOL && groups.length == MAX_PHYS_POOL
-        terminates by MAX_PHYS_POOL - slot
-    {
+        terminates by MAX_PHYS_POOL - slot {
         transition {
             slot == state.pool_len -> count,
             slot >= MAX_PHYS_POOL -> MAX_PHYS_POOL + 1,
@@ -1824,8 +1785,7 @@ public machine allocate_selected_instructions(
         state: @mutable VregAllocationState
     ) -> AllocStepResult
         requires boffset <= blen && bstart <= |selected_ir|::MAX_SELECTED_BLOCKS && blen <= |selected_ir|::MAX_SELECTED_BLOCKS - bstart
-        terminates by blen - boffset
-    {
+        terminates by blen - boffset {
         transition boffset < blen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
@@ -1865,8 +1825,7 @@ public machine allocate_selected_instructions(
             vstate: @mutable VregAllocationState
         )
             requires ioffset <= ilen && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
-            terminates by ilen - ioffset
-        {
+            terminates by ilen - ioffset {
             transition ioffset < ilen {
                 true -> {
                     let islot: u64 = istart + ioffset;
@@ -1935,8 +1894,7 @@ public machine allocate_selected_instructions(
         out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
     ) -> AllocStepResult
         requires ioffset <= ilen && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
-        terminates by ilen - ioffset
-    {
+        terminates by ilen - ioffset {
         transition ioffset < ilen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
@@ -2067,8 +2025,7 @@ public machine allocate_selected_instructions(
         out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
     ) -> AllocStepResult
         requires boffset <= blen && bstart <= |selected_ir|::MAX_SELECTED_BLOCKS && blen <= |selected_ir|::MAX_SELECTED_BLOCKS - bstart
-        terminates by blen - boffset
-    {
+        terminates by blen - boffset {
         transition boffset < blen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
@@ -2138,8 +2095,7 @@ public machine allocate_selected_instructions(
         out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
     ) -> AllocStepResult
         requires func_index <= limit && limit <= |bound_ir|::MAX_BOUND_FUNCTIONS
-        terminates by limit - func_index
-    {
+        terminates by limit - func_index {
         transition func_index < limit {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {

@@ -37,8 +37,7 @@ public machine intersect_sorted_u64(
 ) -> u64
     requires left_len <= left.length
     requires right_len <= right.length
-    ensures result <= left_len
-{
+    ensures result <= left_len {
     |im|::intersect_sorted_u64(left, left_len, right, right_len)
 }
 
@@ -50,8 +49,7 @@ public machine select_element_memberships(
     projected: @[|im|::ProjectedQualRow],
     out: @mutable [u64]
 ) -> |im|::IncomingSelectResult
-    ensures result.qual_count <= out.length
-{
+    ensures result.qual_count <= out.length {
     |im|::select_element_memberships(carrier_shape, actual_element, requested_element, array_length, projected, out)
 }
 
@@ -64,7 +62,6 @@ public machine select_element_memberships_with_scratch(
     out: @mutable [u64],
     seen_words: @mutable [u64]
 ) -> |im|::IncomingSelectResult
-    ensures result.qual_count <= out.length
-{
+    ensures result.qual_count <= out.length {
     |im|::select_element_memberships_with_scratch(carrier_shape, actual_element, requested_element, array_length, projected, out, seen_words)
 }

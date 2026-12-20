@@ -72,8 +72,7 @@ machine scan_shift_candidates(
 ) -> ShiftNarrowResult
     requires candidate_anon_slot_carriers.length <= 1048576u64
     requires cursor <= candidate_anon_slot_carriers.length
-    terminates by candidate_anon_slot_carriers.length - cursor
-{
+    terminates by candidate_anon_slot_carriers.length - cursor {
     transition cursor == candidate_anon_slot_carriers.length {
         true -> {
             transition match_count == 1u32 {
@@ -100,8 +99,7 @@ public machine narrow_shift_candidates_inline(
     candidate_anon_slot_carriers: @[u32],
     known_carrier: u32
 ) -> ShiftNarrowResult
-    requires candidate_anon_slot_carriers.length <= 1048576u64
-{
+    requires candidate_anon_slot_carriers.length <= 1048576u64 {
     transition (candidate_anon_slot_carriers.length <= 1u64) || (known_carrier == OP_ABSENT) {
         true -> ShiftNarrowResult { narrowed_to_one: false, winning_index: OP_ABSENT },
         false -> scan_shift_candidates(candidate_anon_slot_carriers, known_carrier, 0u64, 0u32, OP_ABSENT)
@@ -177,8 +175,7 @@ machine scan_operator_occurrences(
     requires cursor <= rows.length
     requires (exact_count as u64) <= cursor
     requires (kind_count as u64) <= cursor
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor == rows.length {
         true -> {
             let use_exact: bool = !allow_kind_fallback || (exact_count > 0u32);
@@ -253,8 +250,7 @@ public machine select_unique_operator_occurrence(
     allow_kind_fallback: bool,
     allow_synthetic_skip: bool
 ) -> OperatorOccurrenceDecision
-    requires rows.length <= 1048576u64
-{
+    requires rows.length <= 1048576u64 {
     scan_operator_occurrences(rows, allow_kind_fallback, allow_synthetic_skip, 0u64, 0u32, OP_ABSENT, 0u32, OP_ABSENT)
 }
 

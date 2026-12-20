@@ -45,12 +45,14 @@ public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootS
         memory: @mutable u64
     ) -> u64
         reaches UefiBootServices stack 4096 bytes;
+
     machine free_pages(
         this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
         memory: u64,
         pages: u64
     ) -> u64
         reaches UefiBootServices stack 4096 bytes;
+
     machine get_memory_map(
         this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
         map_size: @mutable u64,
@@ -60,6 +62,7 @@ public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootS
         descriptor_version: @mutable u32
     ) -> u64
         reaches UefiBootServices stack 4096 bytes;
+
     machine allocate_pool(
         this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
         pool_type: u32,
@@ -67,6 +70,7 @@ public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootS
         buffer: @mutable u64
     ) -> u64
         reaches UefiBootServices stack 4096 bytes;
+
     machine free_pool(
         this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
         buffer: u64
@@ -86,15 +90,13 @@ public machine uefi_os_handoff_terminal_firmware_return(
     uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal,
     status: u64
 ) -> |never|::Never
-    reaches |handoff_termination|::UefiOsHandoffTermination
-{
+    reaches |handoff_termination|::UefiOsHandoffTermination {
     |handoff_termination|::UefiOsHandoffTermination::firmware_return(status);
 }
 
 public machine uefi_os_handoff_terminal_transfer(
     uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal
 ) -> |never|::Never
-    reaches |handoff_termination|::UefiOsHandoffTermination
-{
+    reaches |handoff_termination|::UefiOsHandoffTermination {
     |handoff_termination|::UefiOsHandoffTermination::transfer();
 }

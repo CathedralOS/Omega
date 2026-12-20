@@ -106,8 +106,7 @@ machine pa_clear_buckets(
 )
     requires i <= PA_BUCKETS
     reaches none
-    terminates by PA_BUCKETS - i
-{
+    terminates by PA_BUCKETS - i {
     transition i < PA_BUCKETS {
         true -> {
             idx.buckets[i] = PA_EMPTY_SLOT;
@@ -120,8 +119,7 @@ machine pa_clear_buckets(
 public machine pa_index_reset(
     idx: @mutable ArenaIndex
 )
-    reaches none
-{
+    reaches none {
     idx.len = 0u64;
     pa_clear_buckets(idx, 0u64);
 }
@@ -129,8 +127,7 @@ public machine pa_index_reset(
 public machine pa_hash_u64(
     v: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     // SplitMix-style deterministic mixer matching fast integer index hashing.
     let x1: u64 = (v ^ (v >> 30u64)) *% 13787848793156543929u64;
     let x2: u64 = (x1 ^ (x1 >> 27u64)) *% 10723151780598845931u64;
@@ -144,8 +141,7 @@ machine pa_hash_slice_loop(
 ) -> u64
     requires i <= elems.length
     reaches none
-    terminates by elems.length - i
-{
+    terminates by elems.length - i {
     transition i < elems.length {
         true -> {
             let next: u64 = (acc ^ (elems[i] as u64)) *% 1099511628211u64;
@@ -158,8 +154,7 @@ machine pa_hash_slice_loop(
 public machine pa_hash_u32_slice(
     elems: @[u32]
 ) -> u64
-    reaches none
-{
+    reaches none {
     pa_hash_slice_loop(elems, 0u64, 14695981039346656037u64)
 }
 
@@ -170,8 +165,7 @@ machine pa_row_find_chain(
     cur: u32
 ) -> u32
     reaches none
-    terminates by cur
-{
+    terminates by cur {
     let n: u64 = blk.len;
     transition cur != PA_EMPTY_SLOT && n <= PA_MAX_ROWS {
         true -> {
@@ -201,8 +195,7 @@ machine pa_row_block_find(
     hash: u64,
     value: u64
 ) -> u32
-    reaches none
-{
+    reaches none {
     transition blk.len == 0u64 {
         true -> PA_EMPTY_SLOT,
         _ -> {
@@ -216,8 +209,7 @@ machine pa_index_append(
     idx: @mutable ArenaIndex,
     hash: u64
 ) -> u32
-    reaches none
-{
+    reaches none {
     let id: u64 = idx.len;
     transition id < PA_MAX_ROWS {
         true -> {
@@ -236,8 +228,7 @@ machine pa_index_append(
 public machine pa_rows_reset(
     rows: @mutable ArenaRows
 )
-    reaches none
-{
+    reaches none {
     rows.has_body = false;
     rows.body.len = 0u64;
     pa_index_reset(@mutable rows.body.index);
@@ -248,8 +239,7 @@ public machine pa_rows_reset(
 public machine pa_rows_share_body(
     rows: @mutable ArenaRows
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition rows.phase.len == 0u64 {
         true -> true,
         _ -> {
@@ -273,8 +263,7 @@ public machine pa_rows_intern_with_hash(
     value: u64,
     hash: u64
 ) -> u32
-    reaches none
-{
+    reaches none {
     let body_hit: u32 = match rows.has_body {
         true -> pa_row_block_find(@rows.body, hash, value),
         _ -> PA_EMPTY_SLOT
@@ -322,8 +311,7 @@ public machine pa_rows_intern(
     rows: @mutable ArenaRows,
     value: u64
 ) -> u32
-    reaches none
-{
+    reaches none {
     pa_rows_intern_with_hash(rows, value, pa_hash_u64(value))
 }
 
@@ -331,8 +319,7 @@ public machine pa_rows_get(
     rows: @ArenaRows,
     id: u32
 ) -> ArenaRowLookup
-    reaches none
-{
+    reaches none {
     let idx: u64 = id as u64;
     let blen: u64 = match rows.has_body {
         true -> rows.body.len,
@@ -364,8 +351,7 @@ machine pa_slice_eq_loop(
 ) -> bool
     requires start <= PA_MAX_ELEMS && i <= elems.length && elems.length <= PA_MAX_ELEMS - start
     reaches none
-    terminates by elems.length - i
-{
+    terminates by elems.length - i {
     transition i < elems.length {
         true -> {
             transition blk.elements[start + i] != elems[i] {
@@ -385,8 +371,7 @@ machine pa_slice_find_chain(
     cur: u32
 ) -> u32
     reaches none
-    terminates by cur
-{
+    terminates by cur {
     let slen: u64 = blk.spans_len;
     let elen: u64 = blk.elements_len;
     transition cur != PA_EMPTY_SLOT && slen <= PA_MAX_ROWS && elen <= PA_MAX_ELEMS {
@@ -437,8 +422,7 @@ machine pa_copy_elems(
 )
     requires dst_start <= PA_MAX_ELEMS && i <= elems.length && elems.length <= PA_MAX_ELEMS - dst_start
     reaches none
-    terminates by elems.length - i
-{
+    terminates by elems.length - i {
     transition i < elems.length {
         true -> {
             blk.elements[dst_start + i] = elems[i];
@@ -451,8 +435,7 @@ machine pa_copy_elems(
 public machine pa_slices_reset(
     slices: @mutable ArenaSlices
 )
-    reaches none
-{
+    reaches none {
     slices.has_body = false;
     slices.body.elements_len = 0u64;
     slices.body.spans_len = 0u64;
@@ -465,8 +448,7 @@ public machine pa_slices_reset(
 public machine pa_slices_share_body(
     slices: @mutable ArenaSlices
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition slices.phase.elements_len == 0u64 {
         true -> true,
         _ -> {
@@ -489,8 +471,7 @@ public machine pa_slices_intern(
     slices: @mutable ArenaSlices,
     elems: @[u32]
 ) -> ArenaSpan
-    reaches none
-{
+    reaches none {
     transition elems.length == 0u64 {
         true -> ArenaSpan { start: 0u32, len: 0u32 },
         _ -> {
@@ -539,8 +520,7 @@ public machine pa_slices_intern(
 public machine pa_col_reset(
     col: @mutable ArenaSharedColumn
 )
-    reaches none
-{
+    reaches none {
     col.has_body = false;
     col.body_len = 0u64;
     col.phase_len = 0u64;
@@ -550,8 +530,7 @@ public machine pa_col_push(
     col: @mutable ArenaSharedColumn,
     value: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     let plen: u64 = col.phase_len;
     transition plen < PA_MAX_ROWS {
         true -> {
@@ -566,8 +545,7 @@ public machine pa_col_push(
 public machine pa_col_share_body(
     col: @mutable ArenaSharedColumn
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition col.phase_len == 0u64 {
         true -> true,
         _ -> {
@@ -589,8 +567,7 @@ public machine pa_col_get(
     col: @ArenaSharedColumn,
     id: u32
 ) -> ArenaColLookup
-    reaches none
-{
+    reaches none {
     let idx: u64 = id as u64;
     let blen: u64 = match col.has_body {
         true -> col.body_len,
@@ -623,8 +600,7 @@ machine po_push_children_rev(
 ) -> bool
     requires start <= end && end <= PA_MAX_ELEMS
     reaches none
-    terminates by end - start
-{
+    terminates by end - start {
     transition end > start {
         true -> {
             let wlen: u64 = scratch.work_len;
@@ -652,8 +628,7 @@ machine po_pop_sum(
     acc: u64
 ) -> u64
     reaches none
-    terminates by remaining
-{
+    terminates by remaining {
     let rlen: u64 = scratch.results_len;
     transition remaining > 0u64 && rlen > 0u64 && rlen <= PA_MAX_WORK {
         true -> {
@@ -672,8 +647,7 @@ machine po_zero_visited(
 )
     requires visited.length == 64u64 && idx <= 64u64
     reaches none
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     match idx >= 64u64 {
         true -> {},
         _ -> {
@@ -692,8 +666,7 @@ machine po_loop(
 ) -> bool
     requires visited.length == 64u64 && wlen <= 128u64 && rem_unvisited <= 64u64
     reaches none
-    terminates by 129u64 * rem_unvisited + wlen
-{
+    terminates by 129u64 * rem_unvisited + wlen {
     let nlen: u64 = graph.nodes_len;
     let clen: u64 = graph.children_len;
     transition wlen == 0u64 {
@@ -777,8 +750,7 @@ public machine pa_postorder_sum(
     scratch: @mutable PostorderScratch,
     root: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     scratch.work_len = 1u64;
     scratch.work[0u64] = PostorderWork { kind: PO_WORK_VISIT, node: root, child_count: 0u64 };
     scratch.results_len = 0u64;

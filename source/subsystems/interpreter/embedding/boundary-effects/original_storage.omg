@@ -177,8 +177,7 @@ public machine compare_path_slices(
     requires first_start <= first_pool.length
     requires first_len <= first_pool.length - first_start
     requires second_start <= second_pool.length
-    requires second_len <= second_pool.length - second_start
-{
+    requires second_len <= second_pool.length - second_start {
     compare_loop(first_pool, first_start, first_len, second_pool, second_start, second_len, 0u64)
 
     machine compare_loop(
@@ -196,8 +195,7 @@ public machine compare_path_slices(
         requires right_total <= right_pool.length - right_base
         requires offset <= left_total
         requires offset <= right_total
-        terminates by left_total - offset
-    {
+        terminates by left_total - offset {
         match offset < left_total && offset < right_total {
             true -> {
                 let cmp: u8 = compare_path_segment(left_pool[left_base + offset], right_pool[right_base + offset]);
@@ -228,8 +226,7 @@ machine copy_path_range(
 ) -> bool
     requires source_start <= source_pool.length
     requires source_len <= source_pool.length - source_start
-    requires destination_offset <= destination.length
-{
+    requires destination_offset <= destination.length {
     match source_len > destination.length - destination_offset {
         true -> false,
         false -> copy_loop(source_pool, source_start, source_len, destination, destination_offset, 0u64)
@@ -248,8 +245,7 @@ machine copy_path_range(
         requires dst_base <= dst_pool.length
         requires count <= dst_pool.length - dst_base
         requires element_index <= count
-        terminates by count - element_index
-    {
+        terminates by count - element_index {
         match element_index < count {
             true -> {
                 dst_pool[dst_base + element_index] = src_pool[src_base + element_index];
@@ -281,8 +277,7 @@ machine compare_entry_with_view(
     view_path: @[CanonicalPathSegment],
     view_len: u64
 ) -> u8
-    requires view_len <= view_path.length
-{
+    requires view_len <= view_path.length {
     match entry.view_start > segment_pool.length || entry.view_len > segment_pool.length - entry.view_start {
         true -> PATH_CMP_LESS,
         false -> compare_path_slices(view_path, 0u64, view_len, segment_pool, entry.view_start, entry.view_len)
@@ -303,8 +298,7 @@ machine binary_search_interior_projection(
     requires low_index <= limit_index
     requires span <= limit_index - low_index
     requires view_len <= view_path.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
         false -> {
@@ -353,8 +347,7 @@ public machine loan_resolve_scalar_path(
     view_len: u64,
     destination: @mutable [CanonicalPathSegment]
 ) -> ScalarPathResolution
-    requires view_len <= view_path.length
-{
+    requires view_len <= view_path.length {
     match loan.has_scalar_projection {
         true -> {
             let proj_start: u64 = loan.projection_start;

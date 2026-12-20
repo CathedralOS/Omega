@@ -142,8 +142,7 @@ machine push_closure_item(
     handle: u32
 ) -> ClosurePushResult
     requires work_len <= worklist.length
-    ensures result.len <= worklist.length
-{
+    ensures result.len <= worklist.length {
     match handle == ME_ABSENT {
         true -> ClosurePushResult { ok: true, len: work_len },
         false ->
@@ -166,8 +165,7 @@ machine push_span_items(
     work_len: u64
 ) -> ClosurePushResult
     requires start <= 4294967295u64 && count <= 4294967295u64 && work_len <= worklist.length
-    ensures result.len <= worklist.length
-{
+    ensures result.len <= worklist.length {
     push_step(handles, start, count, 0u64, is_type_ref, worklist, work_len)
 
     machine push_step(
@@ -181,8 +179,7 @@ machine push_span_items(
     ) -> ClosurePushResult
         requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && work_len <= worklist.length
         ensures result.len <= worklist.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         match offset == count {
             true -> ClosurePushResult { ok: true, len: work_len },
             false -> {
@@ -234,8 +231,7 @@ public machine classify_selected_arguments(
         budget: u64
     ) -> u32
         requires work_len <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         match acc == CLOSURE_CONST_BINDER {
             true -> CLOSURE_CONST_BINDER,
             false ->
@@ -531,8 +527,7 @@ public machine decide_call_completion(
         symbols: @[SymbolEntry]
     ) -> bool
         requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         match offset == count {
             true -> false,
             false -> {
@@ -589,8 +584,7 @@ public machine is_standalone_noncall_machine_selection(
         remaining_span: u64
     ) -> bool
         requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         match remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -656,8 +650,7 @@ public machine plan_equation_positions(
         eq_count: u64
     ) -> PositionPlanResult
         requires idx <= all_params.length && eq_count <= idx
-        terminates by all_params.length - idx
-    {
+        terminates by all_params.length - idx {
         match idx == all_params.length {
             true ->
                 PositionPlanResult {
@@ -727,8 +720,7 @@ machine validate_structural_step(
     saw_invalid_kind: bool
 ) -> u8
     requires idx <= equations.length
-    terminates by equations.length - idx
-{
+    terminates by equations.length - idx {
     match idx >= equations.length {
         true ->
             match saw_invalid_kind {

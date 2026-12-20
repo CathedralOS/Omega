@@ -87,8 +87,7 @@ public machine has_ordinal_case_tags(
         tag_index: u64
     ) -> bool
         requires tag_index <= tags.length
-        terminates by tags.length - tag_index
-    {
+        terminates by tags.length - tag_index {
         transition tag_index < tags.length {
             true -> {
                 transition tags[tag_index] == tag_index {
@@ -129,8 +128,7 @@ machine shapes_to_storage_geometries(
     shape_index: u64
 )
     requires shapes.length <= out.length && shape_index <= shapes.length
-    terminates by shapes.length - shape_index
-{
+    terminates by shapes.length - shape_index {
     transition shape_index < shapes.length {
         true -> {
             let s: |voc|::ValueShape = shapes[shape_index];
@@ -151,8 +149,7 @@ machine pack_native_fields(
     field_index: u64
 ) -> u8
     requires shapes.length == offsets.length && shapes.length <= out.length && field_index <= shapes.length
-    terminates by shapes.length - field_index
-{
+    terminates by shapes.length - field_index {
     transition field_index < shapes.length {
         true -> {
             let off: u64 = offsets[field_index];

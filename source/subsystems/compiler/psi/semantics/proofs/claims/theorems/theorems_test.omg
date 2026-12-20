@@ -8,8 +8,7 @@ public trait TheoremsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_contract_subjects_and_parameter_lookup()
     satisfies TheoremsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let params: [|thm|::ScalarFormalSpec; 2] = [
         |thm|::ScalarFormalSpec {
             id: 1u64,
@@ -98,8 +96,7 @@ public machine test_contract_subjects_and_parameter_lookup()
 
 public machine test_returns_application_subjects_and_citations()
     satisfies TheoremsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blocks_ok: [|thm|::BlockSpec; 2] = [
         |thm|::BlockSpec {
             id: 10u64,
@@ -223,8 +220,7 @@ public machine test_returns_application_subjects_and_citations()
 
 public machine test_block_lookup_dense_sparse_and_unsorted()
     satisfies TheoremsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_ops: [u8; 0] = [];
     // Dense 1-based blocks [1, 2, 3]: forward jumps 1 -> 2 -> 3 pass via O(1) dense probe.
     let dense_blocks: [|thm|::BlockSpec; 3] = [

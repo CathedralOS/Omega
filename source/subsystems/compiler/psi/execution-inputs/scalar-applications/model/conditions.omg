@@ -49,8 +49,7 @@ public machine is_sorted_u64(
     ) -> bool
         requires element_index >= 1u64
         requires element_index <= items.length
-        terminates by items.length - element_index
-    {
+        terminates by items.length - element_index {
         transition element_index < items.length {
             true ->
                 match items[element_index - 1u64] <= items[element_index] {
@@ -74,8 +73,7 @@ public machine contains_u64(
         element_index: u64
     ) -> bool
         requires element_index <= items.length
-        terminates by items.length - element_index
-    {
+        terminates by items.length - element_index {
         transition element_index < items.length {
             true ->
                 match items[element_index] == needle {
@@ -155,8 +153,7 @@ public machine contains_sorted_u64(
     ) -> bool
         requires low_index <= items.length
         requires remaining_span <= items.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -289,8 +286,7 @@ public machine select_condition_rows(
 ) -> SelectCounts
     requires rows.length <= out_ranges.length
     requires rows.length <= out_predicates.length
-    requires rows.length <= out_completions.length
-{
+    requires rows.length <= out_completions.length {
     let machines_sorted: bool = machines.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(machines);
     let declarations_sorted: bool = declarations.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(declarations);
     let all_declarations_sorted: bool = all_declarations.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(all_declarations);
@@ -343,8 +339,7 @@ public machine select_condition_rows(
         requires rc <= i
         requires pc <= i
         requires cc <= i
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let row: ScalarConditionRowView = rows[i];
@@ -476,8 +471,7 @@ public machine merge_unique_sorted_u64(
         w: u64,
         val: u64
     ) -> u64
-        requires w <= out.length
-    {
+        requires w <= out.length {
         transition w > 0u64 {
             true -> {
                 transition out[w - 1u64] == val {
@@ -516,8 +510,7 @@ public machine merge_unique_sorted_u64(
         requires rem_a <= a.length
         requires rem_b <= b.length
         requires written_count <= out.length
-        terminates by 0u128 + (rem_a as u128) + (rem_b as u128)
-    {
+        terminates by 0u128 + (rem_a as u128) + (rem_b as u128) {
         let left_index: u64 = a.length - rem_a;
         let right_index: u64 = b.length - rem_b;
         transition rem_a > 0u64 && rem_b > 0u64 {
@@ -566,8 +559,7 @@ public machine merge_unique_sorted_u64(
         requires ia <= a.length
         requires ib <= b.length
         requires w <= out.length
-        terminates by a.length - ia
-    {
+        terminates by a.length - ia {
         transition ia < a.length {
             true -> {
                 let nw: u64 = push_if_new(out, w, a[ia]);
@@ -588,8 +580,7 @@ public machine merge_unique_sorted_u64(
     ) -> u64
         requires ib <= b.length
         requires w <= out.length
-        terminates by b.length - ib
-    {
+        terminates by b.length - ib {
         transition ib < b.length {
             true -> {
                 let nw: u64 = push_if_new(out, w, b[ib]);
@@ -609,8 +600,7 @@ public machine extend_unique_u64(
     extra: @[u64]
 ) -> u64
     requires initial_count <= selected.length
-    ensures result <= selected.length
-{
+    ensures result <= selected.length {
     let initial_sorted: bool = initial_count > LINEAR_LOOKUP_LIMIT && is_sorted_u64(@selected[0u64..initial_count]);
     append_extra(selected, initial_count, initial_sorted, extra, 0u64, initial_count)
 
@@ -627,8 +617,7 @@ public machine extend_unique_u64(
         requires written_count <= selected.length
         requires extra_index <= extra.length
         ensures result <= selected.length
-        terminates by extra.length - extra_index
-    {
+        terminates by extra.length - extra_index {
         transition extra_index < extra.length {
             true -> {
                 let candidate: u64 = extra[extra_index];
@@ -711,8 +700,7 @@ machine linear_contains_u64(
 ) -> bool
     requires count <= items.length
     requires cursor_index <= count
-    terminates by count - cursor_index
-{
+    terminates by count - cursor_index {
     match cursor_index == count {
         true -> false,
         false ->
@@ -728,8 +716,7 @@ machine clear_overflow_u64_slots(
     slot_index: u64
 )
     requires slot_index <= overflow_slots.length
-    terminates by overflow_slots.length - slot_index
-{
+    terminates by overflow_slots.length - slot_index {
     match slot_index < overflow_slots.length {
         false -> {},
         true -> {
@@ -749,8 +736,7 @@ machine probe_overflow_u64_insert(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step
-{
+    terminates by overflow_slots.length - probe_step {
     match probe_step == overflow_slots.length {
         true -> false,
         false -> {
@@ -821,8 +807,7 @@ machine seed_seen_table_from_items(
 )
     requires count <= items.length
     requires item_index <= count
-    terminates by count - item_index
-{
+    terminates by count - item_index {
     match item_index < count {
         false -> {},
         true -> {

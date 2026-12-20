@@ -696,8 +696,7 @@ public machine plan_element_view_fixed_range(
     element_stride_bytes: u64
 ) -> ElementViewFixedRangePlan
     requires range_start <= 0x00000000FFFFFFFFu64
-    requires element_stride_bytes <= 0x00000000FFFFFFFFu64
-{
+    requires element_stride_bytes <= 0x00000000FFFFFFFFu64 {
     match range_start > range_end {
         true -> ElementViewFixedRangePlan {
                 emits_unconditional_trap: true,

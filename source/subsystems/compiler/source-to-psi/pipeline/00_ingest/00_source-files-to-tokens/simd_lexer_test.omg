@@ -29,8 +29,7 @@ public trait SimdLexerTests {
 public data SimdLexerTestFn = machine(ts: @mutable |lex|::TokenStream, kinds: @mutable [u8; 512], starts: @mutable [u32; 512], lens: @mutable [u32; 512]) crashes? Trap;
 
 public machine with_simd_lexer_fixture<const Test: SimdLexerTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ts: |lex|::TokenStream;
     mutable kinds: [u8; 512];
     mutable starts: [u32; 512];
@@ -41,17 +40,17 @@ public machine with_simd_lexer_fixture<const Test: SimdLexerTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }
@@ -82,8 +81,7 @@ machine assert_all_four_agree(
         lens: @mutable [u32; 512],
         n: u64
     ) -> bool
-        requires n <= 512u64 && n < 4096u64
-    {
+        requires n <= 512u64 && n < 4096u64 {
         mutable cur: |ing|::TokenCursor = |cur00|::cursor_init(src);
         walk(src, @mutable cur, ts, kinds, starts, lens, 0u64, n)
     }
@@ -99,8 +97,7 @@ machine assert_all_four_agree(
         n: u64
     ) -> bool
         requires i <= n && n <= 512u64 && n < 4096u64
-        terminates by n - i
-    {
+        terminates by n - i {
         match i < n {
             true -> {
                 let ctok: |lex|::Token = |cur00|::cursor_next(src, cur);
@@ -165,8 +162,7 @@ machine test_chunk_boundary_alignments(
         off: u64
     ) -> bool
         requires src.length == 199u64 && off <= 65u64
-        terminates by 65u64 - off
-    {
+        terminates by 65u64 - off {
         match off < 65u64 {
             true -> {
                 let b: u8 = src[off];
@@ -220,8 +216,7 @@ machine simd_lexer_operator_lookahead_across_vectors(
     _lengths: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Each operator starts in the last lane of a vector. The final range
     // takes both following bytes from beyond the 64-byte chunk.
     let source: [u8; 72] = "               ==              ..=             /*              ..=      ";
@@ -238,8 +233,7 @@ machine simd_lexer_reuses_chunk_masks(
     _lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let mixed: [u8; 72] = "0b1 .9 == ..= // e+ :&7 ; 0b1 .9 == ..= // e+ :&7 ; 0b1 .9 == ..= // e+ ";
     let blank: [u8; 72] = "                                                                        ";
     mutable masks: |scan|::ChunkMasks = |scan|::classify_chunk64(@mixed[..], 0u64);
@@ -257,8 +251,7 @@ machine simd_lexer_keywords(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_keywords_and_near_matches(ts, kinds, starts, lens));
 }
 
@@ -269,8 +262,7 @@ machine simd_lexer_ops_and_literals(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_ops_literals_and_comments(ts, kinds, starts, lens));
 }
 
@@ -281,8 +273,7 @@ machine simd_lexer_numeric_boundaries(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: @[u8] = "0b102 0O179 1. .25e+1f32 0xFE.5 0xDEADi32 1.foo 1.5f64.xyz 1..2 1..=2 0o78.5 1.0.0 1e+1_2f64";
     require_true(assert_all_four_agree(src, ts, kinds, starts, lens));
 
@@ -303,8 +294,7 @@ machine simd_lexer_chunk_boundaries(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_chunk_boundary_alignments(ts, kinds, starts, lens));
 }
 
@@ -315,8 +305,7 @@ machine simd_lexer_negative_twins(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_negative_twins(kinds, starts, lens));
 }
 
@@ -356,8 +345,7 @@ machine test_packed_soa_and_fnv1a(
     ) -> bool
         requires n <= a.length, n <= b.length, i <= n
         reaches none
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match a[i] == b[i] {
@@ -376,8 +364,7 @@ machine simd_lexer_packed_soa_and_fnv1a(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_packed_soa_and_fnv1a(kinds, starts, lens));
 }
 
@@ -388,8 +375,7 @@ machine simd_lexer_wave6(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let expected_0: [|lex|::Token; 2] = [
         |lex|::Token { kind: |lex|::TOK_INT, start: 0u64, len: 4u64 },
         |lex|::Token { kind: |lex|::TOK_INT, start: 4u64, len: 1u64 }
@@ -483,8 +469,7 @@ machine check_wave6_lanes(
     lens: @mutable [u32; 512]
 ) -> bool
     requires spelling.length <= 144u64 && expected.length <= 512u64 && lane_index < 13u64
-    terminates by 12u64 - lane_index
-{
+    terminates by 12u64 - lane_index {
     // Exercise both sides of each 16-byte lane boundary and the 64-byte chunk edge.
     let offsets: [u64; 13] = [
         0u64,
@@ -533,8 +518,7 @@ machine check_wave6_lanes(
         packed_spans: @[u8; 4096]
     ) -> bool
         requires i <= expected.length && expected.length <= 512u64
-        terminates by expected.length - i
-    {
+        terminates by expected.length - i {
         match i < expected.length {
             true -> {
                 let want: |lex|::Token = expected[i];
@@ -569,8 +553,7 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a 144-byte buffer (2 full 64-byte windows + 16 bytes lookahead padding):
     // Chunk 0 (0..64):
     //   0..3:  "let"

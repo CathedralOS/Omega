@@ -10,8 +10,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine test_static_reach_terms_and_absorption()
     satisfies StaticReachAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable s1: |sra|::SortedU64Set16 = |sra|::sorted_set_empty();
     require_true(|sra|::sorted_set_insert(@mutable s1, 30u64));
     require_true(|sra|::sorted_set_insert(@mutable s1, 10u64));
@@ -105,8 +103,7 @@ public machine test_static_reach_terms_and_absorption()
 
 public machine test_dynamic_origin_and_task_activation()
     satisfies StaticReachAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let o_param: |sra|::TerminalDynamicReferenceOrigin = |sra|::TerminalDynamicReferenceOrigin {
         kind: |sra|::ORIGIN_PARAMETER,
         argument_index: 2u32,
@@ -204,8 +201,7 @@ machine insert_descending_range_loop(
     requires remaining_count <= items.length - current_length
     requires items.length <= 1000000u64 && start_value <= 1000000u64 && remaining_count <= 1000000u64
     terminates by remaining_count
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining_count == 0u64 {
         true -> current_length,
         false -> {
@@ -226,8 +222,7 @@ machine verify_contiguous_range_loop(
     requires count <= items.length && slot_index <= count
     requires expected_start <= 1000000u64 && count <= 1000000u64
     terminates by count - slot_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition slot_index == count {
         true -> {},
         false -> {
@@ -239,8 +234,7 @@ machine verify_contiguous_range_loop(
 
 public machine test_unbounded_static_reach_slices()
     satisfies StaticReachAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Insert 40 distinct items (> 16 legacy cap) in reverse order via O(log N) slice API.
     mutable full_set: [u64; 40];
     let inserted_len: u64 = insert_descending_range_loop(@mutable full_set[..], 0u64, 100u64, 40u64);

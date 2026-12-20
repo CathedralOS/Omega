@@ -10,54 +10,54 @@ public MacosX8664PosixNetwork satisfies |posix|::PosixNetworkHost {
         sock_type: i32,
         protocol: i32
     ) -> i32
-        reaches |authority|::Network
-    {
+        reaches |authority|::Network {
         |darwin_net|::darwin_socket_open::<|operations|::MacosX8664PosixNetworkIo>(domain, sock_type, protocol)
     }
+
     machine connect_raw(
         fd: i32,
         sockaddr: @[u8]
     ) -> i32
         reaches |authority|::NetworkInitiateContact
-        blocks?
-    {
+        blocks? {
         |darwin_net|::darwin_connect_raw::<|operations|::MacosX8664PosixNetworkIo>(fd, sockaddr)
     }
+
     machine bind_raw(
         fd: i32,
         sockaddr: @[u8]
     ) -> i32
-        reaches |authority|::Network
-    {
+        reaches |authority|::Network {
         |darwin_net|::darwin_bind_raw::<|operations|::MacosX8664PosixNetworkIo>(fd, sockaddr)
     }
+
     machine listen_raw(
         fd: i32,
         backlog: i32
     ) -> i32
-        reaches |authority|::NetworkServe
-    {
+        reaches |authority|::NetworkServe {
         |darwin_net|::darwin_listen_raw::<|operations|::MacosX8664PosixNetworkIo>(fd, backlog)
     }
+
     machine accept_raw(
         fd: i32,
         peer_out: @mutable [u8]
     ) -> i32
         reaches |authority|::NetworkServe
-        blocks?
-    {
+        blocks? {
         |darwin_net|::darwin_accept_raw::<|operations|::MacosX8664PosixNetworkIo>(fd, peer_out)
     }
+
     machine send_raw(
         fd: i32,
         bytes: @[u8],
         flags: i32
     ) -> i64
         reaches |authority|::NetworkSend
-        blocks?
-    {
+        blocks? {
         |darwin_net|::darwin_send_raw::<|operations|::MacosX8664PosixNetworkIo>(fd, bytes, flags)
     }
+
     machine recv_raw(
         fd: i32,
         buffer: @mutable [u8],
@@ -65,10 +65,10 @@ public MacosX8664PosixNetwork satisfies |posix|::PosixNetworkHost {
         flags: i32
     ) -> i64
         reaches |authority|::NetworkReceive
-        blocks?
-    {
+        blocks? {
         |darwin_net|::darwin_recv_raw::<|operations|::MacosX8664PosixNetworkIo>(fd, buffer, count, flags)
     }
+
     machine sendto_raw(
         fd: i32,
         bytes: @[u8],
@@ -76,10 +76,10 @@ public MacosX8664PosixNetwork satisfies |posix|::PosixNetworkHost {
         dest_addr: @[u8]
     ) -> i64
         reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
-        blocks?
-    {
+        blocks? {
         |darwin_net|::darwin_sendto_raw::<|operations|::MacosX8664PosixNetworkIo>(fd, bytes, flags, dest_addr)
     }
+
     machine recvfrom_raw(
         fd: i32,
         buffer: @mutable [u8],
@@ -88,10 +88,10 @@ public MacosX8664PosixNetwork satisfies |posix|::PosixNetworkHost {
         src_addr_out: @mutable [u8]
     ) -> i64
         reaches |authority|::NetworkReceive
-        blocks?
-    {
+        blocks? {
         |darwin_net|::darwin_recvfrom_raw::<|operations|::MacosX8664PosixNetworkIo>(fd, buffer, count, flags, src_addr_out)
     }
+
     machine getaddrinfo_raw(
         node: @[u8],
         service: @[u8],
@@ -99,38 +99,37 @@ public MacosX8664PosixNetwork satisfies |posix|::PosixNetworkHost {
         out_addr: @mutable [u8]
     ) -> i32
         reaches |authority|::NetworkResolveName
-        blocks?
-    {
+        blocks? {
         |darwin_net|::darwin_getaddrinfo_raw(node, service, family, out_addr)
     }
+
     machine getsockname_raw(
         fd: i32,
         local_out: @mutable [u8]
     ) -> i32
-        reaches none
-    {
+        reaches none {
         |darwin_net|::darwin_getsockname_raw::<|operations|::MacosX8664PosixNetworkIo>(fd, local_out)
     }
+
     machine setsockopt_reuseaddr(
         fd: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         |darwin_net|::darwin_setsockopt_reuseaddr::<|operations|::MacosX8664PosixNetworkIo>(fd)
     }
+
     machine shutdown_raw(
         fd: i32,
         how: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         |darwin_net|::darwin_shutdown_raw::<|operations|::MacosX8664PosixNetworkIo>(fd, how)
     }
+
     machine close_raw(
         fd: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         |darwin_net|::darwin_close_raw::<|operations|::MacosX8664PosixNetworkIo>(fd)
     }
 }

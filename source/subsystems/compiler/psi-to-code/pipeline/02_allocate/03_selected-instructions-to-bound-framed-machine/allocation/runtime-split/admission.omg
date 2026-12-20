@@ -130,8 +130,7 @@ machine find_def_operand_step(
     idx: u64
 ) -> u64
     requires idx <= operands.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx < operands.length {
         false -> operands.length,
         true -> {
@@ -154,8 +153,7 @@ machine count_instr_naming_step(
     acc: u64
 ) -> u64
     requires idx <= operands.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx < operands.length {
         false -> acc,
         true -> {
@@ -176,8 +174,7 @@ machine names_structurally_step(
     idx: u64
 ) -> bool
     requires idx <= refs.length
-    terminates by refs.length - idx
-{
+    terminates by refs.length - idx {
     match idx < refs.length {
         false -> false,
         true ->
@@ -201,8 +198,7 @@ machine record_use_block_step(
 ) -> RecordUseBlockResult
     requires idx <= len && len <= use_blocks.length
     ensures result.len <= use_blocks.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         true ->
             match use_blocks[idx] == block_idx {
@@ -239,8 +235,7 @@ machine scan_operand_uses_step(
 ) -> UseScanResult
     requires idx <= operands.length && use_blocks_len <= use_blocks.length
     ensures result.use_blocks_len <= use_blocks.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx < operands.length {
         false -> UseScanResult {
                 ok: true,
@@ -294,8 +289,7 @@ machine scan_edge_uses_step(
 ) -> UseScanResult
     requires idx <= edges.length && use_blocks_len <= use_blocks.length
     ensures result.use_blocks_len <= use_blocks.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx < edges.length {
         false -> UseScanResult {
                 ok: true,
@@ -352,8 +346,7 @@ machine verify_dominated_uses_step(
     dom_matrix: @[bool]
 ) -> bool
     requires idx <= use_blocks_len
-    terminates by use_blocks_len - idx
-{
+    terminates by use_blocks_len - idx {
     match idx < use_blocks_len {
         false -> true,
         true ->
@@ -388,8 +381,7 @@ machine verify_dominated_uses_euler_step(
     dom_tout: @[u32]
 ) -> bool
     requires idx <= use_blocks_len
-    terminates by use_blocks_len - idx
-{
+    terminates by use_blocks_len - idx {
     match idx < use_blocks_len {
         false -> true,
         true ->

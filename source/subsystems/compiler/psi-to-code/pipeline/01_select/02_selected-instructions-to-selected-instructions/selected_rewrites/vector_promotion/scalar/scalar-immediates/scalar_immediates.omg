@@ -47,8 +47,7 @@ public machine bit_width_u64(
     ) -> u8
         requires acc <= 64u8 && rem <= 64u8 && acc + rem <= 64u8
         ensures result <= 64u8
-        terminates by rem
-    {
+        terminates by rem {
         transition v > 0u64 && rem > 0u8 {
             true -> step(v / 2u64, rem - 1u8, acc + 1u8),
             _ -> acc
@@ -74,8 +73,7 @@ public machine stamp_slice_clear(
     generation: u32,
     stamps: @mutable [u32]
 ) -> u32
-    ensures result != 0u32
-{
+    ensures result != 0u32 {
     match generation == 4294967295u32 {
         true -> {
             zero_slice_stamps(stamps, 0u64);
@@ -89,8 +87,7 @@ public machine stamp_slice_clear(
         i: u64
     )
         requires i <= stamps.length
-        terminates by stamps.length - i
-    {
+        terminates by stamps.length - i {
         transition i < stamps.length {
             true -> {
                 stamps[i] = 0u32;
@@ -108,8 +105,7 @@ public machine stamp_slice_insert(
     vreg: u32,
     val: u64
 )
-    requires stamps.length == values.length
-{
+    requires stamps.length == values.length {
     let idx: u64 = vreg as u64;
     match idx < stamps.length {
         true -> {
@@ -139,8 +135,7 @@ public machine stamp_slice_get(
     values: @[u64],
     vreg: u32
 ) -> |cb|::OptU64
-    requires stamps.length == values.length
-{
+    requires stamps.length == values.length {
     let idx: u64 = vreg as u64;
     match idx < stamps.length && generation != 0u32 && stamps[idx] == generation {
         true -> |cb|::OptU64 { some: true, value: values[idx] },
@@ -228,8 +223,7 @@ machine fold_block_scalar_immediates_prepared(
     requires count <= insts.length
     requires consts_stamps.length == consts_values.length
     requires clean_stamps.length == clean_values.length
-    requires masked_stamps.length == masked_values.length
-{
+    requires masked_stamps.length == masked_values.length {
     mutable active_masked: u64 = 0u64;
     mutable masked_hi: u64 = 0u64;
     scan(
@@ -273,8 +267,7 @@ machine fold_block_scalar_immediates_prepared(
         requires consts_stamps.length == consts_values.length
         requires clean_stamps.length == clean_values.length
         requires masked_stamps.length == masked_values.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let ins: ScalarInst = insts[i];
@@ -359,8 +352,7 @@ machine fold_block_scalar_immediates_prepared(
         active_masked: @mutable u64,
         masked_hi: @mutable u64
     )
-        requires masked_stamps.length == masked_values.length
-    {
+        requires masked_stamps.length == masked_values.length {
         let idx: u64 = vreg as u64;
         match idx < masked_stamps.length && masked_gen != 0u32 {
             true -> {
@@ -393,8 +385,7 @@ machine fold_block_scalar_immediates_prepared(
         active_masked: @mutable u64,
         masked_hi: u64
     )
-        requires masked_stamps.length == masked_values.length
-    {
+        requires masked_stamps.length == masked_values.length {
         match $active_masked == 0u64 || masked_gen == 0u32 {
             true -> {},
             _ -> {
@@ -416,8 +407,7 @@ machine fold_block_scalar_immediates_prepared(
             active_masked: @mutable u64
         )
             requires masked_stamps.length == masked_values.length && limit <= masked_stamps.length && idx <= limit
-            terminates by limit - idx
-        {
+            terminates by limit - idx {
             transition idx < limit && $active_masked > 0u64 {
                 true -> {
                     match masked_stamps[idx] == masked_gen && masked_values[idx] == target_u64 {
@@ -455,8 +445,7 @@ machine fold_block_scalar_immediates_prepared(
         requires consts_stamps.length == consts_values.length
         requires clean_stamps.length == clean_values.length
         requires masked_stamps.length == masked_values.length
-        ensures result <= 1u64
-    {
+        ensures result <= 1u64 {
         match ins.op == OP_MAT_I64 {
             true -> {
                 stamp_slice_insert(consts_gen, consts_stamps, consts_values, ins.dst, ins.imm);
@@ -611,8 +600,7 @@ machine fold_block_scalar_immediates_prepared(
         requires consts_stamps.length == consts_values.length
         requires clean_stamps.length == clean_values.length
         requires masked_stamps.length == masked_values.length
-        ensures result <= 1u64
-    {
+        ensures result <= 1u64 {
         let lc: |cb|::OptU64 = stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], ins.lhs);
         let rc: |cb|::OptU64 = stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], ins.rhs);
         masked_remove_tracked(masked_gen, masked_stamps, ins.dst, active_masked);
@@ -688,8 +676,7 @@ machine fold_block_scalar_immediates_prepared(
         requires consts_stamps.length == consts_values.length
         requires clean_stamps.length == clean_values.length
         requires masked_stamps.length == masked_values.length
-        ensures result <= 1u64
-    {
+        ensures result <= 1u64 {
         let lc: |cb|::OptU64 = stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], ins.lhs);
         let rc: |cb|::OptU64 = stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], ins.rhs);
         masked_remove_tracked(masked_gen, masked_stamps, ins.dst, active_masked);
@@ -752,8 +739,7 @@ machine fold_block_scalar_immediates_prepared(
     ) -> u64
         requires i < insts.length
         requires consts_stamps.length == consts_values.length
-        ensures result <= 1u64
-    {
+        ensures result <= 1u64 {
         let rc: |cb|::OptU64 = stamp_slice_get(consts_gen, consts_stamps, consts_values, ins.rhs);
         match rc.some && rc.value == 0u64 {
             true -> {
@@ -797,8 +783,7 @@ machine fold_block_scalar_immediates_prepared(
     ) -> u64
         requires i < insts.length
         requires masked_stamps.length == masked_values.length
-        ensures result <= 1u64
-    {
+        ensures result <= 1u64 {
         let raw_opt: |cb|::OptU64 = stamp_slice_get(masked_gen, @masked_stamps[..], masked_values, ins.rhs);
         stamp_slice_remove(consts_stamps, ins.dst);
         stamp_slice_remove(clean_stamps, ins.dst);
@@ -840,8 +825,7 @@ public machine fold_block_scalar_immediates_with_scratch(
     requires count <= insts.length
     requires consts_stamps.length == consts_values.length
     requires clean_stamps.length == clean_values.length
-    requires masked_stamps.length == masked_values.length
-{
+    requires masked_stamps.length == masked_values.length {
     let cg: u32 = stamp_slice_clear($consts_gen, consts_stamps);
     $consts_gen = cg;
     let lg: u32 = stamp_slice_clear($clean_gen, clean_stamps);
@@ -874,8 +858,7 @@ public machine fold_block_scalar_immediates(
     clean_bits: @mutable StampU64Table,
     masked_mod64: @mutable StampU64Table
 ) -> u64
-    requires count <= insts.length
-{
+    requires count <= insts.length {
     stamp_clear(consts);
     stamp_clear(clean_bits);
     stamp_clear(masked_mod64);

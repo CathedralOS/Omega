@@ -5,38 +5,47 @@ public machine fuel_ok(
 ) -> u64 {
     0u64
 }
+
 public machine fuel_err_not_data(
 ) -> u64 {
     1u64
 }
+
 public machine fuel_err_mutual_data(
 ) -> u64 {
     2u64
 }
+
 public machine fuel_err_no_natural_order(
 ) -> u64 {
     3u64
 }
+
 public machine fuel_err_no_inhabitant(
 ) -> u64 {
     4u64
 }
+
 public machine fuel_err_missing_zero_or_succ(
 ) -> u64 {
     5u64
 }
+
 public machine fuel_err_bad_measure(
 ) -> u64 {
     6u64
 }
+
 public machine fuel_err_bad_dispatch_arm(
 ) -> u64 {
     7u64
 }
+
 public machine fuel_err_field_condition(
 ) -> u64 {
     8u64
 }
+
 public machine fuel_err_crashing_arm(
 ) -> u64 {
     9u64
@@ -110,8 +119,7 @@ machine find_case_with_arity_loop(
     idx: u64
 ) -> u64
     requires idx <= arities.length
-    terminates by arities.length - idx
-{
+    terminates by arities.length - idx {
     match idx < case_count && idx < arities.length {
         true ->
             match arities[idx] == target_arity {
@@ -183,9 +191,7 @@ public machine plan_by_fuel_with_cases(
     case_arities: @[u64]
 ) -> FuelPlanResult {
     let skipped_scope: bool = callable_count == 0u64;
-    match measure_slot < formal_count && formal_count <= 18446744073709551614u64
-            && callable_count <= 18446744073709551614u64 - formal_count
-            && callable_count <= 18446744073709551614u64 - measure_slot {
+    match measure_slot < formal_count && formal_count <= 18446744073709551614u64 && callable_count <= 18446744073709551614u64 - formal_count && callable_count <= 18446744073709551614u64 - measure_slot {
         false ->
             FuelPlanResult {
                 status: fuel_err_bad_measure(),
@@ -281,8 +287,7 @@ machine scan_unfolding_arms_loop(
     idx: u64
 ) -> bool
     requires idx <= arms.length
-    terminates by arms.length - idx
-{
+    terminates by arms.length - idx {
     match idx < arm_count && idx < arms.length {
         true -> {
             match arms[idx].case_id == target_case {

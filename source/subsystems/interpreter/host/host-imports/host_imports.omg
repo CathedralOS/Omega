@@ -79,8 +79,7 @@ public machine hi_acquire_guest_descriptor(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-{
+    ensures result.table_state.first_free_slot <= result.table_state.active_length {
     |fsio|::acquire_guest_descriptor(slots, table_state, native_descriptor)
 }
 
@@ -118,8 +117,7 @@ public machine hi_translate_windows_guest_handle(
     active_length: u64,
     guest_handle: i64
 ) -> |wfh|::WindowsHandleTranslateResult
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     |wfh|::translate_windows_guest_handle(slots, active_length, guest_handle)
 }
 
@@ -143,8 +141,7 @@ public machine hi_verify_sorted_storage_intervals_disjoint(
     interval_count: u64,
     layout_byte_size: u64
 ) -> u8
-    requires interval_count <= sorted_intervals.length
-{
+    requires interval_count <= sorted_intervals.length {
     |npc|::verify_sorted_storage_intervals_disjoint(sorted_intervals, interval_count, layout_byte_size)
 }
 
@@ -191,16 +188,14 @@ public machine hi_evaluate_darwin_sysconf(
     sysconf_name: i64,
     logical_cpu_count: i64
 ) -> i64
-    requires logical_cpu_count >= 1i64
-{
+    requires logical_cpu_count >= 1i64 {
     |twi|::evaluate_darwin_sysconf(sysconf_name, logical_cpu_count)
 }
 
 public machine hi_translate_linux_stat_to_wasi(
     linux_stat_bytes: @[u8]
 ) -> |wfp|::WasiFilestat
-    requires linux_stat_bytes.length >= 120u64
-{
+    requires linux_stat_bytes.length >= 120u64 {
     |wfp|::translate_linux_stat_to_wasi(linux_stat_bytes)
 }
 

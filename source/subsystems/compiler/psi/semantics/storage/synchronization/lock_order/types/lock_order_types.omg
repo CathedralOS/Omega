@@ -212,8 +212,7 @@ machine has_forbidden_seg(
     idx: u64
 ) -> bool
     requires idx <= suffix.length
-    terminates by suffix.length - idx
-{
+    terminates by suffix.length - idx {
     match idx >= suffix.length {
         true -> false,
         _ -> {
@@ -232,8 +231,7 @@ machine copy_base_segs(
     idx: u64
 ) -> u64
     requires base.length <= out.length && idx <= base.length
-    terminates by base.length - idx
-{
+    terminates by base.length - idx {
     match idx >= base.length {
         true -> 0u64,
         _ -> {
@@ -250,8 +248,7 @@ machine copy_norm_suffix(
     idx: u64
 ) -> u64
     requires offset <= out.length && suffix.length <= out.length - offset && idx <= suffix.length
-    terminates by suffix.length - idx
-{
+    terminates by suffix.length - idx {
     match idx >= suffix.length {
         true -> 0u64,
         _ -> {
@@ -274,8 +271,7 @@ machine overlap_loop(
     idx: u64
 ) -> bool
     requires a_start <= pool.length && len <= pool.length - a_start && b_start <= pool.length && len <= pool.length - b_start && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> true,
         _ -> {
@@ -299,8 +295,7 @@ machine exact_prefix_loop(
     idx: u64
 ) -> bool
     requires a_start <= pool.length && len <= pool.length - a_start && b_start <= pool.length && len <= pool.length - b_start && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> true,
         _ -> {
@@ -357,8 +352,7 @@ machine scan_a_regions(
     off: u64
 ) -> bool
     requires off <= a_len
-    terminates by a_len - off
-{
+    terminates by a_len - off {
     match off >= a_len {
         true -> false,
         _ ->
@@ -391,8 +385,7 @@ machine scan_b_regions(
     off: u64
 ) -> bool
     requires off <= b_len
-    terminates by b_len - off
-{
+    terminates by b_len - off {
     match off >= b_len {
         true -> false,
         _ ->
@@ -418,8 +411,7 @@ machine any_shared_edge_arm(
     off: u64
 ) -> bool
     requires off <= l_len
-    terminates by l_len - off
-{
+    terminates by l_len - off {
     match off >= l_len {
         true -> false,
         _ ->
@@ -446,8 +438,7 @@ machine rhs_has_edge_mask(
     off: u64
 ) -> bool
     requires off <= r_len
-    terminates by r_len - off
-{
+    terminates by r_len - off {
     match off >= r_len {
         true -> false,
         _ ->

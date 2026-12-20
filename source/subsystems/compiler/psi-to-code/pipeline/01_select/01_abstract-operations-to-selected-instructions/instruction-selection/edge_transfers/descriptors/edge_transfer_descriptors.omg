@@ -84,8 +84,7 @@ public machine plan_direct_descriptor_stores(
     self_noop_flags_out: @mutable [bool]
 ) -> DirectDescriptorPlanResult
     requires scratch_entries.length >= bindings.length
-    requires self_noop_flags_out.length >= bindings.length
-{
+    requires self_noop_flags_out.length >= bindings.length {
     clear_flags(self_noop_flags_out, bindings.length, 0u64);
     let collected: CollectBindingsResult = collect_stored_bindings(bindings, scratch_entries, 0u64, 0u64, false);
     match !collected.all_supported || collected.stored_count == 0u64 {
@@ -134,8 +133,7 @@ public machine plan_direct_descriptor_stores(
         entries: @mutable [ResolvedBindingEntry],
         count: u64
     )
-        requires count <= entries.length
-    {
+        requires count <= entries.length {
         transition count <= 1u64 {
             true -> {},
             false -> {
@@ -151,8 +149,7 @@ public machine plan_direct_descriptor_stores(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             match root_index < remaining_after_root {
                 false -> {},
@@ -188,8 +185,7 @@ public machine plan_direct_descriptor_stores(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index
-        {
+            terminates by parent_index {
             sift_down(heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -202,8 +198,7 @@ public machine plan_direct_descriptor_stores(
             heap_size: u64
         )
             requires heap_size <= heap.length && heap_size >= 1u64
-            terminates by heap_size
-        {
+            terminates by heap_size {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -245,8 +240,7 @@ public machine plan_direct_descriptor_stores(
         entries: @mutable [ResolvedBindingEntry],
         count: u64
     )
-        requires count <= entries.length
-    {
+        requires count <= entries.length {
         transition count <= 1u64 {
             true -> {},
             false -> {
@@ -262,8 +256,7 @@ public machine plan_direct_descriptor_stores(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             match root_index < remaining_after_root {
                 false -> {},
@@ -299,8 +292,7 @@ public machine plan_direct_descriptor_stores(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index
-        {
+            terminates by parent_index {
             sift_down(heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -313,8 +305,7 @@ public machine plan_direct_descriptor_stores(
             heap_size: u64
         )
             requires heap_size <= heap.length && heap_size >= 1u64
-            terminates by heap_size
-        {
+            terminates by heap_size {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -335,8 +326,7 @@ public machine plan_direct_descriptor_stores(
         scratch_entries: @mutable [ResolvedBindingEntry],
         stored_count: u64
     )
-        requires stored_count <= scratch_entries.length
-    {
+        requires stored_count <= scratch_entries.length {
         match needs_memory_scan {
             false -> {},
             true -> {
@@ -353,8 +343,7 @@ public machine plan_direct_descriptor_stores(
     )
         requires count <= flags.length
         requires flag_index <= count
-        terminates by count - flag_index
-    {
+        terminates by count - flag_index {
         transition flag_index < count {
             false -> {},
             true -> {
@@ -375,8 +364,7 @@ public machine plan_direct_descriptor_stores(
         requires binding_index <= bindings.length
         requires stored_count <= binding_index
         ensures result.stored_count <= bindings.length
-        terminates by bindings.length - binding_index
-    {
+        terminates by bindings.length - binding_index {
         transition binding_index < bindings.length {
             false -> CollectBindingsResult {
                     all_supported: true,
@@ -473,8 +461,7 @@ public machine plan_direct_descriptor_stores(
         requires low_index <= stored_count
         requires remaining_span <= stored_count - low_index
         ensures result <= stored_count
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -510,8 +497,7 @@ public machine plan_direct_descriptor_stores(
     )
         requires stored_count <= scratch_entries.length
         requires entry_index <= stored_count
-        terminates by stored_count - entry_index
-    {
+        terminates by stored_count - entry_index {
         transition entry_index < stored_count {
             false -> {},
             true -> {
@@ -535,8 +521,7 @@ public machine plan_direct_descriptor_stores(
     )
         requires stored_count <= scratch_entries.length
         requires access_index <= memory_accesses.length
-        terminates by memory_accesses.length - access_index
-    {
+        terminates by memory_accesses.length - access_index {
         transition access_index < memory_accesses.length {
             false -> {},
             true -> {
@@ -571,8 +556,7 @@ public machine plan_direct_descriptor_stores(
     ) -> bool
         requires stored_count <= entries.length
         requires entry_index <= stored_count
-        terminates by stored_count - entry_index
-    {
+        terminates by stored_count - entry_index {
         transition entry_index < stored_count {
             false -> true,
             true -> {
@@ -596,8 +580,7 @@ public machine plan_direct_descriptor_stores(
         requires low_index <= stored_count
         requires remaining_span <= stored_count - low_index
         ensures result <= stored_count
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -639,8 +622,7 @@ public machine plan_direct_descriptor_stores(
     ) -> bool
         requires stored_count <= entries.length
         requires owner_index <= stored_count
-        terminates by stored_count - owner_index
-    {
+        terminates by stored_count - owner_index {
         transition owner_index < stored_count {
             false -> true,
             true -> {
@@ -692,8 +674,7 @@ public machine plan_direct_descriptor_stores(
     )
         requires stored_count <= entries.length
         requires entry_index <= stored_count
-        terminates by stored_count - entry_index
-    {
+        terminates by stored_count - entry_index {
         transition entry_index < stored_count {
             false -> {},
             true -> {
@@ -788,8 +769,7 @@ machine select_next_chunk_width(
 ) -> u64
     requires remaining_bytes > 0u64
     ensures result >= 1u64
-    ensures result <= remaining_bytes
-{
+    ensures result <= remaining_bytes {
     transition remaining_bytes >= 64u64 && maximum_chunk_width >= 64u64 {
         true -> 64u64,
         false -> {
@@ -828,8 +808,7 @@ public machine plan_descriptor_copy_chunks(
     chunks_out: @mutable [CopyChunk]
 ) -> u64
     requires byte_size <= 64u32
-    requires chunks_out.length >= 64u64
-{
+    requires chunks_out.length >= 64u64 {
     emit_chunks(0u64, byte_size as u64, maximum_chunk_width as u64, chunks_out, 0u64)
 
     machine emit_chunks(
@@ -843,8 +822,7 @@ public machine plan_descriptor_copy_chunks(
         requires cursor <= total_bytes
         requires chunk_count <= cursor
         requires chunks_out.length >= 64u64
-        terminates by 64u64 - chunk_count
-    {
+        terminates by 64u64 - chunk_count {
         transition cursor < total_bytes {
             false -> chunk_count,
             true -> {

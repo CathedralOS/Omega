@@ -155,8 +155,7 @@ machine retain_sources(
     index: u64
 ) -> bool
     requires index <= methods.length
-    terminates by methods.length - index
-{
+    terminates by methods.length - index {
     transition index == methods.length {
         true -> true,
         false -> {
@@ -222,8 +221,7 @@ machine retain_sources(
         i: u64
     ) -> bool
         requires i <= types.length
-        terminates by types.length - i
-    {
+        terminates by types.length - i {
         transition i == types.length {
             true -> true,
             false -> {
@@ -272,8 +270,7 @@ machine insert(
     index: u64,
     id: u32
 ) -> bool
-    terminates by index
-{
+    terminates by index {
     transition {
         index >= order.length || id == 0 -> false,
         index != 0 && order[index - 1] == id -> false,
@@ -296,8 +293,7 @@ machine collect(
     index: u64
 ) -> bool
     requires index <= parameters.length
-    terminates by parameters.length - index
-{
+    terminates by parameters.length - index {
     transition {
         index == parameters.length -> true,
         index >= parameter_ids.length -> false,
@@ -323,8 +319,7 @@ machine intern(
     index: u64
 ) -> bool
     requires index <= methods.length
-    terminates by methods.length - index
-{
+    terminates by methods.length - index {
     transition {
         index == methods.length -> true,
         _ -> {
@@ -363,8 +358,7 @@ machine write_methods(
     index: u64
 ) -> u64
     requires index <= methods.length
-    terminates by methods.length - index
-{
+    terminates by methods.length - index {
     transition {
         index == methods.length -> offset,
         _ -> {
@@ -492,8 +486,7 @@ machine fill(
     index: u64
 ) -> bool
     requires index <= spans.length
-    terminates by spans.length - index
-{
+    terminates by spans.length - index {
     transition {
         index == spans.length -> true,
         index >= table.starts.length || index >= table.lens.length -> false,

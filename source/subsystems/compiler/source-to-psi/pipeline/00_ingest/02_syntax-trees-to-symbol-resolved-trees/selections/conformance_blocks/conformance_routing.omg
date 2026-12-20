@@ -71,8 +71,7 @@ machine index_requirements_loop(
     requires requirement_index <= requirements.length && parameter_entry_count <= parameter_entries.length
     ensures result.entry_count <= parameter_entries.length
     reaches none
-    terminates by requirements.length - requirement_index
-{
+    terminates by requirements.length - requirement_index {
     match requirement_index < requirements.length {
         true -> {
             let requirement: RequirementCatalogRow = requirements[requirement_index];
@@ -102,8 +101,7 @@ machine index_traits_loop(
     requires trait_index <= traits.length && trait_entry_count <= trait_entries.length
     ensures result.entry_count <= trait_entries.length
     reaches none
-    terminates by traits.length - trait_index
-{
+    terminates by traits.length - trait_index {
     match trait_index < traits.length {
         true -> {
             let trait_row: TraitCatalogRow = traits[trait_index];
@@ -134,8 +132,7 @@ public machine build_trait_catalog_indices(
     parameter_buckets: @mutable [u32]
 ) -> TraitCatalogBuildOutcome
     ensures result.trait_entry_count <= trait_entries.length && result.parameter_entry_count <= parameter_entries.length
-    reaches none
-{
+    reaches none {
     let initial_trait_count: u64 = |symbol_map|::flat_symbol_map_clear(trait_buckets);
     let initial_parameter_count: u64 = |symbol_map|::flat_symbol_map_clear(parameter_buckets);
     let trait_outcome: |symbol_map|::FlatSymbolInsertOutcome = index_traits_loop(traits, 0u64, trait_entries, initial_trait_count, trait_buckets);
@@ -169,8 +166,7 @@ public machine lookup_requirement_parameter_count(
     requirement_symbol: |symbol_map|::SymbolHandle
 ) -> u64
     requires parameter_entry_count <= parameter_entries.length
-    reaches none
-{
+    reaches none {
     let lookup: |symbol_map|::FlatSymbolLookup = |symbol_map|::flat_symbol_map_lookup(
         parameter_entries,
         parameter_entry_count,
@@ -191,8 +187,7 @@ machine visited_contains_trait(
 ) -> bool
     requires visited_count <= visited_traits.length && visited_index <= visited_count
     reaches none
-    terminates by visited_count - visited_index
-{
+    terminates by visited_count - visited_index {
     match visited_index < visited_count {
         true -> {
             match |symbol_map|::symbol_handles_equal(visited_traits[visited_index], target_trait) {
@@ -213,8 +208,7 @@ machine closure_contains_requirement(
 ) -> bool
     requires closure_count <= closure_rows.length && closure_index <= closure_count
     reaches none
-    terminates by closure_count - closure_index
-{
+    terminates by closure_count - closure_index {
     match closure_index < closure_count {
         true -> {
             let existing: RequirementCatalogRow = closure_rows[closure_index];
@@ -240,8 +234,7 @@ machine append_trait_requirements_loop(
     requires requirement_end <= all_requirements.length && requirement_index <= requirement_end && closure_count <= closure_rows.length
     ensures result <= closure_rows.length
     reaches none
-    terminates by requirement_end - requirement_index
-{
+    terminates by requirement_end - requirement_index {
     match requirement_index < requirement_end {
         true -> {
             let candidate: RequirementCatalogRow = all_requirements[requirement_index];
@@ -273,8 +266,7 @@ machine push_parents_reverse_loop(
     requires parent_start <= all_parents.length && remaining_parents <= all_parents.length - parent_start && stack_depth <= work_stack.length
     ensures result <= work_stack.length
     reaches none
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents > 0u64 {
         true -> {
             let parent_offset: u64 = remaining_parents - 1u64;
@@ -312,8 +304,7 @@ machine run_requirement_closure_stack(
         && closure_count <= closure_rows.length
     ensures result <= closure_rows.length
     reaches none
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps > 0u64 && stack_depth > 0u64 {
         true -> {
             let top_index: u64 = stack_depth - 1u64;
@@ -421,8 +412,7 @@ public machine collect_requirement_closure(
 ) -> u64
     requires trait_entry_count <= trait_entries.length
     ensures result <= closure_rows.length
-    reaches none
-{
+    reaches none {
     match work_stack.length > 0u64 {
         true -> {
             work_stack[0u64] = root_trait;
@@ -458,8 +448,7 @@ machine surface_contains_name_id(
 ) -> bool
     requires surface_count <= surface_rows.length && surface_index <= surface_count
     reaches none
-    terminates by surface_count - surface_index
-{
+    terminates by surface_count - surface_index {
     match surface_index < surface_count {
         true -> {
             match surface_rows[surface_index].requirement_name_id == target_name_id {
@@ -479,8 +468,7 @@ machine name_list_contains_id(
 ) -> bool
     requires name_count <= name_ids.length && name_index <= name_count
     reaches none
-    terminates by name_count - name_index
-{
+    terminates by name_count - name_index {
     match name_index < name_count {
         true -> {
             match name_ids[name_index] == target_name_id {
@@ -503,8 +491,7 @@ machine collect_hidden_names_loop(
     requires name_index <= conformance_name_ids.length && surface_count <= surface_rows.length && hidden_name_count <= hidden_name_ids.length
     ensures result <= hidden_name_ids.length
     reaches none
-    terminates by conformance_name_ids.length - name_index
-{
+    terminates by conformance_name_ids.length - name_index {
     match name_index < conformance_name_ids.length {
         true -> {
             let candidate_name_id: u32 = conformance_name_ids[name_index];
@@ -532,8 +519,7 @@ public machine collect_default_body_hidden_names(
 ) -> u64
     requires surface_count <= surface_rows.length
     ensures result <= hidden_name_ids.length
-    reaches none
-{
+    reaches none {
     collect_hidden_names_loop(conformance_name_ids, 0u64, surface_rows, surface_count, hidden_name_ids, 0u64)
 }
 
@@ -544,8 +530,7 @@ machine find_matching_route_loop(
 ) -> RoutedCallBinding
     requires route_index <= routes.length
     reaches none
-    terminates by routes.length - route_index
-{
+    terminates by routes.length - route_index {
     match route_index < routes.length {
         true -> {
             let route: RequirementRoute = routes[route_index];
@@ -577,8 +562,7 @@ public machine resolve_conformance_plan_binding(
     routes: @[RequirementRoute],
     call_site: AuthoredCallSite
 ) -> RoutedCallBinding
-    reaches none
-{
+    reaches none {
     match call_site.has_requirement_application {
         true ->
             RoutedCallBinding {
@@ -599,8 +583,7 @@ machine named_requirement_scan_loop(
 ) -> NamedRequirementLookup
     requires row_index <= rows.length
     reaches none
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     match row_index < rows.length {
         true -> {
             let row: NamedImplementationRow = rows[row_index];
@@ -638,7 +621,6 @@ public machine resolve_named_requirement(
     rows: @[NamedImplementationRow],
     member_name_id: u32
 ) -> NamedRequirementLookup
-    reaches none
-{
+    reaches none {
     named_requirement_scan_loop(rows, 0u64, member_name_id, false, |symbol_map|::invalid_symbol_handle())
 }

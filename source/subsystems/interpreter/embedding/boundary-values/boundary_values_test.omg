@@ -14,8 +14,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine require_true(
 
 public machine test_memory_ordering_and_native_code_layouts()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x86_option: |mol|::MemoryOrderingOption = |mol|::private_sequential_memory_ordering(|mol|::TARGET_ARCH_X86_64);
     require_true(x86_option.has_environment);
     require_true(|mol|::memory_ordering_accepts_target(x86_option.environment, |mol|::TARGET_ARCH_X86_64));
@@ -145,8 +143,7 @@ public machine test_memory_ordering_and_native_code_layouts()
 
 public machine test_result_custody_accounting_and_deduplication()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable backings: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable allocations: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable residents: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -231,8 +228,7 @@ public machine test_result_custody_accounting_and_deduplication()
 
 public machine test_entry_result_request_merge_and_lifecycle()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_slot: |rcer|::EntryResultSlot = |rcer|::EntryResultSlot {
         value_id: 0u32,
         expected_carrier_tag: 0u32,
@@ -333,8 +329,7 @@ public machine test_entry_result_request_merge_and_lifecycle()
 
 public machine test_adapters_suspension_and_call_observations()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let scalar_import: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
         completion_kind: |aao|::COMPLETION_NORMAL_RETURN,
         structural_parameter_count: 0u64,
@@ -414,8 +409,7 @@ public machine test_adapters_suspension_and_call_observations()
 
 public machine test_aggregate_plan_summaries_and_indexed_lookup()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|ap|::IndexedNodeSummary; 2] = [
         |ap|::IndexedNodeSummary {
             structural_type_id: 10u64,
@@ -516,8 +510,7 @@ public machine test_aggregate_plan_summaries_and_indexed_lookup()
 
 public machine test_boundary_value_errors_catalog_and_wrapping()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(!|bve|::interpret_error_is_valid_kind(|bve|::ERR_NONE));
     require_true(|bve|::interpret_error_is_valid_kind(|bve|::ERR_UNSUPPLIED_ERASED_ENTRY_INPUTS));
     require_true(|bve|::interpret_error_is_valid_kind(|bve|::ERR_STORAGE_ALLOCATION_FAILED));
@@ -578,8 +571,7 @@ machine fill_identity_nodes_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -597,8 +589,7 @@ machine verify_identity_nodes_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -612,8 +603,7 @@ machine verify_identity_nodes_loop(
 
 public machine test_identity_node_table_rehash()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
     fill_identity_nodes_loop(@mutable nodes, 0u64, 30u64);
     require_true(nodes.use_slots && nodes.entry_count == 30u64);
@@ -694,8 +684,7 @@ machine make_structural_field(
 
 public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ap|::result_cases_allowed(|ap|::AGGREGATE_SHAPE_SUM, 0u64));
     require_true(|ap|::result_cases_allowed(|ap|::AGGREGATE_SHAPE_TARGET_SUM, 0u64));
     require_true(!|ap|::result_cases_allowed(|ap|::AGGREGATE_SHAPE_TARGET_SUM, 1u64));
@@ -868,8 +857,7 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
 
 public machine test_aggregate_plan_scalar_expansion_validation_and_storage_binding()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `Fixture::mixed_arrays()` from `aggregates.rs`:
     //   Record(1) { f1: Array(2, len=2) of Record(3) { f1: i64, f2: Array(4, len=4) of Prim(5, u8) } }
     mutable decls: [|ap|::AggregateTypeDecl; 5] = [
@@ -1280,8 +1268,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
 
 public machine test_wired_all_boundary_values_entrypoints()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let adapter: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
         completion_kind: |aao|::COMPLETION_NORMAL_RETURN,
         structural_parameter_count: 0u64,
@@ -1319,8 +1306,7 @@ machine build_deep_nested_aggregate_fixture(
     depth: u64
 )
     requires depth == 40u64 && decls.length >= 40u64 && fields.length >= 40u64 && level_cursor <= depth
-    terminates by depth - level_cursor
-{
+    terminates by depth - level_cursor {
     transition level_cursor < depth {
         false -> {},
         true -> {
@@ -1349,8 +1335,7 @@ machine build_wide_record_fixture(
         && supplied_fields.length >= 140u64
         && supplied_segments.length >= 140u64
         && field_cursor <= field_count
-    terminates by field_count - field_cursor
-{
+    terminates by field_count - field_cursor {
     transition field_cursor < field_count {
         false -> {},
         true -> {
@@ -1374,8 +1359,7 @@ machine build_wide_record_fixture(
 
 public machine test_aggregate_plans_unbounded_stacks_with_scratch()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_cases: [|ap|::AggregateCaseDecl; 1] = [|ap|::AggregateCaseDecl { case_id: 1u64, field_start: 0u64, field_count: 0u64 }];
 
     // 1. 40-deep nested wrapper record chain (> legacy EXPAND_PATH_CAPACITY = 32).

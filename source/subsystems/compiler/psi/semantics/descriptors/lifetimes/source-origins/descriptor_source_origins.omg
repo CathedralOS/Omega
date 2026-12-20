@@ -133,8 +133,7 @@ machine all_inline_from_loop(
     idx: u64
 ) -> bool
     requires idx <= steps.length
-    terminates by steps.length - idx
-{
+    terminates by steps.length - idx {
     match idx < steps.length {
         false -> true,
         true ->
@@ -188,8 +187,7 @@ machine check_incoming_origins_loop(
     idx: u64
 ) -> bool
     requires idx <= origins.length
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     match idx < origins.length {
         false -> true,
         true ->
@@ -216,8 +214,7 @@ machine template_contains_path_loop(
     idx: u64
 ) -> bool
     requires idx <= template_paths.length
-    terminates by template_paths.length - idx
-{
+    terminates by template_paths.length - idx {
     match idx < template_paths.length {
         false -> false,
         true ->

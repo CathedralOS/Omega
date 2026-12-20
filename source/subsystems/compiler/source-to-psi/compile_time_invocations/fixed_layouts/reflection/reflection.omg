@@ -122,8 +122,7 @@ machine is_strictly_ascending_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match arr.length == 0u64 {
         true -> true,
         false ->
@@ -145,8 +144,7 @@ machine copy_u64_loop(
 )
     requires src.length <= dst.length
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx < src.length {
         false -> {},
         true -> {
@@ -163,8 +161,7 @@ machine sift_down_u64(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -201,8 +198,7 @@ machine build_u64_heap(
 )
     requires value_count <= values.length
     requires remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -218,8 +214,7 @@ machine drain_u64_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -237,8 +232,7 @@ machine sort_u64_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -255,8 +249,7 @@ machine has_dup_sorted_u64_loop(
 ) -> bool
     requires len <= arr.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match len == 0u64 {
         true -> false,
         false ->
@@ -314,8 +307,7 @@ machine scan_numbering_loop(
 ) -> NumberingScan
     requires len <= members.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> NumberingScan {
                 any_numbered: any_numbered,
@@ -358,8 +350,7 @@ machine sift_down_members_by_identity(
 )
     requires heap_size <= members.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -396,8 +387,7 @@ machine build_members_by_identity_heap(
 )
     requires member_count <= members.length
     requires remaining_roots <= member_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -413,8 +403,7 @@ machine drain_members_by_identity_heap(
     heap_size: u64
 )
     requires heap_size <= members.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -432,8 +421,7 @@ machine sort_members_by_identity_heapsort(
     members: @mutable [ReflectedMember],
     member_count: u64
 )
-    requires member_count <= members.length
-{
+    requires member_count <= members.length {
     match member_count <= 1u64 {
         true -> {},
         false -> {
@@ -458,8 +446,7 @@ machine verify_unique_and_unretired_loop(
     requires retired_len <= 1073741824u64
     requires mi <= len
     requires ri <= retired_len
-    terminates by len - mi + (retired_len - ri)
-{
+    terminates by len - mi + (retired_len - ri) {
     match mi < len {
         false -> REFL_OK,
         true -> {
@@ -498,8 +485,7 @@ public machine canonical_order_members(
     retired_len: u64
 ) -> u8
     requires len <= members.length
-    requires retired_len <= retired.length
-{
+    requires retired_len <= retired.length {
     let scan: NumberingScan = scan_numbering_loop(@members[..], len, 0u64, false, false, true, false, 0u64);
     match !scan.any_numbered && retired_len == 0u64 {
         true -> REFL_OK,
@@ -552,8 +538,7 @@ machine zero_u8_prefix(
     slot_index: u64
 )
     requires limit <= buf.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index < limit {
         true -> {
             buf[slot_index] = 0u8;
@@ -580,8 +565,7 @@ machine push_field_children_loop(
     requires sp <= stack.length
     ensures result.sp <= stack.length
     ensures result.sp <= 1073741824u64
-    terminates by len - rel
-{
+    terminates by len - rel {
     match rel < len {
         false -> PushChildrenOutcome { error: REFL_OK, sp: sp },
         true -> {
@@ -618,8 +602,7 @@ machine push_field_children(
     requires stack.length <= 1073741824u64
     requires sp <= stack.length
     ensures result.sp <= stack.length
-    ensures result.sp <= 1073741824u64
-{
+    ensures result.sp <= 1073741824u64 {
     match start <= nested_fields.length && len <= nested_fields.length - start {
         false -> PushChildrenOutcome { error: REFL_ERR_MISSING_DEF, sp: sp },
         true -> push_field_children_loop(types, nested_fields, start, len, 0u64, child_depth, stack, sp)
@@ -644,8 +627,7 @@ machine push_case_children_loop(
     requires sp <= stack.length
     ensures result.sp <= stack.length
     ensures result.sp <= 1073741824u64
-    terminates by len - rel
-{
+    terminates by len - rel {
     match rel < len {
         false -> PushChildrenOutcome { error: REFL_OK, sp: sp },
         true -> {
@@ -673,8 +655,7 @@ machine push_case_children(
     requires stack.length <= 1073741824u64
     requires sp <= stack.length
     ensures result.sp <= stack.length
-    ensures result.sp <= 1073741824u64
-{
+    ensures result.sp <= 1073741824u64 {
     match start <= nested_cases.length && len <= nested_cases.length - start {
         false -> PushChildrenOutcome { error: REFL_ERR_MISSING_DEF, sp: sp },
         true -> push_case_children_loop(types, nested_fields, nested_cases, start, len, 0u64, child_depth, stack, sp)
@@ -697,8 +678,7 @@ machine gather_field_geoms_loop(
     requires out_len <= out.length
     ensures result.count >= out_len
     ensures result.count <= out.length
-    terminates by len - rel
-{
+    terminates by len - rel {
     match rel < len {
         false -> CollectGeomOutcome { error: REFL_OK, count: out_len },
         true -> {
@@ -742,8 +722,7 @@ machine gather_case_geoms_loop(
     requires field_cursor <= out_fields.length
     ensures result.case_count <= out_ranges.length
     ensures result.field_total <= out_fields.length
-    terminates by len - rel
-{
+    terminates by len - rel {
     match rel < len {
         false -> CollectCasesOutcome { error: REFL_OK, case_count: len, field_total: field_cursor },
         true -> {
@@ -1003,8 +982,7 @@ machine resolve_geom_dfs_loop(
     requires sp <= 1073741824u64
     requires rem_unvisited <= types.length
     requires rem_unvisited <= 1073741824u64
-    terminates by 1073741825u64 * rem_unvisited + sp
-{
+    terminates by 1073741825u64 * rem_unvisited + sp {
     match sp == 0u64 {
         true -> REFL_OK,
         false -> {

@@ -8,8 +8,7 @@ public trait AccessReferentTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_access_view_referent_and_input_validation()
     satisfies AccessReferentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense 1-based catalog:
     // 1: Record { field(100) -> 2 (Array[4] of 3), field(101) -> 4 (erased) }
     // 2: FixedArray { element: 3, len: 4 }
@@ -218,8 +215,7 @@ public machine test_access_view_referent_and_input_validation()
 
 public machine test_ram_correspondence_and_resident_resolution()
     satisfies AccessReferentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Borrow admission matrix.
     require_true(|ar|::access_reference_admits(|ar|::ACCESS_MUTABLE_BORROW, |ar|::ACCESS_MUTABLE_BORROW));
     require_true(|ar|::access_reference_admits(|ar|::ACCESS_MUTABLE_BORROW, |ar|::ACCESS_SHARED_BORROW));
@@ -343,8 +339,7 @@ machine fill_deep_array_chain(
     idx: u64
 )
     requires decls.length == 25u64 && idx <= 25u64
-    terminates by 25u64 - idx
-{
+    terminates by 25u64 - idx {
     transition idx < 25u64 {
         true -> {
             let id: u64 = idx + 1u64;
@@ -378,8 +373,7 @@ machine fill_deep_array_chain(
 
 public machine test_unbounded_ram_resident_depth_and_cycle_rejection()
     satisfies AccessReferentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24-deep nested FixedArray chain (> MAX_ARRAY_DEPTH = 16) ending in scalar type 25.
     mutable decls25: [|ar|::StructuralTypeRow; 25];
     fill_deep_array_chain(@mutable decls25[..], 0u64);

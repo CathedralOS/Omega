@@ -32,8 +32,7 @@ machine preload_constants(
     slot: u64
 )
     requires slot <= tape.length && tape.length <= values.length
-    terminates by tape.length - slot
-{
+    terminates by tape.length - slot {
     match slot == tape.length {
         true -> {},
         false -> {
@@ -58,8 +57,7 @@ machine eval_tape_row(
     slot: u64
 ) -> bool
     requires slot <= tape.length && tape.length <= values.length && atom_count <= 10u8
-    terminates by tape.length - slot
-{
+    terminates by tape.length - slot {
     match slot == tape.length {
         true -> true,
         false -> {
@@ -134,8 +132,7 @@ machine scan_rows(
     must_be_less: u64
 ) -> BitwiseDecision
     requires row <= total_rows && tape.length <= values.length && left_slot < tape.length && right_slot < tape.length && atom_count <= 10u8
-    terminates by total_rows - row
-{
+    terminates by total_rows - row {
     match row == total_rows {
         true -> {
             let holds: bool = match goal {

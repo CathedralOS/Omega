@@ -74,8 +74,7 @@ machine arrivals(
     ty: u32,
     found: bool
 ) -> bool
-    terminates by end
-{
+    terminates by end {
     transition {
         end <= first -> found,
         end > program.blocks.length -> false,
@@ -174,8 +173,7 @@ public machine finish(
         offset: u64
     ) -> bool
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         let current: u64 = first +| offset;
         transition {
             offset >= count -> true,
@@ -233,8 +231,7 @@ machine attach(
         block_id: u64,
         limit: u64
     ) -> u64
-        terminates by limit
-    {
+        terminates by limit {
         transition {
             limit == 0 || limit > input.block_exts.length -> input.block_ext_count,
             input.block_exts[limit - 1].block_slot as u64 == block_id -> limit - 1,
@@ -313,8 +310,7 @@ machine incoming(
     end: u64,
     found: bool
 ) -> bool
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> found,
         end > input.block_exts.length -> false,
@@ -340,8 +336,7 @@ machine partition(
     index: u64
 ) -> bool
     requires index <= inherited.places.length
-    terminates by inherited.places.length - index
-{
+    terminates by inherited.places.length - index {
     transition {
         index == inherited.count -> true,
         index >= inherited.places.length -> false,
@@ -379,8 +374,7 @@ machine settle(
     retired: @|cleanup|::InheritedLocals,
     end: u64
 ) -> bool
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> true,
         end > input.block_exts.length -> false,

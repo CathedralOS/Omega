@@ -24,8 +24,7 @@ machine walk_cast_operand_step(
     last_value: u32,
     remaining: u64
 ) -> CastOperandResult
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> CastOperandResult { found: seen_any, operand_expr: last_value },
         false -> {
@@ -70,8 +69,7 @@ machine peel_constrained_step(
     current: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> current,
         false -> {
@@ -175,8 +173,7 @@ machine count_surviving_policies_step(
     remaining: u64,
     count: u32
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> count,
         false ->

@@ -39,8 +39,7 @@ public machine sai_validate_origin_inventory_csr_bfs(
     requires rev_offsets.length >= nodes.length + 1u64
     requires rev_parents.length >= dependencies.length
     requires reached.length >= nodes.length
-    requires worklist.length >= nodes.length
-{
+    requires worklist.length >= nodes.length {
     |soi|::validate_origin_inventory_csr_bfs(nodes, dependencies, rev_offsets, rev_parents, reached, worklist)
 }
 
@@ -56,8 +55,7 @@ public machine sai_resolve_scalar_storage_origins_csr_dfs(
     requires fwd_offsets.length >= nodes.length + 1u64
     requires fwd_children.length >= dependencies.length
     requires seen.length >= nodes.length
-    requires worklist.length >= nodes.length
-{
+    requires worklist.length >= nodes.length {
     |soi|::resolve_scalar_storage_origins_csr_dfs(nodes, dependencies, fwd_offsets, fwd_children, seen, worklist)
 }
 
@@ -66,7 +64,6 @@ public machine sai_find_primitive_local(
     candidates: @[|pli|::PrimitiveLocalCand],
     place: u64
 ) -> |pli|::OptPrimitiveLocal
-    reaches none
-{
+    reaches none {
     |pli|::find_primitive_local(candidates, place)
 }

@@ -16,8 +16,7 @@ public machine type_slot_record(
     slot: TypeSlot,
     index: u64
 ) -> TypeSlot
-    requires index < POSITION_MASK
-{
+    requires index < POSITION_MASK {
     transition slot.bits == 0u64 {
         true -> TypeSlot { bits: index + 1u64 },
         false -> mark_duplicate(slot)
@@ -53,8 +52,7 @@ public machine use_dense_type_table(
     type_count: u64,
     max_id: u64
 ) -> bool
-    requires type_count <= 1000000u64
-{
+    requires type_count <= 1000000u64 {
     let dense_limit: u64 = (type_count * 4u64) + 64u64;
     max_id <= dense_limit
 }
@@ -66,8 +64,7 @@ public machine use_shifted_dense_type_table(
     min_id: u64,
     max_id: u64
 ) -> bool
-    requires type_count <= 1000000u64
-{
+    requires type_count <= 1000000u64 {
     let dense_limit: u64 = (type_count * 4u64) + 64u64;
     type_count > 0u64 && min_id <= max_id && (max_id - min_id) <= dense_limit
 }
@@ -105,8 +102,7 @@ machine preflight_sorted_type_slots(
     position: u64
 ) -> bool
     requires position <= rows.length
-    terminates by rows.length - position
-{
+    terminates by rows.length - position {
     transition position == rows.length {
         true -> true,
         false -> {
@@ -133,8 +129,7 @@ machine sparse_slots_strictly_ascending(
     position: u64
 ) -> bool
     requires position <= rows.length
-    terminates by rows.length - position
-{
+    terminates by rows.length - position {
     transition position == rows.length {
         true -> true,
         false -> {
@@ -165,8 +160,7 @@ public machine compact_sorted_type_slots(
         kept: u64
     ) -> SparseTypeTable
         requires kept <= position && position <= rows.length
-        terminates by rows.length - position
-    {
+        terminates by rows.length - position {
         transition position == rows.length {
             true -> SparseTypeTable::Ready { count: kept },
             false -> {
@@ -221,8 +215,7 @@ public machine sparse_type_slot(
     ) -> TypeSlot
         requires start <= rows.length
         requires count <= rows.length - start
-        terminates by count
-    {
+        terminates by count {
         transition count == 0u64 {
             true -> type_slot_empty(),
             false -> {
@@ -251,8 +244,7 @@ public machine slot_inventory_cell_index(
     key: u64
 ) -> u64
     requires position <= 1000000u64
-    requires key < 8u64
-{
+    requires key < 8u64 {
     (position * 8u64) + key
 }
 
@@ -333,8 +325,7 @@ public machine view_element_descriptor_prefix(
         capture_end: u64
     ) -> ViewPrefixResult
         requires capture_end <= position && position <= path.length
-        terminates by path.length - position
-    {
+        terminates by path.length - position {
         transition position == path.length {
             true -> finish(capture_end),
             false -> {

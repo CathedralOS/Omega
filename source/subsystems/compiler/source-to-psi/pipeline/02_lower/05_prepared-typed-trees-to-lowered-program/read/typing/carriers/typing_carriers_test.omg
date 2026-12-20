@@ -12,8 +12,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -37,8 +35,7 @@ machine assert_true(
 
 public machine test_carrier_facts_implications_and_contradictions()
     satisfies Stage05TypingCarriersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f0: |car|::CarrierFacts = |car|::carrier_facts_unknown();
     let step1: |car|::AssumeOutcome = |car|::carrier_assume(f0, |car|::FACET_SIGNED, true);
     assert_true(step1.ok);
@@ -64,8 +61,7 @@ public machine test_carrier_facts_implications_and_contradictions()
 
 public machine test_carrier_and_bounds_query_recognition()
     satisfies Stage05TypingCarriersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let q_signed: |car|::QueryExprRow = |car|::QueryExprRow {
         is_member: true,
         member_field_tag: |car|::FIELD_SIGNED,
@@ -135,8 +131,7 @@ public machine test_carrier_and_bounds_query_recognition()
 
 public machine test_record_transport_fast_reject_and_lazy_region_snapshot()
     satisfies Stage05TypingCarriersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src_subs: [|rt|::SubArgRow; 2] = [
         |rt|::SubArgRow {
             binder_symbol: 1u64,
@@ -252,8 +247,7 @@ public machine test_record_transport_fast_reject_and_lazy_region_snapshot()
 
 public machine test_record_transport_rejects_differing_non_index_arg_and_identical_indices()
     satisfies Stage05TypingCarriersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src_subs: [|rt|::SubArgRow; 2] = [
         |rt|::SubArgRow {
             binder_symbol: 1u64,
@@ -329,8 +323,7 @@ public machine test_record_transport_rejects_differing_non_index_arg_and_identic
 
 public machine test_wired_all_typing_carriers_entrypoints()
     satisfies Stage05TypingCarriersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // carriers.omg through facade
     assert_eq_u64(|car|::bool_to_tristate(true), |car|::TRISTATE_TRUE);
     assert_eq_u64(|car|::bool_to_tristate(false), |car|::TRISTATE_FALSE);

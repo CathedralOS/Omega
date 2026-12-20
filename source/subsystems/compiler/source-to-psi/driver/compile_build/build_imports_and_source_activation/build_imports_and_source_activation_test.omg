@@ -11,8 +11,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_deferred_build_imports_binary_search_and_dedup()
     satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bad_counts: [u64; 2] = [2u64, 0u64];
     require_true(|imports|::check_pending_imports_have_declarations(bad_counts[0u64..2u64]) == |imports|::IMPORT_STATUS_EMPTY_DECLARATIONS);
 
@@ -63,8 +61,7 @@ public machine test_deferred_build_imports_binary_search_and_dedup()
 
 public machine test_source_activation_compatibility_and_best_overlap_selection()
     satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let candidates: [|activation|::RetainedSnapshotCandidate; 4] = [
         // Wrong purpose (Build vs Product) -> rejected at fast-path check
         |activation|::RetainedSnapshotCandidate {
@@ -143,8 +140,7 @@ public machine test_source_activation_compatibility_and_best_overlap_selection()
 
 public machine test_wired_all_build_imports_and_source_activation_entrypoints()
     satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // deferred_build_imports.omg through facade
     let k1: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 1u64, span_start: 10u64, span_end: 20u64 };
     let k2: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 1u64, span_start: 30u64, span_end: 40u64 };
@@ -196,8 +192,7 @@ public machine test_wired_all_build_imports_and_source_activation_entrypoints()
 
 public machine test_require_deferred_build_imports_into_exceed_legacy_16_cap()
     satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable links: [|imports|::DeclarationImportLink; 24];
     mutable req_decls: [|imports|::DeclarationSpanKey; 26];
     fill_links_and_decls(@mutable links[..], @mutable req_decls[..], 0u64);
@@ -230,8 +225,7 @@ public machine test_require_deferred_build_imports_into_exceed_legacy_16_cap()
         reaches none
         requires links.length == 24u64 && req_decls.length == 26u64
         requires idx <= 24u64
-        terminates by 24u64 - idx
-    {
+        terminates by 24u64 - idx {
         match idx == 24u64 {
             true -> {},
             false -> {
@@ -246,8 +240,7 @@ public machine test_require_deferred_build_imports_into_exceed_legacy_16_cap()
 
 public machine test_require_deferred_build_imports_heapsort_and_tight_buffer_compaction()
     satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 128 sorted declaration-import links mapping 64 spans (each linked twice) to 64 unique imports
     // in reverse order, exercising full in-place heapsort + dedup and tight-buffer compaction.
     mutable rev_links: [|imports|::DeclarationImportLink; 128];
@@ -287,8 +280,7 @@ public machine test_require_deferred_build_imports_heapsort_and_tight_buffer_com
     )
         reaches none
         requires links.length == 128u64 && decls.length == 128u64 && idx <= 64u64
-        terminates by 64u64 - idx
-    {
+        terminates by 64u64 - idx {
         match idx == 64u64 {
             true -> {},
             false -> {
@@ -311,8 +303,7 @@ public machine test_require_deferred_build_imports_heapsort_and_tight_buffer_com
     )
         reaches none
         requires links.length == 64u64 && decls.length == 64u64 && idx <= 64u64
-        terminates by 64u64 - idx
-    {
+        terminates by 64u64 - idx {
         match idx == 64u64 {
             true -> {},
             false -> {
@@ -331,8 +322,7 @@ public machine test_require_deferred_build_imports_heapsort_and_tight_buffer_com
     )
         crashes? Trap
         requires count <= values.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx == count {
             true -> {},
             false -> {

@@ -217,8 +217,7 @@ machine copy_service_rows(
     requires count <= source_rows.length
     requires count <= destination_rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     transition row_index < count {
         false -> {},
         true -> {

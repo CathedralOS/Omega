@@ -46,8 +46,7 @@ machine transfer(
     index: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         !plan.indirect || plan.count == 0 || pointer == 0 || pointer >= |selected|::MAX_SELECTED_VREGS -> false,
         remaining == 0 -> true,

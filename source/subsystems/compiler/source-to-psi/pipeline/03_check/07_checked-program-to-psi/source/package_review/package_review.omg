@@ -43,8 +43,7 @@ machine is_strictly_increasing_u64_loop(
     requires value_count <= values.length
     requires current_index > 0u64
     requires current_index <= value_count
-    terminates by value_count - current_index
-{
+    terminates by value_count - current_index {
     match current_index < value_count {
         false -> true,
         true ->
@@ -63,8 +62,7 @@ machine is_sorted_u64_loop(
     requires value_count <= values.length
     requires current_index > 0u64
     requires current_index <= value_count
-    terminates by value_count - current_index
-{
+    terminates by value_count - current_index {
     match current_index < value_count {
         false -> true,
         true ->
@@ -82,8 +80,7 @@ machine sift_down_u64(
 ) -> u64
     requires end <= values.length
     requires root <= end
-    terminates by end - root
-{
+    terminates by end - root {
     match end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
         false -> root,
         true -> {
@@ -126,8 +123,7 @@ machine heapify_u64(
 ) -> u64
     requires count <= values.length
     requires remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> count,
         false -> {
@@ -143,8 +139,7 @@ machine drain_heap_u64(
     end: u64
 ) -> u64
     requires end <= values.length
-    terminates by end
-{
+    terminates by end {
     match end <= 1u64 {
         true -> end,
         false -> {
@@ -162,8 +157,7 @@ machine heapsort_u64(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -177,8 +171,7 @@ machine sort_u64_guarded(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false ->
@@ -200,8 +193,7 @@ machine dedup_u64_loop(
     requires write_count > 0u64
     requires write_count <= read_index
     ensures result <= value_count
-    terminates by value_count - read_index
-{
+    terminates by value_count - read_index {
     match read_index < value_count {
         false -> write_count,
         true -> {
@@ -229,8 +221,7 @@ machine copy_u64_loop(
     requires source_index <= source_count
     requires dest_offset <= dest.length
     ensures result <= dest.length
-    terminates by source_count - source_index
-{
+    terminates by source_count - source_index {
     match source_index < source_count && dest_offset < dest.length {
         false -> dest_offset,
         true -> {
@@ -248,8 +239,7 @@ public machine canonicalize_review_roots(
     out_roots: @mutable [u64]
 ) -> u64
     requires provider_body_count <= provider_bodies.length
-    ensures result <= out_roots.length
-{
+    ensures result <= out_roots.length {
     let after_entry: u64 = match has_entry && out_roots.length > 0u64 {
         true -> {
             out_roots[0u64] = entry_machine_id;
@@ -280,8 +270,7 @@ machine binary_search_u64_index_loop(
     requires low_index <= sorted_values.length
     requires remaining_span <= sorted_values.length - low_index
     ensures result <= sorted_values.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> sorted_values.length,
         false -> {
@@ -324,8 +313,7 @@ machine collect_numeric_boundaries_loop(
     requires boundary_index <= boundary_count
     requires written_count <= numeric_scratch.length
     ensures result <= numeric_scratch.length
-    terminates by boundary_count - boundary_index
-{
+    terminates by boundary_count - boundary_index {
     match boundary_index < boundary_count {
         false -> written_count,
         true -> {
@@ -348,8 +336,7 @@ machine clear_seen_loop(
 )
     requires flag_count <= seen_flags.length
     requires flag_index <= flag_count
-    terminates by flag_count - flag_index
-{
+    terminates by flag_count - flag_index {
     match flag_index < flag_count {
         false -> {},
         true -> {
@@ -367,8 +354,7 @@ machine machine_spans_nondecreasing_loop(
     requires span_count <= machine_spans.length
     requires idx >= 1u64
     requires idx <= span_count
-    terminates by span_count - idx
-{
+    terminates by span_count - idx {
     match idx < span_count {
         false -> true,
         true ->
@@ -390,8 +376,7 @@ machine lower_bound_machine_span_loop(
     requires lo <= span_count
     requires span <= span_count - lo
     ensures result <= span_count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -425,8 +410,7 @@ machine find_machine_span_loop(
     requires span_count <= machine_spans.length
     requires span_index <= span_count
     ensures result <= span_count
-    terminates by span_count - span_index
-{
+    terminates by span_count - span_index {
     match span_index < span_count {
         false -> span_count,
         true ->
@@ -444,8 +428,7 @@ machine lookup_machine_span(
     target_machine_id: u64
 ) -> u64
     requires span_count <= machine_spans.length
-    ensures result <= span_count
-{
+    ensures result <= span_count {
     match spans_sorted {
         false -> find_machine_span_loop(machine_spans, span_count, 0u64, target_machine_id),
         true -> {
@@ -453,8 +436,7 @@ machine lookup_machine_span(
                 false -> false,
                 true -> {
                     let d: u64 = target_machine_id - 1u64;
-                    machine_spans[d].machine_id == target_machine_id
-                        && (d == 0u64 || machine_spans[d - 1u64].machine_id < target_machine_id)
+                    machine_spans[d].machine_id == target_machine_id && (d == 0u64 || machine_spans[d - 1u64].machine_id < target_machine_id)
                 }
             };
             match dense_hit && target_machine_id >= 1u64 && target_machine_id - 1u64 < span_count {
@@ -487,8 +469,7 @@ machine scan_machine_invocations_loop(
     requires numeric_count <= seen_numeric.length
     requires demanded_count <= out_demanded.length
     ensures result <= out_demanded.length
-    terminates by invocation_end - invocation_index
-{
+    terminates by invocation_end - invocation_index {
     match invocation_index < invocation_end && demanded_count < numeric_count {
         false -> demanded_count,
         true -> {
@@ -575,8 +556,7 @@ machine walk_reached_machines_loop(
     requires numeric_count <= seen_numeric.length
     requires demanded_count <= out_demanded.length
     ensures result.demanded_count <= out_demanded.length
-    terminates by reached_count - reached_index
-{
+    terminates by reached_count - reached_index {
     match reached_index < reached_count && demanded_count < numeric_count {
         false -> NumericRequirementsResult { status: REVIEW_OK, demanded_count: demanded_count },
         true -> {
@@ -645,8 +625,7 @@ public machine compute_numeric_requirements(
     requires reached_count <= reached_machines.length
     requires span_count <= machine_spans.length
     requires numeric_scratch.length <= seen_numeric.length
-    ensures result.demanded_count <= out_demanded.length
-{
+    ensures result.demanded_count <= out_demanded.length {
     match root_count == 0u64 {
         true -> NumericRequirementsResult { status: REVIEW_OK, demanded_count: 0u64 },
         false -> {
@@ -760,8 +739,7 @@ machine review_linear_find(
 ) -> u64
     requires entry_index <= REVIEW_TABLE_MAX_ENTRIES
     ensures result <= REVIEW_TABLE_MAX_ENTRIES
-    terminates by REVIEW_TABLE_MAX_ENTRIES - entry_index
-{
+    terminates by REVIEW_TABLE_MAX_ENTRIES - entry_index {
     match entry_index < table.entry_count && entry_index < REVIEW_TABLE_MAX_ENTRIES {
         false -> REVIEW_TABLE_MAX_ENTRIES,
         true ->
@@ -782,8 +760,7 @@ machine review_probe_find(
     requires slot_position < REVIEW_TABLE_SLOT_COUNT
     requires probe_step <= REVIEW_TABLE_SLOT_COUNT
     ensures result <= REVIEW_TABLE_MAX_ENTRIES
-    terminates by REVIEW_TABLE_SLOT_COUNT - probe_step
-{
+    terminates by REVIEW_TABLE_SLOT_COUNT - probe_step {
     match probe_step < REVIEW_TABLE_SLOT_COUNT {
         false -> REVIEW_TABLE_MAX_ENTRIES,
         true -> {
@@ -810,8 +787,7 @@ machine review_find_entry(
     roots_key: ReviewRootKey,
     key_hash: u64
 ) -> u64
-    ensures result <= REVIEW_TABLE_MAX_ENTRIES
-{
+    ensures result <= REVIEW_TABLE_MAX_ENTRIES {
     match table.use_slots {
         false -> review_linear_find(table, roots_key, key_hash, 0u64),
         true -> review_probe_find(table, roots_key, key_hash, key_hash & (REVIEW_TABLE_SLOT_COUNT - 1u64), 0u64)
@@ -827,8 +803,7 @@ machine review_place_slot(
     requires entry_index < REVIEW_TABLE_MAX_ENTRIES
     requires slot_position < REVIEW_TABLE_SLOT_COUNT
     requires probe_step <= REVIEW_TABLE_SLOT_COUNT
-    terminates by REVIEW_TABLE_SLOT_COUNT - probe_step
-{
+    terminates by REVIEW_TABLE_SLOT_COUNT - probe_step {
     transition probe_step < REVIEW_TABLE_SLOT_COUNT {
         false -> {},
         true -> {
@@ -848,8 +823,7 @@ machine review_rebuild_slots(
     entry_index: u64
 )
     requires entry_index <= REVIEW_TABLE_MAX_ENTRIES
-    terminates by REVIEW_TABLE_MAX_ENTRIES - entry_index
-{
+    terminates by REVIEW_TABLE_MAX_ENTRIES - entry_index {
     transition entry_index < table.entry_count && entry_index < REVIEW_TABLE_MAX_ENTRIES {
         false -> {},
         true -> {
@@ -948,8 +922,7 @@ machine clear_u32_slots_loop(
     idx: u64
 ) -> u64
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx < slots.length {
         false -> slots.length,
         true -> {
@@ -969,8 +942,7 @@ machine review_slice_linear_find(
     requires entry_count <= entries.length
     requires entry_index <= entry_count
     ensures result <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         false -> entry_count,
         true ->
@@ -997,8 +969,7 @@ machine review_slice_probe_find(
     requires slot_position < slots.length
     requires probe_step <= slots.length
     ensures result <= entry_count
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     match probe_step < slots.length {
         false -> entry_count,
         true -> {
@@ -1038,8 +1009,7 @@ machine review_slice_place_slot(
     requires entry_index < 4294967295u64
     requires slot_position < slots.length
     requires probe_step <= slots.length
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     match probe_step < slots.length {
         false -> false,
         true ->
@@ -1070,8 +1040,7 @@ machine review_slice_rebuild_slots(
     requires entry_index <= entry_count
     requires slots.length > 0u64
     requires mask == slots.length - 1u64
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         false -> true,
         true ->

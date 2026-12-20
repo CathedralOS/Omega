@@ -49,8 +49,7 @@ machine is_strictly_sorted_init_map(
 ) -> bool
     requires cursor >= 1u64
     requires cursor <= init_map.length
-    terminates by init_map.length - cursor
-{
+    terminates by init_map.length - cursor {
     transition cursor == init_map.length {
         true -> true,
         false -> {
@@ -70,8 +69,7 @@ machine binary_search_init_map(
 ) -> u32
     requires lo <= init_map.length
     requires len <= init_map.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len == 0u64 {
         true -> symbol,
         false -> {
@@ -102,8 +100,7 @@ machine remap_initializer_owner(
     cursor: u64
 ) -> u32
     requires cursor <= init_map.length
-    terminates by init_map.length - cursor
-{
+    terminates by init_map.length - cursor {
     transition cursor == init_map.length {
         true -> symbol,
         false -> {
@@ -136,8 +133,7 @@ machine resolve_owner_loop(
     current_owner: u32
 ) -> CastOwnerResolution
     requires cursor <= raw_owners.length
-    terminates by raw_owners.length - cursor
-{
+    terminates by raw_owners.length - cursor {
     transition cursor == raw_owners.length {
         true ->
             CastOwnerResolution {
@@ -187,8 +183,7 @@ machine scan_non_exact_constraints(
     cursor: u64
 ) -> bool
     requires cursor <= constraint_kinds.length
-    terminates by constraint_kinds.length - cursor
-{
+    terminates by constraint_kinds.length - cursor {
     transition cursor == constraint_kinds.length {
         true -> false,
         false -> {
@@ -220,8 +215,7 @@ machine step_types_loop(
     requires cursor <= entry_kinds.length
     requires current_version <= cursor + 1u64
     requires spell_calls <= cursor + 1u64
-    terminates by entry_kinds.length - cursor
-{
+    terminates by entry_kinds.length - cursor {
     transition cursor < entry_kinds.length {
         false ->
             CastStepSummary {
@@ -281,8 +275,7 @@ public machine plan_domain_cast_step_types(
     steps_out: @mutable [CastStepTypePlan]
 ) -> CastStepSummary
     requires entry_kinds.length <= MAX_CAST_STEP_ENTRIES
-    requires entry_kinds.length <= steps_out.length
-{
+    requires entry_kinds.length <= steps_out.length {
     transition entry_kinds.length == 0u64 {
         true -> CastStepSummary {
                 spell_calls: 0u64,
@@ -308,8 +301,7 @@ machine scan_run_entry_kinds(
     has_remove: bool
 ) -> CastRunFastPaths
     requires cursor <= entry_kinds.length
-    terminates by entry_kinds.length - cursor
-{
+    terminates by entry_kinds.length - cursor {
     transition cursor == entry_kinds.length {
         true ->
             CastRunFastPaths {

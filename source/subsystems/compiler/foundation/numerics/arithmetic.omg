@@ -26,8 +26,7 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length {
             true ->
                 match a[byte_index] == b[byte_index] {

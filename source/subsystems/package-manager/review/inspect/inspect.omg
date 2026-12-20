@@ -35,8 +35,7 @@ public machine inspection_package_needs_disambiguation(
     name_id: u64,
     owner_identity: u64
 ) -> bool
-    requires len <= pkgs.length
-{
+    requires len <= pkgs.length {
     |rdr|::package_name_needs_disambiguation(pkgs, len, name_id, owner_identity)
 }
 
@@ -44,8 +43,7 @@ public machine inspection_reviews_sorted_by_key(
     review_keys: @[u64],
     review_count: u64
 ) -> bool
-    requires review_count <= review_keys.length
-{
+    requires review_count <= review_keys.length {
     |rdr|::reviews_sorted_by_key(review_keys, review_count)
 }
 
@@ -65,8 +63,7 @@ public machine inspect_render_package_report(
     maximum_bytes: u64,
     out_buf: @mutable [u8]
 ) -> |prr|::PackageInspectionReportResult
-    reaches none
-{
+    reaches none {
     |prr|::render_package_inspection_report(
         input,
         packages,
@@ -94,8 +91,7 @@ public machine inspect_render_critical_authority(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |par|::render_critical_authority(out, buf, dangers, exposed_by_owners, slacks, display_entries, pool)
 }
 
@@ -110,8 +106,7 @@ public machine inspect_render_native_execution(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |par|::render_native_execution(out, buf, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool)
 }
 
@@ -128,8 +123,7 @@ public machine inspect_render_unsafe_authority(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |par|::render_unsafe_authority(out, buf, enabled_atoms, dependency_edges, atom_spans, findings, origins, admission_paths, call_steps, display_entries, pool)
 }
 
@@ -148,8 +142,7 @@ public machine inspect_render_domain(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |psr|::render_domain(
         out,
         buf,
@@ -176,8 +169,7 @@ public machine inspect_render_service_method(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |psr|::render_service_method(out, buf, method, all_services, all_invocations, display_entries, pool)
 }
 
@@ -193,8 +185,7 @@ public machine inspect_render_callable(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |psr|::render_callable(out, buf, callable, all_services, all_invocations, all_flows, all_installations, all_contracts, display_entries, pool)
 }
 
@@ -211,8 +202,7 @@ public machine inspect_render_selected_providers(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |psr|::render_selected_providers(
         out,
         buf,
@@ -238,8 +228,7 @@ public machine inspect_render_representation(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |psr|::render_representation(out, buf, declarations, candidates, selections, demands, display_entries, pool)
 }
 
@@ -249,8 +238,7 @@ public machine inspect_render_contracts(
     contract_debugs: @[|ren|::TextSpan],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |psr|::render_contracts(out, buf, contract_debugs, pool)
 }
 
@@ -258,8 +246,7 @@ public machine inspect_contains_sorted_digest32(
     digests: @[[u8; 32]],
     target: @[u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |pbr|::contains_sorted_digest32(digests, target)
 }
 
@@ -313,8 +300,7 @@ public machine inspect_render_policy_baseline(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |pbr|::render_policy_baseline(
         out,
         buf,
@@ -376,8 +362,7 @@ public machine inspect_select_targets(
     pool: @[u8],
     out_targets: @mutable [|ipkg|::TargetIdentityEntry; 16]
 ) -> |ipkg|::SelectTargetsResult
-    reaches none
-{
+    reaches none {
     |ipkg|::select_inspection_targets(requested, has_accepted_lock, accepted_targets, has_host_target, host_target, pool, out_targets)
 }
 
@@ -391,8 +376,7 @@ public machine inspect_select_targets_into(
     out_targets: @mutable [|ipkg|::TargetIdentityEntry]
 ) -> |ipkg|::SelectTargetsResult
     ensures result.count <= out_targets.length
-    reaches none
-{
+    reaches none {
     |ipkg|::select_inspection_targets_into(requested, has_accepted_lock, accepted_targets, has_host_target, host_target, pool, out_targets)
 }
 
@@ -417,8 +401,7 @@ public machine inspect_begin_prepared_with_targets(
     targets_out: @mutable [|ipkg|::TargetIdentityEntry],
     header: @mutable |ipkg|::PreparedInspectionHeader
 ) -> |ipkg|::BeginInspectionResult
-    reaches none
-{
+    reaches none {
     |ipkg|::begin_prepared_inspection_with_targets(
         inspection_identity_token,
         details,
@@ -460,8 +443,7 @@ public machine inspect_review_target_with_targets(
     pool: @[u8],
     report_buf: @mutable [u8]
 ) -> |ipkg|::ReviewTargetResult
-    reaches none
-{
+    reaches none {
     |ipkg|::review_inspection_target_with_targets(
         header,
         targets,
@@ -488,8 +470,7 @@ public machine inspect_finish_header(
     has_after_lock: bool,
     after_lock_digest: @[u8; 32]
 ) -> |ipkg|::PackageInspectionOutcome
-    reaches none
-{
+    reaches none {
     |ipkg|::finish_package_inspection_header(header, after_build_digest, has_after_lock, after_lock_digest)
 }
 
@@ -513,8 +494,7 @@ public machine inspect_begin_prepared(
     pool: @[u8],
     state: @mutable |ipkg|::PreparedInspectionState
 ) -> |ipkg|::BeginInspectionResult
-    reaches none
-{
+    reaches none {
     |ipkg|::begin_prepared_inspection(
         inspection_identity_token,
         details,
@@ -543,8 +523,7 @@ public machine inspect_validate_resolved_sources_root(
     project_root: |ren|::TextSpan,
     expected_context: @[u8; 32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |ipkg|::validate_resolved_sources_root(pool, resolved_root_req, project_root, expected_context)
 }
 
@@ -565,8 +544,7 @@ public machine inspect_review_target(
     pool: @[u8],
     report_buf: @mutable [u8]
 ) -> |ipkg|::ReviewTargetResult
-    reaches none
-{
+    reaches none {
     |ipkg|::review_inspection_target(
         state,
         review_in,
@@ -592,8 +570,7 @@ public machine inspect_finish(
     has_after_lock: bool,
     after_lock_digest: @[u8; 32]
 ) -> |ipkg|::PackageInspectionOutcome
-    reaches none
-{
+    reaches none {
     |ipkg|::finish_package_inspection(state, after_build_digest, has_after_lock, after_lock_digest)
 }
 

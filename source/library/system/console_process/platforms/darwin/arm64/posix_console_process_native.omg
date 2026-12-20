@@ -11,75 +11,90 @@ boundary trait PosixConsoleProcessDarwinArm64: |abi|::Calling<|byte_views|::Darw
         fds: @mutable [i32; 2]
     ) -> i32
         reaches none;
+
     machine ioctl(
         fd: i32,
         request: u64,
         bytes: @mutable i32
     ) -> i32
         reaches none;
+
     machine fcntl(
         fd: i32,
         cmd: i32,
         arg: i64
     ) -> i32
         reaches none;
+
     machine fork(
     ) -> i32
         reaches |authority|::ProgramLaunch;
+
     machine setpgid(
         pid: i32,
         pgid: i32
     ) -> i32
         reaches none;
+
     machine chdir(
         path: @[u8; 4096]
     ) -> i32
         reaches |authority|::ProgramLaunch;
+
     machine open(
         path: @[u8; 4096],
         flags: i32
     ) -> i32
         reaches |authority|::ProgramLaunch;
+
     machine dup2(
         oldfd: i32,
         newfd: i32
     ) -> i32
         reaches none;
+
     machine execve(
         path: @[u8; 4096],
         argv: @[u64; 129],
         envp: @[u64; 65]
     ) -> i32
         reaches |authority|::ProgramLaunch;
+
     machine waitpid(
         pid: i32,
         wstatus: @mutable i32,
         options: i32
     ) -> i32
         reaches none;
+
     machine kill(
         pid: i32,
         sig: i32
     ) -> i32
         reaches none;
+
     machine read(
         fd: i32,
         buffer: @mutable [u8]
     ) -> i64
         reaches none;
+
     machine write(
         fd: i32,
         bytes: @[u8]
     ) -> i64
         reaches none;
+
     machine close(
         fd: i32
     ) -> i32
         reaches none;
+
     machine exit_now(
         status: i32
     ) -> i32
         reaches none;
+
     machine slab_addr(
         dst: @mutable [u8; 32768],
         src: @[u8; 1],
@@ -92,119 +107,118 @@ public MacosArm64PosixConsoleProcessIo satisfies |darwin_cp|::DarwinPosixConsole
     machine pipe(
         fds: @mutable [i32; 2]
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::pipe(fds)
     }
+
     machine fcntl(
         fd: i32,
         cmd: i32,
         arg: i64
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::fcntl(fd, cmd, arg)
     }
+
     machine fork(
     ) -> i32
-        reaches |authority|::ProgramLaunch
-    {
+        reaches |authority|::ProgramLaunch {
         PosixConsoleProcessDarwinArm64::fork()
     }
+
     machine setpgid(
         pid: i32,
         pgid: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::setpgid(pid, pgid)
     }
+
     machine chdir(
         path: @[u8; 4096]
     ) -> i32
-        reaches |authority|::ProgramLaunch
-    {
+        reaches |authority|::ProgramLaunch {
         PosixConsoleProcessDarwinArm64::chdir(path)
     }
+
     machine open(
         path: @[u8; 4096],
         flags: i32
     ) -> i32
-        reaches |authority|::ProgramLaunch
-    {
+        reaches |authority|::ProgramLaunch {
         PosixConsoleProcessDarwinArm64::open(path, flags)
     }
+
     machine dup2(
         oldfd: i32,
         newfd: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::dup2(oldfd, newfd)
     }
+
     machine execve(
         path: @[u8; 4096],
         argv: @[u64; 129],
         envp: @[u64; 65]
     ) -> i32
-        reaches |authority|::ProgramLaunch
-    {
+        reaches |authority|::ProgramLaunch {
         PosixConsoleProcessDarwinArm64::execve(path, argv, envp)
     }
+
     machine waitpid(
         pid: i32,
         wstatus: @mutable i32,
         options: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::waitpid(pid, wstatus, options)
     }
+
     machine kill(
         pid: i32,
         sig: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::kill(pid, sig)
     }
+
     machine read(
         fd: i32,
         buffer: @mutable [u8]
     ) -> i64
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::read(fd, buffer)
     }
+
     machine write(
         fd: i32,
         bytes: @[u8]
     ) -> i64
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::write(fd, bytes)
     }
+
     machine close(
         fd: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::close(fd)
     }
+
     machine exit_now(
         status: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::exit_now(status)
     }
+
     machine slab_addr(
         dst: @mutable [u8; 32768],
         src: @[u8; 1],
         zero_len: u64
     ) -> u64
-        reaches none
-    {
+        reaches none {
         PosixConsoleProcessDarwinArm64::slab_addr(dst, src, zero_len)
     }
 }
@@ -214,8 +228,7 @@ public MacosArm64PipeProbe satisfies |posix|::PosixPipeProbe {
         fd: i32
     ) -> i64
         blocks?
-        reaches none
-    {
+        reaches none {
         mutable bytes: i32 = 0;
         let status: i32 = PosixConsoleProcessDarwinArm64::ioctl(fd, |darwin_cp|::FIONREAD, @mutable bytes);
         transition status == 0 && bytes >= 0 {

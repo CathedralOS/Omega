@@ -331,8 +331,7 @@ machine scan_no_interior_nul_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= text_bytes.length
-    terminates by text_bytes.length - byte_index
-{
+    terminates by text_bytes.length - byte_index {
     transition {
         byte_index >= text_bytes.length -> true,
         _ ->

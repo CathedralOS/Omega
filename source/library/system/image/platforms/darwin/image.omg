@@ -26,21 +26,25 @@ public boundary trait MacosImageObjects {
     ) -> u64
         requires data != 0
         reaches none;
+
     machine release_data(
         data: u64
     )
         requires data != 0
         reaches none;
+
     machine release_provider(
         provider: u64
     )
         requires provider != 0
         reaches none;
+
     // CGImageRelease explicitly tolerates a null image.
     machine release_image(
         image: u64
     )
         reaches none;
+
     machine create(
         width: u64,
         height: u64,
@@ -81,20 +85,24 @@ boundary trait DarwinArm64ImageObjects: |abi|::Calling<|darwin_abi|::DarwinArm64
     ) -> u64
         requires data != 0
         reaches none;
+
     machine release_data(
         data: u64
     )
         requires data != 0
         reaches none;
+
     machine release_provider(
         provider: u64
     )
         requires provider != 0
         reaches none;
+
     machine release_image(
         image: u64
     )
         reaches none;
+
     machine create(
         width: u64,
         height: u64,
@@ -117,20 +125,24 @@ boundary trait DarwinX86ImageObjects: |abi|::Calling<|macos_x86_abi|::MacosX86_6
     ) -> u64
         requires data != 0
         reaches none;
+
     machine release_data(
         data: u64
     )
         requires data != 0
         reaches none;
+
     machine release_provider(
         provider: u64
     )
         requires provider != 0
         reaches none;
+
     machine release_image(
         image: u64
     )
         reaches none;
+
     machine create(
         width: u64,
         height: u64,
@@ -153,8 +165,7 @@ public DarwinArm64ImageDataProvider satisfies MacosImageData {
         bytes: @[u8]
     ) -> u64
         requires bytes.length <= 0x7fff_ffff_ffff_ffffu64
-        reaches none
-    {
+        reaches none {
         DarwinArm64ImageData::copy(allocator, bytes)
     }
 }
@@ -165,8 +176,7 @@ public DarwinX86ImageDataProvider satisfies MacosImageData {
         bytes: @[u8]
     ) -> u64
         requires bytes.length <= 0x7fff_ffff_ffff_ffffu64
-        reaches none
-    {
+        reaches none {
         DarwinX86ImageData::copy(allocator, bytes)
     }
 }
@@ -176,33 +186,33 @@ public DarwinArm64ImageObjectsProvider satisfies MacosImageObjects {
         data: u64
     ) -> u64
         requires data != 0
-        reaches none
-    {
+        reaches none {
         DarwinArm64ImageObjects::provider(data)
     }
+
     machine release_data(
         data: u64
     )
         requires data != 0
-        reaches none
-    {
+        reaches none {
         DarwinArm64ImageObjects::release_data(data);
     }
+
     machine release_provider(
         provider: u64
     )
         requires provider != 0
-        reaches none
-    {
+        reaches none {
         DarwinArm64ImageObjects::release_provider(provider);
     }
+
     machine release_image(
         image: u64
     )
-        reaches none
-    {
+        reaches none {
         DarwinArm64ImageObjects::release_image(image);
     }
+
     machine create(
         width: u64,
         height: u64,
@@ -216,8 +226,7 @@ public DarwinArm64ImageObjectsProvider satisfies MacosImageObjects {
         interpolate: bool,
         intent: u32
     ) -> u64
-        reaches none
-    {
+        reaches none {
         DarwinArm64ImageObjects::create(
             width,
             height,
@@ -239,33 +248,33 @@ public DarwinX86ImageObjectsProvider satisfies MacosImageObjects {
         data: u64
     ) -> u64
         requires data != 0
-        reaches none
-    {
+        reaches none {
         DarwinX86ImageObjects::provider(data)
     }
+
     machine release_data(
         data: u64
     )
         requires data != 0
-        reaches none
-    {
+        reaches none {
         DarwinX86ImageObjects::release_data(data);
     }
+
     machine release_provider(
         provider: u64
     )
         requires provider != 0
-        reaches none
-    {
+        reaches none {
         DarwinX86ImageObjects::release_provider(provider);
     }
+
     machine release_image(
         image: u64
     )
-        reaches none
-    {
+        reaches none {
         DarwinX86ImageObjects::release_image(image);
     }
+
     machine create(
         width: u64,
         height: u64,
@@ -279,8 +288,7 @@ public DarwinX86ImageObjectsProvider satisfies MacosImageObjects {
         interpolate: bool,
         intent: u32
     ) -> u64
-        reaches none
-    {
+        reaches none {
         DarwinX86ImageObjects::create(
             width,
             height,
@@ -310,8 +318,7 @@ public machine macos_image_snapshot(
     requires width > 0 && width <= 8192
     requires height > 0 && height <= 8192
     requires pixels.length == (width as u64) * (height as u64)
-    reaches none
-{
+    reaches none {
     let bytes: @[u8] = pixels as @[u8];
     // CFIndex is signed even though Omega view lengths are unsigned counts;
     // width <= 8192 and height <= 8192 prove bytes.length <= 268_435_456 <= i64::MAX.
@@ -327,8 +334,7 @@ public machine macos_image_snapshot(
         space: u64,
         data: u64
     ) -> u64
-        requires data != 0
-    {
+        requires data != 0 {
         let backing: u64 = MacosImageObjects::provider(data);
         transition backing != 0 {
             true -> image(width, height, space, data, backing),
@@ -339,8 +345,7 @@ public machine macos_image_snapshot(
     machine failed_provider(
         data: u64
     ) -> u64
-        requires data != 0
-    {
+        requires data != 0 {
         MacosImageObjects::release_data(data);
         0
     }
@@ -352,8 +357,7 @@ public machine macos_image_snapshot(
         data: u64,
         backing: u64
     ) -> u64
-        requires data != 0 && backing != 0
-    {
+        requires data != 0 && backing != 0 {
         let stride: u64 = (width as u64) * 4;
         // Preserve the existing little-endian 32-bit RGB/unused-alpha format.
         // CGImageCreate's last three C arguments occupy the ordinary stack lane.

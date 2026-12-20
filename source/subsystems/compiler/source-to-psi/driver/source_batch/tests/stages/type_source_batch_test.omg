@@ -21,8 +21,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -45,8 +44,7 @@ machine file(
 
 public machine test_type_shared_aliases_and_independent_roots()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "data First = u32; machine f() -> Second { mutable value: u64; value = 1u64; value }data Second = u64; machine g() -> First { let value: u32 = 2u32; value }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 83), file(1, 83, 72)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -93,8 +91,7 @@ public machine test_type_shared_aliases_and_independent_roots()
 
 public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Expression slot zero is a parameter read on one page and the
     // reserved result of pick on the other.
     let bytes: @[u8] = "machine passthrough(builder: bool) -> bool { builder }machine pick() -> u64 ensures result < 69u64 { 68u64 }";
@@ -129,8 +126,7 @@ public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
 
 public machine test_second_page_type_refusal_and_single_file_compatibility()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "machine f() -> u64 { 1u64 }machine g() -> u32 { true }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 27), file(1, 27, 27)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -190,8 +186,7 @@ public machine test_second_page_type_refusal_and_single_file_compatibility()
 
 public machine test_type_applied_constructor_slots_per_file()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "data Item<T> { case Flag(n: T); } machine f() -> Item<u32> { Item::<u32>::Flag { n: 3u32 } }data Next<T> { case Flag(n: T); } machine g() -> Next<u64> { Next::<u64>::Flag { n: 3u64 } }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 92), file(1, 92, 92)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -220,8 +215,7 @@ public machine test_type_applied_constructor_slots_per_file()
 
 public machine test_implicit_records_use_their_declared_destinations()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect(
         "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair { first: a, second: b } }",
@@ -295,8 +289,7 @@ public machine test_implicit_records_use_their_declared_destinations()
         valid: bool,
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
         transition valid {
             true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
@@ -310,8 +303,7 @@ public machine test_implicit_records_use_their_declared_destinations()
 
 public machine test_record_additions_keep_each_selected_domain_until_preparation()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let source: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Owned } }";
     let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
@@ -331,8 +323,7 @@ public machine test_record_additions_keep_each_selected_domain_until_preparation
 
 public machine test_record_additions_match_the_receiving_field()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect(
         "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned } }",
@@ -400,8 +391,7 @@ public machine test_record_additions_match_the_receiving_field()
         valid: bool,
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
         transition valid {
             true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
@@ -412,8 +402,7 @@ public machine test_record_additions_match_the_receiving_field()
 
 public machine test_record_result_casts_retain_their_domains_until_preparation()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let source: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Vacant +Owned }";
     let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
@@ -433,8 +422,7 @@ public machine test_record_result_casts_retain_their_domains_until_preparation()
 
 public machine test_record_domain_additions_match_machine_and_transition_results()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect(
         "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Other {} domain Other::Owned; machine produce() -> Block in Owned { Block { size: 1u64 } as +Owned }",
@@ -497,8 +485,7 @@ public machine test_record_domain_additions_match_machine_and_transition_results
         valid: bool,
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
         transition valid {
             true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
@@ -509,8 +496,7 @@ public machine test_record_domain_additions_match_machine_and_transition_results
 
 public machine test_contract_embeddings_keep_the_selected_builtin_until_preparation()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let source: @[u8] = "data Block { base: address; length: u64; } machine merge(left: Block, right: Block) requires embed(left.length) + embed(right.length) <= 18446744073709551615, left.length == 0 || right.length == 0 || embed(right.base) == embed(left.base) + embed(left.length) {}";
     let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
@@ -528,8 +514,7 @@ public machine test_contract_embeddings_keep_the_selected_builtin_until_preparat
     ) -> u64
         crashes? Trap
         requires slot <= workspace.typed.call_targets.length
-        terminates by workspace.typed.call_targets.length - slot
-    {
+        terminates by workspace.typed.call_targets.length - slot {
         transition {
             slot >= workspace.parsed.roots.tables.expressions.count || slot == workspace.typed.call_targets.length -> found,
             workspace.typed.call_targets[slot] != target -> count_embeddings(workspace, target, slot + 1, found),
@@ -543,8 +528,7 @@ public machine test_contract_embeddings_keep_the_selected_builtin_until_preparat
 
 public machine test_embedded_carriers_and_math_operands_are_distinct()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect("machine require_order(x: i64) requires 1 + embed(x) == embed(4u64), embed(x) * 2 - 1 <= 100 {}", true, @mutable workspace);
     expect("machine compare(x: u64) requires (1 + 2) * 3 >= embed(x) - 1 {}", true, @mutable workspace);
@@ -564,8 +548,7 @@ public machine test_embedded_carriers_and_math_operands_are_distinct()
         valid: bool,
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
         transition valid {
             true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
@@ -576,8 +559,7 @@ public machine test_embedded_carriers_and_math_operands_are_distinct()
 
 public machine test_forward_constant_types_follow_resolved_declarations()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -598,8 +580,7 @@ public machine test_forward_constant_types_follow_resolved_declarations()
 
 public machine test_address_is_a_distinct_unsigned_carrier()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "machine accept(x: address) -> address { x }";
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -628,8 +609,7 @@ public machine test_address_is_a_distinct_unsigned_carrier()
         parsed: @mutable |syntax|::ParsedText,
         resolved: @mutable |side|::ResolvedSyntaxSideTable
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         check(|syntax|::parse_text(source, parsed) in |syntax|::ParseResult::Complete);
         |envelope|::resolve_parsed_file(source, @parsed.roots, resolved);
         check(resolved.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
@@ -638,8 +618,7 @@ public machine test_address_is_a_distinct_unsigned_carrier()
 
 public machine test_exact_address_arithmetic_selects_address_and_count_carriers()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect("machine add(base: address, count: u64) -> address { base + count }", true, @mutable workspace);
     expect("machine reverse(base: address, count: u64) -> address { count + base }", true, @mutable workspace);
@@ -675,8 +654,7 @@ public machine test_exact_address_arithmetic_selects_address_and_count_carriers(
         valid: bool,
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
         transition valid {
             true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
@@ -690,8 +668,7 @@ public machine test_exact_address_arithmetic_selects_address_and_count_carriers(
 
 public machine test_runtime_callable_uses_keep_the_alias_ceiling()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect(
         "data Open = machine(x: i32) -> i32; data Closed = machine(x: i32) -> i32 reaches none; machine via(op: Closed, x: i32) -> i32 { x }",
@@ -743,8 +720,7 @@ public machine test_runtime_callable_uses_keep_the_alias_ceiling()
         valid: bool,
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
         transition valid {
             true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
@@ -759,8 +735,7 @@ public machine test_runtime_callable_uses_keep_the_alias_ceiling()
 
 public machine test_duplicate_signatures_reuse_parameter_storage()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "data Box<T> { value: T; } machine first(x: Box<u16>) -> Box<u16> { x } machine second(y: Box<u16>) -> Box<u16> { y } machine other(z: u32) -> u32 { z }";
     mutable work: |envelope|::Stage03Workspace;
     check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -780,8 +755,7 @@ public machine test_duplicate_signatures_reuse_parameter_storage()
         work: @|envelope|::Stage03Workspace,
         root: u32
     ) -> u32
-        crashes? Trap
-    {
+        crashes? Trap {
         let id: u64 = |side|::find_child_by_decl_and_kind(@work.resolved, |side|::ROOT_SYMBOL, root, |side|::KIND_MACHINE) as u64;
         check(id > 0 && id <= work.typed.sym_types.length);
         work.typed.sym_types[id - 1]
@@ -791,8 +765,7 @@ public machine test_duplicate_signatures_reuse_parameter_storage()
         pool: @|types|::TypePool,
         start: u32
     ) -> u32
-        crashes? Trap
-    {
+        crashes? Trap {
         check(start < pool.args_count && (start as u64) < pool.args.length);
         pool.args[start as u64]
     }
@@ -800,8 +773,7 @@ public machine test_duplicate_signatures_reuse_parameter_storage()
 
 public machine test_primitive_binders_and_callable_arguments_are_independent()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "proposition atomic_release_written<Cell, const N: u32>(destination: @Cell); machine identity(value: u16) -> u16 { value }";
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -840,8 +812,7 @@ public machine test_primitive_binders_and_callable_arguments_are_independent()
 
 public machine test_float_carriers_follow_the_literal_spelling()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect("machine sample() -> f32 { 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
     expect("machine sample() -> f64 { 1.25f64 }", |types|::TYPE_F64, |types|::TYPE_REFUSAL_NONE);
     expect("machine sample() -> f32 { 1.25e2 }", |types|::TYPE_UNTYPED_FLOAT, |types|::TYPE_REFUSAL_NONE);
@@ -858,8 +829,7 @@ public machine test_float_carriers_follow_the_literal_spelling()
         expected: u32,
         refusal: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable parsed: |syntax|::ParsedText;
         mutable symbols: |side|::ResolvedSyntaxSideTable;
         mutable typed: |types|::TypedSyntaxSideTable;
@@ -876,8 +846,7 @@ public machine test_float_carriers_follow_the_literal_spelling()
 
 public machine test_builtin_comparison_preserves_operand_types()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
     let source: @[u8] = "machine compare(a: u32, b: u32) -> bool24 { a < b }";
     check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -887,8 +856,7 @@ public machine test_builtin_comparison_preserves_operand_types()
 
 public machine test_comparison_destinations_do_not_select_operands()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
     let local: @[u8] = "machine check(a: u8) -> bool1 { let same: bool1 = a == 0u8; same }";
     check(|envelope|::parse_resolve_and_type_text(local, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -906,8 +874,7 @@ public machine test_comparison_destinations_do_not_select_operands()
 
 public machine test_boolean_literals_take_their_destination_width()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
     let result: @[u8] = "machine ready() -> bool24 { true }";
     check(|envelope|::parse_resolve_and_type_text(result, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -925,8 +892,7 @@ public machine test_boolean_literals_take_their_destination_width()
 
 public machine test_logical_results_choose_width_without_converting_operands()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
     let logic: @[u8] = "machine combine(a: bool1, b: bool8) -> bool24 { !a || b && a }";
     check(|envelope|::parse_resolve_and_type_text(logic, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -946,8 +912,7 @@ public machine test_logical_results_choose_width_without_converting_operands()
 
 public machine test_boolean_width_requires_the_exact_positive_binder()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
     let example: @[u8] = "machine below<const Width: u64>(value: u32, limit: u32) -> bool<Width> requires Width > 0 { value < limit }";
     check(|envelope|::parse_resolve_and_type_text(example, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -963,8 +928,7 @@ public machine test_boolean_width_requires_the_exact_positive_binder()
 
 public machine test_symbolic_boolean_operands_keep_their_width()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
     let logic: @[u8] = "machine flip<const N: u64>(flag: bool<N>) -> bool<N> requires 0 < N { !flag || flag }";
     check(|envelope|::parse_resolve_and_type_text(logic, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -976,8 +940,7 @@ public machine test_symbolic_boolean_operands_keep_their_width()
 
 public machine test_boolean_width_closes_at_an_explicit_call()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
     let applied: @[u8] = "machine keep<const N: u64>(flag: bool<N>) -> bool<N> requires N > 0 { flag } machine use_flag(flag: bool8) -> bool<8> { keep::<8>(flag) }";
     check(|envelope|::parse_resolve_and_type_text(applied, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -989,8 +952,7 @@ public machine test_boolean_width_closes_at_an_explicit_call()
 
 public machine test_closed_boolean_types_preserve_width()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     accept("machine keep(flag: bool<1>) -> bool1 { flag }", 1, @mutable workspace);
     accept("machine keep(bool8: bool<8>) -> bool8 { bool8 }", 8, @mutable workspace);
@@ -1011,8 +973,7 @@ public machine test_closed_boolean_types_preserve_width()
         width: u64,
         work: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         check(|envelope|::parse_resolve_and_type_text(source, work) in |envelope|::ParseResolveAndTypeResult::Complete);
         let applied: u32 = work.typed.type_ref_types[1];
         check(applied == work.typed.type_ref_types[2] && applied != |types|::TYPE_BOOL);
@@ -1023,8 +984,7 @@ public machine test_closed_boolean_types_preserve_width()
         source: @[u8],
         work: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         check(|envelope|::parse_resolve_and_type_text(source, work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
         check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     }
@@ -1032,8 +992,7 @@ public machine test_closed_boolean_types_preserve_width()
 
 public machine test_fixed_integer_spellings_share_literal_types()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -1069,8 +1028,7 @@ public machine test_fixed_integer_spellings_share_literal_types()
         resolved: @mutable |side|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         check(|syntax|::parse_text(source, parsed) in |syntax|::ParseResult::Complete);
         |envelope|::resolve_parsed_file(source, @parsed.roots, resolved);
         check(|side|::is_ok(resolved));
@@ -1085,8 +1043,7 @@ public machine test_fixed_integer_spellings_share_literal_types()
         resolved: @mutable |side|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         run_case(source, parsed, resolved, typed);
         check(|types|::is_ok(typed));
         let id: u32 = typed.type_ref_types[0];
@@ -1098,8 +1055,7 @@ public machine test_fixed_integer_spellings_share_literal_types()
 
 public machine test_builtin_type_spellings_only_exclude_type_binders()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let accepted: @[u8] = "data Word<const u13: u64> { i257: u8; } machine f(u7: u7) -> u7 { u7 }";
     check(|envelope|::parse_and_resolve_text(accepted, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -1114,8 +1070,7 @@ public machine test_builtin_type_spellings_only_exclude_type_binders()
         source: @[u8],
         workspace: @mutable |envelope|::Stage02Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         check(|envelope|::parse_and_resolve_text(source, workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
         check(workspace.resolved.refusal.kind == |side|::REFUSAL_BINDING_NAME_CONFLICT);
         check(workspace.resolved.refusal.span_start < workspace.resolved.refusal.span_end);
@@ -1124,8 +1079,7 @@ public machine test_builtin_type_spellings_only_exclude_type_binders()
 
 public machine test_match_bindings_use_the_captured_subject_type()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let generic: @[u8] = "data Option<T> { case Some(value: T); case None; } machine f(item: Option<u64>, seed: u64) -> u64 { match item { Option::Some { value } -> value, Option::None -> seed } }";
     check(|envelope|::parse_resolve_and_type_text(generic, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -1143,8 +1097,7 @@ public machine test_match_bindings_use_the_captured_subject_type()
 
 public machine test_patterns_check_fields_even_when_the_binding_is_unused()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let position: @[u8] = "data Pair { z: bool; a: u32; } machine take(x: Pair) -> u32 { match x { (_, z) -> z, _ -> 0u32 } }";
     check(|envelope|::parse_resolve_and_type_text(position, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -1165,8 +1118,7 @@ public machine test_patterns_check_fields_even_when_the_binding_is_unused()
 
 public machine test_a_case_pattern_checks_the_discriminant_without_constructing_a_value()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let borrowed: @[u8] = "data Mode { case Plain; case Call(n: u64); } machine f(x: @Mode) -> bool { transition x { Mode::Call -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(borrowed, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -1182,8 +1134,7 @@ public machine test_a_case_pattern_checks_the_discriminant_without_constructing_
 
 public machine test_each_match_value_uses_its_subject_type()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let ok: @[u8] = "machine f(x: u8) -> u64 { match x { 1 -> 1u64, 2u8 -> 2u64, _ -> 0u64 } }";
     check(|envelope|::parse_resolve_and_type_text(ok, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -1198,8 +1149,7 @@ public machine test_each_match_value_uses_its_subject_type()
 
 public machine test_shared_call_parameters_preserve_the_written_reference()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let relay: @[u8] = "machine observe(v: @u64) {} machine relay(x: @mutable u64) { observe(x); }";
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -1229,8 +1179,7 @@ public machine test_shared_call_parameters_preserve_the_written_reference()
         source: @[u8],
         expected: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable parsed: |syntax|::ParsedText;
         mutable resolved: |side|::ResolvedSyntaxSideTable;
         mutable typed: |types|::TypedSyntaxSideTable;
@@ -1247,8 +1196,7 @@ public machine test_shared_call_parameters_preserve_the_written_reference()
         resolved: @mutable |side|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         check(|syntax|::parse_text(source, parsed) in |syntax|::ParseResult::Complete);
         |resolve_batch|::resolve_parsed_file(source, @parsed.roots, resolved);
         check(|side|::is_ok(resolved));
@@ -1258,8 +1206,7 @@ public machine test_shared_call_parameters_preserve_the_written_reference()
 
 public machine test_quoted_literals_have_the_shared_byte_view_type()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "machine name() -> @[u8] { \"system\" }";
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -1279,8 +1226,7 @@ public machine test_quoted_literals_have_the_shared_byte_view_type()
 
 public machine test_quoted_views_check_field_and_borrow_destinations()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_destination(
         "data Item<'storage> { case Bundled(name: @'storage[u8]); } machine main() { let value: Item = Item::Bundled { name: \"system\" }; }",
         true
@@ -1294,8 +1240,7 @@ public machine test_quoted_views_check_field_and_borrow_destinations()
         source: @[u8],
         accept: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable parsed: |syntax|::ParsedText;
         mutable resolved: |side|::ResolvedSyntaxSideTable;
         mutable typed: |types|::TypedSyntaxSideTable;
@@ -1312,8 +1257,7 @@ public machine test_quoted_views_check_field_and_borrow_destinations()
 
 public machine test_domain_cast_uses_the_destination_of_a_byte_literal()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect(
         "domain [u8]::Utf8; domain [u8; 2]::Utf8; data State { text: [u8; 2] in Utf8; } machine write(state: @mutable State) { state.text = \"25\" as +Utf8; }",
@@ -1333,8 +1277,7 @@ public machine test_domain_cast_uses_the_destination_of_a_byte_literal()
         valid: bool,
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
         transition valid {
             true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
@@ -1345,8 +1288,7 @@ public machine test_domain_cast_uses_the_destination_of_a_byte_literal()
 
 public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     accept("machine main() { let v: [u8; 6] = \"system\"; }", 6);
     accept("machine main() { let prefix: @[u8] = \"pre\"; let v: [u8; 4] = \"\\xFF\\0\\nA\"; }", 4);
     accept("machine main() { let v: [u8; 0] = \"\"; }", 0);
@@ -1365,8 +1307,7 @@ public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination
         source: @[u8],
         typed: @mutable |types|::TypedSyntaxSideTable
     ) -> u32
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable parsed: |syntax|::ParsedText;
         mutable resolved: |side|::ResolvedSyntaxSideTable;
         check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
@@ -1389,8 +1330,7 @@ public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination
         source: @[u8],
         width: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |types|::TypedSyntaxSideTable;
         let array: u32 = type_source(source, @mutable typed);
         check(|types|::is_ok(@typed));
@@ -1407,8 +1347,7 @@ public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination
         start: u64,
         end: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |types|::TypedSyntaxSideTable;
         _ = type_source(source, @mutable typed);
         check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
@@ -1421,8 +1360,7 @@ machine expect_index(
     refusal: u8,
     workspace: @mutable |envelope|::Stage03Workspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
     transition result {
         |envelope|::ParseResolveAndTypeResult::Complete -> check(refusal == |types|::TYPE_REFUSAL_NONE),
@@ -1435,8 +1373,7 @@ machine expect_index(
 
 public machine test_range_indices_select_one_slice_view()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect_index(
         "machine extent(tail: @[u8]) { } machine main() { let bytes: @[u8] = \"abc\"; let start: u64 = 1u64; extent(@bytes[start..]); }\n",
@@ -1483,8 +1420,7 @@ public machine test_range_indices_select_one_slice_view()
 
 public machine test_range_indices_check_endpoints_and_element_type()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1u32..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1i64..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
@@ -1522,8 +1458,7 @@ public machine test_range_indices_check_endpoints_and_element_type()
 
 public machine test_integer_array_literals_check_each_receiving_element()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect("machine main() { mutable local: [u8; 1] = [0]; }\n", 8, false);
     expect("machine main() { mutable local: [u8; 1] = [0u8]; }\n", 8, false);
     expect("machine main() { let xs: [u8; 2] = [0, 255]; }", 8, false);
@@ -1547,8 +1482,7 @@ public machine test_integer_array_literals_check_each_receiving_element()
         width: u32,
         signed: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable parsed: |syntax|::ParsedText;
         mutable resolved: |side|::ResolvedSyntaxSideTable;
         mutable typed: |types|::TypedSyntaxSideTable;
@@ -1591,8 +1525,7 @@ public machine test_integer_array_literals_check_each_receiving_element()
         typed: @|types|::TypedSyntaxSideTable,
         element: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         transition at < expressions.expression_handles.length {
             false -> check(false),
             true -> {
@@ -1605,8 +1538,7 @@ public machine test_integer_array_literals_check_each_receiving_element()
 
 public machine test_byte_domain_retains_the_sealed_observation_on_its_page()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Text requires |obs|::valid_utf8(@self[..]); domain[u8]::Other;core/collections/byte_observation.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool reaches none;";
     let entry: @[u8] = @bytes[..141];
     let files: [|custody|::SourceFile; 2] = [
@@ -1648,8 +1580,7 @@ public machine test_byte_domain_retains_the_sealed_observation_on_its_page()
 
 public machine test_shared_byte_view_selects_its_own_slice_domain()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let source: @[u8] = "domain [u16]::Visible; domain [u8]::Visible; data Message<'a> { text: @'a[u8] in Visible; }";
     let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, @mutable workspace);
@@ -1673,8 +1604,7 @@ public machine test_shared_byte_view_selects_its_own_slice_domain()
         domain: u32,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || remaining > symbols.length -> false,
             symbols[remaining - 1] == domain -> true,
@@ -1686,8 +1616,7 @@ public machine test_shared_byte_view_selects_its_own_slice_domain()
         source: @[u8],
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
         check(result in |envelope|::ParseResolveAndTypeResult::ResolveRefused)
     }
@@ -1695,8 +1624,7 @@ public machine test_shared_byte_view_selects_its_own_slice_domain()
 
 public machine test_ranking_does_not_end_machine_typing()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let ranked: @[u8] = "boundary trait Host { machine read(n: u64) -> u64 reaches none; } machine fetch(n: u64) -> u64 requires n > 0 terminates by n reaches Host { Host::read(n) }";
     check(|envelope|::parse_resolve_and_type_text(ranked, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -1719,8 +1647,7 @@ public trait StoredApplicationTests {
 
 public machine test_constant_widths_reach_unread_nested_case_fields()
     satisfies StoredApplicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // No expression reads or constructs either case. The only concrete
     // Locator types are introduced by substituting the outer widths.
     let source: @[u8] = "data Choices { a: Binding<9>; b: Binding<0>; } data Binding<const N: u64> { case Direct; case Named(locator: Locator<N>); } data Locator<const Size: u64> { case Import(symbol: [u8; Size]); }";
@@ -1751,8 +1678,7 @@ public machine test_constant_widths_reach_unread_nested_case_fields()
         symbol: u32,
         width: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let field: u32 = |side|::find_child_by_decl_and_kind(resolved, choices, index, |side|::KIND_FIELD);
         check(field > 0 && (field as u64) <= typed.sym_types.length);
         let outer: u32 = typed.sym_types[(field - 1) as u64];
@@ -1764,8 +1690,7 @@ public machine test_constant_widths_reach_unread_nested_case_fields()
 
 public machine test_unread_payload_types_follow_each_stored_application()
     satisfies StoredApplicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The array elements are the only uses. Their sum declaration and
     // its type arguments are on the following page.
     let bytes: @[u8] = "data Policies { arm: [CpuFeatureSetting<Arm>; 2]; x86: [CpuFeatureSetting<X86>; 3]; }data CpuFeatureSetting<Extension> { case Unset; case Set(feature: Extension, policy: Policy); } data Policy { case Runtime; case Disabled; } data Arm { case First; } data X86 { case Second; }";
@@ -1812,8 +1737,7 @@ public machine test_unread_payload_types_follow_each_stored_application()
         typed: @|types|::TypedSyntaxSideTable,
         symbol: u32
     ) -> u32
-        crashes? Trap
-    {
+        crashes? Trap {
         check(symbol > 0 && (symbol as u64) <= typed.sym_types.length);
         let result: u32 = typed.sym_types[(symbol - 1) as u64];
         check(result != |types|::TYPE_NONE);
@@ -1823,8 +1747,7 @@ public machine test_unread_payload_types_follow_each_stored_application()
 
 public machine test_local_trait_arguments_check_operation_refinements()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     verify_selection(
         "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
@@ -1887,13 +1810,13 @@ public machine test_local_trait_arguments_check_operation_refinements()
         |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
         @mutable workspace
     );
+
     machine verify_selection(
         source: @[u8],
         kind: u8,
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let outcome: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
         transition kind == |types|::TYPE_REFUSAL_NONE {
             true -> check(outcome in |envelope|::ParseResolveAndTypeResult::Complete),
@@ -1911,8 +1834,7 @@ public machine test_local_trait_arguments_check_operation_refinements()
 
 public machine test_trait_argument_cannot_borrow_a_provider_at_the_same_index()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Neighbor and Selected occupy root 2 on different pages of one module.
     let bytes: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Neighbor satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}data A = u32; data B = u32; Selected satisfies Logger { machine flush() reaches none blocks? {} }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 288), file(1, 288, 97)];
@@ -1946,8 +1868,7 @@ public machine test_trait_argument_cannot_borrow_a_provider_at_the_same_index()
 
 public machine test_integer_width_and_inline_case_contracts()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect("machine keep<const N: u64>(x: u<N>) -> u<N> requires N > 0 { x } machine main() { let v: u<13> = keep::<13>(17u13); }", true, @mutable workspace);
     expect("machine keep<const N: u64>(x: u<N>) -> u<N> { x } machine main() { let v: u<13> = keep::<13>(17u13); }", false, @mutable workspace);
@@ -1983,8 +1904,7 @@ public machine test_integer_width_and_inline_case_contracts()
         valid: bool,
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
         transition valid {
             true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
@@ -1995,8 +1915,7 @@ public machine test_integer_width_and_inline_case_contracts()
 
 public machine test_trait_defaults_type_the_body_in_the_declaring_scope()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let source: @[u8] = "trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } }";
     check(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -2010,8 +1929,7 @@ public machine test_trait_defaults_type_the_body_in_the_declaring_scope()
 
 public machine test_destructure_omitted_fields_require_rest_marker()
     satisfies TypeSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     // Positive: record and sum-case destructuring with `..` succeeds.
     let ok_record: @[u8] = "data Pair [copy] { left: u64; right: u64; } machine f(p: Pair) -> u64 { match p { Pair { left, .. } -> left } }";

@@ -8,8 +8,7 @@ public trait SnapshotConstructionAndModesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -30,8 +29,7 @@ machine empty_entry(
 
 public machine test_snapshot_directory_open_first_and_root_borrow()
     satisfies SnapshotConstructionAndModesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let outcomes_existing: [u64; 4] = [|scm|::OPEN_OK, |scm|::OPEN_OK, |scm|::OPEN_OK, |scm|::OPEN_OK];
 
     // Root-level file/symlink borrows root directly with 0 syscalls
@@ -70,8 +68,7 @@ public machine test_snapshot_directory_open_first_and_root_borrow()
 
 public machine test_canonical_snapshot_directory_and_file_modes()
     satisfies SnapshotConstructionAndModesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|scm|::snapshot_file_target_mode(false) == |scm|::CANONICAL_FILE_RO_MODE);
     assert_true(|scm|::snapshot_file_target_mode(true) == |scm|::CANONICAL_FILE_EXEC_MODE);
 
@@ -91,8 +88,7 @@ public machine test_canonical_snapshot_directory_and_file_modes()
 
 public machine test_snapshot_tree_verification_metadata_reuse_and_drift()
     satisfies SnapshotConstructionAndModesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|scm|::SnapshotTreeEntry; 4] = [empty_entry(), empty_entry(), empty_entry(), empty_entry()];
     entries[0u64] = |scm|::SnapshotTreeEntry {
         kind: |scm|::ENTRY_DIR,
@@ -146,8 +142,7 @@ machine fill_outcomes_ok_loop(
     requires idx <=
     outcomes.length
     terminates by
-    outcomes.length - idx
-{
+    outcomes.length - idx {
     transition (idx >= outcomes.length) {
         true -> {},
         false -> {
@@ -162,8 +157,7 @@ machine fill_valid_tree_entries_loop(
     idx: u64
 )
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> {},
         false -> {
@@ -199,8 +193,7 @@ machine fill_valid_tree_entries_loop(
 
 public machine test_unbounded_slice_parent_plan_and_tree_modes_48()
     satisfies SnapshotConstructionAndModesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 32 nested directory components (> legacy 4-component cap): 1 clone + 30 OPEN_OK + 2 OPEN_NOT_FOUND (2 * 3) = 37 syscalls
     mutable outcomes: [u64; 32];
     fill_outcomes_ok_loop(@mutable outcomes[..], 0u64);

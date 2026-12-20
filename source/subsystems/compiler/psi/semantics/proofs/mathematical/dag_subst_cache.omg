@@ -109,8 +109,7 @@ machine child_summary_at(
     handle: u32,
     built_len: u64
 ) -> TermSummary
-    requires built_len <= summaries.length
-{
+    requires built_len <= summaries.length {
     let idx: u64 = handle as u64;
     match idx < built_len {
         true -> summaries[idx],
@@ -123,8 +122,7 @@ public machine term_summary_compute_node(
     summaries: @[TermSummary],
     built_len: u64
 ) -> TermSummary
-    requires built_len <= summaries.length
-{
+    requires built_len <= summaries.length {
     match node.tag {
         1u8 -> {
             let needed: u32 = match node.payload < |lv|::U32_MAX {
@@ -152,8 +150,7 @@ public machine term_summary_compute_node(
         acc_constants: bool
     ) -> TermSummary
         requires built_len <= summaries.length && arity <= 4u64 && slot <= arity
-        terminates by arity - slot
-    {
+        terminates by arity - slot {
         transition slot < arity {
             true -> {
                 let child_handle: u32 = |tw|::term_child_at(node, slot);
@@ -203,8 +200,7 @@ public machine term_summaries_build(
         node_index: u64
     ) -> u64
         requires eff_len <= nodes.length && eff_len <= summaries.length && node_index <= eff_len
-        terminates by eff_len - node_index
-    {
+        terminates by eff_len - node_index {
         transition node_index < eff_len {
             true -> {
                 let summary: TermSummary = term_summary_compute_node(nodes[node_index], summaries, node_index);
@@ -221,8 +217,7 @@ machine clear_dag_slots(
     slot_index: u64
 )
     requires slots.length == DAG_CACHE_INLINE_CAP && slot_index <= DAG_CACHE_INLINE_CAP
-    terminates by DAG_CACHE_INLINE_CAP - slot_index
-{
+    terminates by DAG_CACHE_INLINE_CAP - slot_index {
     transition slot_index < DAG_CACHE_INLINE_CAP {
         true -> {
             slots[slot_index] = DagCacheEntry { stamp: 0u32, key_term: 0u32, key_scope: 0u32, result: 0u32 };
@@ -287,8 +282,7 @@ machine spill_lookup(
     entry_index: u64
 ) -> DagCacheLookup
     requires spill_len <= spill.length && entry_index <= spill_len
-    terminates by spill_len - entry_index
-{
+    terminates by spill_len - entry_index {
     transition entry_index < spill_len {
         true -> {
             let entry: DagCacheEntry = spill[entry_index];
@@ -324,8 +318,7 @@ public machine dag_cache_get(
         steps: u64
     ) -> DagCacheLookup
         requires eff_spill <= spill.length && slot < DAG_CACHE_INLINE_CAP && steps <= DAG_PROBE_LIMIT
-        terminates by DAG_PROBE_LIMIT - steps
-    {
+        terminates by DAG_PROBE_LIMIT - steps {
         transition steps < DAG_PROBE_LIMIT {
             true -> {
                 let entry: DagCacheEntry = cache.slots[slot];
@@ -363,8 +356,7 @@ public machine dag_cache_put(
         steps: u64
     ) -> u8
         requires slot < DAG_CACHE_INLINE_CAP && steps <= DAG_PROBE_LIMIT
-        terminates by DAG_PROBE_LIMIT - steps
-    {
+        terminates by DAG_PROBE_LIMIT - steps {
         transition steps < DAG_PROBE_LIMIT {
             true -> {
                 let entry: DagCacheEntry = cache.slots[slot];
@@ -442,8 +434,7 @@ public machine dag_cache_put(
     ) -> u64
         requires eff_len <= spill.length && entry_index <= eff_len
         ensures result <= eff_len
-        terminates by eff_len - entry_index
-    {
+        terminates by eff_len - entry_index {
         transition entry_index < eff_len {
             true -> {
                 let entry: DagCacheEntry = spill[entry_index];
@@ -569,8 +560,7 @@ public machine term_shift_cached_slice(
             && work_handle.length == work_kind.length
             && work_scope.length == work_kind.length
         ensures result.next_sp <= work_kind.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true ->
                 match sp < work_kind.length {
@@ -605,8 +595,7 @@ public machine term_shift_cached_slice(
         vsp: u64
     ) -> CachedStepResult
         requires vsp <= values.length
-        ensures result.next_vsp <= values.length
-    {
+        ensures result.next_vsp <= values.length {
         let arity: u64 = |tw|::term_child_count(node.tag);
         match arity == 0u64 || vsp < arity {
             true -> CachedStepResult {
@@ -702,8 +691,7 @@ public machine term_shift_cached_slice(
         remaining_steps: u64
     ) -> |tw|::TermOpResult
         requires wsp <= work_kind.length && work_handle.length == work_kind.length && work_scope.length == work_kind.length && vsp <= values.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition wsp > 0u64 {
             true ->
                 match remaining_steps == 0u64 {
@@ -1111,8 +1099,7 @@ public machine term_relocate_constants_summary_slice(
     ) -> CachedPushResult
         requires arity <= 4u64 && remaining <= arity && sp <= work_kind.length && work_handle.length == work_kind.length
         ensures result.next_sp <= work_kind.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true ->
                 match sp < work_kind.length {
@@ -1139,8 +1126,7 @@ public machine term_relocate_constants_summary_slice(
         vsp: u64
     ) -> CachedStepResult
         requires vsp <= values.length
-        ensures result.next_vsp <= values.length
-    {
+        ensures result.next_vsp <= values.length {
         let arity: u64 = |tw|::term_child_count(node.tag);
         match arity == 0u64 || vsp < arity {
             true -> CachedStepResult {
@@ -1224,8 +1210,7 @@ public machine term_relocate_constants_summary_slice(
         remaining_steps: u64
     ) -> |tw|::TermOpResult
         requires wsp <= work_kind.length && work_handle.length == work_kind.length && vsp <= values.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition wsp > 0u64 {
             true ->
                 match remaining_steps == 0u64 {
@@ -1556,8 +1541,7 @@ public machine signature_is_block_boundary_with_meta(
     ind_meta: @[|spe|::InductiveBlockMeta],
     index: u64
 ) -> bool
-    requires ind_meta.length == decls.length && index <= decls.length
-{
+    requires ind_meta.length == decls.length && index <= decls.length {
     match index == 0u64 || index == decls.length {
         true -> true,
         false -> decls[index].kind == |tw|::DECL_ORDINARY || (decls[index].kind == |tw|::DECL_INDUCTIVE && ind_meta[index].mutual_index == 0u32)
@@ -1569,8 +1553,7 @@ public machine signature_is_block_boundary(
     bound: u64,
     index: u64
 ) -> bool
-    requires bound <= decls.length && index <= bound
-{
+    requires bound <= decls.length && index <= bound {
     match index == 0u64 || index == bound {
         true -> true,
         false ->
@@ -1584,8 +1567,7 @@ public machine signature_safe_common_prefix_len(
     prev_checked_len: u64,
     next_decls: @[|tw|::Declaration]
 ) -> u64
-    ensures result <= next_decls.length
-{
+    ensures result <= next_decls.length {
     let prev_bound: u64 = match prev_checked_len <= prev_decls.length {
         true -> prev_checked_len,
         false -> prev_decls.length
@@ -1606,8 +1588,7 @@ public machine signature_safe_common_prefix_len(
     ) -> u64
         requires prev_bound <= prev_decls.length && limit <= prev_bound && limit <= next_decls.length && decl_index <= limit && last_safe <= decl_index
         ensures result <= limit
-        terminates by limit - decl_index
-    {
+        terminates by limit - decl_index {
         transition decl_index < limit {
             true ->
                 match declaration_eq(prev_decls[decl_index], next_decls[decl_index]) {
@@ -1632,8 +1613,7 @@ machine trie_find_child(
     first_child: u32,
     decl: |tw|::Declaration
 ) -> u32
-    requires node_len <= nodes.length
-{
+    requires node_len <= nodes.length {
     scan_siblings(nodes, node_len, first_child, decl, node_len)
 
     machine scan_siblings(
@@ -1644,8 +1624,7 @@ machine trie_find_child(
         budget: u64
     ) -> u32
         requires node_len <= nodes.length
-        terminates by budget
-    {
+        terminates by budget {
         transition budget == 0u64 || child == NO_TRIE_NODE {
             true -> NO_TRIE_NODE,
             false -> {
@@ -1673,8 +1652,7 @@ public machine prefix_trie_find_longest(
     nodes: @[PrefixTrieNode],
     decls: @[|tw|::Declaration]
 ) -> PrefixTrieLookup
-    ensures result.prefix_len <= decls.length
-{
+    ensures result.prefix_len <= decls.length {
     let empty_hit: PrefixTrieLookup = PrefixTrieLookup {
         found: false,
         node_index: NO_TRIE_NODE,
@@ -1696,8 +1674,7 @@ public machine prefix_trie_find_longest(
     ) -> PrefixTrieLookup
         requires node_len <= nodes.length && depth <= decls.length && best.prefix_len <= depth
         ensures result.prefix_len <= decls.length
-        terminates by decls.length - depth
-    {
+        terminates by decls.length - depth {
         transition depth >= decls.length {
             true -> best,
             false -> {
@@ -1763,8 +1740,7 @@ public machine prefix_trie_insert_from(
         sig_index: u32
     ) -> bool
         requires trie.node_len <= nodes.length && ind_meta.length == decls.length && index <= decls.length
-        terminates by decls.length - index
-    {
+        terminates by decls.length - index {
         transition index >= decls.length {
             true -> true,
             false -> {
@@ -1851,8 +1827,7 @@ public machine signature_common_prefix_len(
     prev_checked_len: u64,
     next_decls: @[|tw|::Declaration]
 ) -> u64
-    ensures result <= next_decls.length
-{
+    ensures result <= next_decls.length {
     let prev_bound: u64 = match prev_checked_len <= prev_decls.length {
         true -> prev_checked_len,
         false -> prev_decls.length
@@ -1871,8 +1846,7 @@ public machine signature_common_prefix_len(
     ) -> u64
         requires limit <= prev_decls.length && limit <= next_decls.length && decl_index <= limit
         ensures result <= limit
-        terminates by limit - decl_index
-    {
+        terminates by limit - decl_index {
         transition decl_index < limit {
             true ->
                 match declaration_eq(prev_decls[decl_index], next_decls[decl_index]) {
@@ -1900,8 +1874,7 @@ public machine verify_proof_evidence_with_prefix_cache(
     expected: u32,
     budget: |tw|::Budget
 ) -> |spe|::ProofEvidenceVerificationResult
-    requires ctx.length <= 32u64
-{
+    requires ctx.length <= 32u64 {
     let skip_len: u64 = signature_safe_common_prefix_len(prev_decls, cache.checked_prefix_len, decls);
     let result: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence_from_prefix(
         terms,

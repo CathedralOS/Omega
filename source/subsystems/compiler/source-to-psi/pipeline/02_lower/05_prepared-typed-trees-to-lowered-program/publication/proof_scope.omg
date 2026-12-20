@@ -52,8 +52,7 @@ machine bsearch_machine_decl(
     target: u64
 ) -> MachineDeclLookup
     requires low_index <= entries.length, remaining_span <= entries.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> MachineDeclLookup { found: false, proof_decl_id: 0u32 },
         _ -> {
@@ -110,8 +109,7 @@ machine bsearch_boundary_decl(
     target: u64
 ) -> BoundaryDeclLookup
     requires low_index <= entries.length, remaining_span <= entries.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> BoundaryDeclLookup { found: false, proof_decl_id: 0u32, executable: false },
         _ -> {
@@ -176,8 +174,7 @@ machine bsearch_u64(
     target: u64
 ) -> bool
     requires low_index <= sorted.length, remaining_span <= sorted.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> false,
         _ -> {
@@ -228,8 +225,7 @@ machine seen_u32_contains(
     i: u64
 ) -> bool
     requires i <= seen_len, seen_len <= seen.length
-    terminates by seen_len - i
-{
+    terminates by seen_len - i {
     transition i < seen_len {
         true -> {
             transition seen[i] == target {
@@ -249,8 +245,7 @@ machine walk_ceiling_owner(
     rem: u64
 ) -> CeilingOwnerResult
     requires seen_len <= seen.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
         _ -> {
@@ -322,8 +317,7 @@ public machine authored_ceiling_owner_with_scratch(
         count: u64
     )
         requires count <= buf.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -340,8 +334,7 @@ public machine authored_ceiling_owner_with_scratch(
         rem: u64
     ) -> CeilingOwnerResult
         requires nodes.length <= visited.length
-        terminates by rem
-    {
+        terminates by rem {
         match rem == 0u64 {
             true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
             false -> {
@@ -394,8 +387,7 @@ public machine validate_sorted_signature_rosters(
     ) -> u8
         requires sorted_source.length == sorted_storage.length
         requires idx <= sorted_source.length
-        terminates by sorted_source.length - idx
-    {
+        terminates by sorted_source.length - idx {
         match idx >= sorted_source.length {
             true -> ROSTER_OK,
             false -> {
@@ -451,8 +443,7 @@ machine clear_visited_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -473,8 +464,7 @@ machine place_visited_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -505,8 +495,7 @@ machine rebuild_visited_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= visited.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> entry_limit,
         false -> {
@@ -525,8 +514,7 @@ machine has_visited_inline_step(
 ) -> bool
     requires entry_limit <= visited.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> false,
         false ->
@@ -551,8 +539,7 @@ machine insert_visited_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= visited.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> VisitedInsertResult { status: VISITED_FULL, new_count: entry_limit },
         false -> {
@@ -601,8 +588,7 @@ public machine insert_visited_type_ref(
     slots: @mutable [u64],
     reference_key: u64
 ) -> VisitedInsertResult
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let entry_limit: u64 = match set.entry_count <= visited.length {
         true -> set.entry_count,
         false -> visited.length
@@ -714,8 +700,7 @@ public machine verify_proof_callable_headers_canonical_order(
         prev_decl_id: u32
     ) -> u8
         requires index <= lim && lim <= headers.length
-        terminates by lim - index
-    {
+        terminates by lim - index {
         transition index == lim {
             true -> HEADER_ORDER_OK,
             false -> {
@@ -770,8 +755,7 @@ public machine emit_proof_callable_headers_in_declaration_order(
         boundary_decls_out: @mutable [BoundaryDeclEntry]
     ) -> EmitHeadersOutcome
         requires index <= machines.length && header_count <= headers_out.length && machine_count <= machine_decls_out.length
-        terminates by machines.length - index
-    {
+        terminates by machines.length - index {
         transition index == machines.length {
             true -> emit_boundaries(boundaries, 0u64, next_id, header_count, machine_count, 0u64, headers_out, boundary_decls_out),
             false -> {
@@ -841,8 +825,7 @@ public machine emit_proof_callable_headers_in_declaration_order(
         boundary_decls_out: @mutable [BoundaryDeclEntry]
     ) -> EmitHeadersOutcome
         requires index <= boundaries.length && header_count <= headers_out.length && boundary_count <= boundary_decls_out.length
-        terminates by boundaries.length - index
-    {
+        terminates by boundaries.length - index {
         transition index == boundaries.length {
             true ->
                 EmitHeadersOutcome {

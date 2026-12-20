@@ -152,8 +152,7 @@ public machine mask128_and_not(
 machine popcount_u64(
     word: u64
 ) -> u64
-    ensures result <= 127u64
-{
+    ensures result <= 127u64 {
     let c1: u64 = (word & 6148914691236517205u64) + ((word >> 1u64) & 6148914691236517205u64);
     let c2: u64 = (c1 & 3689348814741910323u64) + ((c1 >> 2u64) & 3689348814741910323u64);
     let c3: u64 = (c2 + (c2 >> 4u64)) & 1085102592571150095u64;
@@ -171,8 +170,7 @@ public machine mask128_popcount(
 machine trailing_zeros_u64(
     word: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match word == 0u64 {
         true -> 64u64,
         _ -> {
@@ -213,8 +211,7 @@ machine trailing_zeros_u64(
 public machine mask128_first_bit(
     mask: Mask128
 ) -> u64
-    ensures result <= BOUNDED_ABSENT
-{
+    ensures result <= BOUNDED_ABSENT {
     match mask.lo != 0u64 {
         true -> trailing_zeros_u64(mask.lo),
         _ ->
@@ -294,8 +291,7 @@ machine clear_masks(
     slot_index: u64
 )
     requires count <= masks.length && slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index < count {
         true -> {
             masks[slot_index] = mask128_zero();
@@ -311,8 +307,7 @@ machine clear_domains(
     slot_index: u64
 )
     requires count <= domains.length && slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index < count {
         true -> {
             domains[slot_index] = BoundedDomain { start: 0u64, count: 0u64 };
@@ -329,8 +324,7 @@ machine clear_selection(
     slot_index: u64
 )
     requires count <= selected_has.length && count <= selected_node.length && slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index < count {
         true -> {
             selected_has[slot_index] = false;
@@ -351,8 +345,7 @@ machine copy_selection(
 )
     requires count <= src_has.length && count <= src_node.length && count <= dst_has.length && count <= dst_node.length
     requires slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index < count {
         true -> {
             dst_has[slot_index] = src_has[slot_index];
@@ -370,8 +363,7 @@ machine copy_masks(
     slot_index: u64
 )
     requires count <= src.length && count <= dst.length && slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index < count {
         true -> {
             dst[slot_index] = src[slot_index];
@@ -387,8 +379,7 @@ machine clear_u64s(
     slot_index: u64
 )
     requires count <= values.length && slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index < count {
         true -> {
             values[slot_index] = 0u64;
@@ -404,8 +395,7 @@ machine step_row_index(
     step: EliminationStep,
     assignment: @[u64]
 ) -> u64
-    requires step.boundary_left < assignment.length && step.boundary_right < assignment.length
-{
+    requires step.boundary_left < assignment.length && step.boundary_right < assignment.length {
     let left_val: u64 = assignment[step.boundary_left];
     let right_val: u64 = assignment[step.boundary_right];
     match left_val <= 4096u64 && step.stride <= 4096u64 {
@@ -428,8 +418,7 @@ machine pick_min_degree_class(
 ) -> MinDegreePick
     requires elim_links.length == 128u64 && (!best.found || best.class_index < 128u64)
     ensures !result.found || result.class_index < 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !mask128_is_empty(active) {
         true -> {
             let class_index: u64 = mask128_first_bit(active);
@@ -460,8 +449,7 @@ machine update_neighbors_for_elim(
     steps_remaining: u64
 )
     requires elim_links.length == 128u64 && incoming.length == 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !mask128_is_empty(neighbors) {
         true -> {
             let neighbor: u64 = mask128_first_bit(neighbors);
@@ -503,8 +491,7 @@ machine eval_boundary_neighbors(
     state: BoundaryState
 ) -> BoundaryState
     requires domains.length == 129u64 && assignment.length == 129u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !mask128_is_empty(neighbors) {
         true -> {
             let neighbor: u64 = mask128_first_bit(neighbors);
@@ -551,8 +538,7 @@ machine sum_incoming_costs(
     accumulated: u64
 ) -> u64
     requires step_count <= steps.length && assignment.length == 129u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !mask128_is_empty(bucket) {
         true -> {
             let prev_step_index: u64 = mask128_first_bit(bucket);
@@ -607,8 +593,7 @@ machine eval_class_positions(
 ) -> BestChoiceEntry
     requires class_index < 128u64 && step_count <= steps.length && assignment.length == 129u64
     requires pos_index <= dom.count
-    terminates by dom.count - pos_index
-{
+    terminates by dom.count - pos_index {
     transition pos_index < dom.count {
         true -> {
             let next_best: BestChoiceEntry = match dom.start <= choices.length && pos_index < choices.length - dom.start {
@@ -662,8 +647,7 @@ machine fill_elim_rows(
     requires entry_offset <= entries_cost.length && entry_offset <= entries_pos.length
     requires rows <= entries_cost.length - entry_offset && rows <= entries_pos.length - entry_offset
     requires row_index <= rows
-    terminates by rows - row_index
-{
+    terminates by rows - row_index {
     transition row_index < rows {
         true -> {
             assignment[boundary_left] = row_index / stride;
@@ -744,8 +728,7 @@ machine backtrace_steps(
 )
     requires remaining <= steps.length && domains.length == 129u64 && assignment.length == 129u64
     requires selected_has.length == 128u64 && selected_node.length == 128u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let step_index: u64 = remaining - 1u64;
@@ -826,8 +809,7 @@ machine eliminate_graph(
         entry_count: @mutable u64,
         steps_remaining: u64
     ) -> u8
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition steps_remaining > 0u64 && !mask128_is_empty(active) {
             true -> {
                 let picked: MinDegreePick = pick_min_degree_class(
@@ -997,8 +979,7 @@ machine choice_is_dominated(
 ) -> bool
     requires dom_start <= choices.length && dom_count <= choices.length - dom_start
     requires option_pos < dom_count && other_pos <= dom_count
-    terminates by dom_count - other_pos
-{
+    terminates by dom_count - other_pos {
     transition other_pos < dom_count {
         true -> {
             let option: BoundedChoice = choices[dom_start + option_pos];
@@ -1032,8 +1013,7 @@ public machine bounded_extract(
     requires class_count <= tree_costs.length
     requires class_count <= reachable.length
     requires nodes.length <= can_emit.length
-    requires nodes.length <= prices.length
-{
+    requires nodes.length <= prices.length {
     match class_count > BOUNDED_LIMIT {
         true -> BoundedOutcome { status: BOUNDED_ERR_CLASS_LIMIT, width: 0u8, bytes: 0u64 },
         _ -> {
@@ -1231,8 +1211,7 @@ public machine bounded_extract(
         requires class_count <= 128u64 && class_count <= classes.length && class_count <= tree_costs.length && class_count <= reachable.length
         requires nodes.length <= can_emit.length && nodes.length <= prices.length
         requires order_index <= order.length
-        terminates by order.length - order_index
-    {
+        terminates by order.length - order_index {
         transition order_index < order.length {
             true -> {
                 let class_index: u64 = order[order_index] as u64;
@@ -1364,8 +1343,7 @@ public machine bounded_extract(
         requires class_index < 128u64 && class_count <= 128u64 && class_count <= tree_costs.length
         requires nodes.length <= can_emit.length && nodes.length <= prices.length
         requires offset <= span_len
-        terminates by span_len - offset
-    {
+        terminates by span_len - offset {
         transition offset < span_len {
             true -> {
                 match span_start <= nodes.length && offset < nodes.length - span_start {
@@ -1470,8 +1448,7 @@ public machine bounded_extract(
         tree_costs: @[|dp|::ClassCost],
         closure: @[Mask128]
     ) -> u8
-        requires class_count <= 128u64 && class_count <= tree_costs.length && closure.length == 128u64
-    {
+        requires class_count <= 128u64 && class_count <= tree_costs.length && closure.length == 128u64 {
         let c: u64 = child_id as u64;
         match c >= class_count || !tree_costs[c].ready {
             true -> BOUNDED_ERR_NO_COVER,
@@ -1490,8 +1467,7 @@ public machine bounded_extract(
         closure: @[Mask128],
         unused_slot: @mutable u64
     ) -> u8
-        requires class_count <= 128u64 && class_count <= tree_costs.length && closure.length == 128u64
-    {
+        requires class_count <= 128u64 && class_count <= tree_costs.length && closure.length == 128u64 {
         $unused_slot = 0u64;
         let s0: u8 = match node.arity >= 1u8 {
             true -> check_single_child(node.c0, class_count, tree_costs, closure),
@@ -1539,8 +1515,7 @@ public machine bounded_extract(
         class_count: u64,
         closure: @[Mask128]
     ) -> Mask128
-        requires class_count <= 128u64 && closure.length == 128u64
-    {
+        requires class_count <= 128u64 && closure.length == 128u64 {
         let m0: Mask128 = match node.arity >= 1u8 && (node.c0 as u64) < class_count {
             true -> closure[node.c0 as u64],
             _ -> mask128_zero()
@@ -1563,8 +1538,7 @@ public machine bounded_extract(
         root_index: u64
     )
         requires class_count <= 128u64 && closure.length == 128u64 && root_index <= roots.length
-        terminates by roots.length - root_index
-    {
+        terminates by roots.length - root_index {
         transition root_index < roots.length {
             true -> {
                 let r: u64 = roots[root_index] as u64;
@@ -1588,8 +1562,7 @@ public machine bounded_extract(
         pos_index: u64
     )
         requires dom_start <= choices.length && dom_count <= choices.length - dom_start && pos_index <= dom_count
-        terminates by dom_count - pos_index
-    {
+        terminates by dom_count - pos_index {
         transition pos_index < dom_count {
             true -> {
                 let c: BoundedChoice = choices[dom_start + pos_index];
@@ -1616,8 +1589,7 @@ public machine bounded_extract(
         pos_index: u64
     )
         requires dom_start <= choices.length && dom_count <= choices.length - dom_start && pos_index <= dom_count
-        terminates by dom_count - pos_index
-    {
+        terminates by dom_count - pos_index {
         transition pos_index < dom_count {
             true -> {
                 match !choice_is_dominated(choices, dom_start, dom_count, pos_index, preferred_node, 0u64) {
@@ -1648,8 +1620,7 @@ public machine bounded_extract(
         write_index: u64
     )
         requires dom_start <= choices.length && survivor_count <= survivors.length && write_index <= survivor_count
-        terminates by survivor_count - write_index
-    {
+        terminates by survivor_count - write_index {
         transition write_index < survivor_count {
             true -> {
                 let src_pos: u64 = survivors[write_index];
@@ -1672,8 +1643,7 @@ public machine bounded_extract(
         steps_remaining: u64
     )
         requires links.length == 128u64
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition steps_remaining > 0u64 && !mask128_is_empty(deps) {
             true -> {
                 let child: u64 = mask128_first_bit(deps);
@@ -1698,8 +1668,7 @@ public machine bounded_extract(
         active: @mutable Mask128,
         steps_remaining: u64
     ) -> u8
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition steps_remaining > 0u64 && !mask128_is_empty(pending) {
             true -> {
                 let class_index: u64 = mask128_first_bit(pending);
@@ -1788,8 +1757,7 @@ public machine bounded_extract(
         base_bytes: @mutable u64,
         steps_remaining: u64
     )
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition steps_remaining > 0u64 && !mask128_is_empty(scan) {
             true -> {
                 let class_index: u64 = mask128_first_bit(scan);
@@ -1830,8 +1798,7 @@ public machine bounded_extract(
     ) -> MinDegreePick
         requires domains.length == 129u64 && choices.length == 1152u64 && links.length == 128u64 && (!best.found || best.class_index < 128u64)
         ensures !result.found || result.class_index < 128u64
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition steps_remaining > 0u64 && !mask128_is_empty(active) {
             true -> {
                 let class_index: u64 = mask128_first_bit(active);
@@ -1865,8 +1832,7 @@ public machine bounded_extract(
         steps_remaining: u64
     )
         requires links.length == 128u64
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition steps_remaining > 0u64 && !mask128_is_empty(neighbors) {
             true -> {
                 let neighbor: u64 = mask128_first_bit(neighbors);
@@ -1923,8 +1889,7 @@ machine copy_class_costs_loop(
     class_index: u64
 )
     requires count <= src.length && count <= dst.length && class_index <= count
-    terminates by count - class_index
-{
+    terminates by count - class_index {
     transition class_index < count {
         true -> {
             dst[class_index] = src[class_index];
@@ -1942,8 +1907,7 @@ machine count_emittable_in_span(
     acc: u64
 ) -> u64
     requires offset <= span_len
-    terminates by span_len - offset
-{
+    terminates by span_len - offset {
     transition offset < span_len {
         true ->
             match span_start <= can_emit.length && offset < can_emit.length - span_start {
@@ -1968,8 +1932,7 @@ machine has_competing_class_loop(
     order_index: u64
 ) -> bool
     requires class_count <= classes.length && order_index <= order.length
-    terminates by order.length - order_index
-{
+    terminates by order.length - order_index {
     transition order_index < order.length {
         true -> {
             let class_index: u64 = order[order_index] as u64;
@@ -1996,8 +1959,7 @@ machine span_all_emittable_priced(
     offset: u64
 ) -> bool
     requires offset <= span_len
-    terminates by span_len - offset
-{
+    terminates by span_len - offset {
     transition offset < span_len {
         true ->
             match span_start <= can_emit.length && offset < can_emit.length - span_start && span_start <= has_price.length && offset < has_price.length - span_start {
@@ -2021,8 +1983,7 @@ machine all_emittable_priced_loop(
     order_index: u64
 ) -> bool
     requires class_count <= classes.length && order_index <= order.length
-    terminates by order.length - order_index
-{
+    terminates by order.length - order_index {
     transition order_index < order.length {
         true -> {
             let class_index: u64 = order[order_index] as u64;
@@ -2048,8 +2009,7 @@ machine all_roots_ready_loop(
     root_index: u64
 ) -> bool
     requires class_count <= costs.length && root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition root_index < roots.length {
         true -> {
             let root_class: u64 = roots[root_index] as u64;
@@ -2070,8 +2030,7 @@ machine reset_sharing_arrays_loop(
 )
     requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
     requires class_index <= 128u64
-    terminates by 128u64 - class_index
-{
+    terminates by 128u64 - class_index {
     transition class_index < 128u64 {
         true -> {
             reachable_bool[class_index] = false;
@@ -2090,8 +2049,7 @@ machine mark_roots_bool_loop(
     root_index: u64
 )
     requires class_count <= 128u64 && target.length == 128u64 && root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition root_index < roots.length {
         true -> {
             let root_class: u64 = roots[root_index] as u64;
@@ -2112,8 +2070,7 @@ machine node_children_all_ready(
     class_count: u64,
     tree: @[|dp|::ClassCost]
 ) -> bool
-    requires class_count <= tree.length
-{
+    requires class_count <= tree.length {
     let ok0: bool = node.arity < 1u8 || ((node.c0 as u64) < class_count && tree[node.c0 as u64].ready);
     let ok1: bool = node.arity < 2u8 || ((node.c1 as u64) < class_count && tree[node.c1 as u64].ready);
     let ok2: bool = node.arity < 3u8 || ((node.c2 as u64) < class_count && tree[node.c2 as u64].ready);
@@ -2128,8 +2085,7 @@ machine mark_child_edge_sharing(
     shared_bool: @mutable [bool],
     last_parent: @mutable [u64]
 )
-    requires class_count <= 128u64 && reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
-{
+    requires class_count <= 128u64 && reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64 {
     match child_class < class_count {
         true ->
             match last_parent[child_class] != parent_class {
@@ -2165,8 +2121,7 @@ machine mark_realizable_alts_loop(
     requires class_count <= 128u64 && class_count <= tree.length
     requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
     requires offset <= span_len
-    terminates by span_len - offset
-{
+    terminates by span_len - offset {
     transition offset < span_len {
         true ->
             match span_start <= nodes.length && offset < nodes.length - span_start && span_start <= can_emit.length && offset < can_emit.length - span_start {
@@ -2231,8 +2186,7 @@ machine mark_reachable_shared_reverse(
     requires class_count <= 128u64 && class_count <= classes.length && class_count <= tree.length
     requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
     requires remaining <= order.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let next_rem: u64 = remaining - 1u64;
@@ -2271,8 +2225,7 @@ machine has_paid_shared_class(
 ) -> bool
     requires class_count <= 128u64 && shared_bool.length == 128u64 && class_count <= tree.length
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             let hit: bool = shared_bool[class_index] && tree[class_index].ready && (tree[class_index].cycle_cost > 0u32 || (use_prices && tree[class_index].subtree_bytes != 0u64));
@@ -2292,8 +2245,7 @@ machine bool_flags_to_shared_u64(
     class_index: u64
 )
     requires count <= flags.length && count <= out_u64.length && class_index <= count
-    terminates by count - class_index
-{
+    terminates by count - class_index {
     transition class_index < count {
         true -> {
             out_u64[class_index] = match flags[class_index] {
@@ -2311,8 +2263,7 @@ machine clear_bool_slice(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = false;
@@ -2334,8 +2285,7 @@ machine schedule_multi_roots_loop(
 ) -> u64
     requires root_index <= roots.length && out_len <= out_sched.length
     ensures result <= out_sched.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition root_index < roots.length {
         true -> {
             let added: u64 = |dp|::schedule_root(nodes, costs, roots[root_index], emitted, stack, @mutable out_sched[out_len..]);
@@ -2363,8 +2313,7 @@ machine analyze_winner_schedule_loop(
     requires sched_len <= sched.length && class_count <= 128u64 && class_count <= winner.length
     requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
     requires pos_index <= sched_len
-    terminates by sched_len - pos_index
-{
+    terminates by sched_len - pos_index {
     transition pos_index < sched_len {
         true -> {
             let parent_class: u64 = sched[pos_index] as u64;
@@ -2451,8 +2400,7 @@ machine sched_has_private_work(
 ) -> bool
     requires sched_len <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && class_count <= winner.length
     requires pos_index <= sched_len
-    terminates by sched_len - pos_index
-{
+    terminates by sched_len - pos_index {
     transition pos_index < sched_len {
         true -> {
             let class_idx: u64 = sched[pos_index] as u64;
@@ -2477,8 +2425,7 @@ machine sched_has_nonroot_shared_work(
 ) -> bool
     requires sched_len <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && is_root.length == 128u64 && class_count <= winner.length
     requires pos_index <= sched_len
-    terminates by sched_len - pos_index
-{
+    terminates by sched_len - pos_index {
     transition pos_index < sched_len {
         true -> {
             let class_idx: u64 = sched[pos_index] as u64;
@@ -2501,8 +2448,7 @@ machine exact_matches_winner_loop(
 ) -> bool
     requires class_count <= 128u64 && selected_has.length == 128u64 && selected_node.length == 128u64 && class_count <= winner.length
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             let matches: bool = !selected_has[class_index] || (winner[class_index].ready && winner[class_index].best_node == selected_node[class_index]);

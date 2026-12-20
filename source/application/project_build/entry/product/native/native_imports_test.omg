@@ -80,8 +80,7 @@ machine author(
     name: @[u8],
     position: |syntax|::SyntaxSourceSpan
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let key: u32 = |symbols|::intern_name(@mutable input.resolved.names, name);
     let id: u32 = |symbols|::insert_symbol_raw(
         @mutable input.resolved,
@@ -104,8 +103,7 @@ machine install(
     written: |syntax|::SyntaxSourceSpan,
     path: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable operand: |types|::ProductOperands;
     operand.source_span = call;
     operand.subject.written = written.span;
@@ -134,8 +132,7 @@ machine selects(
     index: u64,
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable output: |authored|::EntryImports;
     output.count = 1;
     output.local_count = 1;
@@ -169,8 +166,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
 )
     satisfies NativeImportSelectionTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     // The Linux poll binding from source/library/system/build.omg.
     let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse time/platforms/linux/x86_64/clock_native.omg as linux_x86_64_wait;\nmachine configure_time_host(builder: @mutable BuildPlan) {}\nmachine configure_clock(\n    builder: @mutable BuildPlan\n) {\n    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });\n}";
     mutable input: Page;
@@ -223,8 +219,7 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
 )
     satisfies NativeImportSelectionTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     // The UEFI binding, reduced to take its reflected locator as an argument.
     let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse firmware/platforms/uefi/x86_64/handoff.omg as uefi_handoff;\nmachine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan, allocate_pages: |native|::FunctionFieldBinding<'selection>) {\n    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pages>(builder, uefi_x86_64, allocate_pages);\n}";
     mutable input: Page;

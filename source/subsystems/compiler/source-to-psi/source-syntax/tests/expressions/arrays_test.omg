@@ -12,8 +12,7 @@ public trait ArrayTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine check(
 
 public machine test_nested_lengths_and_slice_handles()
     satisfies ArrayTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Row = @[[[u8; 1_6u32]; /* extent */ N]];";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -76,8 +74,7 @@ public machine test_nested_lengths_and_slice_handles()
 
 public machine test_applied_length_retains_the_expression()
     satisfies ArrayTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data Row = [u8; Size::<T>];", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 3 && file.roots.tables.expressions.static_count == 1);
@@ -93,8 +90,7 @@ public machine test_applied_length_retains_the_expression()
 
 public machine test_expression_lengths_and_table_reuse()
     satisfies ArrayTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Buffers { x: [u8; 0x10]; y: [T; 18446744073709551616]; z: [T; true] }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -143,8 +139,7 @@ public machine test_expression_lengths_and_table_reuse()
 
 public machine test_machine_array_types_and_split_digits()
     satisfies ArrayTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f(buf: @[u8; 0b10000]) -> [u8; 18446744073709551615] {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -178,8 +173,7 @@ public machine test_machine_array_types_and_split_digits()
 // Parsing retains the expression. Checking its type belongs to a later stage.
 public machine test_string_expressions_retain_decoded_bytes_and_quoted_spans()
     satisfies ArrayTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Buffers { count: [T; 18446744073709551616]; raw: [T; \"\\xFF\\0\"]; empty: [T; \"\"]; last: [T; \"tail\"] }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -203,8 +197,7 @@ public machine test_string_expressions_retain_decoded_bytes_and_quoted_spans()
         expected: @[u8]
     )
         requires index < file.roots.tables.expressions.nodes.length && index < file.roots.tables.expressions.spans.length
-        crashes? Trap
-    {
+        crashes? Trap {
         check(file.roots.tables.expressions.spans[index].span.start == start && file.roots.tables.expressions.spans[index].span.end == end);
         transition file.roots.tables.expressions.nodes[index] {
             |values|::ExpressionNode::String { byte_start, byte_end } -> {
@@ -222,8 +215,7 @@ public machine test_string_expressions_retain_decoded_bytes_and_quoted_spans()
 
 public machine test_empty_string_needs_a_decoded_entry()
     satisfies ArrayTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data X = [T; \"\"];";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);

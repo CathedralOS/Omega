@@ -43,8 +43,7 @@ public data SlotReadPath [copy] {
 public machine classify_read_slot_path(
     input: ReadSlotInput
 ) -> SlotReadPath
-    reaches none
-{
+    reaches none {
     transition input.ends_with_unknown_contents {
         true -> SlotReadPath::UnknownContents,
         false -> {
@@ -63,8 +62,7 @@ public machine classify_read_slot_path(
 machine read_resolved_slot(
     input: ReadSlotInput
 ) -> SlotReadPath
-    reaches none
-{
+    reaches none {
     transition input.entry == SlotEntry::Known {
         true -> SlotReadPath::ExactSlot,
         false ->
@@ -78,8 +76,7 @@ machine read_resolved_slot(
 machine project_slot(
     input: ReadSlotInput
 ) -> SlotReadPath
-    reaches none
-{
+    reaches none {
     match input.mode {
         // An unknown access slot shadows shorter prefixes even on external storage.
         SlotReadMode::AccessOrigins ->
@@ -99,8 +96,7 @@ machine project_slot(
 machine project_root(
     input: ReadSlotInput
 ) -> SlotReadPath
-    reaches none
-{
+    reaches none {
     match input.has_unknown_ancestor && !input.external_pointee {
         true -> SlotReadPath::Unavailable,
         false -> SlotReadPath::RootProjection
@@ -140,8 +136,7 @@ public machine partition_descriptor_backing(
     origins: @[BackingOrigin]
 ) -> BackingPartition
     reaches none
-    ensures result.captured_count <= origins.length
-{
+    ensures result.captured_count <= origins.length {
     partition(origins, 0u64, 0u64, false)
 
     machine partition(
@@ -153,8 +148,7 @@ public machine partition_descriptor_backing(
         reaches none
         requires captured_count <= index && index <= origins.length
         ensures result.captured_count <= origins.length
-        terminates by origins.length - index
-    {
+        terminates by origins.length - index {
         transition index < origins.length {
             false -> BackingPartition { captured_count: captured_count, has_external: has_external },
             true -> {

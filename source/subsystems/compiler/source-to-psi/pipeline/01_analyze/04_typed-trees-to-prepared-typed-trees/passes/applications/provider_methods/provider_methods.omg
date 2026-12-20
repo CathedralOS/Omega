@@ -105,8 +105,7 @@ machine is_providers_strictly_sorted_loop(
     last_index: u64
 ) -> bool
     requires check_index <= last_index, last_index < rows.length
-    terminates by last_index - check_index
-{
+    terminates by last_index - check_index {
     transition check_index < last_index {
         false -> true,
         true ->
@@ -123,8 +122,7 @@ machine sift_down_providers(
     root_index: u64
 )
     requires heap_len <= rows.length, root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -160,8 +158,7 @@ machine build_providers_heap(
     remaining: u64
 )
     requires row_count <= rows.length, remaining <= row_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -177,8 +174,7 @@ machine extract_providers_heap(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -196,8 +192,7 @@ machine sort_providers_heapsort(
     rows: @mutable [ProviderRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -215,8 +210,7 @@ machine dedup_sorted_providers_loop(
 ) -> u64
     requires read_index <= row_count, row_count <= rows.length, write_count > 0u64, write_count <= read_index
     ensures result > 0u64, result <= row_count
-    terminates by row_count - read_index
-{
+    terminates by row_count - read_index {
     transition read_index < row_count {
         false -> write_count,
         true -> {
@@ -240,8 +234,7 @@ public machine prepare_provider_rows(
     raw_count: u64
 ) -> ProviderEnvelope
     requires raw_count <= rows.length
-    ensures result.row_count <= raw_count
-{
+    ensures result.row_count <= raw_count {
     match raw_count == 0u64 {
         true -> ProviderEnvelope {
                 row_count: 0u64,
@@ -279,8 +272,7 @@ machine lower_bound_requirement_loop(
 ) -> u64
     requires low_index <= rows.length, remaining_span <= rows.length - low_index
     ensures result <= rows.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> low_index,
         true -> {
@@ -308,8 +300,7 @@ machine count_matching_requirement_loop(
     matched_count: u64
 ) -> u64
     requires scan_index <= row_count, row_count <= rows.length, matched_count <= scan_index
-    terminates by row_count - scan_index
-{
+    terminates by row_count - scan_index {
     transition scan_index < row_count {
         false -> matched_count,
         true ->
@@ -327,8 +318,7 @@ public machine find_provider_rows_for_requirement(
     envelope: ProviderEnvelope,
     requirement: SymbolKey
 ) -> ProviderRange
-    requires envelope.row_count <= rows.length
-{
+    requires envelope.row_count <= rows.length {
     match {
         !requirement.valid || envelope.row_count == 0u64 -> ProviderRange { start_index: 0u64, row_count: 0u64 },
         requirement.arena_index < envelope.min_requirement_index || requirement.arena_index > envelope.max_requirement_index ->
@@ -388,8 +378,7 @@ machine find_inline_prepared_pair_loop(
     entry_index: u64
 ) -> bool
     requires count <= entries.length && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> false,
         true ->
@@ -407,8 +396,7 @@ machine lookup_open_prepared_pair_loop(
     remaining_probes: u64
 ) -> bool
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> false,
         false -> {
@@ -466,8 +454,7 @@ machine clear_prepared_pair_slots_loop(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> {},
         true -> {
@@ -484,8 +471,7 @@ machine insert_open_prepared_pair_loop(
     remaining_probes: u64
 ) -> u8
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> PREPARED_PAIR_INSERT_FULL,
         false -> {
@@ -515,8 +501,7 @@ machine insert_open_prepared_pair(
     slots: @mutable [PreparedPairSlot],
     pair: PreparedPair
 ) -> u8
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let slot_count: u64 = slots.length;
     let start_slot: u64 = prepared_pair_hash(pair) % slot_count;
     insert_open_prepared_pair_loop(slots, pair, start_slot, slot_count)
@@ -529,8 +514,7 @@ machine spill_inline_prepared_pairs_loop(
     entry_index: u64
 ) -> bool
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true -> {
@@ -550,8 +534,7 @@ machine count_occupied_prepared_pair_slots_loop(
 ) -> u64
     requires slot_index <= slots.length && occupied_count <= slot_index
     ensures result <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> occupied_count,
         true -> {
@@ -570,8 +553,7 @@ machine copy_occupied_prepared_pair_slots_loop(
     slot_index: u64
 ) -> bool
     requires new_slots.length > 0u64 && slot_index <= old_slots.length
-    terminates by old_slots.length - slot_index
-{
+    terminates by old_slots.length - slot_index {
     transition slot_index < old_slots.length {
         false -> true,
         true -> {
@@ -721,8 +703,7 @@ public machine next_provider_requirement_group(
     group_start_index: u64,
     row_count: u64
 ) -> ProviderRange
-    requires group_start_index <= row_count, row_count <= rows.length
-{
+    requires group_start_index <= row_count, row_count <= rows.length {
     match group_start_index < row_count {
         false -> ProviderRange { start_index: group_start_index, row_count: 0u64 },
         true -> {

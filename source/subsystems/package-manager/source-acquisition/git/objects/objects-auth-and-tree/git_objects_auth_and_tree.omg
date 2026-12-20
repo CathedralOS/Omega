@@ -43,8 +43,7 @@ machine cap_u64(
     value: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit
-{
+    ensures result <= limit {
     transition (value > limit) {
         true -> limit,
         false -> value
@@ -55,8 +54,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b
-{
+    ensures result <= a && result <= b {
     transition (a <= b) {
         true -> a,
         false -> b
@@ -81,8 +79,7 @@ machine cmp_prefix_slice_loop(
     idx: u64
 ) -> u64
     requires idx <= common && common <= left.length && common <= right.length
-    terminates by common - idx
-{
+    terminates by common - idx {
     transition (idx >= common) {
         true -> ORD_EQUAL,
         false -> {
@@ -208,8 +205,7 @@ machine has_forbidden_byte_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition (idx >= bytes.length) {
         true -> false,
         false -> {
@@ -227,8 +223,7 @@ machine stem_len_slice_loop(
 ) -> u64
     requires idx <= bytes.length
     ensures result <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition (idx >= bytes.length) {
         true -> idx,
         false -> {
@@ -323,8 +318,7 @@ machine symlink_depth_slice_loop(
     depth: u64
 ) -> u64
     requires idx <= steps.length
-    terminates by steps.length - idx
-{
+    terminates by steps.length - idx {
     transition (idx >= steps.length) {
         true -> SYMLINK_OK,
         false -> {
@@ -409,8 +403,7 @@ machine entries_in_git_tree_order_spans_loop(
     requires entry_count <= entries.length
     requires entry_count >= 2u64
     requires entry_index <= entry_count - 1u64
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index < entry_count - 1u64 {
         false -> true,
         true -> {
@@ -442,8 +435,7 @@ public machine entries_already_in_git_tree_order_spans(
     entries: @[GitDirectorySpanEntry],
     entry_count: u64
 ) -> bool
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     transition entry_count == 0u64 {
         true -> true,
         false -> {
@@ -463,8 +455,7 @@ machine entries_in_git_tree_order_loop(
     requires entry_count <= entries.length
     requires entry_count >= 2u64
     requires entry_index <= entry_count - 1u64
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index < entry_count - 1u64 {
         false -> true,
         true -> {
@@ -494,8 +485,7 @@ public machine entries_already_in_git_tree_order(
     entries: @[GitDirectoryEntrySummary],
     entry_count: u64
 ) -> bool
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     transition entry_count == 0u64 {
         true -> true,
         false -> {
@@ -536,8 +526,7 @@ machine hash_entry_name_slice_loop(
     acc: u64
 ) -> u64
     requires idx <= name.length
-    terminates by name.length - idx
-{
+    terminates by name.length - idx {
     transition (idx >= name.length) {
         true -> {
             let folded: u64 = acc ^ (acc >> 32u64);
@@ -595,8 +584,7 @@ machine clear_buckets_slice_loop(
     slot: u64
 )
     requires slot <= buckets.length
-    terminates by buckets.length - slot
-{
+    terminates by buckets.length - slot {
     transition (slot >= buckets.length) {
         true -> {},
         false -> {
@@ -612,8 +600,7 @@ machine probe_slot_wrap(
     bucket_count: u64
 ) -> u64
     requires start_slot < bucket_count && probe < bucket_count
-    ensures result < bucket_count
-{
+    ensures result < bucket_count {
     let rem: u64 = bucket_count - start_slot;
     match probe < rem {
         true -> start_slot + probe,
@@ -628,8 +615,7 @@ machine insert_bucket_slice_loop(
     probe: u64
 )
     requires buckets.length > 0u64 && start_slot < buckets.length && probe <= buckets.length
-    terminates by buckets.length - probe
-{
+    terminates by buckets.length - probe {
     transition (probe >= buckets.length) {
         true -> {},
         false -> {
@@ -686,8 +672,7 @@ machine flat_git_dir_slice_activate_loop(
     idx: u64
 )
     requires buckets.length > 0u64 && idx <= count && count <= entries.length && count <= entry_hashes.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -717,8 +702,7 @@ machine flat_git_dir_slice_lookup_linear_loop(
     idx: u64
 ) -> u64
     requires idx <= count && count <= entries.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> GIT_DIR_NOT_FOUND,
         false -> {
@@ -742,8 +726,7 @@ machine flat_git_dir_slice_lookup_bucket_loop(
     probe: u64
 ) -> u64
     requires count <= entries.length && count <= entry_hashes.length && buckets.length > 0u64 && start_slot < buckets.length && probe <= buckets.length
-    terminates by buckets.length - probe
-{
+    terminates by buckets.length - probe {
     transition (probe >= buckets.length) {
         true -> GIT_DIR_NOT_FOUND,
         false -> {
@@ -899,8 +882,7 @@ machine flat_git_dir_activate_loop(
     idx: u64
 )
     requires idx <= count && count <= GIT_DIR_MAX_ENTRIES
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -923,8 +905,7 @@ machine flat_git_dir_lookup_linear_loop(
     idx: u64
 ) -> u64
     requires idx <= count && count <= GIT_DIR_MAX_ENTRIES
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> GIT_DIR_NOT_FOUND,
         false -> {
@@ -948,8 +929,7 @@ machine flat_git_dir_lookup_bucket_loop(
     probe: u64
 ) -> u64
     requires count <= GIT_DIR_MAX_ENTRIES && start_slot < GIT_DIR_BUCKET_COUNT && probe <= GIT_DIR_BUCKET_COUNT
-    terminates by GIT_DIR_BUCKET_COUNT - probe
-{
+    terminates by GIT_DIR_BUCKET_COUNT - probe {
     transition (probe >= GIT_DIR_BUCKET_COUNT) {
         true -> GIT_DIR_NOT_FOUND,
         false -> {

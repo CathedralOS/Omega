@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_move_structural_value_rules()
     satisfies StructuralTransfersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let move_ok: |st|::MoveStructuralSpec = |st|::MoveStructuralSpec {
         has_structural_result: true,
         source_slot: 1u64,
@@ -145,8 +143,7 @@ public machine test_move_structural_value_rules()
 
 public machine test_structural_leaf_copy_rules()
     satisfies StructuralTransfersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let copy_ok: |st|::LeafCopySpec = |st|::LeafCopySpec {
         has_structural_result: true,
         is_structural_leaf_copy: true,

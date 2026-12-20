@@ -119,8 +119,7 @@ public machine encode_ids(
         i: u64
     )
         requires i <= values.length
-        terminates by values.length - i
-    {
+        terminates by values.length - i {
         transition i < values.length {
             true -> {
                 |de|::dde_u64(enc, values[i]);
@@ -209,8 +208,7 @@ public machine encode_work(
         i: u64
     )
         requires i <= work.length
-        terminates by work.length - i
-    {
+        terminates by work.length - i {
         transition i < work.length {
             true -> {
                 let row: WireWorkSettlement = work[i];

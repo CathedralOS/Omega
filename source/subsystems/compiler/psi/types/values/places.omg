@@ -126,8 +126,7 @@ machine declared_lifetime_static_step(
 ) -> bool
     requires segment_index <= segment_count
     requires segment_count <= segments.length
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     transition segment_index == segment_count {
         true -> true,
         false -> {
@@ -146,8 +145,7 @@ public machine declared_lifetime_path_is_static(
     segments: @[StructuralPathSeg],
     segment_count: u64
 ) -> bool
-    requires segment_count <= segments.length
-{
+    requires segment_count <= segments.length {
     declared_lifetime_static_step(segments, 0u64, segment_count)
 }
 
@@ -158,8 +156,7 @@ machine is_static_path_step(
 ) -> bool
     requires segment_index <= segment_count
     requires segment_count <= segments.length
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     transition segment_index == segment_count {
         true -> true,
         false -> {
@@ -176,8 +173,7 @@ public machine is_static_structural_path(
     segments: @[StructuralPathSeg],
     segment_count: u64
 ) -> bool
-    requires segment_count <= segments.length
-{
+    requires segment_count <= segments.length {
     is_static_path_step(segments, 0u64, segment_count)
 }
 
@@ -189,8 +185,7 @@ machine is_scalar_store_path_step(
 ) -> bool
     requires segment_index <= segment_count
     requires segment_count <= segments.length
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     transition segment_index == segment_count {
         true -> true,
         false -> {
@@ -211,8 +206,7 @@ public machine is_structural_scalar_store_path(
     segments: @[StructuralPathSeg],
     segment_count: u64
 ) -> bool
-    requires segment_count <= segments.length
-{
+    requires segment_count <= segments.length {
     is_scalar_store_path_step(segments, 0u64, segment_count, true)
 }
 
@@ -221,8 +215,7 @@ public machine is_static_structural_scalar_store_path(
     segments: @[StructuralPathSeg],
     segment_count: u64
 ) -> bool
-    requires segment_count <= segments.length
-{
+    requires segment_count <= segments.length {
     is_scalar_store_path_step(segments, 0u64, segment_count, false)
 }
 
@@ -236,8 +229,7 @@ machine extract_runtime_indexes_step(
     requires segment_index <= segment_count
     requires segment_count <= segments.length
     requires output_length <= output.length
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     transition segment_index == segment_count {
         true -> output_length,
         false -> {
@@ -258,7 +250,6 @@ public machine extract_runtime_indexes(
     segment_count: u64,
     output: @mutable [RuntimeIndexEntry]
 ) -> u64
-    requires segment_count <= segments.length
-{
+    requires segment_count <= segments.length {
     extract_runtime_indexes_step(segments, 0u64, segment_count, output, 0u64)
 }

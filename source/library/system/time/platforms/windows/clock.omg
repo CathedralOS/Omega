@@ -8,8 +8,7 @@ public WindowsX8664Clock satisfies |clock|::Clock {
         milliseconds: u32
     )
         reaches |clock|::Clock
-        blocks?
-    {
+        blocks? {
         transition milliseconds == 4294967295 {
             true -> blocks? in_halves(),
             _ -> blocks? at_once(milliseconds)
@@ -18,15 +17,13 @@ public WindowsX8664Clock satisfies |clock|::Clock {
         machine at_once(
             milliseconds: u32
         )
-            blocks?
-        {
+            blocks? {
             blocks? |wait|::WindowsClockWait::sleep(milliseconds);
         }
 
         // 2147483647 + 2147483648 == 4294967295.
         machine in_halves()
-            blocks?
-        {
+            blocks? {
             blocks? |wait|::WindowsClockWait::sleep(2147483647);
             blocks? |wait|::WindowsClockWait::sleep(2147483648);
         }

@@ -120,8 +120,7 @@ machine contains_op_loop(
 ) -> bool
     requires op_len <= existing_ops.length
     requires idx <= op_len
-    terminates by op_len - idx
-{
+    terminates by op_len - idx {
     match idx >= op_len {
         true -> false,
         false ->

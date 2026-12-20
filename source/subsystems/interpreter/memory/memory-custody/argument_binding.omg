@@ -236,8 +236,7 @@ public machine bind_scalar_arguments(
         requires param_table.length == arg_table.length
         requires param_table.length <= bound_ids.length
         requires argument_index <= param_table.length
-        terminates by param_table.length - argument_index
-    {
+        terminates by param_table.length - argument_index {
         transition argument_index < param_table.length {
             true -> {
                 let parameter: ScalarParameterDecl = param_table[argument_index];
@@ -301,8 +300,7 @@ public machine bind_boundary_scalar_arguments(
         argument_index: u64
     ) -> u8
         requires expected_types.length == arg_table.length && argument_index <= expected_types.length
-        terminates by expected_types.length - argument_index
-    {
+        terminates by expected_types.length - argument_index {
         transition argument_index < expected_types.length {
             true ->
                 match expected_types[argument_index] != arg_table[argument_index].scalar_type {
@@ -415,8 +413,7 @@ machine place_already_bound(
     bound_count: u64,
     target_place_id: u64
 ) -> bool
-    requires bound_count <= bound_places.length
-{
+    requires bound_count <= bound_places.length {
     scan_loop(bound_places, bound_count, target_place_id, 0u64)
 
     machine scan_loop(
@@ -426,8 +423,7 @@ machine place_already_bound(
         slot_index: u64
     ) -> bool
         requires limit <= places.length && slot_index <= limit
-        terminates by limit - slot_index
-    {
+        terminates by limit - slot_index {
         transition slot_index < limit {
             true ->
                 match places[slot_index] == wanted_place {
@@ -490,8 +486,7 @@ public machine bind_structural_arguments(
         requires param_table.length == arg_table.length
         requires argument_index < param_table.length
         requires previous_index <= argument_index
-        terminates by argument_index - previous_index
-    {
+        terminates by argument_index - previous_index {
         transition previous_index < argument_index {
             true -> {
                 let previous_param: @StructuralParameterSpec = @param_table[previous_index];
@@ -530,8 +525,7 @@ public machine bind_structural_arguments(
         requires param_table.length == arg_table.length
         requires param_table.length <= bound_places.length
         requires argument_index <= param_table.length
-        terminates by param_table.length - argument_index
-    {
+        terminates by param_table.length - argument_index {
         transition argument_index < param_table.length {
             true -> {
                 let parameter: @StructuralParameterSpec = @param_table[argument_index];
@@ -719,8 +713,7 @@ public machine bind_structural_primitive_values(
         storage_valid: bool
     ) -> PrimitiveParameterLayout
         requires entry_index <= params.length && expected_count <= entry_index
-        terminates by params.length - entry_index
-    {
+        terminates by params.length - entry_index {
         transition entry_index < params.length {
             true -> {
                 let entry: PrimitiveParameterEntry = params[entry_index];
@@ -750,8 +743,7 @@ public machine bind_structural_primitive_values(
         entry_index: u64
     ) -> u64
         requires entry_index <= params.length
-        terminates by params.length - entry_index
-    {
+        terminates by params.length - entry_index {
         transition entry_index < params.length {
             true ->
                 match params[entry_index].argument_index == target_arg_index {
@@ -769,8 +761,7 @@ public machine bind_structural_primitive_values(
         scan_index: u64
     ) -> bool
         requires current_index <= arg_table.length && scan_index <= current_index
-        terminates by current_index - scan_index
-    {
+        terminates by current_index - scan_index {
         transition scan_index < current_index {
             true ->
                 match arg_table[scan_index].argument_index == target_arg_index {
@@ -789,8 +780,7 @@ public machine bind_structural_primitive_values(
         ordered_prefix: bool
     ) -> PrimitiveBindResult
         requires arg_slot <= arg_table.length
-        terminates by arg_table.length - arg_slot
-    {
+        terminates by arg_table.length - arg_slot {
         transition arg_slot < arg_table.length {
             true -> {
                 let argument: PrimitiveValueArgument = arg_table[arg_slot];

@@ -28,8 +28,7 @@ machine precedes(
     index: u64
 ) -> bool
     requires index <= left.length
-    terminates by left.length - index
-{
+    terminates by left.length - index {
     transition {
         index >= right.length -> false,
         index >= left.length -> true,
@@ -56,8 +55,7 @@ machine write_list(
     index: u64
 ) -> bool
     requires index <= spans.length
-    terminates by spans.length - index
-{
+    terminates by spans.length - index {
     transition {
         index >= spans.length -> true,
         _ -> {

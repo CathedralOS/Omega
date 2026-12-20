@@ -58,8 +58,7 @@ public machine validate_retained_provider_owners(
         plan_index: u64
     ) -> u8
         requires plan_index <= plans.length
-        terminates by plans.length - plan_index
-    {
+        terminates by plans.length - plan_index {
         transition plan_index < plans.length {
             true -> {
                 transition plans[plan_index].realizations_count != plans[plan_index].rows_count {
@@ -76,8 +75,7 @@ public machine validate_retained_provider_owners(
         entry_index: u64
     ) -> bool
         requires 1u64 <= entry_index && entry_index <= values.length
-        terminates by values.length - entry_index
-    {
+        terminates by values.length - entry_index {
         transition entry_index < values.length {
             true ->
                 match values[entry_index] < values[entry_index - 1u64] {
@@ -105,8 +103,7 @@ public machine validate_retained_provider_owners(
         provider_index: u64
     ) -> bool
         requires 1u64 <= provider_index && provider_index <= providers.length
-        terminates by providers.length - provider_index
-    {
+        terminates by providers.length - provider_index {
         transition provider_index < providers.length {
             true -> {
                 let prev: ExternalProviderRow = providers[provider_index - 1u64];
@@ -126,8 +123,7 @@ public machine validate_retained_provider_owners(
         retained_index: u64
     ) -> bool
         requires retained_index <= retained.length
-        terminates by retained.length - retained_index
-    {
+        terminates by retained.length - retained_index {
         transition retained_index < retained.length {
             true -> {
                 transition retained[retained_index] == req_id {
@@ -146,8 +142,7 @@ public machine validate_retained_provider_owners(
         remaining_span: u64
     ) -> bool
         requires low_index <= retained.length && remaining_span <= retained.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -186,8 +181,7 @@ public machine validate_retained_provider_owners(
         found: bool
     ) -> u8
         requires provider_index <= external_providers.length
-        terminates by external_providers.length - provider_index
-    {
+        terminates by external_providers.length - provider_index {
         // Returns 0 = ok & not found, 1 = ok & found, or SEL_ERR_WRONG_DECLARING_OWNER.
         transition provider_index < external_providers.length {
             true -> {
@@ -229,8 +223,7 @@ public machine validate_retained_provider_owners(
         ) -> u64
             requires low_index <= providers.length && remaining_span <= providers.length - low_index
             ensures result <= providers.length
-            terminates by remaining_span
-        {
+            terminates by remaining_span {
             transition remaining_span > 0u64 {
                 true -> {
                     let half_span: u64 = remaining_span / 2u64;
@@ -265,8 +258,7 @@ public machine validate_retained_provider_owners(
             found: bool
         ) -> u8
             requires provider_index <= providers.length
-            terminates by providers.length - provider_index
-        {
+            terminates by providers.length - provider_index {
             transition provider_index < providers.length {
                 true -> {
                     let ext: ExternalProviderRow = providers[provider_index];
@@ -306,8 +298,7 @@ public machine validate_retained_provider_owners(
         row_index: u64
     ) -> u8
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 let row: SelectedRowOwnerView = rows[row_index];

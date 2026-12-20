@@ -57,8 +57,7 @@ public data RetainedRejoinVerificationInput [copy] {
 public machine validate_executed_provider_request(
     event: ExecutedProviderRequestRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     let selection_ready: bool = match event.has_applied_operand {
         true -> event.executed_application_resolved,
         false -> event.authored_selection_present
@@ -88,8 +87,7 @@ public machine verify_retained_provider_rejoin(
     saved_coordinates: @[OperatorCoordinateSnapshot],
     actual_coordinates: @[OperatorCoordinateSnapshot]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match input.is_default_selection && !input.subject_source_loaded {
         true -> REJOIN_SKIPPED_UNLOADED_DEFAULT,
         false ->
@@ -123,8 +121,7 @@ public machine verify_retained_provider_rejoin(
         reaches none
         requires saved_coordinates.length == actual_coordinates.length
         requires coordinate_index <= saved_coordinates.length
-        terminates by saved_coordinates.length - coordinate_index
-    {
+        terminates by saved_coordinates.length - coordinate_index {
         match coordinate_index == saved_coordinates.length {
             true -> REJOIN_OK,
             false -> {

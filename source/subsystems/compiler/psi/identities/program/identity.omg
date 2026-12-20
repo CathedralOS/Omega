@@ -32,8 +32,7 @@ public machine fingerprint_eq(
         byte_index: u64
     ) -> bool
         requires left.length == 32u64, right.length == 32u64, byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -66,8 +65,7 @@ public machine fingerprint_format_hex(
         byte_index: u64
     )
         requires bytes.length == 32u64, out.length >= 64u64, byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 let b: u8 = bytes[byte_index];

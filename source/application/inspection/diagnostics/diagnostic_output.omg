@@ -62,8 +62,7 @@ machine fail_diag(
     written: u64,
     groups: u64
 ) -> DiagnosticWriteResult
-    ensures result.written == written
-{
+    ensures result.written == written {
     DiagnosticWriteResult { ok: false, written: written, group_count: groups }
 }
 
@@ -73,8 +72,7 @@ machine append_byte_raw(
     byte: u8
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match pos < out.length {
         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
         true -> {
@@ -91,8 +89,7 @@ machine copy_bytes_loop(
 )
     requires out.length == src.length
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx < src.length {
         false -> {},
         true -> {
@@ -108,8 +105,7 @@ machine append_bytes_raw(
     src: @[u8]
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match src.length <= out.length - pos {
         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
         true -> {
@@ -125,8 +121,7 @@ machine then_bytes(
     src: @[u8]
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> append_bytes_raw(out, prev.written, src)
@@ -139,8 +134,7 @@ machine then_u64(
     value: u64
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> |sum|::append_u64_dec(out, prev.written, value)
@@ -160,8 +154,7 @@ machine write_cause_of_loop(
     requires idx <= limit
     requires written <= out.length
     ensures result.written <= out.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> |sum|::SummaryWriteResult { ok: true, written: written },
         true -> {
@@ -212,8 +205,7 @@ public machine write_cause_of(
     message: @[u8],
     out: @mutable [u8]
 ) -> |sum|::SummaryWriteResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let end: u64 = |diag|::find_cause_cutoff(message);
     write_cause_of_loop(message, end, 0u64, false, false, out, 0u64)
 }
@@ -231,8 +223,7 @@ machine fnv1a_bytes_loop(
     idx: u64
 ) -> u64
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> hash,
         true -> fnv1a_bytes_loop(fnv1a_step(hash, bytes[idx]), bytes, idx + 1u64)
@@ -259,8 +250,7 @@ machine write_escaped_literal_bytes_loop(
     requires pos <= out.length
     requires idx <= bytes.length
     ensures result.written <= out.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> |sum|::SummaryWriteResult { ok: true, written: pos },
         true -> {
@@ -312,8 +302,7 @@ public machine write_diagnostic_row(
     verbose: bool
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match row.message_offset <= messages_pool.length && row.message_length <= messages_pool.length - row.message_offset {
         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
         true -> {
@@ -365,8 +354,7 @@ machine write_ordered_loop(
     requires pos <= out.length
     requires idx <= rows.length
     ensures result.written <= out.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> |sum|::SummaryWriteResult { ok: true, written: pos },
         true -> {
@@ -385,8 +373,7 @@ public machine write_ordered_diagnostics(
     rows: @[DiagnosticRow],
     verbose: bool
 ) -> DiagnosticWriteResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let r: |sum|::SummaryWriteResult = write_ordered_loop(out, 0u64, messages_pool, rows, 0u64, verbose);
     DiagnosticWriteResult { ok: r.ok, written: r.written, group_count: rows.length }
 }
@@ -396,8 +383,7 @@ machine all_running_registered_tests_loop(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> true,
         true ->
@@ -415,8 +401,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     match idx < a.length {
         false -> true,
         true ->
@@ -458,8 +443,7 @@ machine find_cause_linear_loop(
     requires cause_count <= causes.length
     requires idx <= cause_count
     ensures result <= cause_count
-    terminates by cause_count - idx
-{
+    terminates by cause_count - idx {
     match idx < cause_count {
         false -> cause_count,
         true ->
@@ -482,8 +466,7 @@ machine fill_u32_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> {},
         true -> {
@@ -512,8 +495,7 @@ machine find_cause_slot_loop(
     requires slot < slot_count
     requires probes <= slot_count
     ensures result <= cause_count
-    terminates by slot_count - probes
-{
+    terminates by slot_count - probes {
     match probes < slot_count {
         false -> cause_count,
         true -> {
@@ -559,8 +541,7 @@ machine insert_cause_slot_loop(
     requires slot_count <= slots.length
     requires slot < slot_count
     requires probes <= slot_count
-    terminates by slot_count - probes
-{
+    terminates by slot_count - probes {
     match probes < slot_count {
         false -> false,
         true ->
@@ -590,8 +571,7 @@ machine rehash_insert_all_loop(
     requires cause_count <= causes.length
     requires cause_count <= 4294967294u64
     requires idx <= cause_count
-    terminates by cause_count - idx
-{
+    terminates by cause_count - idx {
     match idx < cause_count {
         false -> true,
         true -> {
@@ -612,8 +592,7 @@ machine next_pow2_slot_count_loop(
     max_cap: u64
 ) -> u64
     requires current >= 16u64 && current <= needed
-    terminates by needed - current
-{
+    terminates by needed - current {
     match current >= needed || current > max_cap / 2u64 || current > 4611686018427387904u64 {
         true -> current,
         false -> {
@@ -665,8 +644,7 @@ machine build_cause_groups_loop(
     requires !every || next_member.length >= rows.length
     requires position <= rows.length
     ensures result.cause_count <= causes.length
-    terminates by rows.length - position
-{
+    terminates by rows.length - position {
     match position < rows.length {
         false -> GroupBuildResult { ok: true, cause_count: cause_count },
         true -> {
@@ -908,8 +886,7 @@ machine insert_desc_loop(
     pos: u64
 )
     requires pos < causes.length
-    terminates by pos
-{
+    terminates by pos {
     match pos == 0u64 {
         true -> {
             causes[0u64] = key;
@@ -936,8 +913,7 @@ machine sort_causes_desc_loop(
 )
     requires count <= causes.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -960,8 +936,7 @@ machine write_verbose_chain_loop(
     requires pos <= out.length
     requires next_member.length >= rows.length
     ensures result.written <= out.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |sum|::SummaryWriteResult { ok: true, written: pos },
         false ->
@@ -1000,8 +975,7 @@ machine write_sorted_groups_loop(
     requires idx <= cause_count
     requires !every || next_member.length >= rows.length
     ensures result.written <= out.length
-    terminates by cause_count - idx
-{
+    terminates by cause_count - idx {
     match idx < cause_count {
         false -> |sum|::SummaryWriteResult { ok: true, written: pos },
         true -> {
@@ -1047,8 +1021,7 @@ public machine write_grouped_diagnostics(
     cause_slots_scratch: @mutable [u32],
     next_member_scratch: @mutable [u32]
 ) -> DiagnosticWriteResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let all_tests: bool = all_running_registered_tests_loop(rows, 0u64);
     match |diag|::should_bypass_diagnostic_grouping(rows.length, all_tests) {
         true -> write_ordered_diagnostics(out, messages_pool, rows, every),

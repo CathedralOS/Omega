@@ -87,8 +87,7 @@ machine emit_zero_chunks_loop(
     requires offset <= byte_size
     requires byte_size <= INLINE_HOME_MAX_BYTES
     requires out_len <= out_chunks.length
-    terminates by byte_size - offset
-{
+    terminates by byte_size - offset {
     match offset >= byte_size {
         true -> ChunkScanState {
                 chunk_count: out_len,
@@ -212,8 +211,7 @@ machine plan_tag_chunks_loop(
     requires width <= 8u64
     requires start <= width
     requires out_len <= out_chunks.length
-    terminates by width - start
-{
+    terminates by width - start {
     match start >= width {
         true -> out_len,
         false -> {
@@ -438,8 +436,7 @@ public machine coalesce_adjacent_covered_ranges(
     ranges: @[ByteRange],
     merged_out: @mutable [ByteRange]
 ) -> u64
-    requires merged_out.length >= ranges.length
-{
+    requires merged_out.length >= ranges.length {
     merge_loop(ranges, merged_out, 0u64, 0u64)
 
     machine merge_loop(
@@ -451,8 +448,7 @@ public machine coalesce_adjacent_covered_ranges(
         requires merged_out.length >= ranges.length
         requires range_index <= ranges.length
         requires merged_count <= range_index
-        terminates by ranges.length - range_index
-    {
+        terminates by ranges.length - range_index {
         transition range_index < ranges.length {
             false -> merged_count,
             true -> {

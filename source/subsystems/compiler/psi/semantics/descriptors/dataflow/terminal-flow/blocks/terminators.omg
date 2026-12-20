@@ -49,8 +49,7 @@ machine check_scalar_exit_operands_loop(
 ) -> bool
     requires operand_index <= operands.length
     reaches none
-    terminates by operands.length - operand_index
-{
+    terminates by operands.length - operand_index {
     match operand_index < operands.length {
         true -> {
             let operand: ScalarExitOperandSpec = operands[operand_index];
@@ -75,8 +74,7 @@ public machine is_scalar_process_exit_valid(
     boundary_scalar_parameter_count: u64,
     operands: @[ScalarExitOperandSpec]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match structural_argument_count == 0u64 && has_unique_boundary_declaration && boundary_is_process_exit && boundary_structural_parameter_count == 0u64
             && !boundary_has_attachment && operands.length == boundary_scalar_parameter_count {
         true -> check_scalar_exit_operands_loop(operands, 0u64),
@@ -99,8 +97,7 @@ public machine classify_arrival_binding_flow(
     parent_is_matching_element_view: bool,
     parameter_has_owned_inventory: bool
 ) -> ArrivalBindingOutcome
-    reaches none
-{
+    reaches none {
     match argument_access == parameter_access {
         true -> {
             let consumes_source: bool = parameter_access == |storage_writes|::ACCESS_OWNED && (parameter_multiplicity != |storage_writes|::MULTIPLICITY_UNRESTRICTED
@@ -128,8 +125,7 @@ public machine classify_structural_return_exit(
     expected_type_id: u32,
     is_uninhabited_return: bool
 ) -> StructuralReturnOutcome
-    reaches none
-{
+    reaches none {
     match !has_declared_returns_table {
         true -> StructuralReturnOutcome {
                 kind: RETURN_EXIT_NORMAL,
@@ -173,8 +169,7 @@ public machine terminal_invocation_invalidates_contents(
     all_arguments_resolved: bool,
     is_public_invalidating_target: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     !has_direct_call || !all_arguments_resolved || is_public_invalidating_target
 }
 
@@ -184,8 +179,7 @@ machine validate_unknown_contents_handback_loop(
 ) -> bool
     requires entry_index <= entries.length
     reaches none
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     match entry_index < entries.length {
         true -> {
             let entry: UnknownContentsHandbackEntry = entries[entry_index];
@@ -204,8 +198,7 @@ public machine validate_normal_exit_unknown_contents(
     parameter_is_exclusive_borrow: bool,
     entries: @[UnknownContentsHandbackEntry]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !parameter_is_exclusive_borrow {
         true -> true,
         _ -> validate_unknown_contents_handback_loop(entries, 0u64)

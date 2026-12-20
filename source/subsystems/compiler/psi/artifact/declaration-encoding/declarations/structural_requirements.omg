@@ -47,8 +47,7 @@ machine clauses(
     scratch: @mutable [|sf|::CanonicalStructuralSegment],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0 {
         true -> |err|::CODEC_OK,
         false -> {
@@ -86,8 +85,7 @@ machine rows(
     stack: @mutable |table|::TermTableStack,
     remaining: u32
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0 {
         true -> |table|::term_table_finish_single_root(stack),
         false -> {

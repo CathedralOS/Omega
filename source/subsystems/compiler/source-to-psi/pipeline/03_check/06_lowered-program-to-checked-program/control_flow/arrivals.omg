@@ -49,8 +49,7 @@ public machine admit_block_invariant(
     requires predicate_value_count <= predicate_values.length
     requires incoming_count <= incoming_edges.length
     requires arrival_count <= arrivals.length
-    requires arrival_count <= scratch_edges.length
-{
+    requires arrival_count <= scratch_edges.length {
     match header_block == 0u64 || header_block > block_count || header_block == entry_block {
         true -> ARRIVAL_ERR_BAD_HEADER,
         false -> {
@@ -84,8 +83,7 @@ machine check_predicate_scope(
 ) -> bool
     requires idx <= count
     requires count <= predicate_values.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -123,8 +121,7 @@ machine check_arrival_edge_coverage(
 ) -> bool
     requires incoming_count <= incoming_edges.length
     requires arrival_count <= arrivals.length
-    requires arrival_count <= scratch_edges.length
-{
+    requires arrival_count <= scratch_edges.length {
     let fast_match: bool = match incoming_count == arrival_count {
         true -> arrivals_match_incoming_exact(0u64, incoming_count, incoming_edges, arrivals),
         false -> false
@@ -148,8 +145,7 @@ machine arrivals_match_incoming_exact(
     requires idx <= count
     requires count <= incoming_edges.length
     requires count <= arrivals.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -170,8 +166,7 @@ machine copy_arrival_edges(
     requires idx <= count
     requires count <= arrivals.length
     requires count <= out_edges.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -189,8 +184,7 @@ machine u64_is_sorted(
     requires count <= buf.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -207,8 +201,7 @@ machine sift_down_u64(
     root_index: u64
 )
     requires heap_count <= buf.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -245,8 +238,7 @@ machine build_u64_heap(
 )
     requires heap_count <= buf.length
     requires remaining <= heap_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -262,8 +254,7 @@ machine drain_u64_heap(
     remaining: u64
 )
     requires remaining <= buf.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
@@ -281,8 +272,7 @@ machine sort_u64_insertion(
     buf: @mutable [u64],
     count: u64
 )
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     match count <= 1u64 {
         true -> {},
         false ->
@@ -304,8 +294,7 @@ machine partition_point_u64(
 ) -> u64
     requires low_index <= buf.length
     requires remaining_span <= buf.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -334,8 +323,7 @@ machine verify_incoming_each_once(
     requires idx <= incoming_count
     requires incoming_count <= incoming_edges.length
     requires declared_count <= sorted_declared.length
-    terminates by incoming_count - idx
-{
+    terminates by incoming_count - idx {
     match idx >= incoming_count {
         true -> true,
         false -> {
@@ -368,8 +356,7 @@ machine check_arrival_bindings(
 ) -> bool
     requires idx <= arrival_count
     requires arrival_count <= arrivals.length
-    terminates by arrival_count - idx
-{
+    terminates by arrival_count - idx {
     match idx >= arrival_count {
         true -> true,
         false -> {

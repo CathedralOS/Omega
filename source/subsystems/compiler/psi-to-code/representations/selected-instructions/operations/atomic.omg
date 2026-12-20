@@ -80,8 +80,7 @@ public machine atomic_width_from_bits(
 public machine atomic_op_input_count(
     op: u8
 ) -> u16
-    ensures result <= 3u16
-{
+    ensures result <= 3u16 {
     match op {
         0u8 -> 1u16,
         8u8 -> 3u16,
@@ -241,8 +240,7 @@ public machine atomic_form_from_once_payload(
 public machine atomic_form_input_count(
     form: AtomicForm
 ) -> u16
-    ensures result <= 5u16
-{
+    ensures result <= 5u16 {
     match atomic_form_is_wide_cmpxchg(form) {
         true -> 5u16,
         _ ->

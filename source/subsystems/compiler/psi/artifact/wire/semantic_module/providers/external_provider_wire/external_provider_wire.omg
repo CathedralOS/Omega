@@ -167,8 +167,7 @@ public machine copy_bytes_loop(
     idx: u64
 ) -> WireCursor
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx == src.length {
         true -> WireCursor { code: OK, offset: dst_offset },
         false ->

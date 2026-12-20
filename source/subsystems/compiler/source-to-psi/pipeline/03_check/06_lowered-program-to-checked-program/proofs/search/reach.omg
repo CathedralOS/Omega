@@ -115,8 +115,7 @@ machine compute_within_rules_pass(
     requires term_count <= terms.length
     requires term_count <= ok_table.length
     requires pos <= term_count
-    terminates by term_count - pos
-{
+    terminates by term_count - pos {
     match pos < term_count {
         false -> {},
         true -> {
@@ -141,8 +140,7 @@ public machine compute_within_rules(
     ok_table: @mutable [bool]
 )
     requires term_count <= terms.length
-    requires term_count <= ok_table.length
-{
+    requires term_count <= ok_table.length {
     compute_within_rules_pass(terms, 0u64, term_count, ok_table)
 }
 
@@ -168,8 +166,7 @@ machine all_facts_mask_only(
 ) -> bool
     requires use_count <= uses.length
     requires pos <= use_count
-    terminates by use_count - pos
-{
+    terminates by use_count - pos {
     match pos < use_count {
         false -> true,
         true -> {
@@ -193,8 +190,7 @@ public machine exact_low_bit_mask(
     fact_uses: @[FactInputUse],
     use_count: u64
 ) -> bool
-    requires use_count <= fact_uses.length
-{
+    requires use_count <= fact_uses.length {
     match term_id < terms.length {
         false -> false,
         true -> {
@@ -244,8 +240,7 @@ machine all_facts_rem_or_lit_bound(
 ) -> bool
     requires use_count <= uses.length
     requires pos <= use_count
-    terminates by use_count - pos
-{
+    terminates by use_count - pos {
     match pos < use_count {
         false -> true,
         true -> {
@@ -269,8 +264,7 @@ public machine exact_unconstrained_remainder(
     fact_uses: @[FactInputUse],
     use_count: u64
 ) -> bool
-    requires use_count <= fact_uses.length
-{
+    requires use_count <= fact_uses.length {
     match term_id < terms.length {
         false -> false,
         true -> {
@@ -326,8 +320,7 @@ machine collect_term_values(
     requires plen <= pending.length
     requires rem_unvisited <= 1048576u64
     ensures result.plen <= pending.length
-    terminates by 1048577u64 * rem_unvisited + tsp
-{
+    terminates by 1048577u64 * rem_unvisited + tsp {
     match tsp == 0u64 {
         true -> CollectTermResult { ok: true, plen: plen },
         false -> {
@@ -403,8 +396,7 @@ machine min_term_visit_cap(
     visited_len: u64
 ) -> u64
     ensures result <= visited_len
-    ensures result <= 1048576u64
-{
+    ensures result <= 1048576u64 {
     let bounded_terms: u64 = match term_count <= visited_len {
         true -> term_count,
         false -> visited_len
@@ -428,8 +420,7 @@ machine collect_term_values_root(
     requires tstack.length >= 1u64
     requires tstack.length <= 1048576u64
     requires plen <= pending.length
-    ensures result.plen <= pending.length
-{
+    ensures result.plen <= pending.length {
     match root_term < term_count {
         false -> CollectTermResult { ok: false, plen: plen },
         true -> {
@@ -471,8 +462,7 @@ machine scan_value_defs(
     requires tstack.length <= 1048576u64
     requires plen <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by def_count - def_pos
-{
+    terminates by def_count - def_pos {
     match def_pos < def_count {
         false -> DefScanResult { beyond: false, pending_len: plen },
         true -> {
@@ -633,8 +623,7 @@ machine zero_seen(
 )
     requires len <= seen.length
     requires pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos < len {
         false -> {},
         true -> {
@@ -670,8 +659,7 @@ machine beyond_rules_loop(
     requires pending.length <= 1048576u64
     requires plen <= pending.length
     requires rem_unseen <= 1048576u64
-    terminates by 1048577u64 * rem_unseen + plen
-{
+    terminates by 1048577u64 * rem_unseen + plen {
     match plen == 0u64 {
         true -> false,
         false -> {
@@ -803,8 +791,7 @@ public machine beyond_rules_with_scratch(
     requires terms.length <= within_ok.length
     requires values.length <= seen.length
     requires use_count <= fact_uses.length
-    requires tstack.length >= 1u64
-{
+    requires tstack.length >= 1u64 {
     match goal_value_count == 0u64 {
         true -> false,
         false ->
@@ -862,8 +849,7 @@ public machine beyond_rules(
     requires terms.length <= within_ok.length
     requires values.length <= seen.length
     requires use_count <= fact_uses.length
-    requires tstack.length >= 1u64
-{
+    requires tstack.length >= 1u64 {
     mutable term_visited: [bool; 128];
     beyond_rules_with_scratch(
         goal_values,
@@ -892,8 +878,7 @@ machine copy_u64_slice(
     requires len <= src.length
     requires len <= dst.length
     requires pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos < len {
         false -> {},
         true -> {
@@ -916,8 +901,7 @@ public machine build_earliest_literal_landings(
     axiom_count: u64,
     earliest_by_subject: @mutable [u64]
 )
-    requires axiom_count <= axioms.length
-{
+    requires axiom_count <= axioms.length {
     let subject_count: u64 = earliest_by_subject.length;
     fill_invalid(earliest_by_subject, 0u64, subject_count);
     scan_axioms(axioms, axiom_count, 0u64, earliest_by_subject)
@@ -928,8 +912,7 @@ public machine build_earliest_literal_landings(
         slot_count: u64
     )
         requires slot_count <= table.length && slot_index <= slot_count
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             false -> {},
             true -> {
@@ -946,8 +929,7 @@ public machine build_earliest_literal_landings(
         earliest_by_subject: @mutable [u64]
     )
         requires axiom_count <= axioms.length && axiom_index <= axiom_count
-        terminates by axiom_count - axiom_index
-    {
+        terminates by axiom_count - axiom_index {
         transition axiom_index < axiom_count {
             false -> {},
             true -> {

@@ -105,8 +105,7 @@ public machine disposition_try_from_canonical_tags(
         mask: u16
     ) -> OptDisposition
         requires tag_index <= tags.length
-        terminates by tags.length - tag_index
-    {
+        terminates by tags.length - tag_index {
         transition tag_index < tags.length {
             true -> {
                 let tag: u8 = tags[tag_index];
@@ -135,8 +134,7 @@ public machine disposition_from_tags(
         mask: u16
     ) -> TerminalAuthorityDisposition
         requires tag_index <= tags.length
-        terminates by tags.length - tag_index
-    {
+        terminates by tags.length - tag_index {
         transition tag_index < tags.length {
             true -> loop_tags(tags, tag_index + 1u64, mask | authority_class_bit(tags[tag_index])),
             _ -> TerminalAuthorityDisposition { mask: mask }
@@ -155,8 +153,7 @@ public machine disposition_from_fs_facets(
         mask: u16
     ) -> TerminalAuthorityDisposition
         requires facet_index <= facets.length
-        terminates by facets.length - facet_index
-    {
+        terminates by facets.length - facet_index {
         transition facet_index < facets.length {
             true -> loop_facets(facets, facet_index + 1u64, mask | authority_class_bit(fs_facet_to_authority_class(facets[facet_index]))),
             _ -> TerminalAuthorityDisposition { mask: mask }
@@ -187,8 +184,7 @@ public machine disposition_first_missing(
         tag_index: u64
     ) -> u8
         requires tag_index <= 16u64
-        terminates by 16u64 - tag_index
-    {
+        terminates by 16u64 - tag_index {
         transition tag_index < 16u64 {
             true -> {
                 let tag: u8 = tag_index as u8;
@@ -207,8 +203,7 @@ public machine disposition_write_canonical_tags(
     disp: TerminalAuthorityDisposition,
     out: @mutable [u8]
 ) -> u64
-    requires out.length >= 16u64
-{
+    requires out.length >= 16u64 {
     emit(disp.mask, 0u64, out, 0u64)
 
     machine emit(
@@ -218,8 +213,7 @@ public machine disposition_write_canonical_tags(
         written: u64
     ) -> u64
         requires tag_index <= 16u64 && written <= tag_index && out.length >= 16u64
-        terminates by 16u64 - tag_index
-    {
+        terminates by 16u64 - tag_index {
         transition tag_index < 16u64 {
             true -> {
                 let tag: u8 = tag_index as u8;

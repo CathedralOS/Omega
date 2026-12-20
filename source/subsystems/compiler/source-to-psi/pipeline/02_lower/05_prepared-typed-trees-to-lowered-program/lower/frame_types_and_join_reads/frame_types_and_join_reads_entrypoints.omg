@@ -31,8 +31,7 @@ public machine insert_mapped_identifier(
     target_identifier: u32
 ) -> |ftm|::InsertMappingOutcome
     requires entry_count <= entries.length
-    ensures result.new_count <= entries.length
-{
+    ensures result.new_count <= entries.length {
     |ftm|::insert_mapped_identifier(entries, entry_count, source_identifier, target_identifier)
 }
 
@@ -41,8 +40,7 @@ public machine build_sorted_identifier_mapping(
     count: u64
 ) -> u64
     requires count <= entries.length
-    ensures result <= count
-{
+    ensures result <= count {
     |ftm|::build_sorted_identifier_mapping(entries, count)
 }
 
@@ -58,8 +56,7 @@ public machine identifier_map_insert_open(
     source_identifier: u32,
     target_identifier: u32
 ) -> bool
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     |ftm|::identifier_map_insert_open(id_map, entries, slots, source_identifier, target_identifier)
 }
 
@@ -69,8 +66,7 @@ public machine identifier_map_lookup_open(
     slots: @[|ftm|::IdentifierMapSlot],
     source_identifier: u32
 ) -> u32
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     |ftm|::identifier_map_lookup_open(id_map, entries, slots, source_identifier)
 }
 

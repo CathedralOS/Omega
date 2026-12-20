@@ -20,16 +20,14 @@ public machine identifier_end(
     pos: u64
 ) -> u64
     requires pos <= src.length
-    ensures result >= pos, result <= src.length
-{
+    ensures result >= pos, result <= src.length {
     |id|::identifier_end(src, pos)
 }
 
 public machine prefix_radix(
     p: u8
 ) -> u64
-    ensures result <= 16
-{
+    ensures result <= 16 {
     |num|::prefix_radix(p)
 }
 
@@ -37,8 +35,7 @@ public machine scan_number(
     src: @[u8],
     start: u64
 ) -> |num|::NumericSpan
-    requires start < src.length
-{
+    requires start < src.length {
     |num|::scan_number(src, start)
 }
 
@@ -46,8 +43,7 @@ public machine scan_quoted_validate(
     source: @[u8],
     start: u64
 ) -> |qb|::ScannedQuotedLiteral
-    requires start < source.length
-{
+    requires start < source.length {
     |qb|::scan_quoted_validate(source, start)
 }
 
@@ -56,7 +52,6 @@ public machine scan_quoted(
     start: u64,
     out: @mutable [u8]
 ) -> |qb|::ScannedQuotedLiteral
-    requires start < source.length
-{
+    requires start < source.length {
     |qb|::scan_quoted(source, start, out)
 }

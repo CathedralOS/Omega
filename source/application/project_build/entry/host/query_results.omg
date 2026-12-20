@@ -85,8 +85,7 @@ machine copy_fields(
     fields: @mutable [|aggregate|::Field],
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         count > cells.length || count > fields.length -> false,
@@ -110,8 +109,7 @@ machine find(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> index,
         rows[index].header.type_id == id -> index,
@@ -150,8 +148,7 @@ machine read_fields(
     index: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     mutable field: |fields|::FieldDeclaration;
     transition {
         end > semantic.length -> false,

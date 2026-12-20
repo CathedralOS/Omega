@@ -139,8 +139,7 @@ public machine classify_calling_application_admission(
         already_present: bool
     ) -> u64
         requires row_index <= rows.length
-        terminates by (rows.length - row_index) -> |nat|::Nat::Descending
-    {
+        terminates by (rows.length - row_index) -> |nat|::Nat::Descending {
         transition row_index >= rows.length {
             true -> {
                 match already_present {
@@ -190,8 +189,7 @@ public machine validate_plain_external_binding(
         saw_exact_match: bool
     ) -> u64
         requires row_index <= entries.length
-        terminates by (entries.length - row_index) -> |nat|::Nat::Descending
-    {
+        terminates by (entries.length - row_index) -> |nat|::Nat::Descending {
         transition row_index >= entries.length {
             true -> {
                 transition seen_slot {
@@ -283,8 +281,7 @@ public machine count_newly_joined_primitive_leaves(
     ) -> u64
         requires candidate_index <= candidates.length
         requires joined_count <= candidate_index
-        terminates by (candidates.length - candidate_index) -> |nat|::Nat::Descending
-    {
+        terminates by (candidates.length - candidate_index) -> |nat|::Nat::Descending {
         transition candidate_index >= candidates.length {
             true -> {
                 joined_count
@@ -313,8 +310,7 @@ public machine count_newly_joined_primitive_leaves(
     ) -> bool
         requires limit <= keys.length
         requires key_index <= limit
-        terminates by (limit - key_index) -> |nat|::Nat::Descending
-    {
+        terminates by (limit - key_index) -> |nat|::Nat::Descending {
         transition key_index >= limit {
             true -> {
                 false
@@ -367,8 +363,7 @@ machine direct_leaf_keys_strictly_sorted(
     keys: @[DirectLeafKey],
     count: u64
 ) -> bool
-    requires count <= keys.length
-{
+    requires count <= keys.length {
     match count <= 1u64 {
         true -> true,
         false -> step(keys, count, 1u64)
@@ -380,8 +375,7 @@ machine direct_leaf_keys_strictly_sorted(
         idx: u64
     ) -> bool
         requires count <= keys.length && idx >= 1u64 && idx <= count
-        terminates by (count - idx) -> |nat|::Nat::Descending
-    {
+        terminates by (count - idx) -> |nat|::Nat::Descending {
         transition idx < count {
             false -> true,
             true ->
@@ -415,8 +409,7 @@ public machine contains_sorted_direct_leaf_key(
         high_index: u64
     ) -> bool
         requires low_index <= high_index && high_index <= keys.length
-        terminates by (high_index - low_index) -> |nat|::Nat::Descending
-    {
+        terminates by (high_index - low_index) -> |nat|::Nat::Descending {
         transition low_index < high_index {
             false -> false,
             true -> {
@@ -516,8 +509,7 @@ public machine insert_sorted_direct_leaf_key(
     ) -> u64
         requires low_index <= high_index && high_index <= keys.length
         ensures result <= high_index
-        terminates by (high_index - low_index) -> |nat|::Nat::Descending
-    {
+        terminates by (high_index - low_index) -> |nat|::Nat::Descending {
         transition low_index < high_index {
             false -> low_index,
             true -> {
@@ -546,8 +538,7 @@ public machine insert_sorted_direct_leaf_key(
         stop: u64
     )
         requires stop <= slot_index && slot_index < keys.length
-        terminates by (slot_index - stop) -> |nat|::Nat::Descending
-    {
+        terminates by (slot_index - stop) -> |nat|::Nat::Descending {
         transition slot_index > stop {
             false -> {},
             true -> {
@@ -565,8 +556,7 @@ machine commitment_index_valid(
     idx: u64
 ) -> bool
     requires n <= rows.length && n <= entries.length && idx <= n
-    terminates by (n - idx) -> |nat|::Nat::Descending
-{
+    terminates by (n - idx) -> |nat|::Nat::Descending {
     transition idx < n {
         false -> true,
         true -> {
@@ -632,8 +622,7 @@ public machine admit_calling_application_by_commitment(
     ) -> u64
         requires low_index <= high_index && high_index <= entries.length
         ensures result <= high_index
-        terminates by (high_index - low_index) -> |nat|::Nat::Descending
-    {
+        terminates by (high_index - low_index) -> |nat|::Nat::Descending {
         transition low_index < high_index {
             false -> low_index,
             true -> {
@@ -664,8 +653,7 @@ public machine admit_calling_application_by_commitment(
         entry_index: u64
     ) -> bool
         requires n <= rows.length && n <= entries.length && entry_index <= n
-        terminates by (n - entry_index) -> |nat|::Nat::Descending
-    {
+        terminates by (n - entry_index) -> |nat|::Nat::Descending {
         transition entry_index < n {
             false -> false,
             true -> {
@@ -697,8 +685,7 @@ public machine admit_calling_application_by_commitment(
         stop: u64
     )
         requires stop <= slot_index && slot_index < entries.length
-        terminates by (slot_index - stop) -> |nat|::Nat::Descending
-    {
+        terminates by (slot_index - stop) -> |nat|::Nat::Descending {
         transition slot_index > stop {
             false -> {},
             true -> {
@@ -721,8 +708,7 @@ machine u64_slice_strictly_sorted(
     values: @[u64],
     count: u64
 ) -> bool
-    requires count <= values.length
-{
+    requires count <= values.length {
     match count <= 1u64 {
         true -> true,
         false -> step(values, count, 1u64)
@@ -734,8 +720,7 @@ machine u64_slice_strictly_sorted(
         idx: u64
     ) -> bool
         requires count <= values.length && idx >= 1u64 && idx <= count
-        terminates by (count - idx) -> |nat|::Nat::Descending
-    {
+        terminates by (count - idx) -> |nat|::Nat::Descending {
         transition idx < count {
             false -> true,
             true ->
@@ -754,8 +739,7 @@ machine binary_search_sorted_u64(
     needle: u64
 ) -> u64
     requires low_index <= high_index && high_index <= values.length
-    terminates by (high_index - low_index) -> |nat|::Nat::Descending
-{
+    terminates by (high_index - low_index) -> |nat|::Nat::Descending {
     transition low_index < high_index {
         false -> SERVICE_INDEX_NOT_FOUND,
         true -> {
@@ -869,8 +853,7 @@ public machine validate_installation_reach_ceiling(
         idx: u64
     ) -> u64
         requires idx <= concrete.length
-        terminates by (concrete.length - idx) -> |nat|::Nat::Descending
-    {
+        terminates by (concrete.length - idx) -> |nat|::Nat::Descending {
         transition idx < concrete.length {
             false -> INSTALLATION_REACH_ADMIT,
             true -> {
@@ -972,8 +955,7 @@ public machine check_shared_receiver_conflicts(
         left_index: u64
     ) -> u64
         requires left_index <= rows.length
-        terminates by (rows.length - left_index) -> |nat|::Nat::Descending
-    {
+        terminates by (rows.length - left_index) -> |nat|::Nat::Descending {
         transition left_index < rows.length {
             false -> SHARED_RECEIVER_ADMIT,
             true ->
@@ -990,8 +972,7 @@ public machine check_shared_receiver_conflicts(
         right_index: u64
     ) -> bool
         requires left_index < rows.length && right_index <= rows.length
-        terminates by (rows.length - right_index) -> |nat|::Nat::Descending
-    {
+        terminates by (rows.length - right_index) -> |nat|::Nat::Descending {
         transition right_index < rows.length {
             false -> false,
             true -> {

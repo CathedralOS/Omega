@@ -38,8 +38,7 @@ machine lower_bound(
 ) -> u64
     requires start <= publishers.length && remaining <= publishers.length - start
     ensures result <= publishers.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0 {
         true -> start,
         _ -> {
@@ -88,8 +87,7 @@ machine pub_strict_lt(
     a: u64,
     b: u64
 ) -> bool
-    requires a < rows.length && b < rows.length
-{
+    requires a < rows.length && b < rows.length {
     let ra: InstallationRowSpec = rows[a];
     let rb: InstallationRowSpec = rows[b];
     ra.requirement_id < rb.requirement_id || (ra.requirement_id == rb.requirement_id && ra.plan_id < rb.plan_id)
@@ -115,8 +113,7 @@ machine fill_publishers_and_check_sorted(
     strictly_sorted: bool
 ) -> bool
     requires row_index <= rows.length && rows.length <= publishers.length && rows.length <= 256u64
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         true -> {
             publishers[row_index] = row_index as u8;
@@ -134,8 +131,7 @@ machine sift_down_publishers(
     heap_size: u64
 )
     requires heap_size <= publishers.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -172,8 +168,7 @@ machine build_publishers_heap(
     remaining_roots: u64
 )
     requires heap_size <= publishers.length && remaining_roots <= heap_size
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
@@ -190,8 +185,7 @@ machine drain_publishers_heap(
     heap_size: u64
 )
     requires heap_size <= publishers.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -214,8 +208,7 @@ machine dedup_publishers(
 ) -> u64
     requires len <= publishers.length && read <= len && write <= read && write > 0u64
     ensures result <= publishers.length
-    terminates by len - read
-{
+    terminates by len - read {
     transition read < len {
         true -> {
             let cur: u8 = publishers[read];
@@ -236,8 +229,7 @@ machine index_publishers(
     publishers: @mutable [u8]
 ) -> u64
     requires rows.length <= publishers.length && rows.length <= 256u64
-    ensures result <= publishers.length
-{
+    ensures result <= publishers.length {
     let n: u64 = rows.length;
     match n == 0u64 {
         true -> 0u64,
@@ -263,8 +255,7 @@ machine dependency_target(
     requirement: u32,
     owner_plan: u64
 ) -> u32
-    requires rows.length <= |reach|::REACH_MAX_ROWS
-{
+    requires rows.length <= |reach|::REACH_MAX_ROWS {
     let first: u64 = lower_bound(rows, publishers, requirement, 0, 0, publishers.length);
     let position: u64 = publisher_position(publishers, first);
     match first < publishers.length && position < rows.length && rows[position].requirement_id == requirement {
@@ -292,8 +283,7 @@ machine has_dependencies(
     row_index: u64
 ) -> bool
     requires row_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         true ->
             match rows[row_index].deps_len != 0 {
@@ -339,8 +329,7 @@ public machine resolve_installation_reach(
         row_index: u64
     ) -> |reach|::ReachResult
         requires row_index <= rows.length && rows.length <= |reach|::REACH_MAX_ROWS
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 let row: InstallationRowSpec = rows[row_index];
@@ -392,8 +381,7 @@ public machine resolve_installation_reach(
         requires start <= U64_MAX - count
         requires count <= targets.length
         requires dependency_index <= count
-        terminates by count - dependency_index
-    {
+        terminates by count - dependency_index {
         transition dependency_index < count {
             true -> {
                 targets[dependency_index] = dependency_target(rows, publishers, requirements[start + dependency_index], owner_plan);

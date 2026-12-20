@@ -103,8 +103,7 @@ public machine validate_invocation_target(
         idx: u64
     ) -> u8
         requires idx <= inputs.length
-        terminates by inputs.length - idx
-    {
+        terminates by inputs.length - idx {
         match idx >= inputs.length {
             true -> ADMIT_OK,
             _ -> {
@@ -129,8 +128,7 @@ public machine has_address_exposure(
         idx: u64
     ) -> bool
         requires idx <= ops.length
-        terminates by ops.length - idx
-    {
+        terminates by ops.length - idx {
         match idx >= ops.length {
             true -> false,
             _ ->
@@ -169,8 +167,7 @@ public machine validate_unique_checked_root_header(
         first_checked: bool
     ) -> u8
         requires idx <= headers.length
-        terminates by headers.length - idx
-    {
+        terminates by headers.length - idx {
         match idx >= headers.length {
             true ->
                 match matched == 0u32 {
@@ -279,8 +276,7 @@ public machine plan_target_invocations(
         idx: u64
     ) -> DispatchPlanOutcome
         requires targets.length <= out_targets.length && idx <= targets.length
-        terminates by targets.length - idx
-    {
+        terminates by targets.length - idx {
         match idx >= targets.length {
             true -> DispatchPlanOutcome {
                     status: DISPATCH_OK,
@@ -319,8 +315,7 @@ public machine merge_requested_scalars(
     entry_conditions: @[u64],
     output: @mutable [u64]
 ) -> MergeScalarsOutcome
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     transition applications.length <= output.length && entry_conditions.length <= output.length - applications.length {
         false -> MergeScalarsOutcome { .. },
         true -> merge(applications, entry_conditions, output, 0, 0, 0, true, applications.length + entry_conditions.length)
@@ -338,8 +333,7 @@ public machine merge_requested_scalars(
     ) -> MergeScalarsOutcome
         requires application_index <= applications.length, condition_index <= conditions.length, count <= output.length
         ensures result.count <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             application_index == applications.length && condition_index == conditions.length -> {
                 transition ordered || count < 2 {
@@ -403,8 +397,7 @@ public machine merge_requested_scalars(
         root: u64
     )
         requires root < size, size <= values.length
-        terminates by size - root
-    {
+        terminates by size - root {
         transition root < size / 2 && root < 18446744073709551615u64 / 2 {
             false -> {},
             true -> {
@@ -438,8 +431,7 @@ public machine merge_requested_scalars(
         next_root: u64
     )
         requires size <= values.length, next_root <= size
-        terminates by next_root
-    {
+        terminates by next_root {
         transition next_root > 0 {
             false -> {},
             true -> {
@@ -455,8 +447,7 @@ public machine merge_requested_scalars(
         size: u64
     )
         requires size <= values.length
-        terminates by size
-    {
+        terminates by size {
         transition size > 1 {
             false -> {},
             true -> {
@@ -478,8 +469,7 @@ public machine merge_requested_scalars(
     ) -> u64
         requires count <= values.length, write_index > 0, write_index <= read_index, read_index <= count
         ensures result <= count
-        terminates by count - read_index
-    {
+        terminates by count - read_index {
         transition {
             read_index >= count -> write_index,
             values[read_index] == values[write_index - 1] -> deduplicate(values, count, read_index + 1, write_index),

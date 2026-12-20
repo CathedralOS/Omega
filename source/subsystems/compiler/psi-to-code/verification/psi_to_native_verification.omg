@@ -149,8 +149,7 @@ public machine verify_published_object_and_runtime_boundary(
     requires upstream_count <= retained_flags.length
     requires upstream_count <= upstream_invalid.length
     requires components.length <= visit_states.length
-    requires dfs_stack_indices.length == dfs_stack_returns.length
-{
+    requires dfs_stack_indices.length == dfs_stack_returns.length {
     let container_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(
         container_descriptor,
         container_header_bytes
@@ -287,8 +286,7 @@ public machine verify_installation_provider_and_binding_boundary(
 ) -> NativeVerificationVerdict
     requires guard_entries_len <= guard_entries.length
     requires guard_requirements_len <= guard_requirements.length
-    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64
-{
+    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64 {
     let install_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_installation_admission_gates(
         install_input,
         guard_entries,
@@ -437,8 +435,7 @@ public machine verify_stage_intrinsic_component_and_exclusion_boundary(
     required_policy_text_pool: @[u8]
 ) -> NativeVerificationVerdict
     requires stage_input.name_count <= validator_name_spans.length
-    requires stage_input.component_count <= stage_components.length
-{
+    requires stage_input.component_count <= stage_components.length {
     let stage_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_stage_validator_handoff(
         stage_input,
         validator_name_pool,

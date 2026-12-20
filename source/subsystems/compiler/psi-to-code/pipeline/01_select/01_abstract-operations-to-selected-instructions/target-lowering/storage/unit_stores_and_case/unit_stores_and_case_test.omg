@@ -12,8 +12,7 @@ public data UnitStoresAndCaseTestFn = machine() crashes? Trap reaches none;
 
 public machine run_unit_stores_and_case_test<const Test: UnitStoresAndCaseTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -21,20 +20,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -42,8 +40,7 @@ machine require_true(
 public machine test_argument_roots_and_projected_results()
     satisfies UnitStoresAndCaseTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable ctx: |usc|::FunctionRootContext;
     ctx.params[0u64] = |usc|::ParamDecl {
         place: 10u64,
@@ -195,8 +192,7 @@ public machine test_argument_roots_and_projected_results()
 public machine test_stores_case_and_borrowed_arrivals()
     satisfies UnitStoresAndCaseTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable ctx: |usc|::FunctionRootContext;
     ctx.params[0u64] = |usc|::ParamDecl {
         place: 10u64,
@@ -630,8 +626,7 @@ public machine test_stores_case_and_borrowed_arrivals()
 public machine test_aggregate_results_primitive_storage_and_records()
     satisfies UnitStoresAndCaseTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable live: |sol|::LiveStorageState;
     let sh8: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 8u64, alignment: 8u64 };
     let sh16: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 16u64, alignment: 8u64 };
@@ -818,8 +813,7 @@ public machine test_aggregate_results_primitive_storage_and_records()
 public machine test_borrowed_windows_and_leaf_copy_lowering()
     satisfies UnitStoresAndCaseTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable live: |sol|::LiveStorageState;
     let sh8: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 8u64, alignment: 8u64 };
     let sh16: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 16u64, alignment: 8u64 };
@@ -965,8 +959,7 @@ public machine test_borrowed_windows_and_leaf_copy_lowering()
 public machine test_wired_unit_stores_and_case_entrypoints()
     satisfies UnitStoresAndCaseTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable locs: [|usc|::PlacementLocation; 1];
     require_true(!|ep|::unit_stores_has_store_fragments_slices(false, 8u64, @locs[..]));
     require_true(!|ep|::unit_stores_has_store_fragments_slices(true, 0u64, @locs[..]));
@@ -979,8 +972,7 @@ public machine test_wired_unit_stores_and_case_entrypoints()
 public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
     satisfies UnitStoresAndCaseTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Argument roots, owned block homes, scalar/write-only stores, and case source
     //    past MAX_PARAMS=16, MAX_HOMES=16, MAX_BLOCKS=16 (24 each).
     mutable params: [|usc|::ParamDecl; 24];
@@ -1178,8 +1170,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
         i: u64
     )
         requires ps.length == 24u64 && hs.length == 24u64 && bps.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             true -> {
                 ps[i] = |usc|::ParamDecl {
@@ -1224,8 +1215,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
         i: u64
     )
         requires rows.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             true -> {
                 let lc: u64 = match i == 19u64 {
@@ -1257,8 +1247,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
         i: u64
     )
         requires locs.length == 12u64 && i <= 12u64
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition i < 12u64 {
             true -> {
                 locs[i] = |usc|::PlacementLocation {
@@ -1280,8 +1269,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
         i: u64
     )
         requires arms.length == 20u64 && dfields.length == 20u64 && lfields.length == 18u64 && pays.length == 18u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             true -> {
                 let is_erased: bool = i == 3u64 || i == 11u64;
@@ -1353,8 +1341,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
         i: u64
     )
         requires ls.length == 20u64 && rs.length == 20u64 && lsrc.length == 25u64 && rsrc.length == 27u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             true -> {
                 match i < 19u64 {
@@ -1406,8 +1393,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
         idx: u64
     )
         requires start <= dst.length && count <= dst.length - start && idx <= count && count <= top_root
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 dst[start + idx] = |usc|::BorrowedOrigin { root_id: top_root - idx, access: |usc|::ACCESS_SHARED_BORROW };
@@ -1421,8 +1407,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
 public machine test_unbounded_storage_operations_lowering()
     satisfies UnitStoresAndCaseTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Deep 12-segment paths (> MAX_PATH_SEGS = 8).
     mutable deep_path: [|sol|::PathSegment; 12];
     init_deep_segs(@mutable deep_path[..], 0u64);
@@ -1766,8 +1751,7 @@ public machine test_unbounded_storage_operations_lowering()
         i: u64
     )
         requires arr.length == 12u64 && i <= 12u64
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition i < 12u64 {
             false -> {},
             true -> {
@@ -1785,8 +1769,7 @@ public machine test_unbounded_storage_operations_lowering()
         i: u64
     ) -> bool
         requires i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> true,
             true -> {
@@ -1818,8 +1801,7 @@ public machine test_unbounded_storage_operations_lowering()
         i: u64
     ) -> bool
         requires i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> true,
             true -> {
@@ -1846,8 +1828,7 @@ public machine test_unbounded_storage_operations_lowering()
         i: u64
     )
         requires arr.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> {},
             true -> {
@@ -1892,8 +1873,7 @@ public machine test_unbounded_storage_operations_lowering()
         i: u64
     )
         requires arr.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> {},
             true -> {
@@ -1914,8 +1894,7 @@ public machine test_unbounded_storage_operations_lowering()
         j: u64
     )
         requires src.length == 12u64 && dst.length == 12u64 && j <= 12u64
-        terminates by 12u64 - j
-    {
+        terminates by 12u64 - j {
         transition j < 12u64 {
             false -> {},
             true -> {
@@ -1932,8 +1911,7 @@ public machine test_unbounded_storage_operations_lowering()
         i: u64
     )
         requires rf.length == 20u64 && segs.length == 240u64 && tmpl.length == 12u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> {},
             true -> {
@@ -1960,8 +1938,7 @@ machine fill_descending_origins(
     i: u64
 )
     requires dst.length == 20u64 && start_root <= 1000000u64 && i <= 20u64
-    terminates by 20u64 - i
-{
+    terminates by 20u64 - i {
     transition i < 20u64 {
         false -> {},
         true -> {
@@ -1982,8 +1959,7 @@ machine check_strictly_ascending_origins(
     i: u64
 ) -> bool
     requires count <= arr.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> true,
         true -> {
@@ -2007,8 +1983,7 @@ machine check_strictly_ascending_origins(
 public machine test_borrowed_arrivals_heapsort_and_steady_state_merge()
     satisfies UnitStoresAndCaseTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Merge 20 + 20 descending origins (> 24 heapsort threshold) with 4 overlapping roots:
     //    produces 36 strictly sorted unique origins via heapsort.
     mutable left_src: [|usc|::BorrowedOrigin; 20];

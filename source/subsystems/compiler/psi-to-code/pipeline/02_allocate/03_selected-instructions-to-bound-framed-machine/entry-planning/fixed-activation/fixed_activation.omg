@@ -350,8 +350,7 @@ machine propagate_may_suspend_edges_step(
 ) -> u64
     requires end <= edges.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> mask,
         true -> {
@@ -371,8 +370,7 @@ machine may_suspend_fixpoint_step(
     mask: u64,
     rounds_left: u64
 ) -> u64
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     match rounds_left == 0u64 {
         true -> mask,
         false -> {
@@ -397,8 +395,7 @@ machine edges_fit_bitmask_step(
 ) -> bool
     requires end <= edges.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> true,
         true -> {
@@ -454,8 +451,7 @@ machine unpack_may_suspend_mask(
 )
     requires out.length == 64u64
     requires idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     match idx < 64u64 {
         false -> {},
         true -> {
@@ -474,8 +470,7 @@ machine site_already_recorded_step(
 ) -> bool
     requires end <= sites.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> false,
         true -> {
@@ -503,8 +498,7 @@ machine collect_split_switches_step(
     requires end <= demands.length
     requires cursor <= end
     requires written <= out_sites.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> CollectSwitchesResult {
                 status: FIX_STATUS_OK,

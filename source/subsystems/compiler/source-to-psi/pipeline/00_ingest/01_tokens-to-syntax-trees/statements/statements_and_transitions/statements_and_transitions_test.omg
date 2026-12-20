@@ -28,8 +28,7 @@ public trait Stage01StatementsAndTransitionsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -40,8 +39,7 @@ machine assert_true(
 
 public machine test_statement_word_dispatch()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let end: @[u8] = "";
     assert_true(|statements|::classify_statement_word("transition", end) == |statements|::STATEMENT_WORD_TRANSITION);
     assert_true(|statements|::classify_statement_word("asm", end) == |statements|::STATEMENT_WORD_ASM);
@@ -56,8 +54,7 @@ public machine test_statement_word_dispatch()
 
 public machine test_statement_words_depend_on_the_next_nontrivia_token()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let block: [u8; 3] = [
         |tokens|::KIND_WHITESPACE,
         |tokens|::KIND_COMMENT_LINE,
@@ -84,8 +81,7 @@ public machine test_statement_words_depend_on_the_next_nontrivia_token()
 
 public machine test_statement_tail_and_block_value_admission()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL, false) in |statements|::StatementTail::Assign);
     assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS_EQUAL, false) in |statements|::StatementTail::Compound);
     assert_true(|statements|::classify_statement_tail(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS_EQUAL, false) in |statements|::StatementTail::Compound);
@@ -114,8 +110,7 @@ public machine test_statement_tail_and_block_value_admission()
 
 public machine test_finish_block_value()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pending: [|relocation|::PageHandle; 3] = [
         |relocation|::PageHandle { arena_index: 7u32, generation: 3u32 },
         |relocation|::PageHandle { arena_index: 9u32, generation: 3u32 },
@@ -163,8 +158,7 @@ public machine test_finish_block_value()
 
 public machine test_transition_arm_targets()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: [u8; 4] = [
         |tokens|::KIND_WHITESPACE,
         |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE,
@@ -192,8 +186,7 @@ machine header(
     kinds: @[u8]
 ) -> |subjects|::SubjectStep
     requires kinds.length <= |tokens|::COMPACT_MAX_TOKENS
-    crashes? Trap
-{
+    crashes? Trap {
     |tokens|::stream_init(stream, kinds.length as u32);
     push(stream, kinds, 0u64);
     |tokens|::stream_finish(stream);
@@ -206,8 +199,7 @@ machine header(
     )
         requires index <= kinds.length && kinds.length <= |tokens|::COMPACT_MAX_TOKENS
         terminates by kinds.length - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < kinds.length {
             true -> {
                 assert_true(|tokens|::stream_push_raw(stream, kinds[index], index as u32));
@@ -224,8 +216,7 @@ machine expression_frame(
     end: u64,
     list: bool
 ) -> |subjects|::SubjectFrame
-    crashes? Trap
-{
+    crashes? Trap {
     match step {
         |subjects|::SubjectStep::Expression { frame, context } -> {
             assert_true(context == |context|::CTX_NO_STRUCT_LITERAL);
@@ -244,8 +235,7 @@ machine expect_captures(
     start: u32,
     count: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(
         match step {
             |subjects|::SubjectStep::Ready { captures, block_pos } ->
@@ -257,8 +247,7 @@ machine expect_captures(
 
 public machine test_grouped_call_is_one_transition_subject()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // (f(a,b)) {
     let id: u8 = |tokens|::KIND_IDENTIFIER;
     let left: u8 = |input|::PUNCT_LEFT_PAREN;
@@ -304,8 +293,7 @@ public machine test_grouped_call_is_one_transition_subject()
 
 public machine test_transition_list_publishes_after_nested_subjects()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // (a, f(b,c),) {
     let id: u8 = |tokens|::KIND_IDENTIFIER;
     let left: u8 = |input|::PUNCT_LEFT_PAREN;
@@ -372,8 +360,7 @@ public machine test_transition_list_publishes_after_nested_subjects()
 
 public machine test_transition_header_supplies_the_arm_arity()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // (a,b){
     let id: u8 = |tokens|::KIND_IDENTIFIER;
     let kinds: [u8; 6] = [
@@ -426,8 +413,7 @@ public machine test_transition_header_supplies_the_arm_arity()
 
 public machine test_bad_transition_subjects_publish_nothing()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // (a,b)c{
     let id: u8 = |tokens|::KIND_IDENTIFIER;
     let kinds: [u8; 7] = [
@@ -531,8 +517,7 @@ machine expect_arm(
     slots: u32,
     guard_index: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match result {
         |transitions|::TransitionArmResult::Ready { arm } -> {
             assert_true(arm.target.arena_index == 11u32 && arm.target.generation == 7u32);
@@ -559,8 +544,7 @@ machine expect_arm(
 
 public machine test_transition_destructure_owns_the_guard()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pending: [|control_flow|::DispatchPattern; 1] = [destructure()];
     expect_arm(finish_arm(1u64, @mutable pending[..], handle(9u32)), 1u32, 0u32);
     assert_true(pending[0].capture.arena_index == 3u32 && pending[0].capture.generation == 7u32);
@@ -576,8 +560,7 @@ public machine test_transition_destructure_owns_the_guard()
 
 public machine test_tuple_transition_keeps_its_guard_on_the_row()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pending: [|control_flow|::DispatchPattern; 2] = [destructure(), |rows|::value_pattern(handle(0u32))];
     expect_arm(finish_arm(2u64, @mutable pending[..], handle(9u32)), 2u32, 9u32);
     let short: |transitions|::TransitionArmResult = finish_arm(2u64, @mutable pending[..1u64], handle(9u32));
@@ -598,8 +581,7 @@ public machine test_tuple_transition_keeps_its_guard_on_the_row()
 
 public machine test_transition_values_and_fallbacks()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pending: [|control_flow|::DispatchPattern; 2] = [
         |rows|::value_pattern(handle(6u32)),
         |rows|::value_pattern(handle(0u32))
@@ -612,8 +594,7 @@ public machine test_transition_values_and_fallbacks()
 
 public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |values|::ExpressionTable;
     let first: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1, generation: 7 };
     let second: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2, generation: 7 };
@@ -642,8 +623,7 @@ public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
 // The dispatch consumes its own braces but leaves the machine delimiter.
 public machine test_dispatch_preserves_the_enclosing_delimiter()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "transition{_->{} }}";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 19u32);
@@ -687,8 +667,7 @@ public machine test_dispatch_preserves_the_enclosing_delimiter()
 
 public machine test_statements_and_transitions_entrypoints_wiring()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: [u8; 3] = [108u8, 101u8, 116u8];
     let kinds: [u8; 1] = [0u8];
     let st_kind: u8 = |entry|::classify_statement_word(@word[..], @kinds[..]);
@@ -750,8 +729,7 @@ machine fill_135_member_chain(
     index: u64
 )
     requires nodes.length >= 136u64 && index <= 135u64
-    terminates by 135u64 - index
-{
+    terminates by 135u64 - index {
     transition index < 135u64 {
         true -> {
             nodes[index + 1u64] = |values|::ExpressionNode::Member {
@@ -768,8 +746,7 @@ machine fill_135_member_chain(
 
 public machine test_copy_target_with_scratch_above_128_depth()
     satisfies Stage01StatementsAndTransitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable exprs: |values|::ExpressionTable;
     exprs.nodes[0u64] = |values|::ExpressionNode::Name { .. };
     fill_135_member_chain(@mutable exprs.nodes[..], 0u64);

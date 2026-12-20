@@ -45,8 +45,7 @@ machine asc_u64_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -75,8 +74,7 @@ machine desc_coord_lower_bound(
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -127,8 +125,7 @@ machine pending_slice_shift_right(
 )
     requires pos <= cur && cur < pending.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             pending[cur] = pending[cur - 1u64];
@@ -145,8 +142,7 @@ machine visited_slice_shift_right(
 )
     requires pos <= cur && cur < visited.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             visited[cur] = visited[cur - 1u64];
@@ -164,8 +160,7 @@ machine frontier_insert_new_pending_slice(
     payload_mask: u64
 ) -> FrontierQueueSliceResult
     requires p_len <= pending.length
-    reaches none
-{
+    reaches none {
     transition p_len < pending.length && pos <= p_len {
         true -> {
             pending_slice_shift_right(pending, pos, p_len);
@@ -182,8 +177,7 @@ machine asc_u64_strictly_sorted_loop(
 ) -> bool
     requires idx >= 1u64 && idx <= xs.length
     reaches none
-    terminates by xs.length - idx
-{
+    terminates by xs.length - idx {
     match idx >= xs.length {
         true -> true,
         false ->
@@ -197,8 +191,7 @@ machine asc_u64_strictly_sorted_loop(
 machine asc_u64_strictly_sorted(
     xs: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match xs.length <= 1u64 {
         true -> true,
         false -> asc_u64_strictly_sorted_loop(xs, 1u64)
@@ -211,8 +204,7 @@ machine desc_coord_strictly_sorted_loop(
 ) -> bool
     requires idx >= 1u64 && idx <= entries.length
     reaches none
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     match idx >= entries.length {
         true -> true,
         false ->
@@ -226,8 +218,7 @@ machine desc_coord_strictly_sorted_loop(
 machine desc_coord_strictly_sorted(
     entries: @[FrontierEntry]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match entries.length <= 1u64 {
         true -> true,
         false -> desc_coord_strictly_sorted_loop(entries, 1u64)
@@ -246,8 +237,7 @@ public machine frontier_queue_slices(
     coord: u64,
     payload_mask: u64
 ) -> FrontierQueueSliceResult
-    reaches none
-{
+    reaches none {
     let full: FrontierQueueSliceResult = FrontierQueueSliceResult { status: FRONTIER_FULL, next_pending_len: pending_len };
     transition visited_len <= visited.length && pending_len <= pending.length {
         true -> {
@@ -289,8 +279,7 @@ public machine frontier_queue(
     coord: u64,
     payload_mask: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let p_len: u64 = fr.pending_len;
     let v_len: u64 = fr.visited_len;
     let res: FrontierQueueSliceResult = frontier_queue_slices(@mutable fr.pending[..], p_len, @fr.visited[..], v_len, coord, payload_mask);
@@ -308,8 +297,7 @@ public machine frontier_pop_first_slices(
     visited: @mutable [u64],
     visited_len: u64
 ) -> FrontierPopSliceResult
-    reaches none
-{
+    reaches none {
     let none: FrontierPopSliceResult = FrontierPopSliceResult {
         found: false,
         coord: 0u64,
@@ -359,8 +347,7 @@ public machine frontier_pop_first_slices(
 public machine frontier_pop_first(
     fr: @mutable DescendingFrontier
 ) -> FrontierPop
-    reaches none
-{
+    reaches none {
     let p_len: u64 = fr.pending_len;
     let v_len: u64 = fr.visited_len;
     let res: FrontierPopSliceResult = frontier_pop_first_slices(@mutable fr.pending[..], p_len, @mutable fr.visited[..], v_len);
@@ -391,8 +378,7 @@ machine stable_key_eq(
     a: StableWordKey,
     b: StableWordKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.home_id == b.home_id && a.scalar_ty == b.scalar_ty && a.has_mask == b.has_mask && a.mask_val == b.mask_val
 }
 
@@ -403,8 +389,7 @@ machine find_stable_key(
 ) -> u64
     requires idx <= keys.length
     reaches none
-    terminates by keys.length - idx
-{
+    terminates by keys.length - idx {
     match idx < keys.length {
         false -> keys.length,
         true ->
@@ -424,8 +409,7 @@ public machine stable_words_record_slices(
     len: u64,
     key: StableWordKey
 ) -> StableWordsRecordResult
-    reaches none
-{
+    reaches none {
     let fail: StableWordsRecordResult = StableWordsRecordResult { ok: false, index: keys.length, next_len: len };
     transition len <= keys.length && len <= counts.length {
         true -> {
@@ -462,8 +446,7 @@ public machine stable_words_record(
     sw: @mutable FlatStableWords,
     key: StableWordKey
 ) -> u64
-    reaches none
-{
+    reaches none {
     let len: u64 = sw.len;
     let res: StableWordsRecordResult = stable_words_record_slices(@mutable sw.keys[..], @mutable sw.counts[..], len, key);
     sw.len = res.next_len;
@@ -490,8 +473,7 @@ machine incoming_strictly_sorted_loop(
 ) -> bool
     requires idx >= 1u64 && idx <= rows.length
     reaches none
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> true,
         false ->
@@ -505,8 +487,7 @@ machine incoming_strictly_sorted_loop(
 machine incoming_strictly_sorted(
     rows: @[IncomingRow]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match rows.length <= 1u64 {
         true -> true,
         false -> incoming_strictly_sorted_loop(rows, 1u64)
@@ -521,8 +502,7 @@ machine incoming_lower_bound(
 ) -> u64
     requires lo <= rows.length && span <= rows.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -549,8 +529,7 @@ machine incoming_slice_shift_right(
 )
     requires pos <= cur && cur < rows.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             rows[cur] = rows[cur - 1u64];
@@ -567,8 +546,7 @@ machine incoming_insert_new_slice(
     block_id: u64
 ) -> IncomingEdgeUpdateResult
     requires len <= rows.length
-    reaches none
-{
+    reaches none {
     transition len < rows.length && pos <= len {
         true -> {
             incoming_slice_shift_right(rows, pos, len);
@@ -588,8 +566,7 @@ public machine incoming_add_edge_slices(
     len: u64,
     block_id: u64
 ) -> IncomingEdgeUpdateResult
-    reaches none
-{
+    reaches none {
     let unchanged: IncomingEdgeUpdateResult = IncomingEdgeUpdateResult { ready_or_first: false, next_len: len };
     transition len <= rows.length {
         true -> {
@@ -628,8 +605,7 @@ public machine incoming_add_edge(
     tbl: @mutable FlatIncomingTable,
     block_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = tbl.len;
     let res: IncomingEdgeUpdateResult = incoming_add_edge_slices(@mutable tbl.rows[..], len, block_id);
     tbl.len = res.next_len;
@@ -643,8 +619,7 @@ public machine incoming_release_edge_slices(
     len: u64,
     block_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition len <= rows.length {
         true -> {
             transition incoming_strictly_sorted(@rows[0u64..len]) {
@@ -677,8 +652,7 @@ public machine incoming_release_edge(
     tbl: @mutable FlatIncomingTable,
     block_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = tbl.len;
     incoming_release_edge_slices(@mutable tbl.rows[..], len, block_id)
 }

@@ -84,8 +84,7 @@ machine write_u64_dec(
         digit_index: u64
     ) -> u64
         requires digit_index <= 20u64
-        terminates by 20u64 - digit_index
-    {
+        terminates by 20u64 - digit_index {
         transition digit_index < 20u64 {
             true -> {
                 let digit_ascii: u8 = ((remaining_value % 10u64) as u8) + 48u8;
@@ -109,8 +108,7 @@ machine write_u64_dec(
     )
         requires digit_index <= count && count <= 20u64
         requires output_start <= output.length && count <= output.length - output_start
-        terminates by count - digit_index
-    {
+        terminates by count - digit_index {
         transition digit_index < count {
             true -> {
                 let digit_source_index: u64 = (count - 1u64) - digit_index;
@@ -186,8 +184,7 @@ machine write_build_ctx_label(
 public machine u64_decimal_digits(
     value: u64
 ) -> u64
-    ensures result >= 1u64 && result <= 20u64
-{
+    ensures result >= 1u64 && result <= 20u64 {
     count_digits(value, 1u64)
 
     machine count_digits(
@@ -196,8 +193,7 @@ public machine u64_decimal_digits(
     ) -> u64
         requires digits >= 1u64 && digits <= 20u64
         ensures result >= 1u64 && result <= 20u64
-        terminates by 20u64 - digits
-    {
+        terminates by 20u64 - digits {
         transition remaining >= 10u64 && digits < 20u64 {
             true -> count_digits(remaining / 10u64, digits + 1u64),
             false -> digits
@@ -210,8 +206,7 @@ public machine u64_decimal_digits(
 machine verbatim_path_omission(
     path: @[u8]
 ) -> |st|::Span
-    ensures result.start <= result.end && result.end <= path.length && result.start <= path.length
-{
+    ensures result.start <= result.end && result.end <= path.length && result.start <= path.length {
     match path.length >= 4u64 && path[0] == 92u8 && path[1] == 92u8 && path[2] == 63u8 && path[3] == 92u8 {
         true ->
             match path.length >= 8u64 && path[4] == 85u8 && path[5] == 78u8 && path[6] == 67u8 && path[7] == 92u8 {
@@ -628,8 +623,7 @@ public machine write_bounded_diagnostics(
         write_offset: u64
     ) -> FormatOut
         requires diagnostic_index <= diagnostics.length
-        terminates by diagnostics.length - diagnostic_index
-    {
+        terminates by diagnostics.length - diagnostic_index {
         transition diagnostic_index < diagnostics.length {
             true -> {
                 let current: |diag|::Diagnostic = diagnostics[diagnostic_index];
@@ -672,8 +666,7 @@ public machine write_diagnostics(
         write_offset: u64
     ) -> FormatOut
         requires diagnostic_index <= diagnostics.length
-        terminates by diagnostics.length - diagnostic_index
-    {
+        terminates by diagnostics.length - diagnostic_index {
         transition diagnostic_index < diagnostics.length {
             true -> {
                 let after_separator: FormatOut = match diagnostic_index > 0u64 {
@@ -720,8 +713,7 @@ public machine join_messages(
         write_offset: u64
     ) -> FormatOut
         requires diagnostic_index <= diagnostics.length
-        terminates by diagnostics.length - diagnostic_index
-    {
+        terminates by diagnostics.length - diagnostic_index {
         transition diagnostic_index < diagnostics.length {
             true -> {
                 let after_separator: FormatOut = match diagnostic_index > 0u64 {
@@ -760,8 +752,7 @@ public machine write_comma_joined_names(
         write_offset: u64
     ) -> FormatOut
         requires name_index <= name_spans.length
-        terminates by name_spans.length - name_index
-    {
+        terminates by name_spans.length - name_index {
         transition name_index < name_spans.length {
             true -> {
                 let after_separator: FormatOut = match name_index > 0u64 {

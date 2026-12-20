@@ -11,8 +11,7 @@ public trait PsiSemanticsSharedMutationTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine expect(
 
 public machine shared_mutation_lattice_promotion_and_cycle_test()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // T1: PrimitiveScalar -> None
     // T2: AtomicCell -> Inline
     // T3: Record { scalar, T2 } -> Inline
@@ -177,8 +175,7 @@ public machine shared_mutation_lattice_promotion_and_cycle_test()
 
 public machine inline_carriers_declaration_and_validation_test()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|ic|::InlineCarrierTypeRow; 2];
     types[0u64] = |ic|::InlineCarrierTypeRow {
         type_id: 10u32,
@@ -274,8 +271,7 @@ public machine inline_carriers_declaration_and_validation_test()
 
 public machine decoded_record_requirements_sort_and_eval_test()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Requirement: field(1) < field(2)
     mutable reqs: [|dr|::DecodedRequirementRow; 1];
     reqs[0u64] = |dr|::DecodedRequirementRow {
@@ -319,8 +315,7 @@ public machine decoded_record_requirements_sort_and_eval_test()
 
 public machine test_wired_all_shared_mutation_entrypoints()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // decoded_record: satisfied vs violated requirement
     mutable reqs: [|dr|::DecodedRequirementRow; 1];
     reqs[0u64] = |dr|::DecodedRequirementRow {
@@ -412,8 +407,7 @@ machine fill_dirty_marks(
     mark_cursor: u64
 )
     requires mark_cursor <= marks.length
-    terminates by marks.length - mark_cursor
-{
+    terminates by marks.length - mark_cursor {
     transition mark_cursor == marks.length {
         true -> {},
         false -> {
@@ -435,8 +429,7 @@ machine build_deep_mutation_chain(
     requires current_type_id <= 10000u32
     requires chain_len <= types.length
     requires chain_len - 1u64 <= fields.length
-    terminates by chain_len - node_cursor
-{
+    terminates by chain_len - node_cursor {
     transition node_cursor == chain_len {
         true -> {},
         false -> {
@@ -478,8 +471,7 @@ machine build_deep_mutation_chain(
 
 public machine shared_mutation_unbounded_scratch_and_cycle_cache_soundness_test()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 160-node chain exceeds both legacy 32-frame depth and 128-type mark caps.
     mutable chain_types: [|sm|::SharedMutTypeRow; 161];
     mutable chain_fields: [|sm|::SharedMutFieldRow; 160];

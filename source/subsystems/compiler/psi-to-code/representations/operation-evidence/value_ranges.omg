@@ -543,8 +543,7 @@ machine u128_div(
         bit_step: u8
     ) -> U128
         requires bit_step <= 128u8
-        terminates by 128u8 - bit_step
-    {
+        terminates by 128u8 - bit_step {
         transition bit_step < 128u8 {
             true -> {
                 let top_bit: u64 = dividend.hi >> 63u64;
@@ -1301,8 +1300,7 @@ machine u64_bit_width(
         bit_count: u8
     ) -> u8
         requires bit_count <= 64u8
-        terminates by 64u8 - bit_count
-    {
+        terminates by 64u8 - bit_count {
         transition remaining != 0u64 && bit_count < 64u8 {
             true -> count_bits(remaining >> 1u64, bit_count + 1u8),
             _ -> bit_count
@@ -1411,8 +1409,7 @@ public machine machine_ranges_sort_params(
         ranges: @mutable MachineValueRanges,
         param_count: u64
     )
-        requires param_count <= VR_MAX_PARAMS
-    {
+        requires param_count <= VR_MAX_PARAMS {
         match param_count > 1u64 {
             true -> {
                 let already_sorted: bool = params_are_sorted(ranges, param_count, 1u64);
@@ -1433,8 +1430,7 @@ public machine machine_ranges_sort_params(
             param_index: u64
         ) -> bool
             requires param_count <= VR_MAX_PARAMS && param_index >= 1u64 && param_index <= param_count
-            terminates by param_count - param_index
-        {
+            terminates by param_count - param_index {
             transition param_index < param_count {
                 false -> true,
                 true ->
@@ -1451,8 +1447,7 @@ public machine machine_ranges_sort_params(
             root_index: u64
         )
             requires heap_count <= VR_MAX_PARAMS && root_index < heap_count
-            terminates by heap_count - root_index
-        {
+            terminates by heap_count - root_index {
             let tail_count: u64 = heap_count - root_index;
             transition tail_count > root_index + 1u64 {
                 true -> {
@@ -1488,8 +1483,7 @@ public machine machine_ranges_sort_params(
             remaining_roots: u64
         )
             requires heap_count <= VR_MAX_PARAMS && remaining_roots <= heap_count
-            terminates by remaining_roots
-        {
+            terminates by remaining_roots {
             transition remaining_roots > 0u64 {
                 true -> {
                     let next_root: u64 = remaining_roots - 1u64;
@@ -1505,8 +1499,7 @@ public machine machine_ranges_sort_params(
             heap_count: u64
         )
             requires heap_count <= VR_MAX_PARAMS
-            terminates by heap_count
-        {
+            terminates by heap_count {
             transition heap_count > 1u64 {
                 true -> {
                     let last_index: u64 = heap_count - 1u64;
@@ -1540,8 +1533,7 @@ public machine machine_ranges_parameter(
         param_count: u64
     ) -> OptValueRange
         requires low_index <= param_count && span <= param_count - low_index && param_count <= VR_MAX_PARAMS
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
@@ -1591,8 +1583,7 @@ machine tighten_param(
         param_count: u64
     )
         requires low_index <= param_count && span <= param_count - low_index && param_count <= VR_MAX_PARAMS
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
@@ -1681,8 +1672,7 @@ public machine apply_constraints(
         constraint_index: u64
     )
         requires constraint_index <= constraints.length
-        terminates by constraints.length - constraint_index
-    {
+        terminates by constraints.length - constraint_index {
         transition constraint_index < constraints.length {
             true -> {
                 apply_one(ranges, constraints[constraint_index]);
@@ -1711,8 +1701,7 @@ public machine proved_ranges_from_entries(
         entry_index: u64
     )
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index < entries.length {
             true -> {
                 let row: MachineRangesRow = entries[entry_index];
@@ -1734,8 +1723,7 @@ public machine proved_ranges_from_entries(
         out_proved: @mutable ProvedValueRanges,
         machine_count: u64
     )
-        requires machine_count <= VR_MAX_MACHINES
-    {
+        requires machine_count <= VR_MAX_MACHINES {
         match machine_count > 1u64 {
             true -> {
                 let already_sorted: bool = machines_are_sorted(out_proved, machine_count, 1u64);
@@ -1756,8 +1744,7 @@ public machine proved_ranges_from_entries(
             row_index: u64
         ) -> bool
             requires machine_count <= VR_MAX_MACHINES && row_index >= 1u64 && row_index <= machine_count
-            terminates by machine_count - row_index
-        {
+            terminates by machine_count - row_index {
             transition row_index < machine_count {
                 false -> true,
                 true ->
@@ -1774,8 +1761,7 @@ public machine proved_ranges_from_entries(
             root_index: u64
         )
             requires heap_count <= VR_MAX_MACHINES && root_index < heap_count
-            terminates by heap_count - root_index
-        {
+            terminates by heap_count - root_index {
             let tail_count: u64 = heap_count - root_index;
             transition tail_count > root_index + 1u64 {
                 true -> {
@@ -1811,8 +1797,7 @@ public machine proved_ranges_from_entries(
             remaining_roots: u64
         )
             requires heap_count <= VR_MAX_MACHINES && remaining_roots <= heap_count
-            terminates by remaining_roots
-        {
+            terminates by remaining_roots {
             transition remaining_roots > 0u64 {
                 true -> {
                     let next_root: u64 = remaining_roots - 1u64;
@@ -1828,8 +1813,7 @@ public machine proved_ranges_from_entries(
             heap_count: u64
         )
             requires heap_count <= VR_MAX_MACHINES
-            terminates by heap_count
-        {
+            terminates by heap_count {
             transition heap_count > 1u64 {
                 true -> {
                     let last_index: u64 = heap_count - 1u64;
@@ -1863,8 +1847,7 @@ public machine proved_ranges_find_machine_idx(
         machine_count: u64
     ) -> u64
         requires low_index <= machine_count && span <= machine_count - low_index && machine_count <= VR_MAX_MACHINES
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
@@ -2129,8 +2112,7 @@ machine machine_ranges_has_param(
         span: u64
     ) -> bool
         requires low_index <= VR_MAX_PARAMS && span <= VR_MAX_PARAMS - low_index
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2200,8 +2182,7 @@ public machine apply_parameter_order_constraints(
         constraint_index: u64
     ) -> bool
         requires constraint_index <= constraints.length
-        terminates by constraints.length - constraint_index
-    {
+        terminates by constraints.length - constraint_index {
         transition constraint_index < constraints.length {
             true -> {
                 let constraint: ParameterOrderConstraint = constraints[constraint_index];
@@ -2268,8 +2249,7 @@ public machine canonicalize_parameter_orders(
         root_index: u64
     )
         requires heap_count <= orders.length && root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             true -> {
@@ -2308,8 +2288,7 @@ public machine canonicalize_parameter_orders(
         cursor: u64
     )
         requires heap_count <= orders.length && cursor <= heap_count
-        terminates by cursor
-    {
+        terminates by cursor {
         transition cursor > 0u64 {
             true -> {
                 let next_root: u64 = cursor - 1u64;
@@ -2325,8 +2304,7 @@ public machine canonicalize_parameter_orders(
         remaining: u64
     )
         requires remaining <= orders.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 1u64 {
             true -> {
                 let last_index: u64 = remaining - 1u64;
@@ -2347,8 +2325,7 @@ public machine canonicalize_parameter_orders(
         write_index: u64
     ) -> u64
         requires total_count <= orders.length && write_index < total_count && read_index <= total_count
-        terminates by total_count - read_index
-    {
+        terminates by total_count - read_index {
         transition read_index < total_count {
             true -> {
                 let current_entry: ParameterOrder = orders[read_index];
@@ -2409,8 +2386,7 @@ public machine parameter_order_lookup(
         span: u64
     ) -> OptValueOrder
         requires low_index <= orders.length && span <= orders.length - low_index
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2454,8 +2430,7 @@ machine digest32_compare(
         byte_index: u64
     ) -> u8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 let left_byte: u8 = left[byte_index];
@@ -2484,8 +2459,7 @@ machine digest32_is_zero(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match digest[byte_index] != 0u8 {
@@ -2548,8 +2522,7 @@ public machine canonicalize_sealed_index_orders(
         root_index: u64
     )
         requires heap_count <= orders.length && root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             true -> {
@@ -2588,8 +2561,7 @@ public machine canonicalize_sealed_index_orders(
         cursor: u64
     )
         requires heap_count <= orders.length && cursor <= heap_count
-        terminates by cursor
-    {
+        terminates by cursor {
         transition cursor > 0u64 {
             true -> {
                 let next_root: u64 = cursor - 1u64;
@@ -2605,8 +2577,7 @@ public machine canonicalize_sealed_index_orders(
         remaining: u64
     )
         requires remaining <= orders.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 1u64 {
             true -> {
                 let last_index: u64 = remaining - 1u64;
@@ -2653,8 +2624,7 @@ public machine sealed_index_orders_span(
     ) -> u64
         requires low_index <= orders.length && span <= orders.length - low_index
         ensures result <= orders.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2682,8 +2652,7 @@ public machine sealed_index_orders_span(
     ) -> u64
         requires low_index <= orders.length && span <= orders.length - low_index
         ensures result <= orders.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2751,8 +2720,7 @@ public machine verify_proved_ranges_transport_integrity(
         row_index: u64
     ) -> TransportIntegrityCheck
         requires machine_count <= VR_MAX_MACHINES && row_index <= machine_count
-        terminates by machine_count - row_index
-    {
+        terminates by machine_count - row_index {
         transition row_index + 1u64 < machine_count {
             true -> {
                 let first_id: u64 = proved.rows[row_index].machine_id;
@@ -2791,8 +2759,7 @@ public machine verify_proved_ranges_transport_integrity(
         param_index: u64
     ) -> TransportIntegrityCheck
         requires param_count <= VR_MAX_PARAMS && param_index <= param_count
-        terminates by param_count - param_index
-    {
+        terminates by param_count - param_index {
         transition param_index + 1u64 < param_count {
             true -> {
                 let first_val: u64 = ranges.params[param_index].value_id;
@@ -2831,8 +2798,7 @@ public machine verify_proved_ranges_transport_integrity(
         param_index: u64
     ) -> TransportIntegrityCheck
         requires param_count <= VR_MAX_PARAMS && param_index <= param_count
-        terminates by param_count - param_index
-    {
+        terminates by param_count - param_index {
         transition param_index < param_count {
             true -> {
                 let entry: ParamRangeEntry = ranges.params[param_index];
@@ -2858,8 +2824,7 @@ public machine verify_proved_ranges_transport_integrity(
         row_index: u64
     ) -> TransportIntegrityCheck
         requires machine_count <= VR_MAX_MACHINES && row_index <= machine_count
-        terminates by machine_count - row_index
-    {
+        terminates by machine_count - row_index {
         transition row_index < machine_count {
             true -> {
                 let row: MachineRangesRow = proved.rows[row_index];
@@ -2908,8 +2873,7 @@ public machine verify_proved_ranges_transport_integrity(
         order_index: u64
     ) -> TransportIntegrityCheck
         requires sealed_limit <= sealed_orders.length && order_index <= sealed_limit
-        terminates by sealed_limit - order_index
-    {
+        terminates by sealed_limit - order_index {
         transition order_index < sealed_limit {
             true -> {
                 let order: SealedIndexOrder = sealed_orders[order_index];
@@ -2964,8 +2928,7 @@ public machine selected_value_ranges_set(
         entry_index: u64
     )
         requires entry_index <= SEL_VR_MAX_ENTRIES
-        terminates by SEL_VR_MAX_ENTRIES - entry_index
-    {
+        terminates by SEL_VR_MAX_ENTRIES - entry_index {
         transition entry_index < ranges.count && entry_index < SEL_VR_MAX_ENTRIES {
             true -> {
                 match ranges.entries[entry_index].value_id == value_id {
@@ -3001,8 +2964,7 @@ public machine selected_value_ranges_invalidate_val(
         entry_index: u64
     )
         requires entry_index <= SEL_VR_MAX_ENTRIES
-        terminates by SEL_VR_MAX_ENTRIES - entry_index
-    {
+        terminates by SEL_VR_MAX_ENTRIES - entry_index {
         transition entry_index < ranges.count && entry_index < SEL_VR_MAX_ENTRIES {
             true -> {
                 match ranges.entries[entry_index].value_id == value_id {
@@ -3042,8 +3004,7 @@ public machine selected_value_ranges_lookup(
         entry_index: u64
     ) -> OptValueRange
         requires entry_index <= SEL_VR_MAX_ENTRIES
-        terminates by SEL_VR_MAX_ENTRIES - entry_index
-    {
+        terminates by SEL_VR_MAX_ENTRIES - entry_index {
         transition entry_index < ranges.count && entry_index < SEL_VR_MAX_ENTRIES {
             true -> {
                 let entry: ParamRangeEntry = ranges.entries[entry_index];

@@ -42,8 +42,7 @@ public machine write(
     reason: Failure,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     let cursor: u64 = |text|::append_bytes(output, 0, description(reason));
     match reason {
         Failure::StdoutDiffers { offset } -> |text|::append_u64_decimal(output, cursor, offset),

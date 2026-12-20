@@ -8,8 +8,7 @@ machine lower_bound_between(
     requires lower <= upper
     requires upper <= keys.length
     ensures result <= keys.length
-    terminates by upper - lower
-{
+    terminates by upper - lower {
     transition lower < upper {
         false -> lower,
         true -> {
@@ -42,8 +41,7 @@ public machine lower_bound(
     keys: @[u64],
     target: u64
 ) -> u64
-    ensures result <= keys.length
-{
+    ensures result <= keys.length {
     lower_bound_between(keys, target, 0u64, keys.length)
 }
 
@@ -55,8 +53,7 @@ public machine shift_and_insert(
 )
     requires cursor < storage.length
     requires position <= cursor
-    terminates by cursor
-{
+    terminates by cursor {
     transition position < cursor {
         false -> {
             storage[cursor] = value;
@@ -73,8 +70,7 @@ public machine insertion_position(
     keys: @[u64],
     value: u64
 ) -> u64
-    ensures result <= keys.length
-{
+    ensures result <= keys.length {
     transition keys.length == 0u64 {
         true -> 0u64,
         false -> {

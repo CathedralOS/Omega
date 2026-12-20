@@ -44,8 +44,7 @@ machine bounded(
     index: |nat|::Nat
 )
     requires |real|::Positive(input), |real|::Regularity(input), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(first_size(input), ceiling), |nat|::zero())
-    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(|cauchy|::sample(input, next(index)), next(next(ceiling))), |nat|::zero())
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(|cauchy|::sample(input, next(index)), next(next(ceiling))), |nat|::zero()) {
     let first: |rat|::Rat = |cauchy|::sample(input, |nat|::one());
     let value: |rat|::Rat = |cauchy|::sample(input, next(index));
     |real|::positive_at(input, |nat|::one());
@@ -61,8 +60,7 @@ machine widen(
     ceiling: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(size, ceiling), |nat|::zero()), |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(value, |nat|::add(size, |nat|::two())), |nat|::zero())
-    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(value, next(next(ceiling))), |nat|::zero())
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(value, next(next(ceiling))), |nat|::zero()) {
     grow(size, ceiling);
     _ = |metric|::mul_le_mul_right(|nat|::add(size, |nat|::two()), next(next(ceiling)), value.den);
     _ = |metric|::le_trans(magnitude(value), |nat|::mul(|nat|::add(size, |nat|::two()), value.den), |nat|::mul(next(next(ceiling)), value.den));
@@ -73,8 +71,7 @@ machine grow(
     ceiling: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(size, ceiling), |nat|::zero())
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(size, |nat|::two()), next(next(ceiling))), |nat|::zero())
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(size, |nat|::two()), next(next(ceiling))), |nat|::zero()) {
     _ = |metric|::add_le_add_right(size, ceiling, |nat|::two());
     extra_two(ceiling);
     _ = |metric|::le_trans(|nat|::add(size, |nat|::two()), |nat|::add(ceiling, |nat|::two()), next(next(ceiling)));
@@ -84,15 +81,16 @@ machine extra_two(
     value: |nat|::Nat
 )
     terminates by value
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(value, |nat|::two()), next(next(value))), |nat|::zero())
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(value, |nat|::two()), next(next(value))), |nat|::zero()) {
     transition value {
         |nat|::Nat::Zero -> base(),
         |nat|::Nat::Succ { prev } -> step(prev)
     }
+
     machine base() {
         _ = |nat|::sub_self(|nat|::two());
     }
+
     machine step(
         previous_value: |nat|::Nat
     ) {
@@ -119,8 +117,7 @@ public machine positive(
     index: |nat|::Nat
 )
     requires |real|::Positive(pair.left), |real|::Positive(pair.right)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), |cauchy|::sample(|sequences|::source(multiplied(pair)), index).den), |nat|::zero())
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), |cauchy|::sample(|sequences|::source(multiplied(pair)), index).den), |nat|::zero()) {
     let position: |nat|::Nat = precision(pair, index);
     |real|::positive_at(pair.left, position);
     |real|::positive_at(pair.right, position);
@@ -145,8 +142,7 @@ public machine regular(
     second: |nat|::Nat
 )
     requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right)
-    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|cauchy|::sample(|sequences|::source(multiplied(pair)), next(first)), |cauchy|::sample(|sequences|::source(multiplied(pair)), next(second)), |nat|::add(next(first), next(second)), |nat|::mul(next(first), next(second))), |nat|::zero())
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|cauchy|::sample(|sequences|::source(multiplied(pair)), next(first)), |cauchy|::sample(|sequences|::source(multiplied(pair)), next(second)), |nat|::add(next(first), next(second)), |nat|::mul(next(first), next(second))), |nat|::zero()) {
     let earlier: |nat|::Nat = previous(pair, first);
     let later: |nat|::Nat = previous(pair, second);
     _ = |metric|::le_max_left(first_size(pair.left), first_size(pair.right));
@@ -175,8 +171,7 @@ public machine valid(
     second: |nat|::Nat
 )
     requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right)
-    ensures |real|::Positive(|sequences|::source(multiplied(pair))), |real|::Regularity(|sequences|::source(multiplied(pair)))
-{
+    ensures |real|::Positive(|sequences|::source(multiplied(pair))), |real|::Regularity(|sequences|::source(multiplied(pair))) {
     positive(pair, first);
     regular(pair, first, second);
 }
@@ -209,8 +204,7 @@ machine enlarge(
     larger: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(original, larger), |nat|::zero()), |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(value, original), |nat|::zero())
-    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(value, larger), |nat|::zero())
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(value, larger), |nat|::zero()) {
     _ = |metric|::mul_le_mul_right(original, larger, value.den);
     _ = |metric|::le_trans(magnitude(value), |nat|::mul(original, value.den), |nat|::mul(larger, value.den));
 }
@@ -221,8 +215,7 @@ public machine related(
     index: |nat|::Nat
 )
     requires |real|::Positive(first.left), |real|::Positive(first.right), |real|::Positive(second.left), |real|::Positive(second.right), |real|::Regularity(first.left), |real|::Regularity(first.right), |real|::Regularity(second.left), |real|::Regularity(second.right), |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(first.left, second.left, common(first, second, index)), |nat|::zero()), |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(first.right, second.right, common(first, second, index)), |nat|::zero())
-    ensures |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(|sequences|::source(multiplied(first)), |sequences|::source(multiplied(second)), next(index)), |nat|::zero())
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(|sequences|::source(multiplied(first)), |sequences|::source(multiplied(second)), next(index)), |nat|::zero()) {
     let start: |nat|::Nat = previous(first, index);
     let middle: |nat|::Nat = before_common(first, second, index);
     let finish: |nat|::Nat = previous(second, index);
@@ -273,8 +266,7 @@ public machine product(
     pair: |sequences|::PackedPair,
     output: |cauchy|::Samples
 ) -> |real|::Real
-    requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right), |proof|::Identity::<|cauchy|::Samples>(output, |sequences|::source(multiplied(pair)))
-{
+    requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right), |proof|::Identity::<|cauchy|::Samples>(output, |sequences|::source(multiplied(pair))) {
     valid(pair, |nat|::zero(), |nat|::zero());
     transition {
         _ -> (|real|::project(output))
@@ -287,8 +279,7 @@ machine maximum_symmetric(
     left: |nat|::Nat,
     right: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|metric|::nat_max(left, right), |metric|::nat_max(right, left))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|metric|::nat_max(left, right), |metric|::nat_max(right, left)) {
     _ = |metric|::le_max_left(left, right);
     _ = |metric|::le_max_right(left, right);
     _ = |metric|::le_max_left(right, left);
@@ -302,8 +293,7 @@ machine same_precision(
     pair: |sequences|::PackedPair,
     index: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(precision(pair, index), precision(|sequences|::swapped(pair), index))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(precision(pair, index), precision(|sequences|::swapped(pair), index)) {
     maximum_symmetric(first_size(pair.left), first_size(pair.right));
 }
 
@@ -314,8 +304,7 @@ machine swapped_samples(
     second: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(first, second)
-    ensures |proof|::Identity::<|rat|::Rat>(|rat|::rat_mul(|cauchy|::sample(left, first), |cauchy|::sample(right, first)), |rat|::rat_mul(|cauchy|::sample(right, second), |cauchy|::sample(left, second)))
-{
+    ensures |proof|::Identity::<|rat|::Rat>(|rat|::rat_mul(|cauchy|::sample(left, first), |cauchy|::sample(right, first)), |rat|::rat_mul(|cauchy|::sample(right, second), |cauchy|::sample(left, second))) {
     |rat|::rat_mul_comm(|cauchy|::sample(left, first), |cauchy|::sample(right, first));
 }
 
@@ -323,8 +312,7 @@ public machine packed_commutative(
     pair: |sequences|::PackedPair,
     index: |nat|::Nat
 )
-    ensures |proof|::Identity::<|rat|::Rat>(|cauchy|::sample(|sequences|::source(multiplied(pair)), index), |cauchy|::sample(|sequences|::source(multiplied(|sequences|::swapped(pair))), index))
-{
+    ensures |proof|::Identity::<|rat|::Rat>(|cauchy|::sample(|sequences|::source(multiplied(pair)), index), |cauchy|::sample(|sequences|::source(multiplied(|sequences|::swapped(pair))), index)) {
     same_precision(pair, index);
     swapped_samples(pair.left, pair.right, precision(pair, index), precision(|sequences|::swapped(pair), index));
 }

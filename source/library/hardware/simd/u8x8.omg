@@ -25,8 +25,7 @@ public machine from_slice(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<u8, 8>
-    requires source.length >= 8u64 && offset <= source.length - 8u64
-{
+    requires source.length >= 8u64 && offset <= source.length - 8u64 {
     let raw: @[u8; 8] = @source[offset..(offset + 8u64)] as @[u8; 8];
     |simd|::Lanes { values: $raw }
 }
@@ -36,8 +35,7 @@ public machine store_slice(
     offset: u64,
     value: @|simd|::Lanes<u8, 8>
 )
-    requires destination.length >= 8u64 && offset <= destination.length - 8u64
-{
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
     let raw: @mutable [u8; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [u8; 8];
     $raw = value.values;
 }

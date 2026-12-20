@@ -8,8 +8,7 @@ public trait CallOperationsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_privileged_and_unprivileged_roundtrip()
     satisfies CallOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
 
     // 1. Privileged MSR entry write (opcode 121 + 8B service + 2B tag 0x0302 + 8B index + 8B target = 27 bytes).
@@ -81,8 +79,7 @@ public machine test_privileged_and_unprivileged_roundtrip()
 
 public machine test_authority_and_descriptor_table_refusals()
     satisfies CallOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 32];
 
     // 1. Service authority mismatch on encode (RDTSC with service) fails fast without mutating buf.

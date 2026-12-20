@@ -355,8 +355,7 @@ machine publish_contracts_step(
 ) -> PublishCatalogResult
     requires contract_count <= contracts.length
     requires idx <= contract_count
-    terminates by contract_count - idx
-{
+    terminates by contract_count - idx {
     match idx < contract_count {
         false -> PublishCatalogResult {
                 status: STATUS_OK,
@@ -455,8 +454,7 @@ machine publish_descriptors_step(
 ) -> PublishCatalogResult
     requires descriptor_count <= descriptors.length
     requires idx <= descriptor_count
-    terminates by descriptor_count - idx
-{
+    terminates by descriptor_count - idx {
     match idx < descriptor_count {
         false ->
             PublishCatalogResult {
@@ -560,8 +558,7 @@ public machine publish_callable_catalog(
     out_descriptors: @mutable [PublishedDescriptorRow]
 ) -> PublishCatalogResult
     requires contract_count <= contracts.length
-    requires descriptor_count <= descriptors.length
-{
+    requires descriptor_count <= descriptors.length {
     match already_published {
         true -> PublishCatalogResult {
                 status: STATUS_CATALOG_ALREADY_PUBLISHED,

@@ -21,8 +21,7 @@ public trait NumericLiteralsTests {
 public data NumLitTestFn = machine(bufs: @mutable NumLitTestBufs) crashes? Trap;
 
 public machine with_numlit_bufs<const Test: NumLitTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: NumLitTestBufs;
     Test(@mutable bufs);
 }
@@ -30,17 +29,17 @@ public machine with_numlit_bufs<const Test: NumLitTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -60,8 +59,7 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -77,8 +75,7 @@ public machine test_integer_literals_and_landed_types(
     bufs: @mutable NumLitTestBufs
 )
     satisfies NumericLiteralsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // LandedIntegerType parsing and membership.
     let n_addr: [u8; 7] = "address";
     let n_u: [u8; 1] = "u";
@@ -172,8 +169,7 @@ public machine test_float_literals_and_evaluated_constants(
     bufs: @mutable NumLitTestBufs
 )
     satisfies NumericLiteralsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Float parsing with suffix & underscore stripping.
     let f1: [u8; 12] = "+1_2.5e-1f32";
     let r1: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f1[..], @mutable bufs.float_buf[..]);

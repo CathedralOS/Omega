@@ -189,8 +189,7 @@ public machine find_slot_by_symbol_loop(
     symbol: u64
 ) -> u64
     requires index <= slots.length
-    terminates by slots.length - index
-{
+    terminates by slots.length - index {
     // Returns slot index, or slots.length if not found.
     match index >= slot_count || index >= slots.length {
         true -> slots.length,
@@ -296,8 +295,7 @@ public machine fill_struct_fields_loop(
     out_terms: @mutable [u64]
 ) -> u64
     requires index <= authored.length
-    terminates by authored.length - index
-{
+    terminates by authored.length - index {
     // Returns 0 = ok, 10 = wrong case/out-of-range, 11 = duplicate field.
     match index >= authored_count || index >= authored.length {
         true -> 0u64,
@@ -326,8 +324,7 @@ public machine count_filled_fields_loop(
     acc: u64
 ) -> u64
     requires index <= filled.length
-    terminates by filled.length - index
-{
+    terminates by filled.length - index {
     match index >= declared_count || index >= filled.length {
         true -> acc,
         false -> {
@@ -382,8 +379,7 @@ public machine applied_table_contains_loop(
     candidate: AppliedOpRecord
 ) -> bool
     requires index <= table.length
-    terminates by table.length - index
-{
+    terminates by table.length - index {
     match index >= count || index >= table.length {
         true -> false,
         false ->
@@ -489,8 +485,7 @@ machine check_remaining_domains_loop(
     requires formal_count <= formals.length
     requires formal_idx <= formal_count
     requires req_idx <= required_params.length
-    terminates by formal_count - formal_idx
-{
+    terminates by formal_count - formal_idx {
     match formal_idx >= formal_count {
         true -> 0u64,
         false ->
@@ -523,8 +518,7 @@ machine collect_supplied_domains_loop(
     requires actual_count <= formals.length
     requires actual_count <= out_supplied_domains.length
     requires index <= actual_count
-    terminates by actual_count - index
-{
+    terminates by actual_count - index {
     match index >= actual_count {
         true -> 0u64,
         false -> {
@@ -638,8 +632,7 @@ machine check_prefix_body_args_loop(
     requires count <= arg_has_result.length
     requires count <= arg_result_types.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index >= count {
         true -> op_ok(),
         false ->

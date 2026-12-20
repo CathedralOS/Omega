@@ -18,8 +18,7 @@ public trait IdentitiesTableTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -27,8 +26,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -42,8 +40,7 @@ public machine table_intern_and_invocation_local_test(
     bufs: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable t: |tbl|::IdentityTable = |tbl|::table_new_portable();
     require_true(|tbl|::index_is_absent(|tbl|::table_index_of(@t, @bufs.buf[..], 0u64)));
 
@@ -85,8 +82,7 @@ public machine nominal_identity_cross_table_test(
     bufs: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable caller: |tbl|::IdentityTable = |tbl|::table_new_portable();
     mutable callee: |tbl|::IdentityTable = |tbl|::table_new_portable();
 
@@ -121,8 +117,7 @@ public machine checked_machine_declaration_test(
     bufs: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ta: |tbl|::IdentityTable = |tbl|::table_new_portable();
     mutable tb: |tbl|::IdentityTable = |tbl|::table_new_portable();
 
@@ -142,7 +137,9 @@ public machine checked_machine_declaration_test(
 
     mutable da: |dec|::CheckedMachineDeclaration;
     da.
+
     machine = a_m;
+
     da.state = a_s;
     da.semantic_declaration = a_m;
     da.parameter_types[0u64] = a_s;
@@ -153,7 +150,9 @@ public machine checked_machine_declaration_test(
 
     mutable db: |dec|::CheckedMachineDeclaration;
     db.
+
     machine = b_m;
+
     db.state = b_s;
     db.semantic_declaration = b_m;
     db.parameter_types[0u64] = b_s;
@@ -199,8 +198,7 @@ public machine test_wired_identities_table_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ta: |tbl|::IdentityTable = |ep|::identities_table_new_portable();
     mutable tb: |tbl|::IdentityTable = |ep|::identities_table_new_portable();
     let ra: |tbl|::InternResult = |tbl|::table_intern(@mutable ta, "alpha", 5u64);
@@ -235,8 +233,7 @@ machine fill_label_10(
     id: u64
 )
     requires buf.length >= 10u64
-    reaches none
-{
+    reaches none {
     buf[0u64] = prefix;
     buf[1u64] = 95u8;
     buf[2u64] = 105u8;
@@ -262,8 +259,7 @@ machine intern_many_portable_loop(
     requires scratch.length >= 10u64
     requires idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -295,8 +291,7 @@ machine intern_many_local_loop(
     requires scratch.length >= 10u64
     requires idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -321,8 +316,7 @@ machine fill_params_pair_loop(
 )
     requires idx <= 8u64 && params_a.length >= 8u64 && params_b.length >= 8u64
     reaches none
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     transition idx == 8u64 {
         true -> {},
         false -> {
@@ -339,8 +333,7 @@ public machine test_identities_table_unbounded_slices(
     bufs: @mutable TestBufs
 )
     satisfies IdentitiesTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: SliceTableBufs;
     // Empty slice capacity fails closed on init.
     require_true(|ep|::identities_table_init_portable_slice(@mutable st.hdr_a, @mutable st.starts_a[0u64..0u64], @mutable st.lens_a[..]) == |tbl|::INTERN_ERR_CAPACITY);
@@ -481,7 +474,9 @@ public machine test_identities_table_unbounded_slices(
     fill_params_pair_loop(@mutable st.params_a[..], @mutable st.params_b[..], 0u64);
     mutable da: |dec|::CheckedMachineDeclaration;
     da.
+
     machine = 40u32;
+
     da.state = 20u32;
     da.semantic_declaration = 1u32;
     da.callable = 10u32;
@@ -490,7 +485,9 @@ public machine test_identities_table_unbounded_slices(
 
     mutable db: |dec|::CheckedMachineDeclaration;
     db.
+
     machine = 21u32;
+
     db.state = 1u32;
     db.semantic_declaration = 20u32;
     db.callable = 11u32;

@@ -37,8 +37,7 @@ public trait PublicationTests {
 public data PublicationTestFn = machine(bufs: @mutable PublicationTestBufs) crashes? Trap;
 
 public machine with_publication_bufs<const Test: PublicationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PublicationTestBufs;
     Test(@mutable bufs);
 }
@@ -46,17 +45,17 @@ public machine with_publication_bufs<const Test: PublicationTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -76,8 +75,7 @@ machine bytes_eq_slice(
         byte_index: u64
     ) -> bool
         requires byte_index <= left_bytes.length && left_bytes.length == right_bytes.length
-        terminates by left_bytes.length - byte_index
-    {
+        terminates by left_bytes.length - byte_index {
         transition byte_index < left_bytes.length {
             true ->
                 match left_bytes[byte_index] == right_bytes[byte_index] {
@@ -94,8 +92,7 @@ public machine test_provenance_replay(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
     |rw|::rw_init(@mutable bufs.writer, limits);
     require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], 257).code == |rlim|::REC_OK);
@@ -116,8 +113,7 @@ public machine test_provenance_replay(
         remaining: u64,
         callers: bool
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             |rw|::rw_write_nonzero_u64(writer, bytes, 258 -% remaining).code != |rlim|::REC_OK -> false,
@@ -144,8 +140,7 @@ public machine test_provenance_replay_validation(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // A source span ending at 131 exercises the multibyte varint path.
     let valid: @[u8] = "\x01\x01\0\0\0\0\0\0\0\x01\x61\x01\x01\x02\x83\x01\0";
     check(bufs, valid, |rlim|::REC_OK);
@@ -164,8 +159,7 @@ public machine test_provenance_replay_validation(
         input: @[u8],
         expected: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
         require_true(|rr|::rr_init(@mutable scratch.reader, input.length, limits).code == |rlim|::REC_OK);
         |rw|::rw_init(@mutable scratch.writer, limits);
@@ -178,8 +172,7 @@ public machine test_package_custody_record(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust codegen_heavy entry owner with empty provenance and calling lists.
     let bytes: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0";
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
@@ -202,8 +195,7 @@ public machine test_machine_provenance_root_attribution_and_wire(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
     let root_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(7u64), |st|::span_new(10u64, 42u64));
     |mp|::prov_init(@mutable bufs.prov_a);
@@ -302,8 +294,7 @@ public machine test_published_entry_wire_and_validation(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
     |pe|::pub_init(@mutable bufs.pub_a, false);
 
@@ -466,8 +457,7 @@ machine make_digest(
         byte_index: u64
     )
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 digest_bytes[byte_index] = fill_byte;
@@ -482,8 +472,7 @@ public machine test_checked_program_entry_receipt_roundtrip(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sig: [u8; 32] = make_digest(3u8);
     let fp: [u8; 32] = make_digest(9u8);
     let mname: [u8; 4] = "main";
@@ -510,8 +499,7 @@ public machine test_rust_named_machine_declaration(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The 21 declaration bytes from Rust `psi inspect --machine tick --output tick.psi main.omg`
     // for `machine tick(x: u32) -> u32 { x +% 1u32 }` in a package.
     let bytes: [u8; 21] = [
@@ -553,8 +541,7 @@ public machine test_machine_provenance_dense_and_tail_append_fast_paths(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
     |mp|::prov_init(@mutable bufs.prov_a);
     let n1: [u8; 2] = "m1";
@@ -668,8 +655,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
     let machine_name: [u8; 12] = "hosted_entry";
     let location_path: [u8; 7] = "src.omg";
@@ -740,8 +726,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         machine_count: u64
     ) -> bool
         requires machine_index <= machine_count && machine_count <= 256u64
-        terminates by machine_count - machine_index
-    {
+        terminates by machine_count - machine_index {
         transition machine_index < machine_count {
             true ->
                 match |mp|::prov_name(provenance, machine_index + 1u64, name, false, span) {
@@ -758,8 +743,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         caller_count: u64
     ) -> bool
         requires caller_index <= caller_count && caller_count <= 256u64
-        terminates by caller_count - caller_index
-    {
+        terminates by caller_count - caller_index {
         transition caller_index < caller_count {
             true ->
                 match |mp|::prov_record_caller(provenance, caller_index + 2u64, caller_index + 1u64) {
@@ -777,8 +761,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         row_count: u64
     ) -> bool
         requires row_index <= row_count && row_count <= 256u64
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             true -> {
                 let declaration: u32 = (row_index + 1u64) as u32;
@@ -812,8 +795,7 @@ public machine test_wired_all_publication_entrypoints(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z: [u8; 32] = |pe|::zero_digest();
     require_true(|entry|::publication_receipt_new(z, "entry", 1u32, z, 7u64, @mutable bufs.receipt_a));
     require_true(bufs.receipt_a.terminal_entry == 7u64);
@@ -829,8 +811,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |pe|::pub_init(@mutable bufs.pub_a, false);
     let path_bytes: [u8; 9] = "pkg/a.omg";
     let target_bytes: [u8; 11] = "macos_arm64";
@@ -885,8 +866,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         row_count: u64
     ) -> bool
         requires row_index <= row_count && row_count <= 96u64
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             false -> true,
             true -> {
@@ -930,8 +910,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         count: u64
     ) -> bool
         requires index <= count && count <= 64u64
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> true,
             true -> {
@@ -958,8 +937,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         count: u64
     ) -> bool
         requires index <= count && count <= 32u64
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> true,
             true -> {
@@ -999,8 +977,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
     )
         requires index <= count && count <= 96u64
         terminates by count - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < count {
             false -> {},
             true -> {
@@ -1021,8 +998,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
     )
         requires index <= count && count <= 32u64
         terminates by count - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < count {
             false -> {},
             true -> {
@@ -1051,8 +1027,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
     )
         requires index <= count && count <= 64u64 && base <= |pe|::PUB_MAX_RELOCS && count <= |pe|::PUB_MAX_RELOCS - base
         terminates by count - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < count {
             false -> {},
             true -> {

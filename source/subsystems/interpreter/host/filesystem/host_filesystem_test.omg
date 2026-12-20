@@ -15,8 +15,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine require_true(
 
 public machine test_filesystem_context_policy_and_services()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unprovided: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_UNPROVIDED, false);
     require_true(!unprovided.supplied && !|fs_core|::is_context_confined(unprovided));
     require_true(|fs_core|::check_process_namespace(unprovided) == |fs_core|::NAMESPACE_STATUS_UNSUPPLIED);
@@ -64,8 +62,7 @@ public machine test_filesystem_context_policy_and_services()
 
 public machine test_guest_descriptor_table_and_libc_translation()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|fs_core|::GuestDescriptorSlot; 8];
     let state_0: |fs_core|::GuestDescriptorTableState = |fs_core|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
 
@@ -251,8 +248,7 @@ public machine test_guest_descriptor_table_and_libc_translation()
 
 public machine test_formal_signature_matching_and_mask()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let signed_i32: |fs_core|::ScalarParameterInfo = |fs_core|::ScalarParameterInfo {
         is_integer: true,
         has_known_width: true,
@@ -323,8 +319,7 @@ public machine test_formal_signature_matching_and_mask()
 
 public machine test_linux_syscalls_and_import_admission()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify x64 and arm64 syscall tables match 1:1.
     require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_LINUX_X64, 257i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
     require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_LINUX_ARM64, 56i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
@@ -403,8 +398,7 @@ public machine test_linux_syscalls_and_import_admission()
 
 public machine test_private_posix_and_darwin_mapped()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let priv_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
     let libc_name: [u8; 9] = "libc.so.6";
     let sym_errno_loc: [u8; 16] = "__errno_location";
@@ -506,8 +500,7 @@ public machine test_private_posix_and_darwin_mapped()
 
 public machine test_windows_contracts_handles_and_mapped()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Direct Windows host matching (positive & negative twins from windows.rs tests).
     require_true(|win_contracts|::matching_windows_host(|fs_core|::TARGET_WINDOWS_X64, |fs_core|::TARGET_WINDOWS_X64));
     require_true(|win_contracts|::matching_windows_host(|fs_core|::TARGET_WINDOWS_ARM64, |fs_core|::TARGET_WINDOWS_ARM64));
@@ -717,8 +710,7 @@ public machine test_windows_contracts_handles_and_mapped()
 
 public machine test_confined_mapped_posix_admission_and_errno_cell()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let priv_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
     let mapped_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_MAPPED, false);
     let unprovided_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_UNPROVIDED, false);
@@ -876,8 +868,7 @@ public machine test_confined_mapped_posix_admission_and_errno_cell()
 
 public machine test_wired_all_filesystem_entrypoints()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let policy: |fs_core|::FilesystemContextPolicy = |fs_ep|::fs_new_context_policy(|fs_core|::DELEGATION_MAPPED, true);
     require_true(|fs_ep|::fs_is_context_confined(policy));
     let darwin_ok: |fs_darwin|::DarwinMappedOutcome = |fs_ep|::fs_finish_darwin_mapped_result(true, 7i64, 0i32);

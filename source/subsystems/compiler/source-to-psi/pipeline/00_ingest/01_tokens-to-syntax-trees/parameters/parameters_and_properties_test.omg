@@ -14,8 +14,7 @@ public trait Stage01ParametersAndPropertiesTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 
 public machine test_type_property_brackets_and_multiplicity()
     satisfies Stage01ParametersAndPropertiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let copy_word: [u8; 4] = [99u8, 111u8, 112u8, 121u8];
     let linear_word: [u8; 6] = [108u8, 105u8, 110u8, 101u8, 97u8, 114u8];
     let zero_init_word: [u8; 9] = [122u8, 101u8, 114u8, 111u8, 95u8, 105u8, 110u8, 105u8, 116u8];
@@ -53,8 +51,7 @@ public machine test_type_property_brackets_and_multiplicity()
 
 public machine test_structural_contracts()
     satisfies Stage01ParametersAndPropertiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|type_and_binding_properties|::validate_structural_machine_contract(64u64, false) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_STACK_FORBIDDEN);
     assert_true(|type_and_binding_properties|::validate_structural_machine_contract(0u64, true) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_INSTALLATION_BOUND_FORBIDDEN);
     assert_true(|type_and_binding_properties|::validate_structural_machine_contract(0u64, false) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_OK);
@@ -62,8 +59,7 @@ public machine test_structural_contracts()
 
 public machine test_wired_all_parameters_entrypoints()
     satisfies Stage01ParametersAndPropertiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entrypoints|::parameters_validate_structural_machine_contract(0u64, false) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_OK);
     assert_true(|entrypoints|::parameters_apply_multiplicity_property(
         |type_and_binding_properties|::MULTIPLICITY_UNSET,

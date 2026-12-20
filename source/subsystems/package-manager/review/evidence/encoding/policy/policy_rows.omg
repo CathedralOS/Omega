@@ -51,8 +51,7 @@ public data PackagePolicyRow [copy] {
 public machine row_kind_requires_runtime_consent(
     kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     kind == ROW_KIND_TERMINAL_PERMISSION || kind == ROW_KIND_COMPONENT_ASSUMPTION
 }
 
@@ -61,16 +60,14 @@ public machine row_kind_retained_in_acceptance(
     kind: u8,
     initial: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     initial || kind == ROW_KIND_DOMAIN_ISSUANCE
 }
 
 public machine row_kind_audit_recommended_on_change(
     kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     match kind {
         13u8 -> true,
         14u8 -> true,
@@ -91,8 +88,7 @@ public machine row_kind_audit_recommended_on_change(
 public machine row_kind_name(
     kind: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match kind {
         0u8 -> "header",
         1u8 -> "public_trait",

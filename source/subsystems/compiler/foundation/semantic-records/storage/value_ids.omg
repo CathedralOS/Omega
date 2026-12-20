@@ -241,8 +241,7 @@ public machine full_prop_push_nary_into(
         offset: u64
     )
         requires base <= out.length && offset <= source.length && source.length <= out.length - base
-        terminates by source.length - offset
-    {
+        terminates by source.length - offset {
         match offset < source.length {
             false -> done(),
             true -> {
@@ -250,6 +249,7 @@ public machine full_prop_push_nary_into(
                 copy_members(out, source, base, offset + 1u64)
             }
         }
+
         machine done() {
         }
     }
@@ -303,8 +303,7 @@ public machine full_prop_push_decl_identity_into(
         offset: u64
     )
         requires base <= out.length && offset <= source.length && source.length <= out.length - base
-        terminates by source.length - offset
-    {
+        terminates by source.length - offset {
         match offset < source.length {
             false -> done(),
             true -> {
@@ -312,6 +311,7 @@ public machine full_prop_push_decl_identity_into(
                 copy_refs(out, source, base, offset + 1u64)
             }
         }
+
         machine done() {
         }
     }
@@ -355,8 +355,7 @@ public machine value_set_contains_slice(
         limit: u64
     ) -> bool
         requires entry_index <= limit && limit <= ids.length
-        terminates by limit - entry_index
-    {
+        terminates by limit - entry_index {
         match entry_index < limit {
             false -> false,
             true ->
@@ -425,8 +424,7 @@ public machine value_set_union_slice_into(
         limit: u64
     ) -> bool
         requires entry_index <= limit && limit <= other_ids.length
-        terminates by limit - entry_index
-    {
+        terminates by limit - entry_index {
         match entry_index < limit {
             false -> true,
             true ->
@@ -466,8 +464,7 @@ public machine remap_table_insert_into(
         limit: u64
     ) -> bool
         requires entry_index <= limit && limit <= entries.length
-        terminates by limit - entry_index
-    {
+        terminates by limit - entry_index {
         match entry_index < limit {
             true ->
                 match entries[entry_index].old_id == old_id {
@@ -531,8 +528,7 @@ public machine remap_table_try_apply_slice(
         limit: u64
     ) -> u64
         requires entry_index <= limit && limit <= entries.length
-        terminates by limit - entry_index
-    {
+        terminates by limit - entry_index {
         match entry_index < limit {
             false -> value_id,
             true ->
@@ -587,8 +583,7 @@ machine prop_child_span_valid_slice(
     prop_children_len: u64,
     prop_idx: u64
 ) -> PropChildSpan
-    requires prop_idx < prop_nodes.length
-{
+    requires prop_idx < prop_nodes.length {
     let start: u16 = prop_nodes[prop_idx].child_start;
     let len: u16 = prop_nodes[prop_idx].child_len;
     let start_u64: u64 = start as u64;
@@ -610,8 +605,7 @@ machine push_pending_slice(
     stack_len: u64,
     item: WalkPendingItem
 ) -> u64
-    ensures result <= pending.length
-{
+    ensures result <= pending.length {
     match stack_len < pending.length {
         true -> {
             pending[stack_len] = item;
@@ -794,8 +788,7 @@ machine run_occurrence_walk_into(
         remaining_steps: u64
     ) -> WalkResult
         requires stack_len <= pending.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match counts.overflowed {
             true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, counts),
             false ->
@@ -892,8 +885,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < pending.length
-    {
+        requires stack_len < pending.length {
         let cursor: u64 = item.list_cursor as u64;
         let end: u64 = item.list_end as u64;
         match cursor < end {
@@ -996,8 +988,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < pending.length
-    {
+        requires stack_len < pending.length {
         match item.kind {
             0u8 ->
                 step_prop(
@@ -1093,8 +1084,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < pending.length
-    {
+        requires stack_len < pending.length {
         match prop_idx >= prop_nodes.length {
             true ->
                 walk_loop(
@@ -1166,8 +1156,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires prop_idx < prop_nodes.length && stack_len < pending.length
-    {
+        requires prop_idx < prop_nodes.length && stack_len < pending.length {
         let kind: u8 = prop_nodes[prop_idx].kind;
         let left_node: u16 = prop_nodes[prop_idx].left_node;
         let right_node: u16 = prop_nodes[prop_idx].right_node;
@@ -1699,8 +1688,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires prop_idx < prop_nodes.length && stack_len < pending.length
-    {
+        requires prop_idx < prop_nodes.length && stack_len < pending.length {
         let span: PropChildSpan = prop_child_span_valid_slice(prop_nodes, prop_children.length, prop_idx);
         match span.ok {
             false -> {
@@ -1766,8 +1754,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < pending.length
-    {
+        requires stack_len < pending.length {
         let next_len: u64 = push_pending_slice(
             pending,
             counts,
@@ -1824,8 +1811,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < pending.length
-    {
+        requires stack_len < pending.length {
         let next_len: u64 = push_pending_slice(
             pending,
             counts,
@@ -1883,8 +1869,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < pending.length
-    {
+        requires stack_len < pending.length {
         let after_right: u64 = push_pending_slice(
             pending,
             counts,
@@ -1953,8 +1938,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < pending.length
-    {
+        requires stack_len < pending.length {
         let after_right: u64 = push_pending_slice(
             pending,
             counts,
@@ -2022,8 +2006,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires prop_idx < prop_nodes.length && stack_len < pending.length
-    {
+        requires prop_idx < prop_nodes.length && stack_len < pending.length {
         let next_complete: bool = complete && !prop_nodes[prop_idx].has_opaque_operand;
         let start: u64 = prop_nodes[prop_idx].child_start as u64;
         let count: u64 = prop_nodes[prop_idx].child_len as u64;
@@ -2061,8 +2044,7 @@ machine run_occurrence_walk_into(
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= pending.length
         ensures result <= pending.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -2111,8 +2093,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires math_idx <= 65535u64 && stack_len < pending.length
-    {
+        requires math_idx <= 65535u64 && stack_len < pending.length {
         match math_idx >= math_nodes.length {
             true ->
                 walk_loop(
@@ -2184,8 +2165,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires math_idx < math_nodes.length && math_idx <= 65535u64 && stack_len < pending.length
-    {
+        requires math_idx < math_nodes.length && math_idx <= 65535u64 && stack_len < pending.length {
         record_math_node_slice(visited_maths, counts, math_idx as u16);
         let kind: u8 = math_nodes[math_idx].kind;
         match kind {
@@ -2350,8 +2330,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires scalar_idx <= 65535u64 && stack_len < pending.length
-    {
+        requires scalar_idx <= 65535u64 && stack_len < pending.length {
         match scalar_idx >= scalar_nodes.length {
             true ->
                 walk_loop(
@@ -2423,8 +2402,7 @@ machine run_occurrence_walk_into(
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires scalar_idx < scalar_nodes.length && scalar_idx <= 65535u64 && stack_len < pending.length
-    {
+        requires scalar_idx < scalar_nodes.length && scalar_idx <= 65535u64 && stack_len < pending.length {
         record_scalar_node_slice(visited_scalars, counts, scalar_idx as u16);
         let kind: u8 = scalar_nodes[scalar_idx].kind;
         match kind == |scalar_terms|::SCALAR_KIND_VALUE {
@@ -2660,8 +2638,7 @@ machine run_occurrence_walk_into(
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= pending.length
         ensures result <= pending.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -2698,8 +2675,7 @@ machine run_occurrence_walk_into(
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= pending.length
         ensures result <= pending.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -2735,8 +2711,7 @@ machine clamp_u64(
     v: u64,
     cap: u64
 ) -> u64
-    ensures result <= cap
-{
+    ensures result <= cap {
     match v <= cap {
         true -> v,
         false -> cap
@@ -3032,8 +3007,7 @@ public machine collect_visited_value_set_into(
         limit: u64
     ) -> bool
         requires entry_index <= limit && limit <= visited_values.length
-        terminates by limit - entry_index
-    {
+        terminates by limit - entry_index {
         match entry_index < limit {
             false -> true,
             true ->
@@ -3066,8 +3040,7 @@ public machine remap_scalar_nodes_value_ids_into(
     use_offset: bool,
     add_offset: u64
 ) -> u64
-    ensures result <= nodes.length
-{
+    ensures result <= nodes.length {
     scan(nodes, entries, entry_len, use_offset, add_offset, 0u64, 0u64)
 
     machine scan(
@@ -3081,8 +3054,7 @@ public machine remap_scalar_nodes_value_ids_into(
     ) -> u64
         requires node_index <= nodes.length && count <= node_index
         ensures result <= nodes.length
-        terminates by nodes.length - node_index
-    {
+        terminates by nodes.length - node_index {
         match node_index < nodes.length {
             false -> count,
             true ->
@@ -3103,8 +3075,7 @@ public machine remap_scalar_arena_value_ids(
     scalars: @mutable |scalar_terms|::FullScalarArena,
     table: @ValueIdRemapTable
 ) -> u64
-    ensures result <= |scalar_terms|::MAX_FULL_SCALAR_NODES
-{
+    ensures result <= |scalar_terms|::MAX_FULL_SCALAR_NODES {
     let limit: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
     remap_scalar_nodes_value_ids_into(@mutable scalars.nodes[0u64..limit], @table.entries[..], table.len, table.use_offset, table.add_offset)
 }
@@ -3117,8 +3088,7 @@ public machine remap_math_nodes_value_ids_into(
     use_offset: bool,
     add_offset: u64
 ) -> u64
-    ensures result <= nodes.length
-{
+    ensures result <= nodes.length {
     scan(nodes, entries, entry_len, use_offset, add_offset, 0u64, 0u64)
 
     machine scan(
@@ -3132,8 +3102,7 @@ public machine remap_math_nodes_value_ids_into(
     ) -> u64
         requires node_index <= nodes.length && count <= node_index
         ensures result <= nodes.length
-        terminates by nodes.length - node_index
-    {
+        terminates by nodes.length - node_index {
         match node_index < nodes.length {
             false -> count,
             true ->
@@ -3154,8 +3123,7 @@ public machine remap_math_arena_value_ids(
     maths: @mutable |scalar_terms|::MathArena,
     table: @ValueIdRemapTable
 ) -> u64
-    ensures result <= |scalar_terms|::MAX_MATH_NODES
-{
+    ensures result <= |scalar_terms|::MAX_MATH_NODES {
     let limit: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
     remap_math_nodes_value_ids_into(@mutable maths.nodes[0u64..limit], @table.entries[..], table.len, table.use_offset, table.add_offset)
 }
@@ -3190,8 +3158,7 @@ public machine remap_prop_arenas_value_ids(
         limit: u64
     )
         requires prop_index <= limit && limit <= MAX_FULL_PROP_NODES
-        terminates by limit - prop_index
-    {
+        terminates by limit - prop_index {
         match prop_index < limit {
             false -> done(),
             true -> {
@@ -3231,6 +3198,7 @@ public machine remap_prop_arenas_value_ids(
                 canonicalize_props(props, maths, scalars, expr_scratch, math_scratch, prop_index + 1u64, limit)
             }
         }
+
         machine done() {
         }
     }

@@ -101,8 +101,7 @@ machine same_rank_stack_loop(
     budget: u64,
     remaining_steps: u64
 ) -> SameRankResult
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match top == 0u64 {
         true -> SameRankResult { equal: true, remaining_budget: budget },
         false ->
@@ -261,8 +260,7 @@ machine check_rank_carriers_loop(
     pos: u64
 ) -> bool
     requires pos <= before.length
-    terminates by before.length - pos
-{
+    terminates by before.length - pos {
     match (pos < count) && (pos < before.length) && (pos < after.length) {
         false -> true,
         true ->
@@ -332,8 +330,7 @@ machine in_head_members(
     pos: u64
 ) -> bool
     requires pos <= heads.length
-    terminates by heads.length - pos
-{
+    terminates by heads.length - pos {
     match (pos < head_count) && (pos < heads.length) {
         false -> false,
         true ->
@@ -412,8 +409,7 @@ machine any_block_has_rank(
     pos: u64
 ) -> bool
     requires pos <= block_ranks.length
-    terminates by block_ranks.length - pos
-{
+    terminates by block_ranks.length - pos {
     match (pos < block_count) && (pos < block_ranks.length) {
         false -> false,
         true ->
@@ -431,8 +427,7 @@ machine find_head_member(
     pos: u64
 ) -> LookupResult
     requires pos <= heads.length
-    terminates by heads.length - pos
-{
+    terminates by heads.length - pos {
     match (pos < head_count) && (pos < heads.length) {
         false -> LookupResult {
                 found: false,
@@ -459,8 +454,7 @@ machine find_transfer(
     pos: u64
 ) -> LookupResult
     requires pos <= transfers.length
-    terminates by transfers.length - pos
-{
+    terminates by transfers.length - pos {
     match (pos < transfer_count) && (pos < transfers.length) {
         false -> LookupResult {
                 found: false,
@@ -496,8 +490,7 @@ machine publish_edges_loop(
     stack_right: @mutable [u64]
 ) -> PublishRankingSummary
     requires pos <= edges.length
-    terminates by edges.length - pos
-{
+    terminates by edges.length - pos {
     match (pos < edge_count) && (pos < edges.length) && (strict_edges < 1000u64) && (preserving_edges < 1000u64) && (same_comp_calls < 1000u64) {
         false ->
             PublishRankingSummary {

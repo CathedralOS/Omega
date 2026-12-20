@@ -8,25 +8,24 @@ public trait BorrowedResultLeavesTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_borrowed_leaves_arrays_retainers_and_cycles()
     satisfies BorrowedResultLeavesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types:
     // 1: Plain scalar
     // 2: Reference(&mutable 1)
@@ -276,8 +275,7 @@ public machine test_borrowed_leaves_arrays_retainers_and_cycles()
 
 public machine test_reference_inventory_hidden_and_shared_open_arrays()
     satisfies BorrowedResultLeavesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types:
     // 1: Reference(&shared)
     // 2: Open FixedArray(elem=1) -> unknown_contents when shared_input=true, refused when shared_input=false
@@ -690,8 +688,7 @@ machine fill_dirty_ancestors(
     dirty_value: u8
 )
     requires mark_cursor <= marks.length
-    terminates by marks.length - mark_cursor
-{
+    terminates by marks.length - mark_cursor {
     transition mark_cursor == marks.length {
         true -> {},
         false -> {
@@ -711,8 +708,7 @@ machine build_deep_record_chain(
     requires chain_len <= types.length
     requires chain_len <= fields.length
     requires chain_len <= 1000u64
-    terminates by chain_len - type_cursor
-{
+    terminates by chain_len - type_cursor {
     transition type_cursor == chain_len {
         true -> {},
         false -> {
@@ -747,8 +743,7 @@ machine build_deep_record_chain(
 
 public machine test_borrowed_result_leaves_and_inventory_unbounded_scratch()
     satisfies BorrowedResultLeavesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: DeepBorrowedLeavesScratch = DeepBorrowedLeavesScratch { .. };
     let empty_cases: [|brl|::CaseDeclRow; 0] = [];
 

@@ -18,8 +18,7 @@ public machine candidates(
 )
     requires 2 <= rows.length
     requires i <= |symbols|::MAX_SYMBOLS
-    terminates by |symbols|::MAX_SYMBOLS - i
-{
+    terminates by |symbols|::MAX_SYMBOLS - i {
     transition {
         i >= (product.symbol_count as u64) || i == |symbols|::MAX_SYMBOLS || rows[1].in_scope -> {},
         _ -> {

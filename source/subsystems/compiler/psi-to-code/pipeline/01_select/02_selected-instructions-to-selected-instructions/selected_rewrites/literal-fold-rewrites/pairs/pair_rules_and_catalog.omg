@@ -390,8 +390,7 @@ machine admits_consumer_ops_loop(
     idx: u64
 ) -> bool
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition idx < ops.length {
         false -> true,
         true -> {
@@ -800,8 +799,7 @@ machine emit_sat_add_zero_loop(
     idx: u64
 ) -> CollectRulesResult
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     transition idx < 8u64 {
         false -> cur,
         true -> {
@@ -863,8 +861,7 @@ machine emit_sat_sub_zero_loop(
     idx: u64
 ) -> CollectRulesResult
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     transition idx < 8u64 {
         false -> cur,
         true -> {
@@ -910,8 +907,7 @@ machine emit_sat_div_loop(
     idx: u64
 ) -> CollectRulesResult
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     transition idx < 8u64 {
         false -> cur,
         true -> {
@@ -972,8 +968,7 @@ machine emit_unsigned_sat_const_loop(
     idx: u64
 ) -> CollectRulesResult
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     transition idx < 4u64 {
         false -> cur,
         true -> {
@@ -1697,8 +1692,7 @@ machine collect_catalog_loop(
     cur: CollectRulesResult
 ) -> CollectRulesResult
     requires row_idx <= CATALOG_LEN
-    terminates by CATALOG_LEN - row_idx
-{
+    terminates by CATALOG_LEN - row_idx {
     transition row_idx < CATALOG_LEN {
         false -> cur,
         true -> {

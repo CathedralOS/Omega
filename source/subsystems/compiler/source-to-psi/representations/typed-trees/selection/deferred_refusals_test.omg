@@ -12,8 +12,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -39,8 +38,7 @@ machine count_violation_kinds(
     count: u64
 ) -> u64
     requires kind <= |refusals|::REQ_KIND_COUNT, count <= 23u64
-    terminates by |refusals|::REQ_KIND_COUNT - kind
-{
+    terminates by |refusals|::REQ_KIND_COUNT - kind {
     transition kind < |refusals|::REQ_KIND_COUNT && count < 23u64 {
         false -> count,
         true -> {
@@ -55,8 +53,7 @@ machine count_violation_kinds(
 
 public machine test_deferred_refusals_violation_priority()
     satisfies DeferredRefusalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(count_violation_kinds(0u8, 0u64) == 7u64);
     let machine_owner: |storage|::SymbolHandle = symbol(1u32);
     let state: |storage|::SymbolHandle = symbol(2u32);
@@ -143,8 +140,7 @@ machine record_reverse(
     remaining: u64
 ) -> bool
     requires remaining <= 70u64 && remaining <= symbols.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> true,
         true -> {
@@ -160,8 +156,7 @@ machine record_reverse(
 
 public machine test_refusals_keep_the_first_source_and_request_order_across_many_declarations()
     satisfies DeferredRefusalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable symbols: [|storage|::SymbolNode; 70];
     mutable rows: [|refusals|::DeferredRefusal; 73];
     mutable order: [u64; 73];

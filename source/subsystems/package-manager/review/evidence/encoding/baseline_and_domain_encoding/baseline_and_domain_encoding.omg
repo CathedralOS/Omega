@@ -205,16 +205,14 @@ public data DomainUse [copy] {
 public machine wire_slice_new(
     max_bytes: u64
 ) -> WireSliceState
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     WireSliceState { len: 0u64, max_bytes: max_bytes, status: ENC_OK }
 }
 
 public machine wire_buf_new(
     max_bytes: u64
 ) -> WireBuf
-    requires max_bytes <= MAX_WIRE_BYTES
-{
+    requires max_bytes <= MAX_WIRE_BYTES {
     let empty_bytes: [u8; 1024];
     WireBuf {
         bytes: empty_bytes,
@@ -340,8 +338,7 @@ machine wire_slice_push_bytes_loop(
     idx: u64
 )
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx >= src.length || st.status != ENC_OK {
         true -> {},
         false -> {
@@ -445,8 +442,7 @@ machine push_octet_digits(
     octet: u8
 )
     requires out.len <= 16u64
-    ensures out.len <= 16u64
-{
+    ensures out.len <= 16u64 {
     match out.len > 13u64 {
         true -> {},
         false -> {
@@ -489,8 +485,7 @@ machine push_ip_dot(
     out: @mutable Ipv4StackBuf
 )
     requires out.len <= 16u64
-    ensures out.len <= 16u64
-{
+    ensures out.len <= 16u64 {
     match out.len >= 16u64 {
         true -> {},
         false -> {
@@ -504,8 +499,7 @@ machine push_ip_dot(
 public machine format_ipv4_stack(
     octets: [u8; 4]
 ) -> Ipv4StackBuf
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     let zero_ip: [u8; 16];
     mutable out: Ipv4StackBuf = Ipv4StackBuf { bytes: zero_ip, len: 0u64 };
     push_octet_digits(@mutable out, octets[0u64]);
@@ -528,8 +522,7 @@ machine encode_physical_classes_slice_loop(
     prev: u8
 )
     requires idx <= classes.length
-    terminates by classes.length - idx
-{
+    terminates by classes.length - idx {
     transition idx >= classes.length || st.status != ENC_OK {
         true -> {},
         false -> {
@@ -573,8 +566,7 @@ public machine encode_physical_classes(
     classes: [u8; 16],
     count: u64
 )
-    requires count <= 16u64
-{
+    requires count <= 16u64 {
     mutable st: WireSliceState = snapshot_wire_slice(buf);
     encode_physical_classes_slice(@mutable st, @mutable buf.bytes[..], @classes[0u64..count]);
     sync_wire_slice(buf, st);
@@ -629,8 +621,7 @@ machine encode_grants_slice_loop(
     idx: u64
 )
     requires idx <= grants.length
-    terminates by grants.length - idx
-{
+    terminates by grants.length - idx {
     transition idx >= grants.length || st.status != ENC_OK {
         true -> {},
         false -> {
@@ -765,8 +756,7 @@ public machine encode_restricted_build_request(
 )
     requires req.peer_authority_count <= 16u64
     requires req.read_grant_count <= 4u64
-    requires req.write_grant_count <= 4u64
-{
+    requires req.write_grant_count <= 4u64 {
     let header: RestrictedBuildRequestHeader = RestrictedBuildRequestHeader {
         operation_tag: req.operation_tag,
         program_timeout_ms: req.program_timeout_ms,
@@ -858,8 +848,7 @@ machine encode_routes_slice_loop(
     idx: u64
 )
     requires idx <= routes.length
-    terminates by routes.length - idx
-{
+    terminates by routes.length - idx {
     transition idx >= routes.length || st.status != ENC_OK {
         true -> {},
         false -> {
@@ -892,8 +881,7 @@ machine count_restricted_atoms_slice_loop(
 ) -> u64
     requires idx <= atoms.length && acc <= idx
     ensures result <= atoms.length
-    terminates by atoms.length - idx
-{
+    terminates by atoms.length - idx {
     transition idx >= atoms.length {
         true -> acc,
         false -> {
@@ -914,8 +902,7 @@ machine stream_restricted_atoms_slice_loop(
     idx: u64
 )
     requires idx <= atoms.length
-    terminates by atoms.length - idx
-{
+    terminates by atoms.length - idx {
     transition idx >= atoms.length || st.status != ENC_OK {
         true -> {},
         false -> {
@@ -988,8 +975,7 @@ machine flatten_fixed_atoms_loop(
 ) -> bool
     requires atoms.length <= 8u64 && out_atoms.length == 8u64 && out_routes.length == 32u64
     requires idx <= atoms.length && route_cursor <= idx * 4u64
-    terminates by atoms.length - idx
-{
+    terminates by atoms.length - idx {
     transition idx >= atoms.length {
         true -> true,
         false -> {
@@ -1022,8 +1008,7 @@ machine flatten_fixed_atoms_loop(
         j: u64
     )
         requires base <= dst.length && count <= 4u64 && count <= dst.length - base && j <= count
-        terminates by count - j
-    {
+        terminates by count - j {
         transition j >= count {
             true -> {},
             false -> {
@@ -1039,8 +1024,7 @@ public machine encode_domain_issuance_row(
     shape: DomainShape
 )
     requires shape.route_count <= 4u64
-    requires shape.atom_count <= 8u64
-{
+    requires shape.atom_count <= 8u64 {
     mutable st: WireSliceState = snapshot_wire_slice(buf);
     mutable flat_atoms: [DomainRequirementAtomSlice; 8];
     mutable flat_routes: [u64; 32];
@@ -1071,8 +1055,7 @@ machine encode_domain_uses_slice_loop(
     idx: u64
 )
     requires idx <= uses.length
-    terminates by uses.length - idx
-{
+    terminates by uses.length - idx {
     transition idx >= uses.length || st.status != ENC_OK {
         true -> {},
         false -> {
@@ -1118,8 +1101,7 @@ public machine encode_domain_uses(
     uses: [DomainUse; 8],
     count: u64
 )
-    requires count <= 8u64
-{
+    requires count <= 8u64 {
     mutable st: WireSliceState = snapshot_wire_slice(buf);
     encode_domain_uses_slice(@mutable st, @mutable buf.bytes[..], @uses[0u64..count]);
     sync_wire_slice(buf, st);
@@ -1131,8 +1113,7 @@ public machine encode_domain_uses(
 
 public machine required_outputs_new(
 ) -> RequiredOutputsState
-    reaches none
-{
+    reaches none {
     RequiredOutputsState { count: 0u64, byte_len: 0u64, status: ENC_OK }
 }
 
@@ -1144,8 +1125,7 @@ machine copy_bytes_into_flat(
 )
     requires idx <= src.length && dst_start <= dst.length && src.length <= dst.length - dst_start
     reaches none
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -1163,8 +1143,7 @@ public machine required_outputs_push(
     out_ends: @mutable [u64],
     item: @[u8]
 )
-    reaches none
-{
+    reaches none {
     transition pool_state.status != ENC_OK {
         true -> {},
         false -> {
@@ -1192,8 +1171,7 @@ public machine required_outputs_validate(
     ends: @[u64],
     count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition count <= ends.length {
         false -> false,
         true -> check_ends(bytes.length, ends, count, 0u64, 0u64)
@@ -1208,8 +1186,7 @@ public machine required_outputs_validate(
     ) -> bool
         requires count <= ends.length && idx <= count && prev_end <= byte_len
         reaches none
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> true,
             true -> {
@@ -1232,8 +1209,7 @@ public machine required_outputs_range(
     count: u64,
     index: u64
 ) -> RequiredOutputRange
-    reaches none
-{
+    reaches none {
     transition count <= ends.length && index < count {
         false -> RequiredOutputRange { start: 0u64, end: 0u64, valid: false },
         true -> {
@@ -1291,8 +1267,7 @@ public machine encode_required_outputs_slice(
         idx: u64
     )
         requires count <= ends.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count || st.status != ENC_OK {
             true -> {},
             false -> {
@@ -1367,8 +1342,7 @@ machine read_u64_le_checked(
     pos: u64
 ) -> u64
     requires wire.length >= 8u64 && pos <= wire.length - 8u64
-    reaches none
-{
+    reaches none {
     let b0: u64 = wire[pos] as u64;
     let b1: u64 = (wire[pos + 1u64] as u64) << 8u64;
     let b2: u64 = (wire[pos + 2u64] as u64) << 16u64;
@@ -1389,8 +1363,7 @@ public machine decode_required_outputs_slice(
     out_bytes: @mutable [u8],
     out_ends: @mutable [u64]
 ) -> RequiredOutputsDecodeResult
-    reaches none
-{
+    reaches none {
     transition wire.length >= 8u64 && start_pos <= wire.length - 8u64 {
         false -> RequiredOutputsDecodeResult {
                 status: ENC_INVALID,
@@ -1423,8 +1396,7 @@ public machine decode_required_outputs_slice(
     ) -> RequiredOutputsDecodeResult
         requires pos <= wire.length && count <= out_ends.length && idx <= count && byte_len <= out_bytes.length
         reaches none
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> RequiredOutputsDecodeResult {
                     status: ENC_OK,

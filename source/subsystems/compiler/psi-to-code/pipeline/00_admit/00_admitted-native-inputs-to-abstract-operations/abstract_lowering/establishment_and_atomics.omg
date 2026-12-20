@@ -68,8 +68,7 @@ machine find_entry_row(
 ) -> u64
     requires idx <= entry_rows.length
     ensures result <= entry_rows.length
-    terminates by entry_rows.length - idx
-{
+    terminates by entry_rows.length - idx {
     transition idx < entry_rows.length {
         true -> {
             let r: AccessViewInputRow = entry_rows[idx];
@@ -89,8 +88,7 @@ machine match_establishments_loop(
     matched: @mutable [u64]
 ) -> u32
     requires idx <= ests.length && entry_rows.length <= matched.length
-    terminates by ests.length - idx
-{
+    terminates by ests.length - idx {
     transition idx < ests.length {
         true -> {
             let e: AccessViewEstRow = ests[idx];
@@ -121,8 +119,7 @@ machine check_aliases_against_prefix(
     scan: u64
 ) -> bool
     requires cur_slot < entry_rows.length && scan <= cur_slot && entry_rows.length <= matched.length
-    terminates by cur_slot - scan
-{
+    terminates by cur_slot - scan {
     transition scan < cur_slot {
         true -> {
             let prev_idx: u64 = matched[scan];
@@ -148,8 +145,7 @@ machine check_complete_and_aliasing_loop(
     slot: u64
 ) -> u32
     requires slot <= entry_rows.length && entry_rows.length <= matched.length
-    terminates by entry_rows.length - slot
-{
+    terminates by entry_rows.length - slot {
     transition slot < entry_rows.length {
         true -> {
             let est_idx: u64 = matched[slot];
@@ -174,8 +170,7 @@ machine fill_u64_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = value;
@@ -250,8 +245,7 @@ machine fact_seen_earlier(
     scan: u64
 ) -> bool
     requires limit <= facts.length && scan <= limit
-    terminates by limit - scan
-{
+    terminates by limit - scan {
     transition scan < limit {
         true -> {
             let g: ReachingFact = facts[scan];
@@ -272,8 +266,7 @@ machine dedup_and_check_unknown_loop(
     first_op: u32
 ) -> ResidencyEdgeSummary
     requires idx <= facts.length && unique_count <= idx
-    terminates by facts.length - idx
-{
+    terminates by facts.length - idx {
     transition idx < facts.length {
         true -> {
             let f: ReachingFact = facts[idx];

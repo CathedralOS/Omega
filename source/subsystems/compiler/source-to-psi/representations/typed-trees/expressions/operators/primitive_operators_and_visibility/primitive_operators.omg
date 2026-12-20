@@ -144,8 +144,7 @@ machine copy_bytes_loop(
 ) -> u64
     requires written <= out.length
     ensures result <= out.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || src_start >= src.length || written == out.length {
         true -> written,
         false -> {
@@ -161,8 +160,7 @@ machine push_byte(
     byte: u8
 ) -> u64
     requires written <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match written < out.length {
         true -> {
             out[written] = byte;
@@ -183,8 +181,7 @@ machine write_joined_spans_loop(
     requires idx <= spans.length
     requires written <= out.length
     ensures result <= out.length
-    terminates by spans.length - idx
-{
+    terminates by spans.length - idx {
     match idx == spans.length {
         true -> written,
         false -> {
@@ -211,8 +208,7 @@ public machine write_boundary_operator_identity(
     return_span: TextSpan,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     // Prefix: "operator::"
     let prefix: [u8; 10] = [
         111u8,

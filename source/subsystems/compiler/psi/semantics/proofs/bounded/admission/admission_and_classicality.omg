@@ -105,8 +105,7 @@ public machine proof_evidence_worst_foundation(
         worst: u8
     ) -> u8
         requires i <= rules.length
-        terminates by rules.length - i
-    {
+        terminates by rules.length - i {
         transition i < rules.length {
             true -> {
                 let f: u8 = accepted_rule_foundation(rules[i]);
@@ -310,8 +309,7 @@ public machine check_integer_carrier_bound_words(
         position: u64
     ) -> bool
         requires position <= words.length
-        terminates by words.length - position
-    {
+        terminates by words.length - position {
         transition {
             position == words.length -> true,
             words[position] != expected -> false,
@@ -336,8 +334,7 @@ public machine utf8_floor_char_boundary(
     pos: u64
 ) -> u64
     requires pos <= bytes.length
-    ensures result <= pos
-{
+    ensures result <= pos {
     match pos == bytes.length {
         true -> pos,
         _ -> walk_back(bytes, pos)
@@ -349,8 +346,7 @@ public machine utf8_floor_char_boundary(
     ) -> u64
         requires p <= bytes.length
         ensures result <= p
-        terminates by p
-    {
+        terminates by p {
         transition p > 0u64 && p < bytes.length {
             true -> {
                 let b: u8 = bytes[p];
@@ -370,8 +366,7 @@ public machine excerpt_render_bytes(
     src: @[u8],
     dst: @mutable [u8]
 ) -> ExcerptResult
-    requires dst.length >= EXCERPT_LIMIT + 3u64
-{
+    requires dst.length >= EXCERPT_LIMIT + 3u64 {
     match src.length <= EXCERPT_LIMIT {
         true -> {
             copy_n(src, dst, 0u64, src.length);
@@ -394,8 +389,7 @@ public machine excerpt_render_bytes(
         n: u64
     )
         requires n <= src.length && n <= dst.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 dst[i] = src[i];

@@ -8,16 +8,14 @@ public trait ShiftedAluFusionTests {
 public data ShiftedAluFusionTestFn = machine() crashes? Trap;
 
 public machine run_shifted_alu_fusion_test<const Test: ShiftedAluFusionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -100,8 +98,7 @@ machine make_barrier(
 
 public machine test_aarch64_commutative_lhs_and_sub_rhs_fusion()
     satisfies ShiftedAluFusionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable defs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable uses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pinned: [bool; 8] = [false, false, false, false, false, false, false, false];
@@ -161,8 +158,7 @@ public machine test_aarch64_commutative_lhs_and_sub_rhs_fusion()
 
 public machine test_negative_guards_and_barriers()
     satisfies ShiftedAluFusionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable defs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable uses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pinned: [bool; 8] = [false, false, false, false, false, false, false, false];
@@ -318,8 +314,7 @@ public machine test_negative_guards_and_barriers()
 
 public machine test_skips_entry_defined_and_spill_address_shift_destinations()
     satisfies ShiftedAluFusionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable defs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable uses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pinned: [bool; 8] = [false, false, false, false, false, false, false, false];

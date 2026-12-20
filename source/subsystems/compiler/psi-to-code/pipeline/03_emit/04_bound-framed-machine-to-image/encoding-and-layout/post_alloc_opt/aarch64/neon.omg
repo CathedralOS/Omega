@@ -163,8 +163,7 @@ public machine scan_words_lifetime(
     tmp: u32
 ) -> u8
     requires start <= end && end <= words.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start == end {
         true -> LIFE_SKIP,
         false -> {
@@ -211,8 +210,7 @@ public machine vector_unused_in_cfg(
     discard_on_return: bool
 ) -> bool
     requires start_block <
-    blocks.length
-{
+    blocks.length {
     mutable pending: [u64; 32];
     walk_cfg(blocks, words, succs, @mutable pending[..], 0u64, 0u64, 128u64, start_block, start_offset, tmp, discard_on_return, 33u64)
 
@@ -223,8 +221,7 @@ public machine vector_unused_in_cfg(
         target: u64
     ) -> bool
         requires idx <= count && count <= queue.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count {
             true -> false,
             false -> {
@@ -246,8 +243,7 @@ public machine vector_unused_in_cfg(
     ) -> EnqueueRes
         requires s_idx <= s_end && s_end <= succs.length && count <= queue.length
         ensures result.new_count >= count && result.new_count <= queue.length
-        terminates by s_end - s_idx
-    {
+        terminates by s_end - s_idx {
         transition s_idx == s_end {
             true -> EnqueueRes { ok: true, new_count: count },
             false -> {
@@ -290,8 +286,7 @@ public machine vector_unused_in_cfg(
     ) -> bool
         requires block_idx <
         blocks.length && cursor <= count && count <= queue.length
-        terminates by steps
-    {
+        terminates by steps {
         transition steps == 0u64 {
             true -> false,
             false -> {
@@ -426,8 +421,7 @@ public machine fold_shift_add_words(
         disp_mask: u32,
         ret_at_end: bool
     ) -> bool
-        requires start <= ws.length
-    {
+        requires start <= ws.length {
         let end_scan: u64 = match ret_at_end && ws.length > start && ws[ws.length - 1u64] == A64_RET_WORD {
             true -> ws.length - 1u64,
             false -> ws.length
@@ -445,8 +439,7 @@ public machine fold_shift_add_words(
         changed: bool
     ) -> bool
         requires idx >= 1u64 && idx <= ws.length
-        terminates by ws.length - idx
-    {
+        terminates by ws.length - idx {
         transition idx >= ws.length {
             true -> changed,
             false -> {

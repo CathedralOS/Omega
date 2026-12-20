@@ -123,8 +123,7 @@ machine span_nodes_valid_loop(
     seen_mask: u64
 ) -> bool
     requires cursor <= end_index && end_index <= nodes.length
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     match cursor < end_index {
         false -> true,
         true -> {
@@ -151,8 +150,7 @@ machine count_combinations_loop(
 ) -> OracleCountResult
     requires order_index <= topological_order.length
     requires running_product <= DAG_ORACLE_MAX_COMBINATIONS
-    terminates by topological_order.length - order_index
-{
+    terminates by topological_order.length - order_index {
     let failed: OracleCountResult = OracleCountResult { total_combinations: 0u64, order_mask: 0u64 };
     match order_index < topological_order.length {
         false -> OracleCountResult { total_combinations: running_product, order_mask: seen_mask },
@@ -197,8 +195,7 @@ machine build_root_mask_loop(
     running_mask: u64
 ) -> RootMaskResult
     requires root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     match root_index < roots.length {
         false -> RootMaskResult { ok: true, mask: running_mask },
         true -> {
@@ -221,8 +218,7 @@ machine decode_combination_loop(
     workspace: @mutable DagOracleWorkspace
 ) -> u64
     requires order_index <= topological_order.length
-    terminates by topological_order.length - order_index
-{
+    terminates by topological_order.length - order_index {
     match order_index < topological_order.length {
         false -> remaining_code,
         true -> {
@@ -261,8 +257,7 @@ machine eval_combination_reverse_loop(
     accumulated_latency: u32
 ) -> u32
     requires remaining_count <= topological_order.length
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     match remaining_count == 0u64 {
         true -> accumulated_latency,
         false -> {
@@ -313,8 +308,7 @@ machine search_combinations_loop(
     workspace: @mutable DagOracleWorkspace
 ) -> u32
     requires combo_index <= total_combinations
-    terminates by total_combinations - combo_index
-{
+    terminates by total_combinations - combo_index {
     match combo_index < total_combinations {
         false -> best_latency,
         true -> {
@@ -637,8 +631,7 @@ machine slice_has_copy_edge_loop(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> false,
         true -> {
@@ -659,8 +652,7 @@ machine find_chained_second_copy_loop(
     idx: u64
 ) -> bool
     requires idx <= input.length
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     transition idx < input.length {
         false -> false,
         true -> {
@@ -685,8 +677,7 @@ machine match_chain_outer_loop(
     idx: u64
 ) -> bool
     requires idx <= input.length
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     transition idx < input.length {
         false -> false,
         true -> {
@@ -761,8 +752,7 @@ machine merge_sorted_unique_loop(
     requires src_idx <= src_len
     requires dst_len <= dst.length
     ensures result <= dst.length
-    terminates by src_len - src_idx
-{
+    terminates by src_len - src_idx {
     transition src_idx < src_len {
         false ->
             match inserted {
@@ -837,8 +827,7 @@ machine prune_chains_loop(
     requires idx <= merged_len
     requires written <= out.length
     ensures result <= out.length
-    terminates by merged_len - idx
-{
+    terminates by merged_len - idx {
     transition idx < merged_len {
         false -> written,
         true -> {
@@ -906,8 +895,7 @@ machine collect_primary_keys_loop(
 ) -> u64
     requires len <= entries.length && idx <= len && cap <= out.length && written <= cap
     ensures result <= cap
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> written,
         true -> {
@@ -933,8 +921,7 @@ public machine trial_chains_primary_keys(
     chains: @TrialChainSet,
     out: @mutable [TrialChainRegion]
 ) -> u64
-    ensures result <= out.length && result <= TRIAL_CHAIN_LIMIT
-{
+    ensures result <= out.length && result <= TRIAL_CHAIN_LIMIT {
     let cap: u64 = match out.length < TRIAL_CHAIN_LIMIT {
         true -> out.length,
         false -> TRIAL_CHAIN_LIMIT
@@ -959,8 +946,7 @@ machine append_second_choices_loop(
 ) -> u64
     requires len <= entries.length && idx <= len && cap <= out.length && written <= cap
     ensures result <= cap
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len && spare_left > 0u64 {
         false -> written,
         true -> {
@@ -997,8 +983,7 @@ public machine trial_chains_extended_keys(
     chains: @TrialChainSet,
     out: @mutable [TrialChainRegion]
 ) -> u64
-    ensures result <= out.length && result <= TRIAL_CHAIN_LIMIT
-{
+    ensures result <= out.length && result <= TRIAL_CHAIN_LIMIT {
     let cap: u64 = match out.length < TRIAL_CHAIN_LIMIT {
         true -> out.length,
         false -> TRIAL_CHAIN_LIMIT

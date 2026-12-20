@@ -72,8 +72,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b && (result == a || result == b)
-{
+    ensures result <= a && result <= b && (result == a || result == b) {
     match a <= b {
         true -> a,
         false -> b
@@ -84,8 +83,7 @@ machine max_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result >= a && result >= b && (result == a || result == b)
-{
+    ensures result >= a && result >= b && (result == a || result == b) {
     match a >= b {
         true -> a,
         false -> b
@@ -98,8 +96,7 @@ machine clear_bool_prefix(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -121,8 +118,7 @@ machine check_oct_span_loop(
     q1: CopyQuad
 ) -> bool
     requires end_exclusive <= insts.length && k <= end_exclusive
-    terminates by end_exclusive - k
-{
+    terminates by end_exclusive - k {
     transition k < end_exclusive {
         true -> {
             let is_part: bool = k == q0.lo.load_idx || k == q0.hi.load_idx || k == q1.lo.load_idx || k == q1.hi.load_idx || k == q0.lo.store_idx
@@ -262,8 +258,7 @@ machine find_oct_partner_loop(
 ) -> OctPartnerFound
     requires a_idx < quads.length && b_idx <= quads.length && quads.length <= quad_used.length
     ensures !result.found || result.partner_idx < quads.length
-    terminates by quads.length - b_idx
-{
+    terminates by quads.length - b_idx {
     transition b_idx < quads.length {
         true -> {
             match quad_used[b_idx] || !quads[b_idx].is_vec256 {
@@ -292,8 +287,7 @@ machine pair_vec256_octs_loop(
 ) -> u64
     requires a_idx <= quads.length && quads.length <= quad_used.length && oct_count <= octs_out.length
     ensures result <= octs_out.length
-    terminates by quads.length - a_idx
-{
+    terminates by quads.length - a_idx {
     transition a_idx < quads.length {
         true -> {
             match quad_used[a_idx] || !quads[a_idx].is_vec256 || oct_count >= octs_out.length {
@@ -348,8 +342,7 @@ machine apply_octs_loop(
 ) -> ApplyOctsOutcome
     requires oct_count <= octs.length && oct_index <= oct_count
     requires inst_count <= insts.length && inst_count <= inst_removed.length && inst_count <= inst_touched.length
-    terminates by oct_count - oct_index
-{
+    terminates by oct_count - oct_index {
     transition oct_index < oct_count {
         true -> {
             let oct: CopyOct = octs[oct_index];
@@ -488,8 +481,7 @@ machine apply_quads128_loop(
 ) -> ApplyQuads128Outcome
     requires quad_index <= quads.length
     requires inst_count <= insts.length && inst_count <= inst_removed.length && inst_count <= inst_touched.length
-    terminates by quads.length - quad_index
-{
+    terminates by quads.length - quad_index {
     transition quad_index < quads.length {
         true -> {
             let q: CopyQuad = quads[quad_index];
@@ -591,8 +583,7 @@ machine compact_copy_insts_loop(
     requires inst_count <= src_insts.length && inst_count <= inst_removed.length && inst_count <= out_insts.length
     requires inst_index <= inst_count && out_count <= inst_index
     ensures result <= inst_count
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index < inst_count {
         true -> {
             match inst_removed[inst_index] {
@@ -613,8 +604,7 @@ machine copy_block_insts_loop(
     dst_insts: @mutable [CopyBlockInst]
 )
     requires src_insts.length <= dst_insts.length && inst_index <= src_insts.length
-    terminates by src_insts.length - inst_index
-{
+    terminates by src_insts.length - inst_index {
     transition inst_index < src_insts.length {
         true -> {
             dst_insts[inst_index] = src_insts[inst_index];
@@ -750,8 +740,7 @@ public machine plan_and_rewrite_copy_block(
     next_instruction_id: u32,
     next_vreg_id: u32
 ) -> CopyBlockRewriteResult
-    requires input_insts.length <= MAX_BLOCK_INSTS && quads.length <= MAX_QUADS
-{
+    requires input_insts.length <= MAX_BLOCK_INSTS && quads.length <= MAX_QUADS {
     mutable working: [CopyBlockInst; 16];
     mutable octs: [CopyOct; 4];
     mutable quad_used: [bool; 8];

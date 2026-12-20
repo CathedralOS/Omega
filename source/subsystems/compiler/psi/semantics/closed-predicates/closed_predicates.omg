@@ -238,8 +238,7 @@ public machine closed_guard(
         remaining_steps: u64
     ) -> GuardResult
         requires fp <= frames.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition mode == WALK_DONE {
             true -> current_res,
             _ -> {
@@ -296,8 +295,7 @@ public machine closed_guard(
         fp: u64,
         id: u32
     ) -> WalkStep
-        requires fp <= frames.length
-    {
+        requires fp <= frames.length {
         let prop_index: u64 = id as u64;
         transition fp < |bud|::MAX_BUDGET_DEPTH && fp < frames.length && prop_index < props.length {
             true -> {
@@ -385,8 +383,7 @@ public machine closed_guard(
         fp: u64,
         res: GuardResult
     ) -> WalkStep
-        requires fp <= frames.length
-    {
+        requires fp <= frames.length {
         transition res.status != |int_eval|::EVAL_OK || fp == 0u64 {
             true -> WalkStep { mode: WALK_DONE, fp: fp, next_id: 0u32, res: res },
             _ -> {
@@ -412,8 +409,7 @@ public machine closed_guard(
         frame: PropFrame,
         res: GuardResult
     ) -> WalkStep
-        requires top_index < frames.length
-    {
+        requires top_index < frames.length {
         // Deciding child ends connective evaluation immediately without visiting later siblings.
         transition res.truth != |ieee|::TRI_UNKNOWN && res.truth != frame.identity {
             true -> WalkStep { mode: WALK_DELIVER, fp: top_index, next_id: 0u32, res: res },
@@ -462,8 +458,7 @@ public machine closed_guard(
         frame: PropFrame,
         res: GuardResult
     ) -> WalkStep
-        requires top_index < frames.length
-    {
+        requires top_index < frames.length {
         transition res.truth == |ieee|::TRI_FALSE {
             true -> WalkStep {
                     mode: WALK_DELIVER,

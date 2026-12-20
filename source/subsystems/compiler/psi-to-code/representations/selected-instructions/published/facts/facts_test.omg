@@ -18,8 +18,7 @@ public trait SelectedAnalysisFactsTests {
 public data SelectedAnalysisFactsTestFn = machine(bufs: @mutable SelectedAnalysisFactsBufs) crashes? Trap;
 
 public machine with_selected_analysis_facts_bufs<const Test: SelectedAnalysisFactsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SelectedAnalysisFactsBufs;
     Test(@mutable bufs);
 }
@@ -27,8 +26,7 @@ public machine with_selected_analysis_facts_bufs<const Test: SelectedAnalysisFac
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -41,8 +39,7 @@ public machine test_receipts_and_history_followed_by(
     bufs: @mutable SelectedAnalysisFactsBufs
 )
     satisfies SelectedAnalysisFactsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_rec: |hi|::SelectedOptimizationRecord = |hi|::empty_optimization_record();
     require_true(!|hi|::is_rewritten(empty_rec));
 
@@ -136,8 +133,7 @@ public machine test_wired_selected_facts_entrypoints(
     bufs: @mutable SelectedAnalysisFactsBufs
 )
     satisfies SelectedAnalysisFactsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable liveness: |ar|::LivenessValidationReceipt;
     liveness.optimization_unit = 17u64;
     require_true(|ar|::liveness_receipt_optimization_unit(liveness) == 17u64);

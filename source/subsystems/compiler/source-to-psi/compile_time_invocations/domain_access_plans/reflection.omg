@@ -201,8 +201,7 @@ public data AuthenticateRouteOutcome [copy] {
 
 public machine invalid_symbol_key(
 ) -> SymbolKey
-    reaches none
-{
+    reaches none {
     SymbolKey { arena_index: 0u32, generation: 0u32 }
 }
 
@@ -210,16 +209,14 @@ public machine make_symbol_key(
     arena_index: u32,
     generation: u32
 ) -> SymbolKey
-    reaches none
-{
+    reaches none {
     SymbolKey { arena_index: arena_index, generation: generation }
 }
 
 public machine symbol_key_is_valid(
     symbol: SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     symbol.generation != 0u32
 }
 
@@ -227,8 +224,7 @@ public machine symbol_key_equal(
     left_symbol: SymbolKey,
     right_symbol: SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_symbol.arena_index == right_symbol.arena_index && left_symbol.generation == right_symbol.generation
 }
 
@@ -236,8 +232,7 @@ public machine symbol_key_less(
     left_symbol: SymbolKey,
     right_symbol: SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left_symbol.arena_index != right_symbol.arena_index {
         true -> left_symbol.arena_index < right_symbol.arena_index,
         false -> left_symbol.generation < right_symbol.generation
@@ -248,8 +243,7 @@ public machine symbol_key_compare(
     left_symbol: SymbolKey,
     right_symbol: SymbolKey
 ) -> i8
-    reaches none
-{
+    reaches none {
     match symbol_key_less(left_symbol, right_symbol) {
         true -> -1i8,
         false ->
@@ -262,8 +256,7 @@ public machine symbol_key_compare(
 
 public machine empty_byte_span(
 ) -> ByteSpan
-    reaches none
-{
+    reaches none {
     ByteSpan { start_offset: 0u64, byte_length: 0u64 }
 }
 
@@ -271,8 +264,7 @@ public machine make_byte_span(
     start_offset: u64,
     byte_length: u64
 ) -> ByteSpan
-    reaches none
-{
+    reaches none {
     ByteSpan { start_offset: start_offset, byte_length: byte_length }
 }
 
@@ -280,8 +272,7 @@ public machine byte_span_in_bounds(
     pool_length: u64,
     span: ByteSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     span.start_offset <= pool_length && span.byte_length <= pool_length - span.start_offset
 }
 
@@ -297,8 +288,7 @@ machine byte_spans_equal_loop(
     requires right_span.start_offset <= right_pool.length && right_span.byte_length <= right_pool.length - right_span.start_offset
     requires left_span.byte_length == right_span.byte_length
     requires byte_index <= left_span.byte_length
-    terminates by left_span.byte_length - byte_index
-{
+    terminates by left_span.byte_length - byte_index {
     transition byte_index < left_span.byte_length {
         false -> true,
         true ->
@@ -315,8 +305,7 @@ public machine byte_spans_equal(
     right_pool: @[u8],
     right_span: ByteSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left_span.start_offset <= left_pool.length && left_span.byte_length <= left_pool.length - left_span.start_offset && right_span.start_offset <= right_pool.length
             && right_span.byte_length <= right_pool.length - right_span.start_offset {
         false -> false,
@@ -341,8 +330,7 @@ machine byte_spans_compare_loop(
     requires right_span.start_offset <= right_pool.length && right_span.byte_length <= right_pool.length - right_span.start_offset
     requires common_length <= left_span.byte_length && common_length <= right_span.byte_length
     requires byte_index <= common_length
-    terminates by common_length - byte_index
-{
+    terminates by common_length - byte_index {
     transition byte_index < common_length {
         false ->
             match left_span.byte_length < right_span.byte_length {
@@ -374,8 +362,7 @@ public machine byte_spans_compare(
     right_pool: @[u8],
     right_span: ByteSpan
 ) -> i8
-    reaches none
-{
+    reaches none {
     match left_span.start_offset <= left_pool.length && left_span.byte_length <= left_pool.length - left_span.start_offset && right_span.start_offset <= right_pool.length
             && right_span.byte_length <= right_pool.length - right_span.start_offset {
         false -> 0i8,
@@ -394,8 +381,7 @@ public machine byte_span_equals_slice(
     span: ByteSpan,
     expected_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     byte_spans_equal(pool, span, expected_bytes, ByteSpan { start_offset: 0u64, byte_length: expected_bytes.length })
 }
 
@@ -410,8 +396,7 @@ machine is_valid_utf8_loop(
     reaches none
     requires span.start_offset <= pool.length && span.byte_length <= pool.length - span.start_offset
     requires byte_index <= span.byte_length
-    terminates by span.byte_length - byte_index
-{
+    terminates by span.byte_length - byte_index {
     transition byte_index < span.byte_length {
         false -> {
             remaining_continuations == 0u8
@@ -466,8 +451,7 @@ public machine is_valid_utf8(
     pool: @[u8],
     span: ByteSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     match span.start_offset <= pool.length && span.byte_length <= pool.length - span.start_offset {
         false -> false,
         true -> is_valid_utf8_loop(pool, span, 0u64, 0u8, 128u8, 191u8)
@@ -476,8 +460,7 @@ public machine is_valid_utf8(
 
 public machine route_none(
 ) -> DomainEstablishmentRoute
-    reaches none
-{
+    reaches none {
     DomainEstablishmentRoute {
         kind: ROUTE_KIND_NONE,
         owner_symbol: invalid_symbol_key(),
@@ -489,8 +472,7 @@ public machine route_checked_requirement(
     trait_definition: SymbolKey,
     requirement: SymbolKey
 ) -> DomainEstablishmentRoute
-    reaches none
-{
+    reaches none {
     DomainEstablishmentRoute {
         kind: ROUTE_KIND_CHECKED_REQUIREMENT,
         owner_symbol: trait_definition,
@@ -502,8 +484,7 @@ public machine route_boundary_requirement(
     boundary_trait: SymbolKey,
     requirement: SymbolKey
 ) -> DomainEstablishmentRoute
-    reaches none
-{
+    reaches none {
     DomainEstablishmentRoute {
         kind: ROUTE_KIND_BOUNDARY_REQUIREMENT,
         owner_symbol: boundary_trait,
@@ -514,8 +495,7 @@ public machine route_boundary_requirement(
 public machine route_exact_machine(
     machine_symbol: SymbolKey
 ) -> DomainEstablishmentRoute
-    reaches none
-{
+    reaches none {
     DomainEstablishmentRoute {
         kind: ROUTE_KIND_EXACT_MACHINE,
         owner_symbol: invalid_symbol_key(),
@@ -527,8 +507,7 @@ public machine establishment_routes_equal(
     left_route: DomainEstablishmentRoute,
     right_route: DomainEstablishmentRoute
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_route.kind == right_route.kind && symbol_key_equal(left_route.owner_symbol, right_route.owner_symbol) && symbol_key_equal(
         left_route.target_symbol,
         right_route.target_symbol
@@ -537,8 +516,7 @@ public machine establishment_routes_equal(
 
 public machine empty_callable_description(
 ) -> CallableDescription
-    reaches none
-{
+    reaches none {
     CallableDescription {
         is_requirement: false,
         declaration_identity: empty_byte_span(),
@@ -553,8 +531,7 @@ public machine callable_descriptions_equal(
     right_pool: @[u8],
     right_callable: CallableDescription
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_callable.is_requirement == right_callable.is_requirement && byte_spans_equal(
         left_pool,
         left_callable.declaration_identity,
@@ -573,8 +550,7 @@ public machine callable_descriptions_compare(
     left_callable: CallableDescription,
     right_callable: CallableDescription
 ) -> i8
-    reaches none
-{
+    reaches none {
     match left_callable.is_requirement != right_callable.is_requirement {
         true ->
             match left_callable.is_requirement {
@@ -601,8 +577,7 @@ public machine callable_description_is_well_formed(
     pool: @[u8],
     callable: CallableDescription
 ) -> bool
-    reaches none
-{
+    reaches none {
     callable.declaration_identity.byte_length > 0u64 && callable.applied_callable_identity.byte_length > 0u64 && callable.source_revision.byte_length > 0u64
         && byte_span_in_bounds(pool.length, callable.source_revision) && is_valid_utf8(pool, callable.declaration_identity) && is_valid_utf8(
         pool,
@@ -614,8 +589,7 @@ public machine dependency_scope_compatible(
     domain_scope: u8,
     description_scope: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     domain_scope == DEPENDENCY_SCOPE_NONE || description_scope == DEPENDENCY_SCOPE_NONE || description_scope == domain_scope
 }
 
@@ -641,8 +615,7 @@ machine push_field_pairs_loop(
     requires field_index <= field_count
     requires stack_length <= left_stack.length && stack_length <= right_stack.length
     ensures result.next_stack_length <= left_stack.length && result.next_stack_length <= right_stack.length
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index < field_count {
         false -> PushPairsOutcome { ok: true, next_stack_length: stack_length },
         true -> {
@@ -686,8 +659,7 @@ machine push_array_pairs_loop(
     requires element_index <= element_count
     requires stack_length <= left_stack.length && stack_length <= right_stack.length
     ensures result.next_stack_length <= left_stack.length && result.next_stack_length <= right_stack.length
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition element_index < element_count {
         false -> PushPairsOutcome { ok: true, next_stack_length: stack_length },
         true ->
@@ -723,8 +695,7 @@ machine values_equal_worklist_loop(
 ) -> bool
     reaches none
     requires stack_length <= left_stack.length && stack_length <= right_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length > 0u64 {
         false -> true,
         true ->
@@ -884,8 +855,7 @@ public machine values_equal(
     right_node_index: u32,
     remaining_steps: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     mutable left_stack: [u32; 64];
     mutable right_stack: [u32; 64];
     values_equal_with_scratch(
@@ -912,8 +882,7 @@ public machine values_equal_with_scratch(
     right_stack: @mutable [u32],
     remaining_steps: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition left_stack.length == 0u64 || right_stack.length == 0u64 {
         true -> false,
         false -> {
@@ -932,8 +901,7 @@ machine core_reflection_data_loop(
 ) -> SymbolKey
     reaches none
     requires definition_index <= data_definitions.length
-    terminates by data_definitions.length - definition_index
-{
+    terminates by data_definitions.length - definition_index {
     transition definition_index < data_definitions.length {
         false -> invalid_symbol_key(),
         true ->
@@ -948,8 +916,7 @@ public machine core_reflection_data(
     data_definitions: @[DataDefinitionSummary],
     target_vocabulary: u8
 ) -> SymbolKey
-    reaches none
-{
+    reaches none {
     core_reflection_data_loop(data_definitions, target_vocabulary, 0u64)
 }
 
@@ -965,8 +932,7 @@ public machine subject_schema(
     requires node_count <= nodes.length
     requires field_count <= fields.length
     ensures result.next_node_count <= nodes.length
-    ensures result.next_field_count <= fields.length
-{
+    ensures result.next_field_count <= fields.length {
     let subject_symbol: SymbolKey = match input.has_data_application_symbol && symbol_key_is_valid(input.data_application_symbol) {
         true -> input.data_application_symbol,
         false ->
@@ -1084,8 +1050,7 @@ machine symbol_dependency_scope_loop(
 ) -> u8
     reaches none
     requires entry_index <= provenance_entries.length
-    terminates by provenance_entries.length - entry_index
-{
+    terminates by provenance_entries.length - entry_index {
     transition entry_index < provenance_entries.length {
         false -> DEPENDENCY_SCOPE_NONE,
         true ->
@@ -1104,8 +1069,7 @@ public machine symbol_dependency_scope(
     provenance_entries: @[SymbolProvenanceEntry],
     target_symbol: SymbolKey
 ) -> u8
-    reaches none
-{
+    reaches none {
     match symbol_key_is_valid(target_symbol) {
         false -> DEPENDENCY_SCOPE_NONE,
         true -> symbol_dependency_scope_loop(provenance_entries, target_symbol, 0u64)
@@ -1126,8 +1090,7 @@ machine append_state_targets_loop(
     requires state_offset <= states_length
     requires output_count <= output_targets.length
     ensures result <= output_targets.length
-    terminates by states_length - state_offset
-{
+    terminates by states_length - state_offset {
     transition state_offset < states_length {
         false -> output_count,
         true ->
@@ -1152,8 +1115,7 @@ machine collect_reflect_callable_targets_loop(
     requires machine_index <= machines.length
     requires output_count <= output_targets.length
     ensures result.target_count <= output_targets.length
-    terminates by machines.length - machine_index
-{
+    terminates by machines.length - machine_index {
     transition machine_index < machines.length {
         false -> CollectTargetsOutcome { status: REFLECT_OK, target_count: output_count },
         true -> {
@@ -1198,8 +1160,7 @@ public machine collect_reflect_callable_targets(
     output_targets: @mutable [SymbolKey]
 ) -> CollectTargetsOutcome
     reaches none
-    ensures result.target_count <= output_targets.length
-{
+    ensures result.target_count <= output_targets.length {
     collect_reflect_callable_targets_loop(machines, state_symbols, 0u64, output_targets, 0u64)
 }
 
@@ -1212,8 +1173,7 @@ machine symbol_list_contains_loop(
     reaches none
     requires symbol_count <= symbols.length
     requires entry_index <= symbol_count
-    terminates by symbol_count - entry_index
-{
+    terminates by symbol_count - entry_index {
     transition entry_index < symbol_count {
         false -> false,
         true ->
@@ -1241,8 +1201,7 @@ machine collect_callable_sites_loop(
     requires expression_index <= expressions.length
     requires output_cursor <= output_site_indices.length
     requires collected_count <= expression_index
-    terminates by expressions.length - expression_index
-{
+    terminates by expressions.length - expression_index {
     transition expression_index < expressions.length {
         false -> CollectSitesOutcome {
                 status: REFLECT_OK,
@@ -1325,8 +1284,7 @@ public machine collect_callable_sites_from(
 ) -> CollectSitesOutcome
     reaches none
     requires callable_target_count <= callable_targets.length
-    requires output_start <= output_site_indices.length
-{
+    requires output_start <= output_site_indices.length {
     match callable_target_count == 0u64 {
         true -> CollectSitesOutcome {
                 status: REFLECT_OK,
@@ -1356,8 +1314,7 @@ machine find_trait_signature_owner_loop(
     reaches none
     requires entry_index <= trait_owners.length
     ensures result <= trait_owners.length
-    terminates by trait_owners.length - entry_index
-{
+    terminates by trait_owners.length - entry_index {
     transition entry_index < trait_owners.length {
         false -> trait_owners.length,
         true ->
@@ -1376,8 +1333,7 @@ machine find_machine_owner_loop(
     reaches none
     requires entry_index <= machine_owners.length
     ensures result <= machine_owners.length
-    terminates by machine_owners.length - entry_index
-{
+    terminates by machine_owners.length - entry_index {
     transition entry_index < machine_owners.length {
         false -> machine_owners.length,
         true ->
@@ -1395,8 +1351,7 @@ public machine describe_callable_site(
     machine_owners: @[MachineOrStateOwner],
     provenance_entries: @[SymbolProvenanceEntry]
 ) -> DescribeSiteOutcome
-    reaches none
-{
+    reaches none {
     let empty_description: Description = Description {
         scope: DEPENDENCY_SCOPE_NONE,
         route: route_none(),
@@ -1481,8 +1436,7 @@ machine callable_descriptions_for_sites_loop(
     requires site_position <= site_count
     requires output_count <= output_descriptions.length
     ensures result.description_count <= output_descriptions.length
-    terminates by site_count - site_position
-{
+    terminates by site_count - site_position {
     transition site_position < site_count {
         false -> DescriptionsOutcome { status: REFLECT_OK, description_count: output_count },
         true -> {
@@ -1558,8 +1512,7 @@ public machine callable_descriptions_for_sites(
 ) -> DescriptionsOutcome
     reaches none
     requires site_count <= site_indices.length
-    ensures result.description_count <= output_descriptions.length
-{
+    ensures result.description_count <= output_descriptions.length {
     callable_descriptions_for_sites_loop(
         expressions,
         site_indices,
@@ -1588,8 +1541,7 @@ machine authenticated_route_loop(
     reaches none
     requires description_count <= descriptions.length
     requires entry_index <= description_count
-    terminates by description_count - entry_index
-{
+    terminates by description_count - entry_index {
     transition entry_index < description_count {
         false ->
             match has_matched {
@@ -1662,7 +1614,6 @@ public machine authenticated_route(
     route_bytes: @[u8]
 ) -> AuthenticateRouteOutcome
     reaches none
-    requires description_count <= descriptions.length
-{
+    requires description_count <= descriptions.length {
     authenticated_route_loop(descriptions, description_count, description_bytes, domain_scope, route_callable, route_bytes, 0u64, false, route_none())
 }

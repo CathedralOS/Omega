@@ -58,8 +58,7 @@ machine read_le_u32(
     off: u64
 ) -> u32
     requires bytes.length >= 4u64 && off <= bytes.length - 4u64
-    reaches none
-{
+    reaches none {
     |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
 }
 
@@ -68,8 +67,7 @@ machine read_le_u64(
     off: u64
 ) -> u64
     requires bytes.length >= 8u64 && off <= bytes.length - 8u64
-    reaches none
-{
+    reaches none {
     |cb|::u64_from_le_bytes(
         bytes[off],
         bytes[off + 1u64],
@@ -86,8 +84,7 @@ machine span_contains_zero(
     pool: @[u8],
     sp: |mimp|::TextSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     match sp.len > pool.length || sp.start > pool.length - sp.len {
         true -> true,
         false -> scan(pool, sp.start, sp.len, 0u64)
@@ -101,8 +98,7 @@ machine span_contains_zero(
     ) -> bool
         requires i <= len && pos <= pool.length
         reaches none
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len && pos < pool.length {
             false -> false,
             true ->
@@ -119,8 +115,7 @@ machine span_eq(
     a: |mimp|::TextSpan,
     b: |mimp|::TextSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.len != b.len || a.len > pool.length || a.start > pool.length - a.len || b.start > pool.length - b.len {
         true -> false,
         false -> cmp(pool, a.start, b.start, a.len, 0u64)
@@ -135,8 +130,7 @@ machine span_eq(
     ) -> bool
         requires i <= len && pa <= pool.length && pb <= pool.length
         reaches none
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len && pa < pool.length && pb < pool.length {
             false -> true,
             true ->
@@ -153,8 +147,7 @@ machine span_lt(
     a: |mimp|::TextSpan,
     b: |mimp|::TextSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.len > pool.length || a.start > pool.length - a.len || b.len > pool.length || b.start > pool.length - b.len {
         true -> false,
         false -> {
@@ -176,8 +169,7 @@ machine span_lt(
     ) -> bool
         requires i <= len && pa <= pool.length && pb <= pool.length
         reaches none
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len && pa < pool.length && pb < pool.length {
             false -> a_shorter,
             true ->
@@ -192,8 +184,7 @@ machine span_lt(
 machine commit_is_zero(
     c: @[u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(c, 0u64)
 
     machine scan(
@@ -202,8 +193,7 @@ machine commit_is_zero(
     ) -> bool
         requires i <= 32u64
         reaches none
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             false -> true,
             true ->
@@ -219,8 +209,7 @@ machine commit_eq(
     a: @[u8; 32],
     b: @[u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     cmp(a, b, 0u64)
 
     machine cmp(
@@ -230,8 +219,7 @@ machine commit_eq(
     ) -> bool
         requires i <= 32u64
         reaches none
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             false -> true,
             true ->
@@ -250,8 +238,7 @@ machine copy_slice_at(
 ) -> u64
     requires src.length <= dst.length && pos <= dst.length - src.length
     ensures src.length <= dst.length && pos <= dst.length - src.length && result == pos + src.length
-    reaches none
-{
+    reaches none {
     loop (src, dst, pos, 0u64);
     pos + src.length
 
@@ -263,8 +250,7 @@ machine copy_slice_at(
     )
         requires i <= src.length && dst_pos <= dst.length
         reaches none
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length && dst_pos < dst.length {
             true -> {
                 dst[dst_pos] = src[i];
@@ -281,8 +267,7 @@ machine zero_range(
     end: u64
 )
     requires start <= end && end <= dst.length
-    reaches none
-{
+    reaches none {
     loop (dst, start, end)
 
     machine loop(
@@ -292,8 +277,7 @@ machine zero_range(
     )
         requires i <= end && end <= dst.length
         reaches none
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             true -> {
                 dst[i] = 0u8;
@@ -310,8 +294,7 @@ machine all_zero(
     end: u64
 ) -> bool
     requires start <= end && end <= bytes.length
-    reaches none
-{
+    reaches none {
     loop (bytes, start, end)
 
     machine loop(
@@ -321,8 +304,7 @@ machine all_zero(
     ) -> bool
         requires i <= end && end <= bytes.length
         reaches none
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             false -> true,
             true ->
@@ -341,8 +323,7 @@ machine bytes_eq_at(
     start_b: u64,
     len: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match len <= buf_a.length && start_a <= buf_a.length - len && len <= buf_b.length && start_b <= buf_b.length - len {
         false -> false,
         true -> cmp(buf_a, start_a, buf_b, start_b, len, 0u64)
@@ -358,8 +339,7 @@ machine bytes_eq_at(
     ) -> bool
         requires i <= len && pa <= a.length && pb <= b.length
         reaches none
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len && pa < a.length && pb < b.length {
             false -> true,
             true ->
@@ -375,8 +355,7 @@ machine commit_lt(
     a: @[u8; 32],
     b: @[u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     cmp(a, b, 0u64)
 
     machine cmp(
@@ -386,8 +365,7 @@ machine commit_lt(
     ) -> bool
         requires byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> false,
             true ->
@@ -407,8 +385,7 @@ public machine validate_component_exports(
     exports: @[MachoComponentExportInput],
     text_len: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match exports.length == 0u64 {
         true -> SC_ERR_INVALID,
         false -> check_each(pool, exports, text_len, 0u64, true, true)
@@ -424,8 +401,7 @@ public machine validate_component_exports(
     ) -> u8
         requires idx <= exports.length
         reaches none
-        terminates by exports.length - idx
-    {
+        terminates by exports.length - idx {
         transition idx < exports.length {
             false ->
                 match (!names_strict && has_dup_name(pool, exports, 0u64)) || (!commits_strict && has_dup_commit(exports, 0u64)) {
@@ -465,8 +441,7 @@ public machine validate_component_exports(
     ) -> bool
         requires export_index <= exports.length
         reaches none
-        terminates by exports.length - export_index
-    {
+        terminates by exports.length - export_index {
         transition export_index < exports.length {
             false -> false,
             true ->
@@ -485,8 +460,7 @@ public machine validate_component_exports(
     ) -> bool
         requires scan_index <= exports.length
         reaches none
-        terminates by exports.length - scan_index
-    {
+        terminates by exports.length - scan_index {
         transition scan_index < exports.length {
             false -> false,
             true ->
@@ -503,8 +477,7 @@ public machine validate_component_exports(
     ) -> bool
         requires export_index <= exports.length
         reaches none
-        terminates by exports.length - export_index
-    {
+        terminates by exports.length - export_index {
         transition export_index < exports.length {
             false -> false,
             true ->
@@ -522,8 +495,7 @@ public machine validate_component_exports(
     ) -> bool
         requires target_index < exports.length && scan_index <= exports.length
         reaches none
-        terminates by exports.length - scan_index
-    {
+        terminates by exports.length - scan_index {
         transition scan_index < exports.length {
             false -> false,
             true ->
@@ -547,8 +519,7 @@ public machine compute_shared_component_identity(
     out_label: @mutable [u8],
     out_install_name: @mutable [u8]
 ) -> ComponentIdentityResult
-    ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length
-{
+    ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length {
     match isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64 || exports.length == 0u64 {
         true -> ComponentIdentityResult {
                 status: SC_ERR_INVALID,
@@ -612,8 +583,7 @@ public machine compute_shared_component_identity(
     ) -> bool
         requires i <= exports.length
         reaches none
-        terminates by exports.length - i
-    {
+        terminates by exports.length - i {
         transition i < exports.length {
             false -> true,
             true -> {
@@ -633,8 +603,7 @@ public machine compute_shared_component_identity(
     ) -> bool
         requires i >= 1u64 && i <= exports.length
         reaches none
-        terminates by exports.length - i
-    {
+        terminates by exports.length - i {
         transition i < exports.length {
             false -> true,
             true ->
@@ -652,8 +621,7 @@ public machine compute_shared_component_identity(
         export_index: u64
     )
         requires export_index <= exports.length
-        terminates by exports.length - export_index
-    {
+        terminates by exports.length - export_index {
         transition export_index < exports.length {
             false -> {},
             true -> {
@@ -677,8 +645,7 @@ public machine compute_shared_component_identity(
     )
         requires n <= order.length && i <= n
         reaches none
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -696,8 +663,7 @@ public machine compute_shared_component_identity(
         _i: u64
     )
         requires n == exports.length && n <= order.length
-        reaches none
-    {
+        reaches none {
         match n > 1u64 && !is_sorted(pool, exports, @order[..], n, 1u64) {
             true -> {
                 build_heap(pool, exports, order, n, n / 2u64);
@@ -712,8 +678,7 @@ public machine compute_shared_component_identity(
             a_idx: u64,
             b_idx: u64
         ) -> bool
-            reaches none
-        {
+            reaches none {
             match a_idx < exports.length && b_idx < exports.length {
                 true -> span_lt(pool, exports[a_idx].name, exports[b_idx].name) || (span_eq(pool, exports[a_idx].name, exports[b_idx].name) && a_idx < b_idx),
                 false -> a_idx < b_idx
@@ -729,8 +694,7 @@ public machine compute_shared_component_identity(
         ) -> bool
             requires n == exports.length && n <= order.length && idx >= 1u64 && idx <= n
             reaches none
-            terminates by n - idx
-        {
+            terminates by n - idx {
             transition idx < n {
                 false -> true,
                 true ->
@@ -750,8 +714,7 @@ public machine compute_shared_component_identity(
         )
             requires heap_count <= order.length && root_index < heap_count
             reaches none
-            terminates by heap_count - root_index
-        {
+            terminates by heap_count - root_index {
             let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
             transition root_index < remaining_after_root {
                 true -> {
@@ -790,8 +753,7 @@ public machine compute_shared_component_identity(
         )
             requires heap_count <= order.length && cursor <= heap_count
             reaches none
-            terminates by cursor
-        {
+            terminates by cursor {
             transition cursor > 0u64 {
                 true -> {
                     let next_root: u64 = cursor - 1u64;
@@ -810,8 +772,7 @@ public machine compute_shared_component_identity(
         )
             requires remaining <= order.length
             reaches none
-            terminates by remaining
-        {
+            terminates by remaining {
             transition remaining > 1u64 {
                 true -> {
                     let last: u64 = remaining - 1u64;
@@ -835,8 +796,7 @@ public machine compute_shared_component_identity(
         export_index: u64
     )
         requires export_count == exports.length && export_count <= order.length && export_index <= export_count
-        terminates by export_count - export_index
-    {
+        terminates by export_count - export_index {
         transition export_index < export_count {
             false -> {},
             true -> {
@@ -896,8 +856,7 @@ public machine emit_macho_dylib_image(
         && export_bytes.length <= 67108864u64
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
-    ensures result.bytes_written <= out.length
-{
+    ensures result.bytes_written <= out.length {
     let dylibs_valid: bool = all_dylib_spans_valid(dylib_pool, dylibs, 0u64);
     let names_valid: bool = !slice_contains_zero(install_name, 0u64) && !slice_contains_zero(code_sig_identifier, 0u64);
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
@@ -1060,8 +1019,7 @@ public machine emit_macho_dylib_image(
     ) -> bool
         requires i <= bytes.length
         reaches none
-        terminates by bytes.length - i
-    {
+        terminates by bytes.length - i {
         transition i < bytes.length {
             false -> false,
             true ->
@@ -1079,8 +1037,7 @@ public machine emit_macho_dylib_image(
     ) -> bool
         requires idx <= dylibs.length
         reaches none
-        terminates by dylibs.length - idx
-    {
+        terminates by dylibs.length - idx {
         transition idx < dylibs.length {
             false -> true,
             true -> {
@@ -1101,8 +1058,7 @@ public machine emit_macho_dylib_image(
         requires dylibs.length <= 15u64 && idx <= dylibs.length && acc <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         ensures result <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         reaches none
-        terminates by dylibs.length - idx
-    {
+        terminates by dylibs.length - idx {
         transition idx < dylibs.length {
             false -> acc,
             true -> {
@@ -1131,8 +1087,7 @@ public machine emit_macho_dylib_image(
         requires pos <= out.length && idx <= dylibs.length
         ensures result <= out.length
         reaches none
-        terminates by dylibs.length - idx
-    {
+        terminates by dylibs.length - idx {
         transition idx < dylibs.length {
             false -> pos,
             true -> {
@@ -1232,8 +1187,7 @@ public machine validate_macho_export_trie_interval(
 
     machine fail_scan(
     ) -> TrieIntervalScan
-        reaches none
-    {
+        reaches none {
         TrieIntervalScan {
             ok: false,
             has_trie: false,
@@ -1259,8 +1213,7 @@ public machine validate_macho_export_trie_interval(
     ) -> TrieIntervalScan
         requires idx <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length
         reaches none
-        terminates by cmd_count - idx
-    {
+        terminates by cmd_count - idx {
         transition idx < cmd_count {
             false ->
                 match cursor == cmds_end {
@@ -1434,8 +1387,7 @@ public machine validate_shared_library_exports(
     text_len: u64,
     data_len: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match exports.length == 0u64 {
         true -> SC_ERR_INVALID,
         false -> check_each(pool, exports, text_len, data_len, 0u64, true)
@@ -1451,8 +1403,7 @@ public machine validate_shared_library_exports(
     ) -> u8
         requires idx <= exports.length
         reaches none
-        terminates by exports.length - idx
-    {
+        terminates by exports.length - idx {
         transition idx < exports.length {
             false ->
                 match !names_strict && has_dup_name(pool, exports, 0u64) {
@@ -1494,8 +1445,7 @@ public machine validate_shared_library_exports(
     ) -> bool
         requires export_index <= exports.length
         reaches none
-        terminates by exports.length - export_index
-    {
+        terminates by exports.length - export_index {
         transition export_index < exports.length {
             false -> false,
             true ->
@@ -1514,8 +1464,7 @@ public machine validate_shared_library_exports(
     ) -> bool
         requires scan_index <= exports.length
         reaches none
-        terminates by exports.length - scan_index
-    {
+        terminates by exports.length - scan_index {
         transition scan_index < exports.length {
             false -> false,
             true ->
@@ -1541,8 +1490,7 @@ public machine build_shared_library_export_entries(
     out_entries: @mutable [|mexp|::ExportEntry]
 ) -> SharedLibraryExportBuildResult
     ensures result.entry_count <= out_entries.length
-    reaches none
-{
+    reaches none {
     match validate_shared_library_exports(pool, exports, text_len, data_len) != SC_OK {
         true -> SharedLibraryExportBuildResult { status: SC_ERR_INVALID, entry_count: 0u64 },
         false ->
@@ -1562,8 +1510,7 @@ public machine build_shared_library_export_entries(
         requires exports.length <= out_entries.length && idx <= exports.length
         ensures result.entry_count <= out_entries.length
         reaches none
-        terminates by exports.length - idx
-    {
+        terminates by exports.length - idx {
         transition idx < exports.length {
             false -> SharedLibraryExportBuildResult { status: SC_OK, entry_count: exports.length },
             true -> {

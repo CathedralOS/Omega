@@ -205,8 +205,7 @@ public machine parse_domain_facts(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let capacity: u64 = page.facts.length;
     transition cursor.pos >= cursor.end {
         true -> Result::MissingTerminator,
@@ -224,8 +223,7 @@ public machine parse_default_domain_facts(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let capacity: u64 = page.facts.length;
     transition cursor.pos >= cursor.end {
         true -> Result::MissingTerminator,
@@ -243,8 +241,7 @@ public machine parse_capability_facts(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let capacity: u64 = page.facts.length;
     transition boundary_at(FactOwner::Capability, source, stream, cursor) {
         true -> Result::Parsed { rest: cursor },
@@ -264,8 +261,7 @@ public machine parse_machine_facts(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let cursor: |input|::ParserCursor = label.rest;
     let owner: FactOwner = FactOwner::Machine { assembly: assembly };
     let capacity: u64 = page.facts.length;
@@ -343,8 +339,7 @@ machine parse_fact_list(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     let index: u32 = page.fact_count;
     let parsed: Result = parse_fact(owner, source, stream, cursor, generation, page, table, stack);
     transition parsed {
@@ -401,8 +396,7 @@ machine parse_outcome_group(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     page.fact_count = head_index;
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE {
         false -> Result::Expected { site: cursor, code: |input|::PUNCT_LEFT_BRACE },
@@ -423,8 +417,7 @@ machine parse_outcome_group_rows(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         code == |input|::PUNCT_RIGHT_BRACE -> {
@@ -552,8 +545,7 @@ machine classify(
     alternatives: bool,
     remaining: u64
 ) -> Shape
-    terminates by remaining
-{
+    terminates by remaining {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         remaining == 0 -> Shape::Range,
@@ -657,8 +649,7 @@ machine domains(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> Result::Incomplete,
         false -> {
@@ -802,8 +793,7 @@ machine record_spans(
     index: u64,
     end: u64
 ) -> bool
-    terminates by 18446744073709551615u64 - index
-{
+    terminates by 18446744073709551615u64 - index {
     transition {
         index == end -> true,
         index > end || index >= page.fact_spans.length -> false,

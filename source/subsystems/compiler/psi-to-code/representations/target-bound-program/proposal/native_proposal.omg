@@ -84,8 +84,7 @@ machine find_unique_adapter_boundary_loop(
     found_boundary: u64
 ) -> u64
     requires cand_count <= candidates.length && idx <= cand_count && found_count <= idx
-    terminates by cand_count - idx
-{
+    terminates by cand_count - idx {
     transition (idx >= cand_count) {
         true -> {
             transition (found_count == 1u64) {
@@ -112,8 +111,7 @@ machine collect_shared_exports_loop(
     out: @mutable [EntryTableSupplier]
 ) -> u64
     requires export_count <= exports.length && idx <= export_count && out_len <= out.length
-    terminates by export_count - idx
-{
+    terminates by export_count - idx {
     transition (idx >= export_count || out_len >= out.length) {
         true -> out_len,
         false -> {
@@ -146,8 +144,7 @@ public machine collect_entry_table_suppliers(
     shared_export_count: u64,
     out: @mutable [EntryTableSupplier]
 ) -> u64
-    requires cand_count <= candidates.length && shared_export_count <= shared_exports.length && out.length >= 2u64
-{
+    requires cand_count <= candidates.length && shared_export_count <= shared_exports.length && out.length >= 2u64 {
     transition (root_kind == ROOT_PROGRAM) {
         true -> {
             out[0u64] = EntryTableSupplier {
@@ -192,8 +189,7 @@ machine count_placements_for_app_loop(
     acc: u64
 ) -> u64
     requires placement_count <= placements.length && idx <= placement_count && acc <= idx
-    terminates by placement_count - idx
-{
+    terminates by placement_count - idx {
     transition (idx >= placement_count) {
         true -> acc,
         false -> {
@@ -217,8 +213,7 @@ machine count_matching_checked_adapters_loop(
     acc: u64
 ) -> u64
     requires adapter_count <= adapters.length && idx <= adapter_count && acc <= idx
-    terminates by adapter_count - idx
-{
+    terminates by adapter_count - idx {
     transition (idx >= adapter_count) {
         true -> acc,
         false -> {
@@ -244,8 +239,7 @@ machine validate_callback_apps_coverage_loop(
     idx: u64
 ) -> u32
     requires check_count <= checks.length && placement_count <= placements.length && adapter_count <= adapters.length && idx <= check_count
-    terminates by check_count - idx
-{
+    terminates by check_count - idx {
     transition (idx >= check_count) {
         true -> PROP_OK,
         false -> {
@@ -325,8 +319,7 @@ machine find_check_by_app_index_loop(
     found_idx: u64
 ) -> u64
     requires check_count <= checks.length && idx <= check_count && found_count <= idx && found_idx <= check_count
-    terminates by check_count - idx
-{
+    terminates by check_count - idx {
     transition (idx >= check_count) {
         true -> {
             transition (found_count == 1u64) {
@@ -353,8 +346,7 @@ machine project_placements_loop(
     out: @mutable [ProjectedCallbackOccurrence]
 ) -> CallbackProjectionOutcome
     requires check_count <= checks.length && placement_count <= placements.length && placement_count <= out.length && idx <= placement_count
-    terminates by placement_count - idx
-{
+    terminates by placement_count - idx {
     transition (idx >= placement_count) {
         true -> CallbackProjectionOutcome { status: PROP_OK, len: placement_count },
         false -> {
@@ -391,8 +383,7 @@ public machine project_callback_occurrences(
     adapter_count: u64,
     out: @mutable [ProjectedCallbackOccurrence]
 ) -> CallbackProjectionOutcome
-    requires check_count <= checks.length && placement_count <= placements.length && placement_count <= out.length && adapter_count <= adapters.length
-{
+    requires check_count <= checks.length && placement_count <= placements.length && placement_count <= out.length && adapter_count <= adapters.length {
     let cov_status: u32 = validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, 0u64);
     transition (cov_status != PROP_OK) {
         true -> CallbackProjectionOutcome { status: cov_status, len: 0u64 },
@@ -423,8 +414,7 @@ machine sift_down_permissions(
     root_index: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -460,8 +450,7 @@ machine build_permissions_heap(
     remaining_roots: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let node_index: u64 = remaining_roots - 1u64;
@@ -477,8 +466,7 @@ machine extract_permissions_heap(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -496,8 +484,7 @@ public machine sort_authority_permissions(
     rows: @mutable [AuthorityPermissionRow],
     len: u64
 )
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     transition (len <= 1u64) {
         true -> {},
         false -> {

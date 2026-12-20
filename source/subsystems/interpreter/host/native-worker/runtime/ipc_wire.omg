@@ -87,8 +87,7 @@ machine copy_slice_loop(
     idx: u64
 )
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length && idx < dst.length {
         false -> {},
         true -> {

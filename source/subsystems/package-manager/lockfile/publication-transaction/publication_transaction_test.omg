@@ -8,8 +8,7 @@ public trait PublicationTransactionTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_replace_apply_and_publish_state_machine()
     satisfies PublicationTransactionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     match |pt|::evaluate_file_replace(true, |pt|::FileContentMatch::MatchesAfter) {
         |pt|::ReplaceAction::AlreadyUpdated -> {},
         _ -> {
@@ -110,8 +108,7 @@ public machine test_replace_apply_and_publish_state_machine()
 
 public machine test_inspection_mode_and_error_chaining()
     satisfies PublicationTransactionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     match |pt|::evaluate_read_files_state(true, false, true) {
         |pt|::ReadFilesStatus::RecoveryRequired -> {},
         _ -> {

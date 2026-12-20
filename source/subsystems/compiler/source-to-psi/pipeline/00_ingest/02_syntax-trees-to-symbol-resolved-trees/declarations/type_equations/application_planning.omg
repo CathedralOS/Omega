@@ -80,8 +80,7 @@ machine compact_parameter_step(
     requires index <= raw_kinds.length
     requires type_count <= index
     requires const_count <= index
-    terminates by raw_kinds.length - index
-{
+    terminates by raw_kinds.length - index {
     match index >= raw_kinds.length {
         true -> ParameterCompactionReport {
                 status: COMPACT_OK,
@@ -152,8 +151,7 @@ machine check_carrier_step(
     requires limit <= param_kinds.length
     requires limit <= args.length
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index >= limit {
         true -> CARRIER_OK,
         false -> {

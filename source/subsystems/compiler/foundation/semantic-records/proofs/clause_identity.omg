@@ -145,8 +145,7 @@ machine has_abstract_loop(
     entry_index: u64
 ) -> bool
     requires entry_index <= count && count <= values.length
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> false,
         true -> {
@@ -176,8 +175,7 @@ machine portable_loop(
     entry_index: u64
 ) -> bool
     requires entry_index <= count && count <= values.length
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true ->
@@ -276,8 +274,7 @@ machine validate_clause_loop(
     entry_index: u64
 ) -> u8
     requires entry_index <= count && count <= values.length
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> CLAUSE_OK,
         true -> {

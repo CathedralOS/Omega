@@ -661,8 +661,7 @@ public machine mm_cmplt_epi16(
 public machine mm_slli_epi16<const Count: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     let lanes: [i16; 8] = |reg|::m128i_to_i16x8(source);
     mutable output: [i16; 8];
     vpsllw::<Count>(@write output, @lanes);
@@ -673,8 +672,7 @@ asm machine vpsllw<const Count: u64>(
     destination: @write [i16; 8],
     left: @[i16; 8]
 )
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     vpsllw $destination, left, Count;
     ret;
 }
@@ -682,8 +680,7 @@ asm machine vpsllw<const Count: u64>(
 public machine mm_srli_epi16<const Count: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     let lanes: [i16; 8] = |reg|::m128i_to_i16x8(source);
     mutable output: [i16; 8];
     vpsrlw::<Count>(@write output, @lanes);
@@ -694,8 +691,7 @@ asm machine vpsrlw<const Count: u64>(
     destination: @write [i16; 8],
     left: @[i16; 8]
 )
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     vpsrlw $destination, left, Count;
     ret;
 }
@@ -703,8 +699,7 @@ asm machine vpsrlw<const Count: u64>(
 public machine mm_srai_epi16<const Count: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     let lanes: [i16; 8] = |reg|::m128i_to_i16x8(source);
     mutable output: [i16; 8];
     vpsraw::<Count>(@write output, @lanes);
@@ -715,8 +710,7 @@ asm machine vpsraw<const Count: u64>(
     destination: @write [i16; 8],
     left: @[i16; 8]
 )
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     vpsraw $destination, left, Count;
     ret;
 }
@@ -813,8 +807,7 @@ public machine mm_cmplt_epi32(
 public machine mm_slli_epi32<const Count: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Count < 32u64
-{
+    requires Count < 32u64 {
     let lanes: [u32; 4] = |reg|::m128i_to_u32x4(source);
     mutable output: [u32; 4];
     vpslld::<Count>(@write output, @lanes);
@@ -825,8 +818,7 @@ asm machine vpslld<const Count: u64>(
     destination: @write [u32; 4],
     left: @[u32; 4]
 )
-    requires Count < 32u64
-{
+    requires Count < 32u64 {
     vpslld $destination, left, Count;
     ret;
 }
@@ -834,8 +826,7 @@ asm machine vpslld<const Count: u64>(
 public machine mm_srli_epi32<const Count: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Count < 32u64
-{
+    requires Count < 32u64 {
     let lanes: [u32; 4] = |reg|::m128i_to_u32x4(source);
     mutable output: [u32; 4];
     vpsrld::<Count>(@write output, @lanes);
@@ -846,8 +837,7 @@ asm machine vpsrld<const Count: u64>(
     destination: @write [u32; 4],
     left: @[u32; 4]
 )
-    requires Count < 32u64
-{
+    requires Count < 32u64 {
     vpsrld $destination, left, Count;
     ret;
 }
@@ -855,8 +845,7 @@ asm machine vpsrld<const Count: u64>(
 public machine mm_srai_epi32<const Count: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Count < 32u64
-{
+    requires Count < 32u64 {
     let lanes: [i32; 4] = |reg|::m128i_to_i32x4(source);
     mutable output: [i32; 4];
     vpsrad::<Count>(@write output, @lanes);
@@ -867,8 +856,7 @@ asm machine vpsrad<const Count: u64>(
     destination: @write [i32; 4],
     left: @[i32; 4]
 )
-    requires Count < 32u64
-{
+    requires Count < 32u64 {
     vpsrad $destination, left, Count;
     ret;
 }
@@ -916,8 +904,7 @@ asm machine vpsubq(
 public machine mm_slli_epi64<const Count: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Count < 64u64
-{
+    requires Count < 64u64 {
     let lanes: [u64; 2] = |reg|::m128i_to_u64x2(source);
     mutable output: [u64; 2];
     vpsllq::<Count>(@write output, @lanes);
@@ -928,8 +915,7 @@ asm machine vpsllq<const Count: u64>(
     destination: @write [u64; 2],
     left: @[u64; 2]
 )
-    requires Count < 64u64
-{
+    requires Count < 64u64 {
     vpsllq $destination, left, Count;
     ret;
 }
@@ -937,8 +923,7 @@ asm machine vpsllq<const Count: u64>(
 public machine mm_srli_epi64<const Count: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Count < 64u64
-{
+    requires Count < 64u64 {
     let lanes: [u64; 2] = |reg|::m128i_to_u64x2(source);
     mutable output: [u64; 2];
     vpsrlq::<Count>(@write output, @lanes);
@@ -949,8 +934,7 @@ asm machine vpsrlq<const Count: u64>(
     destination: @write [u64; 2],
     left: @[u64; 2]
 )
-    requires Count < 64u64
-{
+    requires Count < 64u64 {
     vpsrlq $destination, left, Count;
     ret;
 }
@@ -958,8 +942,7 @@ asm machine vpsrlq<const Count: u64>(
 public machine mm_bslli_si128<const Count: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     mutable output: [u8; 16];
     vpslldq::<Count>(@write output, source);
     |reg|::M128i { bytes: output }
@@ -969,8 +952,7 @@ asm machine vpslldq<const Count: u64>(
     destination: @write [u8; 16],
     left: @|reg|::M128i
 )
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     vpslldq $destination, left.bytes, Count;
     ret;
 }
@@ -978,8 +960,7 @@ asm machine vpslldq<const Count: u64>(
 public machine mm_bsrli_si128<const Count: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     mutable output: [u8; 16];
     vpsrldq::<Count>(@write output, source);
     |reg|::M128i { bytes: output }
@@ -989,8 +970,7 @@ asm machine vpsrldq<const Count: u64>(
     destination: @write [u8; 16],
     left: @|reg|::M128i
 )
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     vpsrldq $destination, left.bytes, Count;
     ret;
 }
@@ -1184,8 +1164,7 @@ asm machine vpackuswb_u8x16(
 public machine mm_shuffle_epi32<const Control: u64>(
     source: @|reg|::M128i
 ) -> |reg|::M128i
-    requires Control < 256u64
-{
+    requires Control < 256u64 {
     let lanes: [u32; 4] = |reg|::m128i_to_u32x4(source);
     mutable output: [u32; 4];
     vpshufd::<Control>(@write output, @lanes);
@@ -1196,8 +1175,7 @@ asm machine vpshufd<const Control: u64>(
     destination: @write [u32; 4],
     left: @[u32; 4]
 )
-    requires Control < 256u64
-{
+    requires Control < 256u64 {
     vpshufd $destination, left, Control;
     ret;
 }
@@ -1205,8 +1183,7 @@ asm machine vpshufd<const Control: u64>(
 public machine mm_permute_ps<const Control: u64>(
     source: @|reg|::M128
 ) -> |reg|::M128
-    requires Control < 256u64
-{
+    requires Control < 256u64 {
     mutable output: [f32; 4];
     vpshufd_f32x4::<Control>(@write output, source);
     |reg|::M128 { lanes: output }
@@ -1216,8 +1193,7 @@ asm machine vpshufd_f32x4<const Control: u64>(
     destination: @write [f32; 4],
     left: @|reg|::M128
 )
-    requires Control < 256u64
-{
+    requires Control < 256u64 {
     vpshufd_f32x4 $destination, left.lanes, Control;
     ret;
 }

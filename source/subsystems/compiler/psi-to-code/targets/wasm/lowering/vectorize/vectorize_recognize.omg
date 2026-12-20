@@ -168,8 +168,7 @@ public machine empty_rec_op(
 
 machine no_rec_loop(
 ) -> RecLoopResult
-    ensures !result.found && result.node_count == 0u64
-{
+    ensures !result.found && result.node_count == 0u64 {
     RecLoopResult {
         found: false,
         cfg: |vemit|::VectorEmitConfig {
@@ -192,8 +191,7 @@ machine no_rec_loop(
 machine fail_expr(
     st: ExprState
 ) -> ExprState
-    ensures !result.ok && result.node_count == st.node_count && result.val_count == st.val_count
-{
+    ensures !result.ok && result.node_count == st.node_count && result.val_count == st.val_count {
     ExprState {
         ok: false,
         node_count: st.node_count,
@@ -231,8 +229,7 @@ machine expr_set_lane(
     bytes: u64,
     is_float: bool
 ) -> ExprState
-    ensures result.node_count == st.node_count && result.val_count == st.val_count
-{
+    ensures result.node_count == st.node_count && result.val_count == st.val_count {
     transition !st.ok || (bytes != 1u64 && bytes != 2u64 && bytes != 4u64) {
         true -> fail_expr(st),
         false -> {
@@ -261,8 +258,7 @@ machine expr_push_node(
     node: |vs|::VectorNode
 ) -> NodePushRes
     requires st.node_count <= out_nodes.length
-    ensures result.state.node_count <= out_nodes.length && result.state.val_count == st.val_count
-{
+    ensures result.state.node_count <= out_nodes.length && result.state.val_count == st.val_count {
     transition !st.ok {
         true -> NodePushRes { state: st, node_index: 0u64 },
         false -> {
@@ -295,8 +291,7 @@ machine find_value_loop(
 ) -> ValueLookup
     requires val_count <= vals.length && cursor <= val_count
     ensures !result.found || result.index < val_count
-    terminates by val_count - cursor
-{
+    terminates by val_count - cursor {
     transition cursor < val_count {
         false -> ValueLookup { found: false, index: 0u64 },
         true -> {
@@ -314,8 +309,7 @@ machine upsert_value(
     slot: ValueSlot
 ) -> ExprState
     requires st.val_count <= vals.length
-    ensures result.node_count == st.node_count && result.val_count <= vals.length
-{
+    ensures result.node_count == st.node_count && result.val_count <= vals.length {
     transition !st.ok {
         true -> st,
         false -> {
@@ -368,8 +362,7 @@ machine expr_as_vector(
     value_id: u64
 ) -> NodePushRes
     requires st.node_count <= out_nodes.length && st.val_count <= vals.length
-    ensures result.state.node_count <= out_nodes.length && result.state.val_count <= vals.length
-{
+    ensures result.state.node_count <= out_nodes.length && result.state.val_count <= vals.length {
     transition !st.ok {
         true -> NodePushRes { state: st, node_index: 0u64 },
         false -> {
@@ -444,8 +437,7 @@ machine resolve_shift_count(
     count_value_id: u64,
     wrapping: bool
 ) -> ShiftCountRes
-    requires val_count <= vals.length && lane_bytes <= 8u64
-{
+    requires val_count <= vals.length && lane_bytes <= 8u64 {
     let lk: ValueLookup = find_value_loop(vals, val_count, count_value_id, 0u64);
     transition lk.found {
         false -> ShiftCountRes { found: false, count: |vs|::vector_uniform_const(0u32) },
@@ -524,8 +516,7 @@ machine expr_apply_difference(
     diamond: |vdiff|::DiamondMatchResult
 ) -> ExprState
     requires st.node_count <= out_nodes.length && st.val_count <= vals.length
-    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
-{
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length {
     let bytes: u64 = scalar_byte_width(diamond.scalar_type);
     let signed: bool = |ir|::signed_integer(diamond.scalar_type);
     let s1: ExprState = expr_set_lane(st, bytes, false);
@@ -576,8 +567,7 @@ machine expr_apply_widen(
     op: RecOpEntry
 ) -> ExprState
     requires st.node_count <= out_nodes.length && st.val_count <= vals.length
-    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
-{
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length {
     let lk: ValueLookup = find_value_loop(@vals[..], st.val_count, op.left_value_id, 0u64);
     transition lk.found {
         false -> fail_expr(st),
@@ -721,8 +711,7 @@ machine expr_apply_arith_or_shift(
     body_index: u64
 ) -> ExprState
     requires st.node_count <= out_nodes.length && st.val_count <= vals.length
-    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
-{
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length {
     transition op.kind == REC_OP_INT_ARITH {
         true -> {
             let is_offset_idx: bool = op.arith_policy == |int_op|::OVERFLOW_EXACT && op.arith_operator == |int_op|::OP_ADD && !|ir|::signed_integer(op.scalar_type)
@@ -925,8 +914,7 @@ machine expr_apply_operation(
     body_index: u64
 ) -> ExprState
     requires st.node_count <= out_nodes.length && st.val_count <= vals.length
-    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
-{
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length {
     transition !st.ok {
         true -> st,
         false -> {
@@ -1051,8 +1039,7 @@ machine find_one_const_before(
 ) -> ValueLookup
     requires limit <= ops.length && cursor <= limit
     ensures !result.found || result.index < limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor < limit {
         false -> ValueLookup { found: false, index: 0u64 },
         true -> {
@@ -1073,8 +1060,7 @@ machine find_unit_increment(
     cursor: u64
 ) -> IncSearchRes
     requires count <= ops.length && cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor < count {
         false -> IncSearchRes { found: false, one_pos: 0u64, inc_pos: 0u64 },
         true -> {
@@ -1106,8 +1092,7 @@ machine seed_header_params_loop(
 ) -> ExprState
     requires param_count <= params.length && cursor <= param_count && st.val_count <= vals.length && st.node_count == 0u64
     ensures result.node_count == 0u64 && result.val_count <= vals.length
-    terminates by param_count - cursor
-{
+    terminates by param_count - cursor {
     transition cursor < param_count {
         false -> st,
         true -> {
@@ -1142,8 +1127,7 @@ machine find_header_param(
 ) -> ValueLookup
     requires param_count <= params.length && cursor <= param_count
     ensures !result.found || result.index < param_count
-    terminates by param_count - cursor
-{
+    terminates by param_count - cursor {
     transition cursor < param_count {
         false -> ValueLookup { found: false, index: 0u64 },
         true -> {
@@ -1167,8 +1151,7 @@ machine eval_prefix_ops_loop(
     requires prefix_count <= prefix_ops.length && cursor <= prefix_count
     requires st.node_count <= out_nodes.length && st.val_count <= vals.length
     ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
-    terminates by prefix_count - cursor
-{
+    terminates by prefix_count - cursor {
     transition cursor < prefix_count {
         false -> st,
         true -> {
@@ -1191,8 +1174,7 @@ machine eval_tail_ops_loop(
     requires tail_count <= tail_ops.length && cursor <= tail_count
     requires out.state.node_count <= out_nodes.length && out.state.val_count <= vals.length
     ensures result.state.node_count <= out_nodes.length && result.state.val_count <= vals.length
-    terminates by tail_count - cursor
-{
+    terminates by tail_count - cursor {
     transition cursor < tail_count {
         false -> out,
         true -> {
@@ -1296,8 +1278,7 @@ machine finalize_recognized_loop(
     tail: TailOutcome
 ) -> RecLoopResult
     requires tail.state.node_count <= out_nodes.length && tail.state.val_count <= vals.length
-    ensures result.node_count <= out_nodes.length
-{
+    ensures result.node_count <= out_nodes.length {
     transition !tail.state.ok {
         true -> no_rec_loop(),
         false -> {
@@ -1444,8 +1425,7 @@ machine seed_accumulator_values(
     body_acc_value_id: u64
 ) -> ExprState
     requires st.val_count <= vals.length
-    ensures result.node_count == st.node_count && result.val_count <= vals.length
-{
+    ensures result.node_count == st.node_count && result.val_count <= vals.length {
     transition has_accumulator {
         false -> st,
         true -> {
@@ -1463,8 +1443,7 @@ machine maybe_apply_difference(
     diamond: |vdiff|::DiamondMatchResult
 ) -> ExprState
     requires st.node_count <= out_nodes.length && st.val_count <= vals.length
-    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length
-{
+    ensures result.node_count <= out_nodes.length && result.val_count <= vals.length {
     transition has_diamond {
         false -> st,
         true -> expr_apply_difference(out_nodes, vals, st, diamond)
@@ -1483,8 +1462,7 @@ public machine recognize_counted_loop(
 ) -> RecLoopResult
     requires header_param_count <= header_params.length
     requires prefix_count <= prefix_ops.length && tail_count <= tail_ops.length
-    ensures result.node_count <= out_nodes.length
-{
+    ensures result.node_count <= out_nodes.length {
     transition header_param_count == 0u64 || prefix_count > 64u64 || tail_count > 64u64 || prefix_count + tail_count > 64u64 {
         true -> no_rec_loop(),
         false -> {

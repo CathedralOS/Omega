@@ -137,8 +137,7 @@ public machine word_scalars_equal(
     left: WordScalarSpec,
     right: WordScalarSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.kind == right.kind && left.has_known_width == right.has_known_width && left.bit_width == right.bit_width && left.is_signed == right.is_signed
         && left.is_address == right.is_address
 }
@@ -147,8 +146,7 @@ public machine word_scalars_equal(
 public machine c_word_class(
     scalar: WordScalarSpec
 ) -> u8
-    reaches none
-{
+    reaches none {
     match scalar.kind == SCALAR_KIND_INTEGER {
         true ->
             match scalar.has_known_width && scalar.bit_width == 64u16 && !scalar.is_address {
@@ -169,8 +167,7 @@ public machine has_authored_c_scalar_storage(
     expected_offset: u64,
     expected_scalar: WordScalarSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     match storage.kind == FIELD_STORAGE_NONE {
         true -> true,
         false ->
@@ -188,8 +185,7 @@ public machine has_authored_c_scalar_storage(
 machine fail_admission(
     status: u8
 ) -> ScalarRecordAdmissionOutcome
-    reaches none
-{
+    reaches none {
     ScalarRecordAdmissionOutcome { status: status, structural_type_id: 0u64, field_count: 0u64 }
 }
 
@@ -201,8 +197,7 @@ machine scalar_params_equal_loop(
     requires decl_params.length == expected_params.length
     requires index <= decl_params.length
     terminates by decl_params.length - index
-    reaches none
-{
+    reaches none {
     match index < decl_params.length {
         false -> true,
         true ->
@@ -221,8 +216,7 @@ machine validate_record_fields_loop(
     requires fields.length == expected_field_types.length
     requires ordinal <= fields.length
     terminates by fields.length - ordinal
-    reaches none
-{
+    reaches none {
     match ordinal < fields.length {
         false -> true,
         true ->
@@ -251,8 +245,7 @@ machine validate_native_parameters_loop(
     requires native_parameters.length == app_param_roots.length
     requires ordinal <= native_parameters.length
     terminates by native_parameters.length - ordinal
-    reaches none
-{
+    reaches none {
     match ordinal < native_parameters.length {
         false -> true,
         true ->
@@ -281,8 +274,7 @@ machine validate_input_shapes_loop(
     requires app_param_roots.length == expected_scalar_params.length
     requires index <= app_param_roots.length
     terminates by app_param_roots.length - index
-    reaches none
-{
+    reaches none {
     match index < app_param_roots.length {
         false -> SCALAR_REC_STATUS_OK,
         true -> {
@@ -319,8 +311,7 @@ machine validate_native_field_leaves_loop(
     requires expected_field_types.length <= 8191u64
     requires ordinal <= expected_field_types.length
     terminates by expected_field_types.length - ordinal
-    reaches none
-{
+    reaches none {
     match ordinal < expected_field_types.length {
         false -> SCALAR_REC_STATUS_OK,
         true -> {
@@ -356,8 +347,7 @@ machine copy_field_ids_loop(
     requires fields.length <= out_field_ids.length
     requires index <= fields.length
     terminates by fields.length - index
-    reaches none
-{
+    reaches none {
     transition index < fields.length {
         false -> {},
         true -> {
@@ -380,8 +370,7 @@ public machine admit_c_word_record(
     graph_fields: @[ValueGraphField],
     out_field_ids: @mutable [u64]
 ) -> ScalarRecordAdmissionOutcome
-    reaches none
-{
+    reaches none {
     match !input.result_is_structural {
         true -> fail_admission(SCALAR_REC_ERR_NOT_STRUCTURAL_RESULT),
         false -> {

@@ -16,8 +16,7 @@ public trait Stage01MachinesAndMathBindingsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine assert_true(
 
 public machine test_effect_rows_reserve_both_spans_before_publication()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |trees|::SyntaxTreeTables;
     mutable item: |declarations|::Machine;
     item.path.start.generation = 7u32;
@@ -53,8 +51,7 @@ public machine test_effect_rows_reserve_both_spans_before_publication()
 
 public machine test_machine_header_validation()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|bindings|::validate_machine_declaration_header(true, true, false, 0u64, false) == |bindings|::MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES);
     assert_true(|bindings|::validate_machine_declaration_header(false, false, true, 0u64, false) == |bindings|::MACHINE_HEADER_ERR_RETIRED_VIA);
     assert_true(|bindings|::validate_machine_declaration_header(false, false, false, 64u64, false) == |bindings|::MACHINE_HEADER_ERR_STACK_ON_BODY);
@@ -63,8 +60,7 @@ public machine test_machine_header_validation()
 
 public machine test_math_bindings_and_arrow_domains()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mathematical `let` header validation.
     assert_true(|bindings|::validate_mathematical_let_header(true, false, false, false) == |bindings|::MATH_LET_ERR_LIFETIMES);
     assert_true(|bindings|::validate_mathematical_let_header(false, true, false, false) == |bindings|::MATH_LET_ERR_CONFORMANCE_BOUNDS);
@@ -113,8 +109,7 @@ public machine test_math_bindings_and_arrow_domains()
 
 public machine test_wired_all_machines_and_math_bindings_entrypoints()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|bindings|::validate_machine_declaration_header(false, false, false, 0u64, false) == |bindings|::MACHINE_HEADER_OK);
     assert_true(|bindings|::validate_machine_declaration_header(true, true, false, 0u64, false) == |bindings|::MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES);
     assert_true(|bindings|::validate_mathematical_let_header(false, false, false, false) == |bindings|::MATH_LET_OK_DEFINITION);

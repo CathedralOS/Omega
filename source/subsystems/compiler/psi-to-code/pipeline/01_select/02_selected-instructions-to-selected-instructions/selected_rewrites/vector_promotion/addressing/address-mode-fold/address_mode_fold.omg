@@ -63,8 +63,7 @@ public machine offset_admitted(
     scale: u32,
     allow_unscaled_255: bool
 ) -> bool
-    requires scale > 0u32
-{
+    requires scale > 0u32 {
     match arch == ARCH_AARCH64 {
         true -> ((combined % scale == 0u32) && (combined / scale <= 4095u32)) || (allow_unscaled_255 && combined <= 255u32),
         _ ->
@@ -176,8 +175,7 @@ public machine compute_x86_indexed_disp(
     idx_delta: i32,
     scale: u8
 ) -> DispFoldResult
-    requires scale <= 8u8
-{
+    requires scale <= 8u8 {
     let valid_scale: bool = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
     let scaled: i64 = (idx_delta as i64) * (scale as i64);
     let total: i64 = (cur_disp as i64) + (base_off as i64) + scaled;
@@ -193,8 +191,7 @@ public machine propagate_copy_addr_off(
     copy_count: u64,
     table: @mutable [AddrOffEntry]
 )
-    requires copy_count <= copies.length
-{
+    requires copy_count <= copies.length {
     run_rounds(copies, copy_count, table, 2u64);
 
     machine pass_once(
@@ -205,8 +202,7 @@ public machine propagate_copy_addr_off(
         changed: bool
     ) -> bool
         requires n <= copies.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let edge: CopyEdge = copies[i];
@@ -242,8 +238,7 @@ public machine propagate_copy_addr_off(
         rem: u64
     )
         requires n <= copies.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true ->
                 match pass_once(copies, n, table, 0u64, false) {
@@ -263,8 +258,7 @@ public machine check_x86_load8_cmp_imm_flags_safe(
     start_idx: u64,
     term_is_unsigned_or_eq_branch: bool
 ) -> bool
-    requires start_idx <= after_effects.length
-{
+    requires start_idx <= after_effects.length {
     match !fits_u8 {
         true -> false,
         _ -> scan(after_effects, start_idx, term_is_unsigned_or_eq_branch)
@@ -276,8 +270,7 @@ public machine check_x86_load8_cmp_imm_flags_safe(
         term_ok: bool
     ) -> bool
         requires i <= effects.length
-        terminates by effects.length - i
-    {
+        terminates by effects.length - i {
         transition i < effects.length {
             true -> {
                 let row: FlagEffect = effects[i];
@@ -306,8 +299,7 @@ public machine check_x86_add_mem_flags_dead(
     term_reads_flags: bool,
     term_is_return: bool
 ) -> bool
-    requires start_idx <= after_effects.length
-{
+    requires start_idx <= after_effects.length {
     scan(after_effects, start_idx, term_reads_flags, term_is_return)
 
     machine scan(
@@ -317,8 +309,7 @@ public machine check_x86_add_mem_flags_dead(
         term_ret: bool
     ) -> bool
         requires i <= effects.length
-        terminates by effects.length - i
-    {
+        terminates by effects.length - i {
         transition i < effects.length {
             true -> {
                 let row: FlagEffect = effects[i];
@@ -352,8 +343,7 @@ public machine compute_live_implicit_after_masks(
     terminator_implicit_uses_mask: u64,
     live_after_out: @mutable [u64]
 )
-    requires instructions.length == live_after_out.length
-{
+    requires instructions.length == live_after_out.length {
     sweep_backward(instructions, live_after_out, instructions.length, terminator_implicit_uses_mask);
 
     machine sweep_backward(
@@ -363,8 +353,7 @@ public machine compute_live_implicit_after_masks(
         live_mask: u64
     )
         requires remaining_count <= instructions.length && instructions.length == live_after_out.length
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count > 0u64 {
             false -> {},
             true -> {

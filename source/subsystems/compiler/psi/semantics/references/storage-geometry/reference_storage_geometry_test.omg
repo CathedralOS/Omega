@@ -8,25 +8,24 @@ public trait ReferenceStorageGeometryTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_windows_alignment_and_extents()
     satisfies ReferenceStorageGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // region_alignment_at: base 16 at offset 0 -> 16; at offset 8 -> 8; at offset 12 -> 4; non-power-of-two -> invalid.
     let a0: |rsg|::U64Option = |rsg|::region_alignment_at(0u64, 16u64);
     require_true(a0.valid && a0.value == 16u64);
@@ -80,8 +79,7 @@ public machine test_windows_alignment_and_extents()
 
 public machine test_symbolic_layout_checks_live_edges_after_backedges()
     satisfies ReferenceStorageGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|rsg|::TypeNodeRow; 4];
     nodes[0].kind = |rsg|::TYPE_SUM;
     nodes[0].edge_len = 5;
@@ -127,8 +125,7 @@ public machine test_symbolic_layout_checks_live_edges_after_backedges()
 
 public machine test_symbolic_layout_handles_deep_arrays()
     satisfies ReferenceStorageGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|rsg|::TypeNodeRow; 300];
     fill(@mutable nodes[..], 0);
     mutable edges: [|rsg|::TypeEdgeRow; 1];
@@ -146,8 +143,7 @@ public machine test_symbolic_layout_handles_deep_arrays()
         index: u64
     )
         requires index <= nodes.length
-        terminates by nodes.length - index
-    {
+        terminates by nodes.length - index {
         match index < nodes.length {
             true -> {
                 nodes[index].kind = |rsg|::TYPE_FIXED_ARRAY;
@@ -161,8 +157,7 @@ public machine test_symbolic_layout_handles_deep_arrays()
 
 public machine test_sum_bytes_interleave_shared_fields_with_variable_payloads()
     satisfies ReferenceStorageGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared: [|rsg|::ByteSpanRow; 2] = [
         |rsg|::ByteSpanRow { start: 6, end: 7 },
         |rsg|::ByteSpanRow { start: 2, end: 3 }
@@ -201,8 +196,7 @@ public machine test_sum_bytes_interleave_shared_fields_with_variable_payloads()
 
 public machine test_sum_init_symbolic_and_geometry()
     satisfies ReferenceStorageGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sum bytes initialized: 12-byte sum, shared tag [0,4), case 0 has [4,8) + [8,12), case 1 has [4,12).
     let shared: [|rsg|::ByteSpanRow; 1] = [|rsg|::ByteSpanRow { start: 0u64, end: 4u64 }];
     let case_spans_ok: [|rsg|::ByteSpanRow; 3] = [
@@ -434,8 +428,7 @@ machine fill_rev_spans_loop(
     idx: u64
 )
     requires idx <= count && count <= out.length && base <= 10000u64 && count <= 1000u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -449,8 +442,7 @@ machine fill_rev_spans_loop(
 
 public machine test_sum_bytes_reverse_ordered_64_spans_heapsort()
     satisfies ReferenceStorageGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 32 reverse-ordered shared spans covering [0, 64) and 32 reverse-ordered case spans covering [64, 128),
     // plus an empty span at boundary 64 to exercise (start, end) tie-breaking in heapsort.
     mutable shared: [|rsg|::ByteSpanRow; 32];
@@ -470,8 +462,7 @@ public machine test_sum_bytes_reverse_ordered_64_spans_heapsort()
 
 public machine test_readable_record_byte_recast_refuses_padded_records()
     satisfies ReferenceStorageGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: [|rsg|::ByteSpanRow; 8];
 
     // Negative: padded CLayout { u8 @ 0..1, u32 @ 4..8 } (size 8, align 4) has 3 padding bytes at [1..4).

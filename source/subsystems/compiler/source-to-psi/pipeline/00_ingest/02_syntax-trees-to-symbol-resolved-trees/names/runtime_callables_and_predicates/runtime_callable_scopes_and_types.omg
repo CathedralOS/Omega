@@ -96,8 +96,7 @@ public machine bind_runtime_callable_scopes(
         bound_count: u64
     ) -> ScopeBindResult
         requires pending_index <= pending_table.length
-        terminates by pending_table.length - pending_index
-    {
+        terminates by pending_table.length - pending_index {
         transition pending_index >= pending_table.length {
             true -> ScopeBindResult {
                     status: SCOPE_BIND_OK,
@@ -178,8 +177,7 @@ machine append_unique_parameters(
     output_parameters: @mutable [u32],
     output_count: u64
 ) -> ParamAppendResult
-    terminates by source_remaining
-{
+    terminates by source_remaining {
     transition source_remaining == 0u64 {
         true -> ParamAppendResult { output_count: output_count, overflow: false },
         false ->
@@ -216,8 +214,7 @@ machine append_unique_parameters(
         target: u32
     ) -> bool
         requires scan_index <= scan_end
-        terminates by scan_end - scan_index
-    {
+        terminates by scan_end - scan_index {
         transition scan_index >= scan_end || scan_index >= table.length {
             true -> false,
             false -> {
@@ -282,8 +279,7 @@ public machine collect_callable_inherited_parameters(
         word_index: u64
     )
         requires word_index <= bitmap.length
-        terminates by bitmap.length - word_index
-    {
+        terminates by bitmap.length - word_index {
         transition word_index >= bitmap.length {
             true -> {},
             false -> {
@@ -303,8 +299,7 @@ public machine collect_callable_inherited_parameters(
         collected_count: u64,
         rem_unvisited: u64
     ) -> OwnerParameterWalkResult
-        terminates by rem_unvisited
-    {
+        terminates by rem_unvisited {
         transition owner_symbol == CALLABLE_SCOPE_ABSENT {
             true -> OwnerParameterWalkResult {
                     status: OWNER_WALK_MISSING_OWNER,

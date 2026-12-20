@@ -68,8 +68,7 @@ machine wshl(
     x: u32,
     s: u8
 ) -> u32
-    requires s < 32u8
-{
+    requires s < 32u8 {
     let xw: u32 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
     let r: u32 in |numeric_policy|::Wrapping = xw << s;
     r as - |numeric_policy|::Wrapping
@@ -79,8 +78,7 @@ machine rol32(
     x: u32,
     s: u8
 ) -> u32
-    requires s > 0u8 && s < 32u8
-{
+    requires s > 0u8 && s < 32u8 {
     wshl(x, s) | (x >>(32u8 - s))
 }
 
@@ -88,8 +86,7 @@ machine ror32(
     x: u32,
     s: u8
 ) -> u32
-    requires s > 0u8 && s < 32u8
-{
+    requires s > 0u8 && s < 32u8 {
     (x >> s) | wshl(x, 32u8 - s)
 }
 
@@ -183,8 +180,7 @@ machine run_phase1_5(
     e: u32
 ) -> State5
     requires t <= end && end <= 20u64
-    terminates by end - t
-{
+    terminates by end - t {
     transition t + 5u64 <= end {
         true -> {
             let e1: u32 = step_f1(a, b, c, d, e, w[t]);
@@ -214,8 +210,7 @@ machine run_phase2_5(
     e: u32
 ) -> State5
     requires t >= 20u64 && t <= end && end <= 40u64
-    terminates by end - t
-{
+    terminates by end - t {
     transition t + 5u64 <= end {
         true -> {
             let e1: u32 = step_f2(a, b, c, d, e, w[t]);
@@ -245,8 +240,7 @@ machine run_phase3_5(
     e: u32
 ) -> State5
     requires t >= 40u64 && t <= end && end <= 60u64
-    terminates by end - t
-{
+    terminates by end - t {
     transition t + 5u64 <= end {
         true -> {
             let e1: u32 = step_f3(a, b, c, d, e, w[t]);
@@ -276,8 +270,7 @@ machine run_phase4_5(
     e: u32
 ) -> State5
     requires t >= 60u64 && t <= end && end <= 80u64
-    terminates by end - t
-{
+    terminates by end - t {
     transition t + 5u64 <= end {
         true -> {
             let e1: u32 = step_f4(a, b, c, d, e, w[t]);
@@ -355,8 +348,7 @@ machine run_bwd_phase1(
     s: State5
 ) -> State5
     requires rem <= 20u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         true -> {
             let t: u64 = rem - 1u64;
@@ -372,8 +364,7 @@ machine run_bwd_phase2(
     s: State5
 ) -> State5
     requires rem >= 20u64 && rem <= 40u64
-    terminates by rem - 20u64
-{
+    terminates by rem - 20u64 {
     transition rem > 20u64 {
         true -> {
             let t: u64 = rem - 1u64;
@@ -389,8 +380,7 @@ machine run_bwd_phase3(
     s: State5
 ) -> State5
     requires rem >= 40u64 && rem <= 60u64
-    terminates by rem - 40u64
-{
+    terminates by rem - 40u64 {
     transition rem > 40u64 {
         true -> {
             let t: u64 = rem - 1u64;
@@ -406,8 +396,7 @@ machine run_bwd_phase4(
     s: State5
 ) -> State5
     requires rem >= 60u64 && rem <= 65u64
-    terminates by rem - 60u64
-{
+    terminates by rem - 60u64 {
     transition rem > 60u64 {
         true -> {
             let t: u64 = rem - 1u64;
@@ -433,8 +422,7 @@ machine expand_m1_from_block(
     block: @[u8],
     base: u64
 )
-    requires base <= block.length && 64u64 <= block.length - base
-{
+    requires base <= block.length && 64u64 <= block.length - base {
     let blk: @[u8] = @block[base..base + 64u64];
     load_words(m1, blk, 0u64);
     expand_words(m1, 16u64);
@@ -446,8 +434,7 @@ machine expand_m1_from_block(
     )
         requires blk.length == 64u64
         requires i <= 16u64
-        terminates by 16u64 - i
-    {
+        terminates by 16u64 - i {
         transition i < 16u64 {
             true -> {
                 let p: u64 = i * 4u64;
@@ -463,8 +450,7 @@ machine expand_m1_from_block(
         t: u64
     )
         requires t >= 16u64 && t <= 80u64
-        terminates by 80u64 - t
-    {
+        terminates by 80u64 - t {
         transition t < 80u64 {
             true -> {
                 m1[t] = rol32(m1[t - 3u64] ^ m1[t - 8u64] ^ m1[t - 14u64] ^ m1[t - 16u64], 1u8);
@@ -522,8 +508,7 @@ machine recompress_matches(
     step_t: u64,
     target_h: @[u32; 5]
 ) -> bool
-    requires step_t == 58u64 || step_t == 65u64
-{
+    requires step_t == 58u64 || step_t == 65u64 {
     let ihvin: State5 = match step_t == 58u64 {
         true -> {
             let s40: State5 = run_bwd_phase3(me2, 58u64, saved_state);
@@ -575,8 +560,7 @@ machine verify_dvs_cold(
         dv: u64
     )
         requires dv <= 32u64
-        terminates by 32u64 - dv
-    {
+        terminates by 32u64 - dv {
         transition dv < 32u64 && mask != 0u32 {
             true -> {
                 let bit: u32 = wshl(1u32, dv as u8);
@@ -618,8 +602,7 @@ machine verify_dvs_cold(
     )
         requires dm_base <= 2480u64
         requires i <= 80u64
-        terminates by 80u64 - i
-    {
+        terminates by 80u64 - i {
         transition i < 80u64 {
             true -> {
                 m2[i] = m1[i] ^ |dv_tbl|::SHA1_DV_DM[dm_base + i];
@@ -647,8 +630,7 @@ machine compress_one_block(
     block: @[u8],
     base: u64
 )
-    requires base <= block.length && 64u64 <= block.length - base
-{
+    requires base <= block.length && 64u64 <= block.length - base {
     mutable m1: [u32; 80];
     expand_m1_from_block(@mutable m1, block, base);
     compress_expanded_m1(sha, @m1);
@@ -684,8 +666,7 @@ machine copy_chunk_into_buffer(
     requires dst_base <= 64u64 && count <= 64u64 - dst_base
     requires src_base <= src.length && count <= src.length - src_base
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             dst[dst_base + idx] = src[src_base + idx];
@@ -755,8 +736,7 @@ public machine sha1_update(
     ) -> u64
         requires pos <= data.length
         ensures result <= data.length && data.length - result < 64u64
-        terminates by data.length - pos
-    {
+        terminates by data.length - pos {
         transition 64u64 <= data.length - pos {
             true -> {
                 compress_one_block(sha, data, pos);
@@ -818,8 +798,7 @@ public machine sha1_try_finalize(
         i: u64
     )
         requires len < 64u64 && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 dst[i] = src[i];
@@ -835,8 +814,7 @@ public machine sha1_try_finalize(
         end: u64
     )
         requires i <= end && end <= 64u64
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             true -> {
                 dst[i] = 0u8;
@@ -852,8 +830,7 @@ public machine sha1_try_finalize(
         i: u64
     )
         requires i <= 5u64
-        terminates by 5u64 - i
-    {
+        terminates by 5u64 - i {
         transition i < 5u64 {
             true -> {
                 let w: u32 = h[i];

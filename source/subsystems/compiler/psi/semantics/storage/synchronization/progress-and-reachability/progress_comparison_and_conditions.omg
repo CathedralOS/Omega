@@ -329,8 +329,7 @@ machine all_guards_permit_loop(
     candidate: u64
 ) -> bool
     requires idx <= guards.length
-    terminates by guards.length - idx
-{
+    terminates by guards.length - idx {
     transition (idx < guards.length) {
         false -> true,
         true -> {
@@ -444,8 +443,7 @@ machine any_obligation_excludes_loop(
     candidate: u64
 ) -> bool
     requires idx <= obligations.length
-    terminates by obligations.length - idx
-{
+    terminates by obligations.length - idx {
     transition (idx < obligations.length) {
         false -> false,
         true -> {
@@ -742,8 +740,7 @@ machine scalar_under_loop(
     remaining: u64
 ) -> ScalarFact
     requires remaining <= obligations.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64) {
         true -> current,
         false -> {

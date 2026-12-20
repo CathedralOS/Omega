@@ -10,8 +10,7 @@ public data InstalledInterruptHelpersTestFn = machine() crashes? Trap reaches no
 
 public machine run_installed_interrupt_helpers_test<const Test: InstalledInterruptHelpersTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -40,8 +38,7 @@ machine require_true(
 public machine test_prepared_interrupt_helpers_and_refusals()
     satisfies InstalledInterruptHelpersTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable ops: [|iih|::ModuleOperation; 16];
     ops[0] = |iih|::ModuleOperation {
         machine_id: 1,
@@ -144,8 +141,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
 public machine test_reached_operations_and_sync_provider_adapters()
     satisfies InstalledInterruptHelpersTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable raw: [|iih|::OperationSite; 16];
     raw[0] = |iih|::OperationSite { machine_id: 3, op_id: 2 };
     raw[1] = |iih|::OperationSite { machine_id: 1, op_id: 5 };
@@ -254,8 +250,7 @@ machine init_unbounded_helpers_80(
     idx: u64
 )
     requires 160u64 <= ops.length && 80u64 <= regs.length && 80u64 <= cbs.length && 80u64 <= helpers.length && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         true -> {
             let rev: u64 = 79u64 - idx;
@@ -325,8 +320,7 @@ machine init_reached_and_sync_80(
     idx: u64
 )
     requires 80u64 <= raw_sites.length && 80u64 <= target_machines.length && 80u64 <= installed.length && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         true -> {
             let rev: u64 = 79u64 - idx;
@@ -346,8 +340,7 @@ machine init_reached_and_sync_80(
 public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
     satisfies InstalledInterruptHelpersTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable ops: [|iih|::ModuleOperation; 160];
     mutable regs: [|iih|::InterruptRegistration; 80];
     mutable cbs: [|iih|::InterruptCallback; 80];
@@ -487,8 +480,7 @@ public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
 public machine test_bounded_reached_operations_heapsort_dedup()
     satisfies InstalledInterruptHelpersTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable raw: [|iih|::OperationSite; 16];
     fill_bounded_sites(@mutable raw[..], 0u64);
     let res: |iih|::ReachedOperations = |iih|::collect_reached_operations(@raw[..], 16u64);
@@ -505,8 +497,7 @@ public machine test_bounded_reached_operations_heapsort_dedup()
         i: u64
     )
         requires i <= 16u64 && arr.length == 16u64
-        terminates by 16u64 - i
-    {
+        terminates by 16u64 - i {
         transition i < 16u64 {
             false -> {},
             true -> {

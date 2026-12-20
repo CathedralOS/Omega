@@ -86,8 +86,7 @@ public machine classify_formal_scalar(
     has_borrow: bool,
     borrowed_width: u64
 ) -> FormalShape
-    reaches none
-{
+    reaches none {
     match erased {
         true -> {
             let width: u64 = match has_borrow {
@@ -119,8 +118,7 @@ public machine assign_formal_value_columns(
     value_result: bool,
     out: @mutable [u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match shapes.length == out.length {
         false -> false,
         true -> number_runtime(shapes, out, value_result, 0u64, 0u64, shapes.length)
@@ -138,8 +136,7 @@ public machine assign_formal_value_columns(
         requires index <= formals.length
         requires first_erased <= formals.length
         reaches none
-        terminates by formals.length - index
-    {
+        terminates by formals.length - index {
         transition index == formals.length {
             true -> {
                 transition {
@@ -181,8 +178,7 @@ public machine assign_formal_value_columns(
         requires formals.length == columns.length
         requires index <= formals.length
         reaches none
-        terminates by formals.length - index
-    {
+        terminates by formals.length - index {
         transition index == formals.length {
             true -> true,
             false -> {
@@ -209,8 +205,7 @@ public machine validate_boundary_formal_lanes(
     borrowed: @[BorrowedFormal],
     structural: @[StructuralFormal]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match erased_empty {
         false -> false,
         true -> step(rows, borrowed, structural, 0u64, 0u64, 0u64)
@@ -224,8 +219,7 @@ public machine validate_boundary_formal_lanes(
         requires cursor <= bs.length
         ensures result <= bs.length
         reaches none
-        terminates by bs.length - cursor
-    {
+        terminates by bs.length - cursor {
         match cursor < bs.length {
             false -> cursor,
             true ->
@@ -248,8 +242,7 @@ public machine validate_boundary_formal_lanes(
         requires b_cur <= bs.length
         requires lane <= ss.length
         reaches none
-        terminates by rs.length - pos
-    {
+        terminates by rs.length - pos {
         match pos < rs.length {
             false -> lane == ss.length,
             true -> {
@@ -294,8 +287,7 @@ public machine select_unique_static_record_instance(
     signature: u32,
     arg_hash: u64
 ) -> RecordInstanceSelection
-    reaches none
-{
+    reaches none {
     scan(rows, declaring_trait, requirement, signature, arg_hash, 0u64, false, 0u64)
 
     machine scan(
@@ -310,8 +302,7 @@ public machine select_unique_static_record_instance(
     ) -> RecordInstanceSelection
         requires idx <= rs.length
         reaches none
-        terminates by rs.length - idx
-    {
+        terminates by rs.length - idx {
         match idx < rs.length {
             false ->
                 match found_one {
@@ -347,8 +338,7 @@ public machine classify_operand_law(
     nodes: @[TermNode],
     statement: u64
 ) -> OperandLawResult
-    reaches none
-{
+    reaches none {
     let none_law: OperandLawResult = OperandLawResult {
         kind: LAW_NONE,
         operation: 0u32,
@@ -363,8 +353,7 @@ public machine classify_operand_law(
         idx: u64,
         var_index: u64
     ) -> bool
-        reaches none
-    {
+        reaches none {
         match idx < ns.length {
             false -> false,
             true -> ns[idx].kind == TERM_VAR && ns[idx].a == var_index
@@ -375,8 +364,7 @@ public machine classify_operand_law(
         ns: @[TermNode],
         idx: u64
     ) -> AppliedPair
-        reaches none
-    {
+        reaches none {
         let fail: AppliedPair = AppliedPair { ok: false, op: 0u32, first: 0u64, second: 0u64 };
         match idx < ns.length && ns[idx].kind == TERM_APPLY {
             false -> fail,
@@ -410,8 +398,7 @@ public machine classify_operand_law(
         f1: u64,
         f2: u64
     ) -> bool
-        reaches none
-    {
+        reaches none {
         let ap: AppliedPair = match_applied(ns, idx);
         ap.ok && ap.op == op && is_var(ns, ap.first, f1) && is_var(ns, ap.second, f2)
     }
@@ -423,8 +410,7 @@ public machine classify_operand_law(
         product_first: bool,
         none_res: OperandLawResult
     ) -> OperandLawResult
-        reaches none
-    {
+        reaches none {
         let p: AppliedPair = match_applied(ns, product);
         let s: AppliedPair = match_applied(ns, sum);
         match p.ok && s.ok && p.op != s.op {
@@ -464,8 +450,7 @@ public machine classify_operand_law(
         d2: u64,
         none_res: OperandLawResult
     ) -> OperandLawResult
-        reaches none
-    {
+        reaches none {
         match count >= 2u64 && count <= 3u64 && body < ns.length && ns[body].kind == TERM_ID {
             false -> none_res,
             true -> {
@@ -560,8 +545,7 @@ public machine classify_operand_law(
     ) -> OperandLawResult
         requires count <= 3u64
         reaches none
-        terminates by 3u64 - count
-    {
+        terminates by 3u64 - count {
         match cur >= ns.length {
             true -> none_res,
             false ->

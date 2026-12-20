@@ -10,8 +10,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine test_identities_demands_and_registrars()
     satisfies FoundationValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable u64_scratch: [u64; 8];
     let sorted_ids: [u64; 3] = [1u64, 5u64, 9u64];
     let unsorted_ok: [u64; 3] = [9u64, 1u64, 5u64];
@@ -73,8 +71,7 @@ public machine test_identities_demands_and_registrars()
 
 public machine test_service_graph_obligations_and_entry()
     satisfies FoundationValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable visits: [|fv|::ServiceVisit; 2];
     // Transitive DAG: 3 -> [1, 2], 2 -> [1], 1 -> []
     let services_ok: [|svc|::ServiceDeclarationRow; 3] = [
@@ -161,8 +158,7 @@ public machine test_service_graph_obligations_and_entry()
 
 public machine test_deep_service_graph_refusal()
     satisfies FoundationValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable visits: [|fv|::ServiceVisit; 65];
     mutable services: [|svc|::ServiceDeclarationRow; 65];
     mutable parents: [u64; 65];
@@ -180,8 +176,7 @@ public machine test_deep_service_graph_refusal()
         slot: u64
     )
         requires slot <= 64 && services.length == 65 && parents.length == 65
-        terminates by 64 - slot
-    {
+        terminates by 64 - slot {
         match slot == 64 {
             true -> {},
             false -> {
@@ -202,8 +197,7 @@ public machine test_deep_service_graph_refusal()
 // terminal-wire service_parent_tests. Keep reusing scratch after failures.
 public machine test_sparse_service_graph_targets_and_shared_parents()
     satisfies FoundationValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable visits: [|fv|::ServiceVisit; 5];
     mutable services: [|svc|::ServiceDeclarationRow; 5] = [
         |svc|::ServiceDeclarationRow { service_id: 2, parents_start: 0, parents_count: 3, .. },

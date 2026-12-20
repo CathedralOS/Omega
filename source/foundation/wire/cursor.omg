@@ -276,8 +276,7 @@ public machine cursor_counted(
         cursor: @mutable Cursor,
         width: u64
     ) -> ReadU64Result
-        requires width > 0u64
-    {
+        requires width > 0u64 {
         let r: ReadU32Result = cursor_u32(encoded, cursor);
         match r.ok {
             true -> {
@@ -340,8 +339,7 @@ public machine decode_header(
     ) -> HeaderResult
         requires pos <= end && end <= encoded.length
         requires i <= 8u64
-        terminates by 8u64 - i
-    {
+        terminates by 8u64 - i {
         transition i < 8u64 && pos < end {
             true ->
                 match encoded[pos] == magic[i] {

@@ -83,8 +83,7 @@ machine arguments(
     index: u64
 ) -> bool
     requires index <= args.length
-    terminates by args.length - index
-{
+    terminates by args.length - index {
     transition {
         index == args.length -> true,
         _ -> {
@@ -203,8 +202,7 @@ machine members(
     member: u32,
     remaining: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u64 = (member as u64) -| 1;
     transition {
         member == 0 -> true,
@@ -300,8 +298,7 @@ public machine publish(
         index: u64
     ) -> bool
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition {
             index == rows.length -> true,
             _ -> {

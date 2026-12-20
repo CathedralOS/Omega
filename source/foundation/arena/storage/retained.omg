@@ -97,8 +97,7 @@ machine fill_slot_map_loop(
     slot_index: u64
 )
     requires slot_index <= end && end <= page_by_slot.length
-    terminates by end - slot_index
-{
+    terminates by end - slot_index {
     match slot_index < end {
         true -> {
             page_by_slot[slot_index] = page_position;
@@ -238,8 +237,7 @@ machine first_overlapping_page_bsearch(
     slot: u64
 ) -> u64
     requires low <= high && high <= pages.length
-    terminates by high - low
-{
+    terminates by high - low {
     match low < high {
         true -> {
             let mid: u64 = low + ((high - low) / 2u64);
@@ -378,8 +376,7 @@ machine check_pages_fit_loop(
     page_index: u64
 ) -> bool
     requires page_index <= count && count <= pages.length
-    terminates by count - page_index
-{
+    terminates by count - page_index {
     match page_index < count {
         true ->
             match pages[page_index].len <= max_rows {
@@ -413,8 +410,7 @@ machine max_generation_loop(
     best_generation: u32
 ) -> u32
     requires page_index <= count && count <= pages.length
-    terminates by count - page_index
-{
+    terminates by count - page_index {
     match page_index < count {
         true -> {
             let page_meta: RetainedPageMeta = pages[page_index];
@@ -457,8 +453,7 @@ machine check_dense_gen_loop(
     page_index: u64
 ) -> bool
     requires page_index <= count && count <= pages.length
-    terminates by count - page_index
-{
+    terminates by count - page_index {
     match page_index < count {
         false -> true,
         true -> {
@@ -500,8 +495,7 @@ machine validate_pages_scan(
     requires page_index <= count && count <= pages.length
     requires expected_start <= U32_MAX_U64
     requires retired_acc <= U32_MAX_U64
-    terminates by count - page_index
-{
+    terminates by count - page_index {
     match page_index < count {
         false -> ValidatePagesResult {
                 status: RET_OK,
@@ -657,8 +651,7 @@ public machine shared_page_prefix_end(
     ) -> u64
         requires idx <= lc && lc <= lp.length && rc <= rp.length && acc <= U32_MAX_U64
         ensures result <= U32_MAX_U64
-        terminates by lc - idx
-    {
+        terminates by lc - idx {
         transition idx < lc && idx < rc {
             false -> acc,
             true -> {

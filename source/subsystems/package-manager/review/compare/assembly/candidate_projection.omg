@@ -72,8 +72,7 @@ machine reviews_already_sorted(
     count: u64
 ) -> bool
     requires count <= reviews.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count && idx > 0u64 {
         true ->
             match review_lt(reviews[idx], reviews[idx - 1u64]) {
@@ -90,8 +89,7 @@ machine custodies_already_sorted(
     count: u64
 ) -> bool
     requires count <= custodies.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count && idx > 0u64 {
         true ->
             match custodies[idx].key_id < custodies[idx - 1u64].key_id {
@@ -108,8 +106,7 @@ machine sift_down_reviews(
     end: u64
 )
     requires end <= reviews.length && start < end
-    terminates by end - start
-{
+    terminates by end - start {
     let tail_count: u64 = end - start;
     transition tail_count > start + 1u64 {
         true -> {
@@ -145,8 +142,7 @@ machine heapify_reviews(
     count: u64
 )
     requires count <= reviews.length && rem <= count
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         true -> {
             sift_down_reviews(reviews, rem - 1u64, count);
@@ -161,8 +157,7 @@ machine extract_reviews(
     end: u64
 )
     requires end <= reviews.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -182,8 +177,7 @@ machine sift_down_custodies(
     end: u64
 )
     requires end <= custodies.length && start < end
-    terminates by end - start
-{
+    terminates by end - start {
     let tail_count: u64 = end - start;
     transition tail_count > start + 1u64 {
         true -> {
@@ -219,8 +213,7 @@ machine heapify_custodies(
     count: u64
 )
     requires count <= custodies.length && rem <= count
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         true -> {
             sift_down_custodies(custodies, rem - 1u64, count);
@@ -235,8 +228,7 @@ machine extract_custodies(
     end: u64
 )
     requires end <= custodies.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -254,8 +246,7 @@ machine maybe_sort_reviews(
     reviews: @mutable [CandidateReviewRow],
     count: u64
 ) -> u64
-    requires count <= reviews.length && count <= 1000000000u64
-{
+    requires count <= reviews.length && count <= 1000000000u64 {
     transition (count > 1u64) {
         true -> {
             match reviews_already_sorted(@reviews[..], 1u64, count) {
@@ -277,8 +268,7 @@ machine maybe_sort_custodies(
     custodies: @mutable [CustodyRow],
     count: u64
 ) -> u64
-    requires count <= custodies.length && count <= 1000000000u64
-{
+    requires count <= custodies.length && count <= 1000000000u64 {
     transition (count > 1u64) {
         true -> {
             match custodies_already_sorted(@custodies[..], 1u64, count) {
@@ -307,8 +297,7 @@ machine check_duplicates_loop(
     count: u64
 ) -> CheckError
     requires count <= reviews.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count && idx > 0u64) {
         true -> {
             let prev: CandidateReviewRow = reviews[idx - 1u64];
@@ -334,8 +323,7 @@ machine check_duplicate_custodies_loop(
     count: u64
 ) -> CheckError
     requires count <= custodies.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count && idx > 0u64) {
         true -> {
             let prev: CustodyRow = custodies[idx - 1u64];
@@ -364,8 +352,7 @@ machine check_reviews_loop(
     exec_profile: u64
 ) -> CheckError
     requires count <= reviews.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         true -> {
             let r: CandidateReviewRow = reviews[idx];
@@ -459,8 +446,7 @@ machine skip_smaller_reviews_loop(
 ) -> SkipUnexpectedOutcome
     requires rcount <= reviews.length && rcount <= 1000000000u64 && ri <= rcount && steps <= ri
     ensures result.ri <= rcount && result.steps <= result.ri
-    terminates by rcount - ri
-{
+    terminates by rcount - ri {
     transition (ri < rcount) {
         true -> {
             let r: CandidateReviewRow = reviews[ri];
@@ -522,8 +508,7 @@ machine match_equal_reviews_loop(
 ) -> MatchCustodyOutcome
     requires rcount <= reviews.length && rcount <= 1000000000u64 && ri <= rcount && steps <= ri
     ensures result.ri <= rcount && (result.status != PROJ_OK || result.steps <= result.ri)
-    terminates by rcount - ri
-{
+    terminates by rcount - ri {
     transition (ri < rcount) {
         true -> {
             let r: CandidateReviewRow = reviews[ri];
@@ -565,8 +550,7 @@ machine merge_custodies_and_reviews_loop(
     requires ccount <= custodies.length && rcount <= reviews.length
     requires ccount <= 1000000000u64 && rcount <= 1000000000u64
     requires ci <= ccount && ri <= rcount && steps <= ri
-    terminates by ccount - ci
-{
+    terminates by ccount - ci {
     transition (ci < ccount) {
         true -> {
             let c: CustodyRow = custodies[ci];

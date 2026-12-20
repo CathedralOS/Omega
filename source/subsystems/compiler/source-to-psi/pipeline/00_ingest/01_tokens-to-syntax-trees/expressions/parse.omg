@@ -499,8 +499,7 @@ machine outer_chain(
     stack: @ExpressionStack,
     depth: u64
 ) -> bool
-    terminates by depth
-{
+    terminates by depth {
     transition {
         depth == stack.base -> true,
         depth > stack.base && depth <= stack.frames.length && ((stack.frames[depth - 1] in Frame::Binary) || (stack.frames[depth - 1] in Frame::Prefix)) ->
@@ -1356,8 +1355,7 @@ machine append_utf16(
     remaining: u8
 ) -> bool
     requires index <= bytes.length
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index == bytes.length {
         true -> remaining == 0u8,
         false -> {
@@ -1449,8 +1447,7 @@ public machine finish_values(
     requires value_base <= lists.pending_count, lists.pending_count <= pending.length
     requires (lists.page_used as u64) <= page.length
     requires lists.pending_count - value_base <= page.length - (lists.page_used as u64)
-    requires lists.pending_count - value_base <= 4294967295u64 - (lists.page_used as u64)
-{
+    requires lists.pending_count - value_base <= 4294967295u64 - (lists.page_used as u64) {
     let end: u64 = lists.pending_count;
     let used: u32 = lists.page_used;
     let span: |rel|::PageHandleSpan = |values|::insert_expression_handles(page, used, generation, @pending[value_base..end]);
@@ -1543,8 +1540,7 @@ machine equality_operand(
     depth: u64,
     rest: |input|::ParserCursor
 ) -> bool
-    terminates by depth
-{
+    terminates by depth {
     let code: u8 = |input|::cursor_code(stream, rest);
     transition {
         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION_EQUAL -> true,
@@ -1884,8 +1880,7 @@ machine allows_constructor(
     stack: @ExpressionStack,
     depth: u64
 ) -> bool
-    terminates by depth
-{
+    terminates by depth {
     transition depth > stack.base && depth <= stack.frames.length {
         false -> !before_body(stack.goal),
         true -> {
@@ -2150,8 +2145,7 @@ machine tuple_components(
     rest: |input|::ParserCursor,
     offset: u32
 ) -> Step
-    terminates by 4294967295u64 - (offset as u64)
-{
+    terminates by 4294967295u64 - (offset as u64) {
     let count: u32 = frame.subjects.count;
     let first: u64 = frame.row_start as u64;
     let slot: u64 = first + (offset as u64);

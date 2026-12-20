@@ -15,8 +15,7 @@ public trait DeclIdTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         _ -> {
@@ -34,14 +33,14 @@ machine slice_eq(
         true -> walk(a, b, 0u64),
         _ -> false
     }
+
     machine walk(
         a: @[u8],
         b: @[u8],
         byte_index: u64
     ) -> bool
         requires a.length == b.length, byte_index <= a.length
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length {
             true -> {
                 transition a[byte_index] == b[byte_index] {
@@ -56,8 +55,7 @@ machine slice_eq(
 
 public machine decimal_boolean_spellings_are_reserved_before_width_validation()
     satisfies DeclIdTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bool8: bool = |bi|::atom_is_builtin_type_spelling("bool8");
     require_true(bool8 && |bi|::atom_is_builtin_type_spelling("bool") && |bi|::atom_is_builtin_type_spelling("bool1"));
     require_true(|bi|::atom_is_builtin_type_spelling("bool013") && |bi|::atom_is_builtin_type_spelling("bool0"));
@@ -69,8 +67,7 @@ public machine decimal_boolean_spellings_are_reserved_before_width_validation()
 // 1:1 port of `tests/builtin_contracts.rs::integer_atoms_are_carriers_and_only_roster_spellings_have_slots`
 public machine decl_id_builtin_roster_and_integer_carriers()
     satisfies DeclIdTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let installed_ints: u64 = walk_roster(0u64, 0u64);
 
     mutable s_buf: [u8; 32];
@@ -144,8 +141,7 @@ public machine decl_id_builtin_roster_and_integer_carriers()
     ) -> u64
         requires roster_ordinal <= |bi|::BUILTIN_TYPE_COUNT, int_cnt <= roster_ordinal
         crashes? Trap
-        terminates by |bi|::BUILTIN_TYPE_COUNT - roster_ordinal
-    {
+        terminates by |bi|::BUILTIN_TYPE_COUNT - roster_ordinal {
         transition roster_ordinal < |bi|::BUILTIN_TYPE_COUNT {
             true -> {
                 let ar: |bi|::AtomResult = |bi|::atom_from_ordinal(roster_ordinal);
@@ -183,8 +179,7 @@ public machine decl_id_builtin_roster_and_integer_carriers()
 // 1:1 port of `primitive.rs::tests::only_signed_integer_carriers_are_signed_integers` + predicates
 public machine decl_id_primitive_projections_and_sizes()
     satisfies DeclIdTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pi8: |pr|::PrimitiveType = |pr|::prim_integer(|bi|::fixed_int_signed(8u16));
     let pu8: |pr|::PrimitiveType = |pr|::prim_u8();
     let pbool: |pr|::PrimitiveType = |pr|::prim_simple(|pr|::PRIM_BOOL);
@@ -217,8 +212,7 @@ public machine decl_id_primitive_projections_and_sizes()
 // 1:1 port of `FixedCoreDeclaration`, `BuiltinType`, `BuiltinTypeMember`, and `symbol::name::tests`
 public machine decl_id_core_decls_and_retained_symbol_names()
     satisfies DeclIdTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // BuiltinType UInt/Int ordinals couple directly to BuiltinTypeAtom roster.
     let bt_u: u8 = |bi|::builtin_type_from_name("UInt");
     let bt_i: u8 = |bi|::builtin_type_from_name("Int");
@@ -263,8 +257,7 @@ public machine decl_id_core_decls_and_retained_symbol_names()
 // 1:1 port of `fnv_table.rs::tests` (insert/overwrite/zero-reject, 70%-load growth, O(dirty) reset)
 public machine decl_id_fnv_span_decl_hash_table()
     satisfies DeclIdTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |fnv|::SpanDeclHashTable;
     |fnv|::span_decl_table_init(@mutable table, 16u64);
     require_true(table.occupied_count == 0u64 && table.capacity == 16u64);
@@ -309,8 +302,7 @@ public machine decl_id_fnv_span_decl_hash_table()
         limit: u32
     ) -> bool
         requires idx <= limit && limit <= 601u32
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx == limit {
             true -> true,
             false -> {
@@ -330,8 +322,7 @@ public machine decl_id_fnv_span_decl_hash_table()
         limit: u32
     ) -> bool
         requires idx <= limit && limit <= 601u32
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx == limit {
             true -> true,
             false -> {
@@ -351,8 +342,7 @@ public machine decl_id_fnv_span_decl_hash_table()
         offset: u32
     ) -> bool
         requires cycle < 8u32 && offset <= 25u32
-        terminates by 25u32 - offset
-    {
+        terminates by 25u32 - offset {
         transition offset > 24u32 {
             true -> true,
             false -> {
@@ -373,8 +363,7 @@ public machine decl_id_fnv_span_decl_hash_table()
         expect_found: bool
     ) -> bool
         requires cycle < 8u32 && offset <= 25u32
-        terminates by 25u32 - offset
-    {
+        terminates by 25u32 - offset {
         transition offset > 24u32 {
             true -> true,
             false -> {
@@ -398,8 +387,7 @@ public machine decl_id_fnv_span_decl_hash_table()
         total: u32
     ) -> bool
         requires cycle <= total && total <= 8u32
-        terminates by total - cycle
-    {
+        terminates by total - cycle {
         transition cycle == total {
             true -> true,
             false -> {

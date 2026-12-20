@@ -144,8 +144,7 @@ machine build_saved_register_mask_loop(
 ) -> RegisterMaskResult
     requires saved_len <= saved.length
     requires idx <= saved_len
-    terminates by saved_len - idx
-{
+    terminates by saved_len - idx {
     match idx < saved_len {
         false -> RegisterMaskResult { ok: true, mask: mask, invalid_register: 0u8 },
         true -> {
@@ -202,8 +201,7 @@ machine measure_saved_mask_loop(
 ) -> SavesMeasureResult
     requires reg <= 32u32
     requires count <= reg as u64
-    terminates by 32u32 - reg
-{
+    terminates by 32u32 - reg {
     match reg < 32u32 {
         false -> SavesMeasureResult { status: SCALAR_OK, count: count, area: saves },
         true -> {
@@ -231,8 +229,7 @@ machine fill_word_offsets_loop(
     requires count <= MAX_SCALAR_WORDS
     requires base <= |fl|::MAX_FRAME_BYTES
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -254,8 +251,7 @@ machine write_saved_mask_loop(
     requires preservation_offset <= |fl|::MAX_FRAME_BYTES
     requires save_slots_written <= 64u64
     requires out_idx <= saved_out.length
-    terminates by 32u32 - reg
-{
+    terminates by 32u32 - reg {
     match reg < 32u32 {
         false -> WriteSavedResult { out_idx: out_idx, save_slots_written: save_slots_written },
         true -> {
@@ -283,8 +279,7 @@ machine place_extended_locals_loop(
     requires local_count <= local_layouts.length
     requires local_count <= local_offsets_out.length
     requires idx <= local_count
-    terminates by local_count - idx
-{
+    terminates by local_count - idx {
     match idx < local_count {
         false -> LocalPlaceResult { status: SCALAR_OK, area: area },
         true -> {

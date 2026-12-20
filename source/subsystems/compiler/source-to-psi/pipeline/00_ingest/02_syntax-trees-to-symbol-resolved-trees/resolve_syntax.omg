@@ -427,8 +427,7 @@ public machine init_side_table(
         index: u64
     )
         requires index <= |functions|::BUILTIN_FUNCTION_COUNT
-        terminates by |functions|::BUILTIN_FUNCTION_COUNT - index
-    {
+        terminates by |functions|::BUILTIN_FUNCTION_COUNT - index {
         transition index < |functions|::BUILTIN_FUNCTION_COUNT && is_ok(resolved) {
             true -> {
                 let name: u32 = |rside|::intern_name(@mutable resolved.names, |functions|::builtin_fn_name(index));
@@ -476,8 +475,7 @@ public machine init_side_table(
         index: u64
     )
         requires index <= |builtin|::CORE_DECL_COUNT
-        terminates by |builtin|::CORE_DECL_COUNT - index
-    {
+        terminates by |builtin|::CORE_DECL_COUNT - index {
         transition index < |builtin|::CORE_DECL_COUNT && is_ok(resolved) {
             true -> {
                 let decl: u8 = |builtin|::core_decl_from_ordinal(index);
@@ -591,8 +589,7 @@ machine index_generic_parameters(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.generics.types.length && count <= tables.generics.types.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 let param: |decl|::TypeParameter = tables.generics.types[start_slot + offset];
@@ -739,8 +736,7 @@ machine index_payload(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && base <= tables.payload_fields.length && count <= tables.payload_fields.length - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             false -> {},
             true -> {
@@ -829,8 +825,7 @@ public machine index_data_definition(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 let member: |decl|::DataMember = tables.data_members[start_slot + offset];
@@ -919,8 +914,7 @@ public machine index_data_definition(
         parent_data_sym: u32,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        requires inline_data > 0u32
-    {
+        requires inline_data > 0u32 {
         let slot: u64 = (inline_data - 1u32) as u64;
         transition slot < tables.inline_data_count && slot < tables.inline_data_defs.length {
             false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_data_sym, inline_data),
@@ -981,8 +975,7 @@ public machine index_data_definition(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.inline_data_members.length && count <= tables.inline_data_members.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 let member: |decl|::DataMember = tables.inline_data_members[start_slot + offset];
@@ -1333,8 +1326,7 @@ machine resolve_ranking_list(
     offset: u32
 )
     requires offset <= span.count
-    terminates by span.count - offset
-{
+    terminates by span.count - offset {
     transition offset < span.count && is_ok(resolved) {
         false -> {},
         true -> {
@@ -1419,8 +1411,7 @@ public machine index_mathematical_definition(
         i: u32
     )
         requires i <= span.count
-        terminates by span.count - i
-    {
+        terminates by span.count - i {
         let index: u64 = (span.start.arena_index as u64) + (i as u64);
         let slot: u64 = match index == 0 {
             true -> tables.mathematics.parameters.length,
@@ -1480,8 +1471,7 @@ public machine resolve_mathematical_definition(
         i: u32
     )
         requires i <= definition.parameters.count
-        terminates by definition.parameters.count - i
-    {
+        terminates by definition.parameters.count - i {
         let span: |rel|::SyntaxSpan = definition.name.source_span.span;
         let index: u64 = (definition.parameters.start.arena_index as u64) + (i as u64);
         let slot: u64 = match index == 0 {
@@ -1696,8 +1686,7 @@ public machine index_trait_declaration(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= span.count
-        terminates by span.count - offset
-    {
+        terminates by span.count - offset {
         let id: u64 = (span.start.arena_index as u64) + (offset as u64);
         transition {
             offset == span.count || !is_ok(resolved) -> {},
@@ -1794,8 +1783,7 @@ machine push_nested_machine_span(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires start_slot <= |machines|::MACHINE_PAGE_CAPACITY && remaining <= |machines|::MACHINE_PAGE_CAPACITY - start_slot
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 && is_ok(resolved) {
             true -> {
                 let slot: u64 = start_slot + (remaining - 1u64);
@@ -2012,8 +2000,7 @@ public machine index_machine_declaration(
         fuel: u64,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel > 0u64 && work.len > 0u64 && is_ok(resolved) {
             true -> {
                 let top_index: u64 = work.len - 1u64;
@@ -2236,8 +2223,7 @@ machine candidate(
         source_id: u64,
         spelling: @[u8]
     ) -> Candidate
-        requires spelling.length > 0
-    {
+        requires spelling.length > 0 {
         let key: |declarations|::ImportedMember = |declarations|::imported_member(resolved, source_id, spelling, 1);
         transition key.file.scope == SYMBOL_NONE || key.name == 0 {
             true -> Candidate { .. },
@@ -2306,8 +2292,7 @@ machine request_operator(
         symbol: u32,
         fuel: u64
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             symbol == SYMBOL_NONE -> {},
             fuel == 0 || symbol as u64 > resolved.operator_next.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, symbol, 0),
@@ -2352,8 +2337,7 @@ machine request_body(
         slot: u64,
         demand: BodyDemand
     )
-        requires slot < MAX_SYMBOLS
-    {
+        requires slot < MAX_SYMBOLS {
         // References and implicit selection helpers have no ordinary
         // call site. Keep them even if another use was a direct call.
         match demand in BodyDemand::Reference {
@@ -2378,8 +2362,7 @@ machine request_body(
         demand: BodyDemand,
         slot: u64
     )
-        requires slot <= MAX_SYMBOLS
-    {
+        requires slot <= MAX_SYMBOLS {
         let owner_u64: u64 = owner as u64;
         transition slot == 0 && owner_u64 > 0 && owner_u64 <= MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[owner_u64 - 1] != 0u32 {
             true -> {
@@ -2400,8 +2383,7 @@ machine request_body(
         symbol: u32,
         remaining: u64
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition symbol == SYMBOL_NONE || remaining == 0 {
             true -> {},
             false -> {
@@ -2435,8 +2417,7 @@ machine request_body(
         slot: u64
     )
         requires slot <= MAX_SYMBOLS
-        terminates by MAX_SYMBOLS - slot
-    {
+        terminates by MAX_SYMBOLS - slot {
         transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
             false -> {},
             true -> {
@@ -2479,8 +2460,7 @@ machine request_implementation(
         slot: u64
     )
         requires slot <= MAX_SYMBOLS
-        terminates by MAX_SYMBOLS - slot
-    {
+        terminates by MAX_SYMBOLS - slot {
         transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
             false -> {},
             true -> {
@@ -2500,8 +2480,7 @@ machine record_call(
     choice: Candidate,
     count: u32
 )
-    requires slot < MAX_EXPR_SYMS
-{
+    requires slot < MAX_EXPR_SYMS {
     request_body(resolved, choice.symbol, choice.public_only, BodyDemand::Call { count: count });
     resolved.expr_syms[slot] = choice.symbol;
     resolved.call_routes[slot].kind = match choice.public_only {
@@ -2521,8 +2500,7 @@ machine resolve_callback_relation(
     scope: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> bool
-    requires slot < MAX_EXPR_SYMS
-{
+    requires slot < MAX_EXPR_SYMS {
     let receiver: u64 = call.receiver.arena_index as u64;
     let callee: u64 = call.callee.arena_index as u64;
     let span: |rel|::SyntaxSpan = call.target.source_span.span;
@@ -2570,8 +2548,7 @@ machine resolve_callback_relation(
         resolved: @ResolvedSyntaxSideTable,
         slot: u64
     ) -> bool
-        requires slot < MAX_SYMBOLS
-    {
+        requires slot < MAX_SYMBOLS {
         let index: u64 = resolved.symbol_decl_index[slot] as u64;
         transition index < tables.generics.types.length && index < (tables.generics.type_count as u64) {
             false -> false,
@@ -2597,8 +2574,7 @@ machine resolve_callback_relation(
         symbol: u32,
         fuel: u64
     ) -> bool
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             symbol == 0 || (symbol as u64) > MAX_SYMBOLS || fuel == 0 -> false,
             resolved.symbol_kind[(symbol - 1) as u64] == KIND_SIGNATURE_SCOPE -> true,
@@ -2623,8 +2599,7 @@ machine resolve_imported_proof_call(
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> bool
-    requires slot < MAX_EXPR_SYMS
-{
+    requires slot < MAX_EXPR_SYMS {
     let span: |rel|::SyntaxSpan = call.target.source_span.span;
     let at: u64 = call.callee.arena_index as u64;
     transition {
@@ -2662,8 +2637,7 @@ machine resolve_description(
     scope: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> bool
-    requires slot < MAX_EXPR_SYMS
-{
+    requires slot < MAX_EXPR_SYMS {
     let owner: u64 = resolved.active_module as u64;
     let at: u64 = call.callee.arena_index as u64;
     let arg: u64 = call.arguments.start.arena_index as u64;
@@ -2748,6 +2722,7 @@ machine resolve_description(
                 }
         }
     }
+
     machine unbound(
         resolved: @ResolvedSyntaxSideTable,
         id: u32,
@@ -2784,8 +2759,7 @@ machine resolve_tests_facet(
     slot: u64,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    requires slot < MAX_EXPR_SYMS
-{
+    requires slot < MAX_EXPR_SYMS {
     let at: u64 = call.receiver.arena_index as u64;
     let span: |rel|::SyntaxSpan = call.target.source_span.span;
     transition {
@@ -2823,8 +2797,7 @@ machine resolve_namespace_call(
     slot: u64,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> bool
-    requires slot < MAX_EXPR_SYMS
-{
+    requires slot < MAX_EXPR_SYMS {
     let receiver: u64 = call.receiver.arena_index as u64;
     let callee: u64 = call.callee.arena_index as u64;
     transition {
@@ -2894,8 +2867,7 @@ machine resolve_requirement_call(
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> bool
-    requires slot < MAX_EXPR_SYMS
-{
+    requires slot < MAX_EXPR_SYMS {
     let receiver: u64 = call.receiver.arena_index as u64;
     let callee: u64 = call.callee.arena_index as u64;
     transition {
@@ -2990,8 +2962,7 @@ machine resolve_requirement_call(
         scope: u32,
         param_slot: u64
     ) -> u32
-        requires param_slot < MAX_SYMBOLS
-    {
+        requires param_slot < MAX_SYMBOLS {
         let ordinal: u64 = resolved.symbol_decl_index[param_slot] as u64;
         transition ordinal < tables.generics.types.length {
             false -> SYMBOL_NONE,
@@ -3036,8 +3007,7 @@ machine resolve_applied_requirement(
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    requires slot < MAX_EXPR_SYMS && receiver > 0 && receiver <= MAX_EXPR_SYMS
-{
+    requires slot < MAX_EXPR_SYMS && receiver > 0 && receiver <= MAX_EXPR_SYMS {
     let at: u64 = reference.arena_index as u64;
     let span: |rel|::SyntaxSpan = call.target.source_span.span;
     transition {
@@ -3147,8 +3117,7 @@ machine overload_operands(
     work: u8,
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u64 = member as u64;
     transition {
         member == 0 -> work,
@@ -3286,8 +3255,7 @@ machine direct_call_group(
         id: u32,
         span: |rel|::SyntaxSpan
     ) -> u32
-        requires scope > 0 && (scope as u64) <= MAX_SYMBOLS
-    {
+        requires scope > 0 && (scope as u64) <= MAX_SYMBOLS {
         let kind: u8 = resolved.symbol_kind[(scope - 1) as u64];
         // A constant initializer starts at the active module, with no
         // enclosing machine or block. Use the same free-call lookup there.
@@ -3557,8 +3525,7 @@ machine resolve_name_expression(
             leaf_name: u32,
             remaining: u64
         ) -> u32
-            terminates by remaining
-        {
+            terminates by remaining {
             transition remaining == 0 || remaining > resolved.domains.length {
                 true -> SYMBOL_NONE,
                 false -> {
@@ -3616,8 +3583,7 @@ machine resolve_name_expression(
         resolved: @mutable ResolvedSyntaxSideTable
     ) -> u32
         requires offset <= count && start_slot <= tables.expressions.path_members.length && count <= tables.expressions.path_members.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 let member_ident: |ids|::Identifier = tables.expressions.path_members[start_slot + offset];
@@ -3705,8 +3671,7 @@ machine resolve_name_expression(
             leaf_name: u32,
             remaining: u64
         ) -> u32
-            terminates by remaining
-        {
+            terminates by remaining {
             transition remaining == 0 || remaining > resolved.domains.length {
                 true -> SYMBOL_NONE,
                 false -> {
@@ -3738,6 +3703,7 @@ machine enqueue_application(
         true -> push_arguments(source, tables, target, arguments, scope, stack, resolved, arguments.count),
         false -> enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved)
     }
+
     machine push_arguments(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -3748,8 +3714,7 @@ machine enqueue_application(
         resolved: @mutable ResolvedSyntaxSideTable,
         remaining: u32
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && is_ok(resolved) {
             false -> {},
             true -> {
@@ -3855,8 +3820,7 @@ machine enqueue_handle_slice(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires start_slot <= handles.length && remaining <= handles.length - start_slot
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 && is_ok(resolved) {
             true -> {
                 let item_index: u64 = start_slot + (remaining - 1u64);
@@ -3902,8 +3866,7 @@ machine enqueue_struct_fields(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires start_slot <= tables.expressions.fields.length && remaining <= tables.expressions.fields.length - start_slot
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 && is_ok(resolved) {
             true -> {
                 let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[start_slot + (remaining - 1u64)];
@@ -3946,8 +3909,7 @@ machine bind_pattern_fields(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.expressions.match_fields.length && count <= tables.expressions.match_fields.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 let field_pat: |exprs|::TableMatchField = tables.expressions.match_fields[start_slot + offset];
@@ -4059,8 +4021,7 @@ machine enqueue_rows(
         scope: u32,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u32 || !is_ok(resolved) -> {},
             remaining - 1u32 > 4294967295u32 - start.arena_index -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -4106,8 +4067,7 @@ machine enqueue_match_subjects_and_arms(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires start_slot <= tables.expressions.subjects.length && remaining <= tables.expressions.subjects.length - start_slot
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 && is_ok(resolved) {
             true -> {
                 let capture: |exprs|::MatchSubjectCapture = tables.expressions.subjects[start_slot + (remaining - 1u64)];
@@ -4181,8 +4141,7 @@ machine process_match_arm(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.expressions.patterns.length && count <= tables.expressions.patterns.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 enqueue_match_pattern(source, tables, tables.expressions.patterns[start_slot + offset], arm_scope, stack, resolved);
@@ -4310,8 +4269,7 @@ machine process_dispatch_arm(
         requires offset <= count
             && start_slot <= tables.statements.dispatches.patterns.length
             && count <= tables.statements.dispatches.patterns.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 let entry: |flow|::DispatchPattern = tables.statements.dispatches.patterns[start_slot + offset];
@@ -4348,6 +4306,7 @@ machine resolve_structural_domain(
         }
     }
 }
+
 machine enqueue_domain_constraints(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -4388,8 +4347,7 @@ machine enqueue_domain_constraints(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 let constraint: |types|::DomainConstraint = tables.type_references.constraints[start_slot + offset];
@@ -4461,8 +4419,7 @@ machine build_record_owner(
         symbol: u32,
         fuel: u64
     ) -> bool
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             symbol == 0 || (symbol as u64) > MAX_SYMBOLS || fuel == 0 -> false,
             resolved.symbol_kind[(symbol - 1) as u64] == KIND_TYPE_ALIAS -> {
@@ -4650,8 +4607,7 @@ machine drain_worklist(
         fuel: u64,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel > 0u64 && stack.len > 0u64 && is_ok(resolved) {
             true -> {
                 let top_index: u64 = stack.len - 1u64;
@@ -5495,8 +5451,7 @@ public machine resolve_data_types(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 let member: |decl|::DataMember = tables.data_members[start_slot + offset];
@@ -5544,8 +5499,7 @@ public machine resolve_data_types(
         parent_data_sym: u32,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        requires inline_data > 0u32
-    {
+        requires inline_data > 0u32 {
         let slot: u64 = (inline_data - 1u32) as u64;
         transition slot < tables.inline_data_count && slot < tables.inline_data_defs.length {
             false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_data_sym, inline_data),
@@ -5580,8 +5534,7 @@ public machine resolve_data_types(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.inline_data_members.length && count <= tables.inline_data_members.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 let member: |decl|::DataMember = tables.inline_data_members[start_slot + offset];
@@ -5638,8 +5591,7 @@ public machine resolve_data_types(
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.payload_fields.length && count <= tables.payload_fields.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && is_ok(resolved) {
             true -> {
                 let field_decl: |decl|::DataField = tables.payload_fields[start_slot + offset];
@@ -5719,8 +5671,7 @@ machine enqueue_trait_arguments(
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && is_ok(resolved) {
         false -> {},
         true -> {
@@ -5935,8 +5886,7 @@ machine resolve_access_policy(
     ) -> u64
         requires pos <= limit && limit <= source.length
         ensures result <= limit
-        terminates by limit - pos
-    {
+        terminates by limit - pos {
         transition limit >= 3 && pos < limit - 2 {
             true -> {
                 transition source[pos] == 124u8 && source[pos + 1] == 58u8 && source[pos + 2] == 58u8 {
@@ -5995,8 +5945,7 @@ public machine resolve_boundary_parents(
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         let span: |rel|::SyntaxSpan = declaration.span.span;
         transition {
             remaining == 0 || !is_ok(resolved) -> {},
@@ -6043,8 +5992,7 @@ public machine resolve_boundary_parents(
         end: u64,
         parent: u32
     ) -> bool
-        terminates by end
-    {
+        terminates by end {
         transition {
             end == 0 || end > edges.length || index >= end -> false,
             edges[end - 1].parent == parent -> true,
@@ -6162,8 +6110,7 @@ machine enqueue_const_annotations(
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || !is_ok(resolved) -> {},
         first == 0 -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
@@ -6207,8 +6154,7 @@ machine resolve_predicate_facts(
     resolved: @mutable ResolvedSyntaxSideTable
 )
     requires offset <= facts.count
-    terminates by facts.count - offset
-{
+    terminates by facts.count - offset {
     transition {
         offset == facts.count || !is_ok(resolved) -> {},
         facts.start.arena_index == 0 || facts.start.generation != tables.text.sources[0].generation || (clauses.fact_count as u64) > clauses.facts.length ->
@@ -6373,8 +6319,7 @@ machine resolve_preconditions(
     resolved: @mutable ResolvedSyntaxSideTable
 )
     requires offset <= span.count
-    terminates by span.count - offset
-{
+    terminates by span.count - offset {
     transition offset < span.count && is_ok(resolved) {
         false -> {},
         true -> {
@@ -6437,8 +6382,7 @@ machine bind_service_reaches(
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 )
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 || !is_ok(resolved) -> {},
         first == 0 || first > tables.type_references.arguments.length || first > tables.type_references.argument_count ->
@@ -6479,8 +6423,7 @@ machine bind_invocations(
     resolved: @mutable ResolvedSyntaxSideTable
 )
     requires offset <= members.count as u64
-    terminates by ((members.count as u64) - offset)
-{
+    terminates by ((members.count as u64) - offset) {
     let first: u64 = members.start.arena_index as u64;
     let count: u64 = members.count as u64;
     let used: u64 = tables.type_references.argument_count;
@@ -6582,8 +6525,7 @@ machine enqueue_parameters(
             && start_slot <= parameters.items.length
             && count <= parameters.items.length - start_slot
             && remaining <= parameters.items.length - start_slot
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && remaining > 0u64 && is_ok(resolved) {
             true -> {
                 let param: |machines|::StateParameterNode = parameters.items[start_slot + offset];
@@ -6647,8 +6589,7 @@ public machine resolve_body_after_header(
         fuel: u64,
         resolved: @mutable ResolvedSyntaxSideTable
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel > 0u64 && work.len > 0u64 && is_ok(resolved) {
             true -> {
                 let top_index: u64 = work.len - 1u64;

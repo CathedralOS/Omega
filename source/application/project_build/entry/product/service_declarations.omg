@@ -35,8 +35,7 @@ machine collect(
     count: u64
 ) -> bool
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> true,
         index >= table.services.length -> false,
@@ -134,8 +133,7 @@ machine select(
     index: u64
 ) -> bool
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> true,
         index >= closure.ceilings.services.length || !closure.ceilings.services[index].bound -> false,
@@ -211,14 +209,14 @@ machine reserve_file(
             }
         }
     }
+
     machine issuer(
         edges: @[|graph|::PackageDependencyEdge],
         offset: u64,
         i: u64
     ) -> u64
         requires i <= edges.length
-        terminates by edges.length - i
-    {
+        terminates by edges.length - i {
         transition {
             i == edges.length || edges[i].alias_offset == offset -> i,
             _ -> issuer(edges, offset, i + 1)

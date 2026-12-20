@@ -41,8 +41,7 @@ public data LoweredInsertOutcome [copy] {
 
 public machine invalid_expression_handle(
 ) -> ExpressionHandle
-    reaches none
-{
+    reaches none {
     ExpressionHandle { arena_index: 0u32, generation: 0u32 }
 }
 
@@ -50,8 +49,7 @@ public machine expression_handles_equal(
     left_handle: ExpressionHandle,
     right_handle: ExpressionHandle
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_handle.arena_index == right_handle.arena_index && left_handle.generation == right_handle.generation
 }
 
@@ -59,8 +57,7 @@ public machine hash_source_expression_key(
     source_expression: ExpressionHandle,
     fact_position: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     let packed: u64 = (source_expression.arena_index as u64) | ((source_expression.generation as u64) << 32u64);
     let fact_salt: u64 = match fact_position {
         true -> 14029467366897019727u64,
@@ -73,8 +70,7 @@ public machine hash_source_expression_key(
 public machine hash_lowered_expression_key(
     lowered_expression: ExpressionHandle
 ) -> u64
-    reaches none
-{
+    reaches none {
     let packed: u64 = (lowered_expression.arena_index as u64) | ((lowered_expression.generation as u64) << 32u64);
     let mixed: u64 = packed *% 11400714819323198485u64;
     mixed ^ (mixed >> 32u64)
@@ -83,8 +79,7 @@ public machine hash_lowered_expression_key(
 public machine empty_lowered_index_state(
 ) -> LoweredIndexState
     ensures result.entry_count == 0u64 && !result.is_indexed
-    reaches none
-{
+    reaches none {
     LoweredIndexState { is_indexed: false, entry_count: 0u64 }
 }
 
@@ -94,8 +89,7 @@ machine clear_expression_buckets_loop(
 )
     requires bucket_index <= buckets.length
     reaches none
-    terminates by buckets.length - bucket_index
-{
+    terminates by buckets.length - bucket_index {
     match bucket_index < buckets.length {
         true -> {
             buckets[bucket_index] = EMPTY_EXPRESSION_BUCKET;
@@ -114,8 +108,7 @@ machine inline_find_source_loop(
 ) -> ExpressionLookup
     requires entry_count <= entries.length && entry_index <= entry_count
     reaches none
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         true -> {
             let entry: LoweredExpressionEntry = entries[entry_index];
@@ -135,8 +128,7 @@ machine inline_find_last_lowered_loop(
 ) -> ExpressionLookup
     requires remaining_count <= entries.length
     reaches none
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     match remaining_count > 0u64 {
         true -> {
             let entry_index: u64 = remaining_count - 1u64;
@@ -165,8 +157,7 @@ machine probe_source_lookup_loop(
         && bucket_mask == source_buckets.length - 1u64
         && bucket_index < source_buckets.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = source_buckets[bucket_index];
@@ -217,8 +208,7 @@ machine probe_lowered_lookup_loop(
         && bucket_mask == lowered_buckets.length - 1u64
         && bucket_index < lowered_buckets.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = lowered_buckets[bucket_index];
@@ -262,8 +252,7 @@ public machine lowered_expression_index_get(
     fact_position: bool
 ) -> ExpressionLookup
     requires state.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     match !state.is_indexed {
         true -> inline_find_source_loop(entries, 0u64, state.entry_count, source_expression, fact_position),
         _ -> {
@@ -296,8 +285,7 @@ public machine lowered_expression_index_last_source(
     lowered_expression: ExpressionHandle
 ) -> ExpressionLookup
     requires state.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     match !state.is_indexed {
         true -> inline_find_last_lowered_loop(entries, state.entry_count, lowered_expression),
         _ -> {
@@ -330,8 +318,7 @@ machine insert_source_bucket_if_absent_loop(
         && bucket_mask == source_buckets.length - 1u64
         && bucket_index < source_buckets.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let existing_slot: u32 = source_buckets[bucket_index];
@@ -387,8 +374,7 @@ machine insert_lowered_bucket_overwrite_loop(
         && bucket_mask == lowered_buckets.length - 1u64
         && bucket_index < lowered_buckets.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let existing_slot: u32 = lowered_buckets[bucket_index];
@@ -439,8 +425,7 @@ machine populate_buckets_from_entries_loop(
 ) -> bool
     requires entry_count <= entries.length && entry_index <= entry_count && source_buckets.length > 0u64 && lowered_buckets.length > 0u64
     reaches none
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         true -> {
             match entry_index < entries.length && entry_index < MAX_EXPRESSION_ENTRIES {
@@ -500,8 +485,7 @@ public machine lowered_expression_index_insert(
 ) -> LoweredInsertOutcome
     requires state.entry_count <= entries.length
     ensures result.state.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     match state.entry_count < entries.length && state.entry_count < MAX_EXPRESSION_ENTRIES {
         true -> {
             let entry_index: u64 = state.entry_count;

@@ -49,8 +49,7 @@ machine overwrite_overlap_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= dest.length
-    terminates by dest.length - idx
-{
+    terminates by dest.length - idx {
     transition (idx < dest.length) {
         false -> true,
         true -> {
@@ -93,8 +92,7 @@ public machine destination_overwrites_resident(
     res_len: u64
 ) -> bool
     requires dest_len <= 8u64
-    requires res_len <= 8u64
-{
+    requires res_len <= 8u64 {
     destination_overwrites_resident_slices(@dest[0u64..dest_len], @res[0u64..res_len])
 }
 
@@ -118,8 +116,7 @@ machine prefix_u64_slice_loop(
 ) -> bool
     requires a.length <= b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition (idx < a.length) {
         false -> true,
         true -> {
@@ -162,8 +159,7 @@ public machine write_target_contains(
     inner: WriteTarget
 ) -> bool
     requires outer.path_len <= 4u64
-    requires inner.path_len <= 4u64
-{
+    requires inner.path_len <= 4u64 {
     write_target_contains_slices(
         WriteTargetHeader { kind: outer.kind, id: outer.id },
         @outer.segs[0u64..outer.path_len],
@@ -203,8 +199,7 @@ machine writable_path_slice_loop(
     permission: u64
 ) -> bool
     requires idx <= steps.length
-    terminates by steps.length - idx
-{
+    terminates by steps.length - idx {
     transition (idx < steps.length) {
         false -> {
             external && is_exclusive_borrow(permission)
@@ -240,7 +235,6 @@ public machine path_is_writable(
     steps: [PathAccessStep; 8],
     len: u64
 ) -> bool
-    requires len <= 8u64
-{
+    requires len <= 8u64 {
     path_is_writable_slice(root_access, @steps[0u64..len])
 }

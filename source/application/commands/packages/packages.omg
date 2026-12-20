@@ -84,8 +84,7 @@ machine min_chunk(
     capacity: u64
 ) -> u64
     requires remaining > 0u64, capacity > 0u64
-    ensures result > 0u64, result <= remaining, result <= capacity
-{
+    ensures result > 0u64, result <= remaining, result <= capacity {
     transition remaining > capacity {
         true -> capacity,
         false -> remaining
@@ -101,8 +100,7 @@ machine copy_bytes_at(
     requires destination_offset <= destination.length
     requires source.length <= destination.length - destination_offset
     requires source_index <= source.length
-    terminates by source.length - source_index
-{
+    terminates by source.length - source_index {
     transition source_index < source.length {
         false -> {},
         true -> {
@@ -117,8 +115,7 @@ machine join_child_path(
     child_name: @[u8],
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     let needs_separator: bool = directory.length > 0u64 && directory[directory.length - 1u64] != 47u8 && directory[directory.length - 1u64] != 92u8;
     transition directory.length <= 4096u64 && child_name.length <= 4096u64 {
         false -> 0u64,
@@ -164,8 +161,7 @@ machine write_stdout_chunks(
 )
     reaches |process|::StandardOutput
     requires offset <= text.length
-    terminates by text.length - offset
-{
+    terminates by text.length - offset {
     transition offset < text.length {
         false -> {},
         true -> {
@@ -187,8 +183,7 @@ machine probe_path_presence_valid(
     reaches |fsauth|::FilesystemMetadataQuery
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? |fs|::Filesystem::metadata_path(path as + |fshost|::Path) {
         |fs|::MetadataResult::Error { kind } ->
             match kind {
@@ -212,8 +207,7 @@ machine probe_path_presence(
 ) -> PathPresence
     reaches |fsauth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         false -> PathPresence::Error,
         true -> blocks? probe_path_presence_valid(path)
@@ -225,8 +219,7 @@ machine probe_path_presence(
 public machine resolve_targets(
     names: @|compile|::TargetNames
 ) -> |sets|::ExplicitTargetSetResult
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let selected: |sets|::ExplicitTargetSetResult = |compile|::exact_targets(names);
     match !selected.ok {
         true ->
@@ -245,8 +238,7 @@ machine report_invalid_targets(
 )
     reaches |process|::StandardError
     requires index <= names.ranges.length
-    terminates by names.ranges.length - index
-{
+    terminates by names.ranges.length - index {
     transition index < names.count && index < names.ranges.length {
         false -> {},
         true -> {
@@ -263,8 +255,7 @@ machine report_invalid_targets(
 machine report_invalid_target(
     name: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition |profile|::profile_from_target_name(name) == |profile|::PROFILE_NONE {
         false -> {},
         true -> {
@@ -290,8 +281,7 @@ machine first_missing_target(
     first_id: u64
 ) -> u8
     requires index <= profiles.length
-    terminates by profiles.length - index
-{
+    terminates by profiles.length - index {
     transition index < profiles.length {
         false -> missing,
         true -> {
@@ -308,8 +298,7 @@ machine first_missing_target(
 machine missing_target_error(
     target: u8
 ) -> i32
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let name: @[u8] = |profile|::profile_target_name(target);
     |err|::ErrorConsole::write("cannot inspect packages: omega.lock has no accepted target ");
     |err|::ErrorConsole::write(name);
@@ -322,8 +311,7 @@ machine missing_target_error(
 machine audit_error(
     reason: @[u8]
 ) -> i32
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write("cannot inspect packages: ");
     |err|::ErrorConsole::write_line(reason);
     |command_policies|::package_audit_exit_status(false, false)
@@ -337,8 +325,7 @@ machine audit_project_in_scratch(
 ) -> i32
     reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let snapshot: |publication|::AuditSnapshot = blocks? |publication|::audit_snapshot(project_path, @mutable scratch.lockfile_bytes[..]);
     transition snapshot {
         |publication|::AuditSnapshot::Busy -> audit_error("another package operation holds the project lock"),
@@ -406,6 +393,7 @@ machine audit_project_in_scratch(
         }
     }
 }
+
 // =========================================================================
 // Local source locator audit (`omega packages audit --kind local <dir>`)
 // =========================================================================
@@ -416,8 +404,7 @@ machine within_directory_depth(
     remaining: u64
 ) -> bool
     requires offset <= path.length
-    terminates by path.length - offset
-{
+    terminates by path.length - offset {
     transition remaining > 0u64 {
         false -> false,
         true -> {
@@ -442,8 +429,7 @@ machine remember_entry(
     directory: bool,
     scratch: @mutable PackageAuditScratch
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let count: u64 = scratch.entry_count;
     let used: u64 = scratch.paths_used;
     transition count < MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES && path.length <= MAX_TREE_PATH_BYTES - used && (!directory || within_directory_depth(
@@ -471,8 +457,7 @@ machine source_entry_metadata_valid(
     reaches |fsauth|::FilesystemMetadataQuery
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     blocks? |fs|::Filesystem::symlink_metadata(path as + |fshost|::Path)
 }
 
@@ -481,8 +466,7 @@ public machine source_entry_metadata(
 ) -> |fs|::MetadataResult
     reaches |fsauth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> blocks? source_entry_metadata_valid(path)
@@ -496,8 +480,7 @@ machine inspect_entry(
 ) -> bool
     reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition relative_length > 0u64 && relative_length <= path.length {
         false -> false,
         true -> {
@@ -549,8 +532,7 @@ machine stream_local_file(
 ) -> bool
     reaches |fsauth|::FilesystemContentRead
     blocks?
-    terminates?
-{
+    terminates? {
     let requested: u64 = match remaining > 0u64 {
         true -> min_chunk(remaining, 65536u64),
         false -> 1u64
@@ -596,8 +578,7 @@ machine verify_open_file(
 ) -> bool
     reaches |fsauth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     match blocks? |fs|::Filesystem::metadata(file) {
         |fs|::MetadataResult::Ok { meta } -> same_file(expected, @meta),
         _ -> false
@@ -614,8 +595,7 @@ machine account_local_file_valid(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(file_path)
-{
+    requires |bytes|::no_nul(file_path) {
     transition expected.length >= 0i64 {
         false -> false,
         true -> {
@@ -656,8 +636,7 @@ machine account_local_file(
 ) -> bool
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(file_path) {
         false -> false,
         true -> blocks? account_local_file_valid(file_path, relative_path, expected, payload, scratch)
@@ -672,8 +651,7 @@ machine scan_source_dir_entries(
 ) -> bool
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     match blocks? |fs|::Filesystem::read_dir_next(directory) {
         |fs|::DirEntryResult::End -> true,
         |fs|::DirEntryResult::Error { kind as _ } -> {
@@ -734,8 +712,7 @@ machine open_and_scan_source_dir_valid(
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? |fs|::Filesystem::open_dir(path as + |fshost|::Path) {
         |fs|::OpenDirResult::Error { kind as _ } -> {
             |err|::ErrorConsole::write("cannot inspect package source: could not open directory ");
@@ -758,8 +735,7 @@ machine open_and_scan_source_dir(
 ) -> bool
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         false -> false,
         true -> blocks? open_and_scan_source_dir_valid(path, logical_dir_len, scratch)
@@ -778,8 +754,7 @@ machine visit_path(
 ) -> bool
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     transition relative_length <= path.length && path.length <= 4096u64 {
         false -> false,
         true -> {
@@ -823,8 +798,7 @@ machine visit_inventory(
 ) -> bool
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     transition index < scratch.entry_count && index < MAX_TREE_ENTRIES {
         false -> true,
         true -> {
@@ -877,8 +851,7 @@ machine hash_inventory(
 ) -> bool
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     let count: u64 = scratch.entry_count;
     let used: u64 = scratch.paths_used;
     transition count <= MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES {
@@ -905,8 +878,7 @@ public machine capture_library(
 ) -> FrozenLibrary
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     match blocks? source_entry_metadata(root) {
         |fs|::MetadataResult::Ok { meta } ->
             match |fs|::metadata_is_dir(@meta) && blocks? capture(root, true, payload, scratch) {
@@ -929,8 +901,7 @@ machine capture(
 ) -> bool
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     scratch.entry_count = 0;
     scratch.paths_used = 0;
     scratch.file_count = 0;
@@ -961,8 +932,7 @@ machine audit_local_source_in_scratch(
 ) -> i32
     reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     let req: |pm_driver|::SourceAuditRequestSummary = |pm_driver|::check_source_audit_request("local", locator, false);
     transition !req.ok || req.path_start > locator.length || req.path_len > locator.length - req.path_start {
         true -> {
@@ -1029,8 +999,7 @@ machine run_project_audit_in_slots(
 ) -> i32
     reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("cannot inspect packages: workspace initialization failed");
@@ -1050,8 +1019,7 @@ public machine run_project_audit(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let effective_path: @[u8] = match has_project {
         true -> project_path,
         false -> "."
@@ -1097,8 +1065,7 @@ machine run_source_audit_in_slots(
 ) -> i32
     reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     transition slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("cannot inspect package source: workspace initialization failed");
@@ -1117,8 +1084,7 @@ public machine run_source_audit(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     match is_git {
         true -> {
             let req: |pm_driver|::SourceAuditRequestSummary = |pm_driver|::check_source_audit_request("git", locator, has_rev);
@@ -1190,8 +1156,7 @@ public machine run_package_command(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let effective_path: @[u8] = match has_project {
         true -> project_path,
         false -> "."
@@ -1208,8 +1173,7 @@ public machine run_package_command(
 machine write_u64_decimal_console(
     value: u64
 )
-    reaches |process|::StandardOutput
-{
+    reaches |process|::StandardOutput {
     mutable digits: [u8; 20];
     let start: u64 = format_u64_digits(value, @mutable digits, 20u64);
     transition start <= 20u64 {
@@ -1224,8 +1188,7 @@ machine write_u64_decimal_console(
     ) -> u64
         requires pos <= 20u64
         ensures result <= 20u64
-        terminates by pos
-    {
+        terminates by pos {
         transition remaining == 0u64 {
             true ->
                 match pos == 20u64 {
@@ -1251,8 +1214,7 @@ machine write_u64_decimal_console(
 machine write_accepted_unread_banner(
     accepted_count: u64
 )
-    reaches |process|::StandardOutput
-{
+    reaches |process|::StandardOutput {
     match accepted_count > 0u64 {
         false -> {},
         true -> {
@@ -1272,8 +1234,7 @@ machine write_review_paths_loop(
     reaches |process|::StandardOutput
     requires target_count <= 32u64
     requires index <= target_count
-    terminates by target_count - index
-{
+    terminates by target_count - index {
     transition index < target_count {
         false -> {},
         true -> {
@@ -1306,8 +1267,7 @@ machine complete_transaction(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable manual_proposal_buf: [u8; 4096];
     let result: |publication|::Outcome = blocks? |publication|::complete(path, request, selection, profiles, arguments, @mutable manual_proposal_buf[..]);
     transition result {
@@ -1383,8 +1343,7 @@ machine report_build_edit(
     result: |build_edit|::BuildEditResult,
     manual_proposal_buf: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition result {
         |build_edit|::BuildEditResult::Manual { reason, proposal_length } -> {
             |err|::ErrorConsole::write("build.omg needs a manually placed dependency edit: ");
@@ -1418,8 +1377,7 @@ machine write_argument(
     span: |views|::FieldSpan,
     quoted: bool
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable buffer: [u8; 24578];
     let count: u64 = |planning|::render_argument(@arguments.bytes[..], span, @mutable buffer[..]);
     transition {
@@ -1434,8 +1392,7 @@ machine report_plan(
     selection: @|planning|::Selection,
     arguments: @|capture|::BuildArguments
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition result {
         |planning|::Plan::InvalidAlias -> {
             |err|::ErrorConsole::write("dependency alias `");

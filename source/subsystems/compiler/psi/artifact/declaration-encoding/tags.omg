@@ -116,8 +116,7 @@ public machine crash_route_guards_canonical(
     guard_tags: @[u8],
     predicate_keys: @[u64]
 ) -> bool
-    requires guard_tags.length == predicate_keys.length
-{
+    requires guard_tags.length == predicate_keys.length {
     match guard_tags.length == 0u64 {
         true -> false,
         _ ->
@@ -136,8 +135,7 @@ public machine crash_route_guards_canonical(
     ) -> bool
         requires guard_tags.length == predicate_keys.length
         requires guard_index <= guard_tags.length
-        terminates by guard_tags.length - guard_index
-    {
+        terminates by guard_tags.length - guard_index {
         transition guard_index < guard_tags.length {
             true ->
                 match guard_tags[guard_index] != CRASH_GUARD_PREDICATE {
@@ -176,8 +174,7 @@ machine read_digest_bytes(
     )
         requires src.length == 32u64
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 out[byte_index] = src[byte_index];
@@ -185,6 +182,7 @@ machine read_digest_bytes(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }

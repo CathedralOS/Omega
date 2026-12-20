@@ -17,8 +17,7 @@ public machine test_install_joins_the_selected_target_schema_and_body(
 )
     satisfies InstalledProviderTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts {
         machine_count: 1,
         boundary_machine_count: 1,

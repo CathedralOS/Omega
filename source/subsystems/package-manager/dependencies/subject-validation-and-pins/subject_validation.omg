@@ -159,8 +159,7 @@ machine check_pkgs_slice_loop(
 ) -> AuthoredCheck
     requires pkg_len <= pkgs.length
     requires idx <= pkg_len
-    terminates by pkg_len - idx
-{
+    terminates by pkg_len - idx {
     transition idx < pkg_len {
         false -> AuthoredCheck { err: SUBJ_OK, total_authored: acc },
         true -> {
@@ -207,8 +206,7 @@ machine check_edges_order_slice_loop(
 ) -> bool
     requires edge_len <= edges.length
     requires idx <= edge_len
-    terminates by edge_len - idx
-{
+    terminates by edge_len - idx {
     transition idx < edge_len {
         false -> true,
         true -> {
@@ -243,8 +241,7 @@ machine check_purpose_contiguous_slice_loop(
     requires edge_index <= end
     requires expected_index <= end
     ensures result.next_cursor >= edge_index && result.next_cursor <= end
-    terminates by end - edge_index
-{
+    terminates by end - edge_index {
     transition edge_index < end {
         false -> {
             transition expected_index == expected_total {
@@ -310,8 +307,7 @@ machine check_contiguous_aliases_unique_slice(
     ) -> bool
         requires end <= edges.length
         requires scan_index <= end
-        terminates by end - scan_index
-    {
+        terminates by end - scan_index {
         transition scan_index >= end {
             true -> true,
             false -> {
@@ -330,8 +326,7 @@ machine check_contiguous_aliases_unique_slice(
     ) -> bool
         requires end <= edges.length
         requires outer_index <= end
-        terminates by end - outer_index
-    {
+        terminates by end - outer_index {
         transition outer_index >= end {
             true -> true,
             false -> {
@@ -353,8 +348,7 @@ machine advance_requester_cursor_slice(
     requires edge_len <= edges.length
     requires cursor <= edge_len
     ensures result >= cursor && result <= edge_len
-    terminates by edge_len - cursor
-{
+    terminates by edge_len - cursor {
     transition cursor < edge_len {
         false -> cursor,
         true -> {
@@ -378,8 +372,7 @@ machine check_all_requesters_slice_loop(
     requires edge_len <= edges.length
     requires pkg_idx <= pkg_len
     requires edge_cursor <= edge_len
-    terminates by pkg_len - pkg_idx
-{
+    terminates by pkg_len - pkg_idx {
     transition pkg_idx < pkg_len {
         false -> SUBJ_OK,
         true -> {
@@ -469,8 +462,7 @@ machine validate_catalog_rows_slice_loop(
 ) -> u64
     requires row_count <= rows.length
     requires row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index >= row_count {
         true -> CAT_OK,
         false -> {

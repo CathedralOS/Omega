@@ -117,8 +117,7 @@ machine reviews_are_sorted_loop(
     requires row_count <= rows.length
     requires current_index > 0u64
     requires current_index <= row_count
-    terminates by row_count - current_index
-{
+    terminates by row_count - current_index {
     match current_index < row_count {
         false -> true,
         true ->
@@ -136,8 +135,7 @@ machine sift_down_reviews(
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -178,8 +176,7 @@ machine build_reviews_heap(
 )
     requires heap_length <= rows.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -195,8 +192,7 @@ machine extract_reviews_heap(
     heap_length: u64
 )
     requires heap_length <= rows.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -214,8 +210,7 @@ machine sort_reviews_heapsort(
     rows: @mutable [RequirementReviewRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -229,8 +224,7 @@ public machine sort_requirement_reviews_guarded(
     rows: @mutable [RequirementReviewRow],
     row_count: u64
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> false,
         false ->
@@ -253,8 +247,7 @@ machine review_partition_point_loop(
     requires low_index <= rows.length
     requires remaining_span <= rows.length - low_index
     ensures result <= rows.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -297,8 +290,7 @@ machine check_review_duplicates_loop(
 ) -> bool
     requires row_count <= rows.length
     requires scan_index <= row_count
-    terminates by row_count - scan_index
-{
+    terminates by row_count - scan_index {
     match scan_index < row_count {
         false -> true,
         true -> {
@@ -320,8 +312,7 @@ public machine lookup_requirement_review(
     row_count: u64,
     declaration: SymbolKey
 ) -> RequirementReviewOutcome
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     let start_index: u64 = review_partition_point_loop(rows, 0u64, row_count, declaration);
     match start_index < row_count {
         false -> RequirementReviewOutcome { status_code: 1u64, metadata_digest: 0u64, error_code: 0u64 },
@@ -363,8 +354,7 @@ machine collect_entry_origins_loop(
     requires scan_index <= origin_count
     requires written_count <= out_origins.length
     ensures result <= out_origins.length
-    terminates by origin_count - scan_index
-{
+    terminates by origin_count - scan_index {
     match scan_index < origin_count {
         false -> written_count,
         true -> {
@@ -388,8 +378,7 @@ machine origins_are_sorted_loop(
     requires origin_count <= origins.length
     requires current_index > 0u64
     requires current_index <= origin_count
-    terminates by origin_count - current_index
-{
+    terminates by origin_count - current_index {
     match current_index < origin_count {
         false -> true,
         true ->
@@ -407,8 +396,7 @@ machine sift_down_origins(
 )
     requires heap_length <= origins.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -449,8 +437,7 @@ machine build_origins_heap(
 )
     requires heap_length <= origins.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -466,8 +453,7 @@ machine extract_origins_heap(
     heap_length: u64
 )
     requires heap_length <= origins.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -485,8 +471,7 @@ machine sort_origins_heapsort(
     origins: @mutable [StaticReachOriginRow],
     origin_count: u64
 )
-    requires origin_count <= origins.length
-{
+    requires origin_count <= origins.length {
     match origin_count <= 1u64 {
         true -> {},
         false -> {
@@ -503,8 +488,7 @@ public machine collect_and_sort_entry_origins(
     out_origins: @mutable [StaticReachOriginRow]
 ) -> u64
     requires origin_count <= all_origins.length
-    ensures result <= out_origins.length
-{
+    ensures result <= out_origins.length {
     let entry_count: u64 = collect_entry_origins_loop(all_origins, origin_count, 0u64, entry_machine, out_origins, 0u64);
     match entry_count <= 1u64 {
         true -> entry_count,
@@ -532,8 +516,7 @@ machine collect_entry_origins_checked_loop(
     requires scan_index <= origin_count
     requires written_count <= out_origins.length
     ensures result.count <= out_origins.length
-    terminates by origin_count - scan_index
-{
+    terminates by origin_count - scan_index {
     match scan_index < origin_count {
         false -> CollectEntryOriginsResult { ok: true, count: written_count },
         true -> {
@@ -560,8 +543,7 @@ public machine collect_and_sort_entry_origins_checked(
     out_origins: @mutable [StaticReachOriginRow]
 ) -> CollectEntryOriginsResult
     requires origin_count <= all_origins.length
-    ensures result.count <= out_origins.length
-{
+    ensures result.count <= out_origins.length {
     let collected: CollectEntryOriginsResult = collect_entry_origins_checked_loop(all_origins, origin_count, 0u64, entry_machine, out_origins, 0u64);
     match collected.ok {
         false -> CollectEntryOriginsResult { ok: false, count: 0u64 },
@@ -590,8 +572,7 @@ machine origin_partition_point_loop(
     requires low_index <= origins.length
     requires remaining_span <= origins.length - low_index
     ensures result <= origins.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -623,8 +604,7 @@ public machine find_unique_entry_origin(
     origin_count: u64,
     requirement_machine: u64
 ) -> UniqueOriginLookup
-    requires origin_count <= sorted_origins.length
-{
+    requires origin_count <= sorted_origins.length {
     let start_index: u64 = origin_partition_point_loop(sorted_origins, 0u64, origin_count, requirement_machine);
     match start_index < origin_count {
         false -> UniqueOriginLookup { status_code: 1u64, parameter_index: 0u64 },
@@ -656,8 +636,7 @@ machine schema_instances_are_sorted_loop(
     requires instance_count <= instances.length
     requires current_index > 0u64
     requires current_index <= instance_count
-    terminates by instance_count - current_index
-{
+    terminates by instance_count - current_index {
     match current_index < instance_count {
         false -> true,
         true -> {
@@ -678,8 +657,7 @@ machine sift_down_schema_instances(
 )
     requires heap_length <= instances.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -730,8 +708,7 @@ machine build_schema_instances_heap(
 )
     requires heap_length <= instances.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -747,8 +724,7 @@ machine extract_schema_instances_heap(
     heap_length: u64
 )
     requires heap_length <= instances.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -766,8 +742,7 @@ machine sort_schema_instances_heapsort(
     instances: @mutable [SchemaInstanceRow],
     instance_count: u64
 )
-    requires instance_count <= instances.length
-{
+    requires instance_count <= instances.length {
     match instance_count <= 1u64 {
         true -> {},
         false -> {
@@ -781,8 +756,7 @@ public machine sort_schema_instances_guarded(
     instances: @mutable [SchemaInstanceRow],
     instance_count: u64
 ) -> bool
-    requires instance_count <= instances.length
-{
+    requires instance_count <= instances.length {
     match instance_count <= 1u64 {
         true -> false,
         false ->
@@ -806,8 +780,7 @@ machine schema_instance_partition_point_loop(
     requires low_index <= instances.length
     requires remaining_span <= instances.length - low_index
     ensures result <= instances.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -841,8 +814,7 @@ public machine find_unique_schema_instance(
     parameter_symbol: SymbolKey,
     requirement_machine: u64
 ) -> UniqueSchemaInstanceLookup
-    requires instance_count <= sorted_instances.length
-{
+    requires instance_count <= sorted_instances.length {
     let start_index: u64 = schema_instance_partition_point_loop(sorted_instances, 0u64, instance_count, parameter_symbol, requirement_machine);
     match start_index < instance_count {
         false -> UniqueSchemaInstanceLookup { status_code: 1u64, member_id: 0u64, instance_id: 0u64 },
@@ -881,8 +853,7 @@ machine u64_is_sorted_loop(
     requires value_count <= values.length
     requires current_index > 0u64
     requires current_index <= value_count
-    terminates by value_count - current_index
-{
+    terminates by value_count - current_index {
     match current_index < value_count {
         false -> true,
         true ->
@@ -900,8 +871,7 @@ machine sift_down_u64(
 )
     requires heap_length <= values.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -942,8 +912,7 @@ machine build_u64_heap(
 )
     requires heap_length <= values.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -959,8 +928,7 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= values.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -978,8 +946,7 @@ machine sort_u64_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -1000,8 +967,7 @@ machine dedup_sorted_u64_loop(
     requires write_count <= read_index
     requires write_count > 0u64
     ensures result <= value_count
-    terminates by value_count - read_index
-{
+    terminates by value_count - read_index {
     match read_index < value_count {
         false -> write_count,
         true -> {
@@ -1022,8 +988,7 @@ public machine canonicalize_direct_parameters(
     value_count: u64
 ) -> u64
     requires value_count <= values.length
-    ensures result <= value_count
-{
+    ensures result <= value_count {
     match value_count <= 1u64 {
         true -> value_count,
         false -> {
@@ -1046,8 +1011,7 @@ machine unsafe_identities_are_sorted_loop(
     requires identity_count <= identities.length
     requires current_index > 0u64
     requires current_index <= identity_count
-    terminates by identity_count - current_index
-{
+    terminates by identity_count - current_index {
     match current_index < identity_count {
         false -> true,
         true ->
@@ -1064,8 +1028,7 @@ machine insert_unsafe_identity_loop(
     scan_index: u64
 )
     requires scan_index < identities.length
-    terminates by scan_index
-{
+    terminates by scan_index {
     match scan_index == 0u64 {
         true -> {
             identities[0u64] = value;
@@ -1092,8 +1055,7 @@ machine sort_unsafe_identities_loop(
 )
     requires identity_count <= identities.length
     requires current_index <= identity_count
-    terminates by identity_count - current_index
-{
+    terminates by identity_count - current_index {
     match current_index < identity_count {
         false -> {},
         true -> {
@@ -1115,8 +1077,7 @@ machine dedup_unsafe_identities_keep_last_loop(
     requires write_count <= read_index
     requires write_count > 0u64
     ensures result <= identity_count
-    terminates by identity_count - read_index
-{
+    terminates by identity_count - read_index {
     match read_index < identity_count {
         false -> write_count,
         true -> {
@@ -1141,8 +1102,7 @@ public machine canonicalize_unsafe_service_identities(
     identity_count: u64
 ) -> u64
     requires identity_count <= identities.length
-    ensures result <= identity_count
-{
+    ensures result <= identity_count {
     match identity_count <= 1u64 {
         true -> identity_count,
         false -> {
@@ -1190,8 +1150,7 @@ machine init_unsafe_identity_scratch_loop(
     requires identity_count <= order_scratch.length
     requires identity_count <= copy_scratch.length
     requires current_index <= identity_count
-    terminates by identity_count - current_index
-{
+    terminates by identity_count - current_index {
     match current_index < identity_count {
         false -> {},
         true -> {
@@ -1210,8 +1169,7 @@ machine sift_down_unsafe_identity_order(
 )
     requires heap_length <= order_scratch.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -1253,8 +1211,7 @@ machine build_unsafe_identity_order_heap(
 )
     requires heap_length <= order_scratch.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1271,8 +1228,7 @@ machine extract_unsafe_identity_order_heap(
     heap_length: u64
 )
     requires heap_length <= order_scratch.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -1297,8 +1253,7 @@ machine scatter_unsafe_identities_loop(
     requires identity_count <= order_scratch.length
     requires identity_count <= copy_scratch.length
     requires current_index <= identity_count
-    terminates by identity_count - current_index
-{
+    terminates by identity_count - current_index {
     match current_index < identity_count {
         false -> true,
         true -> {
@@ -1323,8 +1278,7 @@ public machine canonicalize_unsafe_service_identities_with_scratch(
     copy_scratch: @mutable [UnsafeServiceIdentityRow]
 ) -> CanonicalizeUnsafeIdentitiesResult
     requires identity_count <= identities.length
-    ensures result.count <= identity_count
-{
+    ensures result.count <= identity_count {
     match order_scratch.length < identity_count || copy_scratch.length < identity_count {
         true -> CanonicalizeUnsafeIdentitiesResult { ok: false, count: 0u64 },
         false ->
@@ -1361,8 +1315,7 @@ machine lookup_unsafe_service_loop(
 ) -> UnsafeServiceLookup
     requires low_index <= identities.length
     requires remaining_span <= identities.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> UnsafeServiceLookup { found: false, atom_kind: 0u64 },
         false -> {
@@ -1399,8 +1352,7 @@ public machine lookup_unsafe_service_atom(
     identity_count: u64,
     identity_digest: u64
 ) -> UnsafeServiceLookup
-    requires identity_count <= identities.length
-{
+    requires identity_count <= identities.length {
     lookup_unsafe_service_loop(identities, 0u64, identity_count, identity_digest)
 }
 
@@ -1429,8 +1381,7 @@ machine validate_strict_service_ids_loop(
 ) -> u64
     requires service_count <= services.length
     requires current_index <= service_count
-    terminates by service_count - current_index
-{
+    terminates by service_count - current_index {
     match current_index < service_count {
         false -> previous_id,
         true -> {
@@ -1452,8 +1403,7 @@ machine clear_sparse_service_slots_loop(
     requires slot_count <= slot_has_atom.length
     requires slot_count <= slot_atom_kind.length
     requires current_index <= slot_count
-    terminates by slot_count - current_index
-{
+    terminates by slot_count - current_index {
     match current_index < slot_count {
         false -> {},
         true -> {
@@ -1479,8 +1429,7 @@ machine populate_sparse_unsafe_services_loop(
     requires slot_count <= slot_has_atom.length
     requires slot_count <= slot_atom_kind.length
     requires current_index <= service_count
-    terminates by service_count - current_index
-{
+    terminates by service_count - current_index {
     match current_index < service_count {
         false -> {},
         true -> {
@@ -1517,8 +1466,7 @@ public machine map_sparse_unsafe_services(
     slot_atom_kind: @mutable [u64]
 ) -> SparseUnsafeServicesResult
     requires service_count <= services.length
-    requires canonical_count <= canonical_identities.length
-{
+    requires canonical_count <= canonical_identities.length {
     match service_count == 0u64 {
         true -> SparseUnsafeServicesResult { status_code: SPARSE_SERVICES_OK, slot_count: 0u64 },
         false -> {

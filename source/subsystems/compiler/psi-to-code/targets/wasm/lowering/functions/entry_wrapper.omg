@@ -28,8 +28,7 @@ machine push_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
@@ -96,8 +95,7 @@ machine seed_extent_slots_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length && slot_index <= slots.length
     ensures result.count <= out_ops.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
@@ -133,8 +131,7 @@ machine push_entry_args_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length && param_index <= param_val_types.length
     ensures result.count <= out_ops.length
-    terminates by param_val_types.length - param_index
-{
+    terminates by param_val_types.length - param_index {
     transition param_index < param_val_types.length {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
@@ -200,8 +197,7 @@ public machine emit_entry_call_with_materialized_params(
     slots: @[|emit_wrap|::MaterializedSlotRow]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_pro: |am|::EmitStreamResult = match spec.frame_bytes == 0u64 {
         true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
         _ ->
@@ -266,8 +262,7 @@ public machine emit_component_run_epilogue(
     result_val_type: u8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match has_result {
         false -> push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32)),
         _ ->
@@ -307,8 +302,7 @@ public machine emit_core_start_epilogue(
     proc_exit_func_idx: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match has_result {
         false -> |am|::EmitStreamResult { ok: true, count: start_cursor },
         _ ->
@@ -366,8 +360,7 @@ public machine emit_entry_wrapper_body(
     slots: @[|emit_wrap|::MaterializedSlotRow]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_call: |am|::EmitStreamResult = emit_entry_call_with_materialized_params(out_ops, start_cursor, spec, param_val_types, slots);
     match r_call.ok {
         false -> r_call,

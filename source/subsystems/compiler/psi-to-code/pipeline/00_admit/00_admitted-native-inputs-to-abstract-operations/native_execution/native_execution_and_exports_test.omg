@@ -8,16 +8,14 @@ public trait AdmitNativeExecutionAndExportsTests {
 public data AdmitNativeExecutionAndExportsTestFn = machine() crashes? Trap;
 
 public machine run_admit_native_execution_and_exports_test<const Test: AdmitNativeExecutionAndExportsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_direct_external_binding_merge()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let binding_a: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
         target_id: 1u64,
         requirement_identity_hash: 100u64,
@@ -57,8 +54,7 @@ public machine test_direct_external_binding_merge()
 
 public machine test_shared_library_export_resolution()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machine_one: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
         machine_id: 11u64,
         exact_name_hash: 1001u64,
@@ -141,8 +137,7 @@ public machine test_shared_library_export_resolution()
 
 public machine test_data_only_library_anchor_selection()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ordinary_first: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
         machine_id: 10u64,
         exact_name_hash: 1u64,
@@ -193,8 +188,7 @@ public machine test_data_only_library_anchor_selection()
 
 public machine test_selected_intrinsic_provenance()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let originals: [|native_execution_and_exports|::OriginalPlanRow; 2] = [
         |native_execution_and_exports|::OriginalPlanRow {
             plan_name_hash: 10u64,
@@ -317,8 +311,7 @@ public machine test_selected_intrinsic_provenance()
 
 public machine test_progress_scope_and_reachable_provider_candidates()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|native_execution_and_exports|::progress_scope_for_root(|native_execution_and_exports|::NATIVE_ROOT_PROGRAM) == |native_execution_and_exports|::PROGRESS_SCOPE_EXECUTABLE);
     assert_true(|native_execution_and_exports|::progress_scope_for_root(|native_execution_and_exports|::NATIVE_ROOT_COMPONENT) == |native_execution_and_exports|::PROGRESS_SCOPE_OPEN_INTERFACE);
     assert_true(|native_execution_and_exports|::progress_scope_for_root(|native_execution_and_exports|::NATIVE_ROOT_SHARED_LIBRARY) == |native_execution_and_exports|::PROGRESS_SCOPE_OPEN_INTERFACE);
@@ -355,8 +348,7 @@ public machine test_progress_scope_and_reachable_provider_candidates()
 
 public machine test_reachable_boundary_demand_admission()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slot_existing: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
         target_id: 1u64,
         requirement_identity_hash: 200u64,

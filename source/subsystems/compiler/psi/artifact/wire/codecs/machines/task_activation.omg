@@ -120,8 +120,7 @@ machine ta_u32_lb(
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -153,8 +152,7 @@ machine ta_u32_shift(
 )
     requires pos <= cur && cur < arr.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             arr[cur] = arr[cur - 1u64];
@@ -171,8 +169,7 @@ machine ta_u32_insert_unique(
     val: u32
 ) -> u8
     requires len <= arr.length
-    reaches none
-{
+    reaches none {
     transition len == 0u64 {
         true -> {
             transition arr.length > 0u64 {
@@ -241,8 +238,7 @@ machine ta_u32_contains(
     val: u32
 ) -> bool
     requires len <= arr.length
-    reaches none
-{
+    reaches none {
     let pos: u64 = ta_u32_lb(arr, 0u64, len, val);
     transition pos < len {
         true -> arr[pos] == val,
@@ -258,8 +254,7 @@ machine ta_frame_lb(
 ) -> u64
     requires lo <= frame_keys.length && span <= frame_keys.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -291,8 +286,7 @@ machine ta_frame_shift(
 )
     requires pos <= cur && cur < frame_keys.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             frame_keys[cur] = frame_keys[cur - 1u64];
@@ -309,8 +303,7 @@ machine ta_frame_insert_unique(
     entry: FrameKeyEntry
 ) -> u8
     requires len <= frame_keys.length
-    reaches none
-{
+    reaches none {
     transition len == 0u64 {
         true -> {
             transition frame_keys.length > 0u64 {
@@ -383,8 +376,7 @@ machine ta_build_frame_roster_slice(
     requires i <= end && end <= frames.length && flen <= frame_keys.length
     ensures result.len <= frame_keys.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let f: ActivationFrameSpec = frames[i];
@@ -418,8 +410,7 @@ machine ta_find_root_frame_slice(
     requires i <= end && end <= frames.length
     ensures result >= i, result <= end
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             transition frames[i].identity == root_id {
@@ -441,8 +432,7 @@ machine ta_collect_states_slice(
     requires i <= end && end <= states.length && slen <= frame_states.length
     ensures result.len <= frame_states.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let st_id: u32 = states[i];
@@ -471,8 +461,7 @@ machine ta_check_calls_slice(
 ) -> u8
     requires i <= end && end <= calls.length && flen <= frame_keys.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let callee_id: u64 = calls[i];
@@ -501,8 +490,7 @@ machine ta_coord_eq(
     a: ActivationUnresolvedCall,
     b: ActivationUnresolvedCall
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.state == b.state && a.statement_index == b.statement_index && a.call_ordinal == b.call_ordinal
 }
 
@@ -510,8 +498,7 @@ machine ta_coord_lt(
     a: ActivationUnresolvedCall,
     b: ActivationUnresolvedCall
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.state < b.state || (a.state == b.state && (a.statement_index < b.statement_index || (a.statement_index == b.statement_index && a.call_ordinal < b.call_ordinal)))
 }
 
@@ -523,8 +510,7 @@ machine ta_coord_lb(
 ) -> u64
     requires lo <= coords.length && span <= coords.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -556,8 +542,7 @@ machine ta_coord_shift(
 )
     requires pos <= cur && cur < coords.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             coords[cur] = coords[cur - 1u64];
@@ -574,8 +559,7 @@ machine ta_coord_insert_unique(
     target: ActivationUnresolvedCall
 ) -> u8
     requires len <= coords.length
-    reaches none
-{
+    reaches none {
     transition len == 0u64 {
         true -> {
             transition coords.length > 0u64 {
@@ -649,8 +633,7 @@ machine ta_check_unresolved_slice(
 ) -> u8
     requires i <= end && end <= unresolved.length && slen <= frame_states.length && clen <= coords.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let u: ActivationUnresolvedCall = unresolved[i];
@@ -688,8 +671,7 @@ machine ta_check_frames_slice(
 ) -> u8
     requires i <= end && end <= frames.length && flen <= frame_keys.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let f: ActivationFrameSpec = frames[i];
@@ -757,8 +739,7 @@ machine ta_check_live_carry_slice(
 ) -> u8
     requires i <= end && end <= live_carry.length && plen <= places.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let live: ActivationLiveCarry = live_carry[i];
@@ -791,8 +772,7 @@ machine ta_check_crossings_slice(
 ) -> u8
     requires i <= end && end <= crossings.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let cr: ActivationCrossingSpec = crossings[i];
@@ -836,8 +816,7 @@ machine ta_validate_demands_slice(
 ) -> u8
     requires i <= demands.length && preps_len <= owned_preps.length
     reaches none
-    terminates by demands.length - i
-{
+    terminates by demands.length - i {
     transition i < demands.length {
         true -> {
             let d: ActivationDemandSpec = demands[i];
@@ -951,8 +930,7 @@ public machine ta_validate_module_slice(
     coords: @mutable [ActivationUnresolvedCall],
     places: @mutable [u32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition demands.length == 0u64 {
         true -> TA_OK,
         _ ->
@@ -979,8 +957,7 @@ public machine ta_validate_module(
     m: @TaskActivationModule,
     scratch: @mutable TaskActivationScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     let n: u64 = m.demands_len;
     transition n == 0u64 {
         true -> TA_OK,

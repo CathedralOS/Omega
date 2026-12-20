@@ -34,8 +34,7 @@ public data IeTestBufs {
 public data IeTestFn = machine(bufs: @mutable IeTestBufs) crashes? Trap;
 
 public machine with_ie_bufs<const Test: IeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: IeTestBufs;
     Test(@mutable bufs);
 }
@@ -50,8 +49,7 @@ public trait ImageEmissionTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -64,8 +62,7 @@ public machine test_callback_stack_composition_diamond_and_cycle(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw_edges: [u64; 5] = [10u64, 20u64, 10u64, 30u64, 20u64];
     let dedup_len: u64 = |cs|::dedup_callbacks(@raw_edges[..], @mutable bufs.dedup_out[..]);
     require_ok(dedup_len == 3u64);
@@ -220,8 +217,7 @@ public machine test_semantic_attribution_coalescing_and_overlap_rejection(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.attr_rows[0u64] = |ar|::SemanticAttributionRow {
         site_kind: 0u32,
         site_id: 2u32,
@@ -312,8 +308,7 @@ public machine test_branch_anchor_between_contiguous_edge_spans(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.attr_rows[0] = edge(3u32, 7u64, 1u64);
     bufs.attr_rows[1] = edge(4u32, 8u64, 0u64);
     bufs.attr_rows[2] = edge(3u32, 8u64, 2u64);
@@ -342,8 +337,7 @@ public machine test_completion_receipts_and_published_entry_bytes(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(bufs.ws.states[0u64] <= 255u8);
     let args: [|ar|::StructuralArg; 2] = [
         |ar|::StructuralArg { place_id: 10u32, has_path: true, path_hash: 100u64 },
@@ -449,8 +443,7 @@ public machine test_final_image_validation_and_unwind_check(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64 relative target decoder (positive and negative displacements).
     // text_address = 0x401000, offset = 4, rip_end = 0x401008, disp = +0x100 -> 0x401108
     bufs.scratch_bytes[4u64] = 0x00u8;
@@ -663,8 +656,7 @@ public machine test_image_emission_stage04_envelope(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_commitment: [u8; 32] = [
         0u8,
         0u8,
@@ -1283,8 +1275,7 @@ machine fit_put_u32_le(
     off: u64,
     v: u32
 )
-    requires buf.length >= 4u64 && off <= buf.length - 4u64
-{
+    requires buf.length >= 4u64 && off <= buf.length - 4u64 {
     buf[off] = (v & 0xffu32) as u8;
     buf[off + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
     buf[off + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
@@ -1296,8 +1287,7 @@ machine fit_put_u64_le(
     off: u64,
     v: u64
 )
-    requires buf.length >= 8u64 && off <= buf.length - 8u64
-{
+    requires buf.length >= 8u64 && off <= buf.length - 8u64 {
     fit_put_u32_le(buf, off, (v & 0xffffffffu64) as u32);
     fit_put_u32_le(buf, off + 4u64, ((v >> 32u64) & 0xffffffffu64) as u32);
 }
@@ -1320,8 +1310,7 @@ public machine test_final_image_code_descriptor_and_byte_literal_targets(
     _bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // text_address = 0x10000, data_address = 0x12000, ns_text_offset = 0x10, ns_data_offset = 0x08
     // Descriptor 0 (machine 1) at data_offset 0x00 -> final data offset 0x08 -> addr 0x12008
     // Descriptor 1 (machine 3) at data_offset 0x10 -> final data offset 0x18 -> addr 0x12018
@@ -1465,8 +1454,7 @@ public machine test_final_image_native_code_layouts_and_inspection(
     _bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // text_address = 0x20000, ns_text_offset = 0x100 -> base_text_address = 0x20100
     // data_address = 0x24000, ns_data_offset = 0x10 -> descriptor at data_offset 0x00 -> final offset 0x10 -> addr 0x24010
     // Header at 0x10: [entry = 0x20120, regions_ptr = 0x24028, count = 2]
@@ -1562,8 +1550,7 @@ public machine test_final_image_callback_relocations_and_macho_imports(
     _bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // text_address = 0x30000, ns_text_offset = 0x10
     // Registrar function (machine 2) at text_offset 0x00, byte_count 0x30 -> final 0x10..0x40
     // Callback 0 (x86_64): callback_symbol 9 at callback_symbol_offset 0x50 -> target 0x30050
@@ -1688,8 +1675,7 @@ public machine test_validate_terminal_image_end_to_end(
     _bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mach-O image with:
     // - 1 root function (sym 0, off 0x00, size 0x20)
     // - 1 private callback function (sym 1, off 0x20, size 0x10) with entry bridge + 1 body fn (helper at private_text_offset 0x20 + 0x10 = 0x30, remapped sym 2, size 0x10)
@@ -1977,8 +1963,7 @@ public machine test_wired_all_image_emission_direct_modules(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. attribution_and_receipts
     let empty_attr: [|ar|::SemanticAttributionRow; 0] = [];
     require_ok(|ie|::ie_validate_attributions_canonical(@empty_attr[..], 0u64));
@@ -2077,8 +2062,7 @@ public machine test_direct_call_relocation(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable x86: [u8; 6] = [0xe8, 0, 0, 0, 0, 0xc3];
     require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 0, 5));
     require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 1, 6));
@@ -2098,8 +2082,7 @@ machine fill_unbounded_chain_sorted(
     idx: u64
 )
     requires roster.length == 96u64 && edges.length == 95u64 && idx <= 95u64
-    terminates by 95u64 - idx
-{
+    terminates by 95u64 - idx {
     transition idx < 95u64 {
         true -> {
             let has_edge: u64 = match idx < 94u64 {
@@ -2133,8 +2116,7 @@ machine fill_unbounded_chain_reversed(
     idx: u64
 )
     requires roster.length == 96u64 && edges.length == 95u64 && idx <= 95u64
-    terminates by 95u64 - idx
-{
+    terminates by 95u64 - idx {
     transition idx < 95u64 {
         true -> {
             let logical: u64 = 94u64 - idx;
@@ -2168,8 +2150,7 @@ machine fill_dedup_inputs(
     idx: u64
 )
     requires raw.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         true -> {
             let val: u64 = match idx < 24u64 {
@@ -2189,8 +2170,7 @@ machine verify_dedup_order(
 )
     requires out.length >= 24u64 && idx <= 24u64
     terminates by 24u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < 24u64 {
         true -> {
             require_ok(out[idx] == (23u64 - idx) * 7u64);
@@ -2204,8 +2184,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. O(1) open-addressed dedup_callbacks_unbounded over 40 entries (24 unique incl. 0u64)
     mutable raw_ids: [u64; 40];
     mutable dedup_out: [u64; 40];

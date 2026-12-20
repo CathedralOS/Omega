@@ -23,8 +23,7 @@ machine read_goal(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 3);
     |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 6);
     |measured|::read_value(reader, bytes, 4294967301);
@@ -43,8 +42,7 @@ machine read_proof(
     hypotheses: u64,
     definitions: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |fixtures|::require_ok(input.evidence_seal_count == 1);
     let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0];
     |fixtures|::require_ok(seal.machine_id == 5 && seal.obligation_id == 11 && seal.payload_offset == 0);
@@ -75,8 +73,7 @@ public machine test_suffix_may_be_empty(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies SuffixEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
     let extent: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 1, hi_mag: 18446744073709551615, .. };
     let bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 1, .. };
@@ -92,8 +89,7 @@ public machine test_suffix_needs_a_distinct_measurement_and_consistent_facts(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies SuffixEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
     let unknown: |integer|::OperandFact = |publish|::operand_fact_unknown();
     mutable extent: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 1, hi_mag: 13, .. };
@@ -113,8 +109,7 @@ public machine test_suffix_keeps_the_measured_descriptor(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies SuffixEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |publish|::reset_publish_input(@mutable buffers.input);
     let shared: u8 = |access|::ACCESS_SHARED_BORROW;
     buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
@@ -200,8 +195,7 @@ public machine test_subslice_goal_uses_the_end_on_both_comparisons(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies SuffixEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
         value: 4294967301,
         end: 4294967303,
@@ -233,8 +227,7 @@ public machine test_bounded_range_and_byte_subslice_evidence(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
     satisfies SuffixEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let start_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
     let end_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3, .. };
     let start_bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 0, hi_mag: 2, .. };
@@ -347,8 +340,7 @@ public machine test_bounded_range_and_byte_subslice_evidence(
         hypotheses: u64,
         definitions: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         |fixtures|::require_ok(input.evidence_seal_count == 1);
         let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0];
         let size: u64 = input.evidence_payload_len;

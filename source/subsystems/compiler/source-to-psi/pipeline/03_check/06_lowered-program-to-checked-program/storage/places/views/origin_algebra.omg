@@ -238,8 +238,7 @@ machine steps_prefix_covered_loop(
     requires parent_len <= child_steps.length - child_start
     requires parent_len <= parent_steps.length - parent_start
     requires step_index <= parent_len
-    terminates by parent_len - step_index
-{
+    terminates by parent_len - step_index {
     match step_index < parent_len {
         false -> true,
         true ->
@@ -263,8 +262,7 @@ machine steps_exact_equal_loop(
     requires step_len <= left_steps.length - left_start
     requires step_len <= right_steps.length - right_start
     requires step_index <= step_len
-    terminates by step_len - step_index
-{
+    terminates by step_len - step_index {
     match step_index < step_len {
         false -> true,
         true ->
@@ -354,8 +352,7 @@ machine find_covering_parent_loop(
 ) -> u64
     requires parent_count <= parent_atoms.length
     requires parent_index <= parent_count
-    terminates by parent_count - parent_index
-{
+    terminates by parent_count - parent_index {
     match parent_index < parent_count {
         false -> best_error,
         true -> {
@@ -397,8 +394,7 @@ machine all_children_covered_loop(
     requires child_count <= child_atoms.length
     requires parent_count <= parent_atoms.length
     requires child_index <= child_count
-    terminates by child_count - child_index
-{
+    terminates by child_count - child_index {
     match child_index < child_count {
         false -> ORIGIN_OK,
         true -> {
@@ -442,8 +438,7 @@ public machine origin_set_covered_by(
     upgrades_shared: bool
 ) -> u64
     requires child_count <= child_atoms.length
-    requires parent_count <= parent_atoms.length
-{
+    requires parent_count <= parent_atoms.length {
     match child_count == 0u64 || parent_count == 0u64 {
         true -> ORIGIN_ERR_MISSING_OWNER,
         false -> all_children_covered_loop(child_atoms, child_count, child_steps, parent_atoms, parent_count, parent_steps, 0u64, upgrades_shared)
@@ -463,8 +458,7 @@ machine steps_overlap_loop(
     requires common_len <= left_steps.length - left_start
     requires common_len <= right_steps.length - right_start
     requires step_index <= common_len
-    terminates by common_len - step_index
-{
+    terminates by common_len - step_index {
     match step_index < common_len {
         false -> true,
         true ->
@@ -526,8 +520,7 @@ machine copy_steps_loop(
     requires dest_start <= dest_steps.length
     requires step_count <= dest_steps.length - dest_start
     requires step_index <= step_count
-    terminates by step_count - step_index
-{
+    terminates by step_count - step_index {
     match step_index < step_count {
         false -> {},
         true -> {
@@ -547,8 +540,7 @@ machine atom_exists_in_range_loop(
 ) -> bool
     requires out_count <= out_atoms.length
     requires scan_index <= out_count
-    terminates by out_count - scan_index
-{
+    terminates by out_count - scan_index {
     match scan_index < out_count {
         false -> false,
         true ->
@@ -565,8 +557,7 @@ machine last_step_is_reborrow(
     step_len: u64
 ) -> bool
     requires step_start <= steps.length
-    requires step_len <= steps.length - step_start
-{
+    requires step_len <= steps.length - step_start {
     match step_len > 0u64 {
         false -> false,
         true -> {
@@ -596,8 +587,7 @@ machine origin_project_loop(
     requires atom_index <= source_count
     requires out_atom_count <= out_atoms.length
     requires out_step_count <= out_steps.length
-    terminates by source_count - atom_index
-{
+    terminates by source_count - atom_index {
     match atom_index < source_count {
         false -> OriginMutationResult {
                 status: ORIGIN_OK,
@@ -690,8 +680,7 @@ public machine origin_project(
     out_atoms: @mutable [OriginAtom],
     out_steps: @mutable [OriginStep]
 ) -> OriginMutationResult
-    requires source_count <= source_atoms.length
-{
+    requires source_count <= source_atoms.length {
     match step_kind_is_valid(projected_step.kind) && permission_is_valid(requested_permission) {
         false -> OriginMutationResult {
                 status: ORIGIN_ERR_INVALID_TAG,
@@ -737,8 +726,7 @@ machine origin_append_unique_loop(
     requires atom_index <= source_count
     requires out_atom_count <= out_atoms.length
     requires out_step_count <= out_steps.length
-    terminates by source_count - atom_index
-{
+    terminates by source_count - atom_index {
     match atom_index < source_count {
         false -> OriginMutationResult {
                 status: ORIGIN_OK,
@@ -804,8 +792,7 @@ public machine origin_join(
     out_steps: @mutable [OriginStep]
 ) -> OriginMutationResult
     requires left_count <= left_atoms.length
-    requires right_count <= right_atoms.length
-{
+    requires right_count <= right_atoms.length {
     let after_left: OriginMutationResult = origin_append_unique_loop(left_atoms, left_count, left_steps, 0u64, out_atoms, 0u64, out_steps, 0u64);
     match after_left.status == ORIGIN_OK && after_left.atom_len <= out_atoms.length && after_left.step_len <= out_steps.length {
         false -> after_left,
@@ -831,8 +818,7 @@ machine transfer_single_callee_atom_loop(
     requires arg_offset <= arg_len
     requires out_atom_count <= out_atoms.length
     requires out_step_count <= out_steps.length
-    terminates by arg_len - arg_offset
-{
+    terminates by arg_len - arg_offset {
     match arg_offset < arg_len {
         false -> OriginMutationResult {
                 status: ORIGIN_OK,
@@ -922,8 +908,7 @@ machine origin_call_transfer_loop(
     requires callee_index <= callee_count
     requires out_atom_count <= out_atoms.length
     requires out_step_count <= out_steps.length
-    terminates by callee_count - callee_index
-{
+    terminates by callee_count - callee_index {
     match callee_index < callee_count {
         false -> OriginMutationResult {
                 status: ORIGIN_OK,
@@ -999,8 +984,7 @@ public machine origin_call_transfer(
     out_atoms: @mutable [OriginAtom],
     out_steps: @mutable [OriginStep]
 ) -> OriginMutationResult
-    requires callee_count <= callee_atoms.length
-{
+    requires callee_count <= callee_atoms.length {
     match callee_count == 0u64 {
         true -> OriginMutationResult {
                 status: ORIGIN_ERR_MISSING_OWNER,

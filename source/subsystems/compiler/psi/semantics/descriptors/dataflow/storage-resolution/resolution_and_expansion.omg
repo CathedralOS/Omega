@@ -29,8 +29,7 @@ machine latest_expansion(
     reaches none
     requires count <= entries.length
     ensures result <= count
-    terminates by count
-{
+    terminates by count {
     transition count == 0u64 {
         true -> 0u64,
         false -> {
@@ -54,8 +53,7 @@ public machine expand_storage(
 ) -> ExpandResult
     reaches none
     requires branch_start <= count && count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     let handle: u64 = latest_expansion(@entries[..], count, equation);
     transition handle > 0u64 && remaining >= entries[handle - 1u64].remaining {
         true -> ExpandResult { status: ExpansionStatus::Cycle, count: count },
@@ -94,8 +92,7 @@ public machine collapse_storage_alternatives(
     distinct_origin_count: u64,
     has_unavailable_reason: bool
 ) -> StorageResolutionKind
-    reaches none
-{
+    reaches none {
     transition distinct_origin_count == 0u64 {
         true -> StorageResolutionKind::Missing,
         false ->
@@ -129,8 +126,7 @@ public machine classify_flow_location(
     resolution: StorageResolutionKind,
     family_valid: bool
 ) -> FlowLocation
-    reaches none
-{
+    reaches none {
     transition ends_with_unknown_contents {
         true ->
             match packet_resolved {
@@ -166,8 +162,7 @@ public machine dedup_storage_alternatives(
     origins: @mutable [u64],
     has_unavailable_reason: bool
 ) -> StorageAlternativesSummary
-    ensures result.unique_count <= origins.length
-{
+    ensures result.unique_count <= origins.length {
     let count: u64 = compact_origins(origins, 0u64, 0u64);
     let kind: StorageResolutionKind = collapse_storage_alternatives(count, has_unavailable_reason);
     let first: u64 = match count > 0u64 {
@@ -183,8 +178,7 @@ public machine dedup_storage_alternatives(
     ) -> u64
         requires count <= index && index <= origins.length
         ensures result <= origins.length
-        terminates by origins.length - index
-    {
+        terminates by origins.length - index {
         transition index < origins.length {
             false -> count,
             true -> {
@@ -211,8 +205,7 @@ public machine dedup_storage_alternatives(
         origin: u64
     )
         requires position <= cursor && cursor < origins.length
-        terminates by cursor - position
-    {
+        terminates by cursor - position {
         transition cursor == position {
             true -> {
                 origins[position] = origin;
@@ -233,8 +226,7 @@ public machine dedup_storage_alternatives(
     ) -> u64
         requires start <= origins.length && span <= origins.length - start
         ensures result <= origins.length
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> start,
             false -> {

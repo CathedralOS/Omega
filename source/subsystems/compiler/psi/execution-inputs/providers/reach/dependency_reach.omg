@@ -57,8 +57,7 @@ public machine is_generated_accessor_boundary_sorted(
         xs: @[u32],
         target: u32
     ) -> bool
-        requires xs.length > 0u64
-    {
+        requires xs.length > 0u64 {
         let first: u32 = xs[0u64];
         match target <= first {
             true -> target == first,
@@ -83,8 +82,7 @@ public machine is_generated_accessor_boundary_sorted(
         lo: u64,
         span: u64
     ) -> bool
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> false,
             true -> {
@@ -131,8 +129,7 @@ machine find_owner_index(
         i: u64
     ) -> u64
         requires i <= os.length
-        terminates by os.length - i
-    {
+        terminates by os.length - i {
         transition i < os.length {
             true ->
                 match |cp|::callable_eq(os[i].node, target) {
@@ -155,8 +152,7 @@ public machine toolchain_boundary_invoked_by_requester_slice(
     has_edge_requester: bool,
     edge_requester_pkg: u64
 ) -> bool
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     scan_edges(edges, edge_count, owners, boundary, has_edge_requester, edge_requester_pkg, 0u64, false)
 
     machine scan_edges(
@@ -170,8 +166,7 @@ public machine toolchain_boundary_invoked_by_requester_slice(
         has_caller: bool
     ) -> bool
         requires n <= edges.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let e: |cp|::CallEdge = edges[i];
@@ -248,8 +243,7 @@ public machine check_dependency_gate_slice(
     queue_tail: @mutable u64,
     reached: @mutable [|cp|::CallableId]
 ) -> EdgeCheckResult
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     $path_count = 0u64;
     $queue_head = 0u64;
     $queue_tail = 0u64;
@@ -344,8 +338,7 @@ public machine check_dependency_gate_slice(
         i: u64
     )
         requires n <= edges.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let e: |cp|::CallEdge = edges[i];
@@ -390,8 +383,7 @@ public machine check_dependency_gate_slice(
         bit: u64
     ) -> UnmetServiceCandidate
         requires bit <= 64u64
-        terminates by 64u64 - bit
-    {
+        terminates by 64u64 - bit {
         transition bit < 64u64 {
             true -> {
                 let m: u64 = 1u64 << (bit as u8);
@@ -448,8 +440,7 @@ public machine check_dependency_gate_slice(
         prior: UnmetServiceCandidate
     ) -> UnmetServiceCandidate
         requires remaining <= rs.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
@@ -498,8 +489,7 @@ public machine check_dependency_gate(
     queue: @mutable |cp|::BfsQueue,
     reached: @mutable [|cp|::CallableId]
 ) -> EdgeCheckResult
-    requires reached.length >= |cp|::MAX_NODES
-{
+    requires reached.length >= |cp|::MAX_NODES {
     let edge_count: u64 = match graph.edge_count <= |cp|::MAX_EDGES {
         true -> graph.edge_count,
         _ -> |cp|::MAX_EDGES
@@ -601,8 +591,7 @@ public machine finalize_caller_edges(
         edge_index: u64
     ) -> bool
         requires edge_index >= 1u64 && edge_index <= limit && limit <= rows.length
-        terminates by limit - edge_index
-    {
+        terminates by limit - edge_index {
         transition edge_index < limit {
             true ->
                 match call_target_origin_gt(rows[edge_index - 1u64], rows[edge_index]) {
@@ -620,8 +609,7 @@ public machine finalize_caller_edges(
     )
         requires heap_count <= rows.length
         requires root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -658,8 +646,7 @@ public machine finalize_caller_edges(
     )
         requires limit <= rows.length
         requires next_cursor <= limit
-        terminates by next_cursor
-    {
+        terminates by next_cursor {
         match next_cursor == 0u64 {
             true -> {},
             false -> {
@@ -675,8 +662,7 @@ public machine finalize_caller_edges(
         heap_count: u64
     )
         requires heap_count <= rows.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -694,8 +680,7 @@ public machine finalize_caller_edges(
         rows: @mutable [CallTargetOriginEdge],
         limit: u64
     )
-        requires limit <= rows.length
-    {
+        requires limit <= rows.length {
         match limit <= 1u64 {
             true -> {},
             false -> {
@@ -712,8 +697,7 @@ public machine finalize_caller_edges(
         write_index: u64
     ) -> u64
         requires write_index >= 1u64 && write_index <= read_index && read_index <= limit && limit <= rows.length
-        terminates by limit - read_index
-    {
+        terminates by limit - read_index {
         transition read_index < limit {
             false -> write_index,
             true -> {
@@ -759,8 +743,7 @@ public machine normalize_accessor_boundaries(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= n && n <= xs.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match xs[i - 1u64] > xs[i] {
@@ -778,8 +761,7 @@ public machine normalize_accessor_boundaries(
     )
         requires heap_count <= values.length
         requires root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -816,8 +798,7 @@ public machine normalize_accessor_boundaries(
     )
         requires value_count <= values.length
         requires next_cursor <= value_count
-        terminates by next_cursor
-    {
+        terminates by next_cursor {
         match next_cursor == 0u64 {
             true -> {},
             false -> {
@@ -833,8 +814,7 @@ public machine normalize_accessor_boundaries(
         heap_count: u64
     )
         requires heap_count <= values.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -852,8 +832,7 @@ public machine normalize_accessor_boundaries(
         values: @mutable [u32],
         value_count: u64
     )
-        requires value_count <= values.length
-    {
+        requires value_count <= values.length {
         match value_count <= 1u64 {
             true -> {},
             false -> {
@@ -870,8 +849,7 @@ public machine normalize_accessor_boundaries(
         write: u64
     ) -> u64
         requires write >= 1u64 && write <= read && read <= n && n <= xs.length
-        terminates by n - read
-    {
+        terminates by n - read {
         transition read < n {
             false -> write,
             true -> {
@@ -915,8 +893,7 @@ public machine lookup_implementation_boundary(
         sorted: bool,
         target: u32
     ) -> u64
-        requires rows.length > 0u64
-    {
+        requires rows.length > 0u64 {
         match sorted {
             true -> {
                 let first: u32 = rows[0u64].boundary_id;
@@ -954,8 +931,7 @@ public machine lookup_implementation_boundary(
         i: u64
     ) -> u64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].boundary_id == target {
@@ -972,8 +948,7 @@ public machine lookup_implementation_boundary(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> rows.length,
             true -> {
@@ -1021,8 +996,7 @@ public machine lookup_atom_service(
         i: u64
     ) -> u64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].atom_tag == target {
@@ -1065,8 +1039,7 @@ public machine lookup_declaration_header(
         rows: @[DeclarationHeaderEntry],
         target: u32
     ) -> u64
-        requires rows.length > 0u64
-    {
+        requires rows.length > 0u64 {
         let first: u32 = rows[0u64].declaration_id;
         match target <= first {
             true ->
@@ -1099,8 +1072,7 @@ public machine lookup_declaration_header(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> rows.length,
             true -> {

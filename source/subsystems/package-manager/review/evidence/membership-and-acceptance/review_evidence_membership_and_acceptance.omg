@@ -88,8 +88,7 @@ machine find_colon_from(
 ) -> u64
     requires idx <= buf.length
     ensures result <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             match buf[idx] == 58 {
@@ -114,8 +113,7 @@ machine parse_decimal_loop(
     max_val: u64
 ) -> ParsedU64
     requires end <= buf.length, idx <= end, acc <= max_val, max_val <= 4294967295
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             let b: u8 = buf[idx];
@@ -140,8 +138,7 @@ public machine parse_next_field(
     cursor: u64
 ) -> FieldSlice
     requires cursor <= buf.length
-    ensures result.next_cursor <= buf.length
-{
+    ensures result.next_cursor <= buf.length {
     let colon: u64 = find_colon_from(buf, cursor);
     transition colon < buf.length && colon > cursor {
         true -> {
@@ -202,8 +199,7 @@ machine eq_bytes_prefix(
     idx: u64
 ) -> bool
     requires expected.length <= buf.length, idx <= expected.length
-    terminates by expected.length - idx
-{
+    terminates by expected.length - idx {
     transition idx < expected.length {
         true -> {
             match buf[idx] == expected[idx] {
@@ -238,8 +234,7 @@ machine is_lower_hex_64(
     idx: u64
 ) -> bool
     requires hex.length == 64, idx <= 64
-    terminates by 64 - idx
-{
+    terminates by 64 - idx {
     transition idx < 64 {
         true -> {
             match hex_nibble(hex[idx]) < 16 {
@@ -257,8 +252,7 @@ machine is_lower_hex_64_nonzero(
     any_nonzero: bool
 ) -> bool
     requires hex.length == 64, idx <= 64
-    terminates by 64 - idx
-{
+    terminates by 64 - idx {
     transition idx < 64 {
         true -> {
             let nib: u8 = hex_nibble(hex[idx]);
@@ -279,8 +273,7 @@ machine decode_hex_32_nonzero(
     any_nonzero: bool
 ) -> bool
     requires hex.length == 64, out.length >= 32, idx <= 32, pos == idx + idx
-    terminates by 32 - idx
-{
+    terminates by 32 - idx {
     transition idx < 32 {
         true -> {
             let hi: u8 = hex_nibble(hex[pos]);
@@ -302,8 +295,7 @@ public machine parse_owner_label(
     label: @[u8],
     out_digest: @mutable [u8]
 ) -> u8
-    requires out_digest.length >= 32
-{
+    requires out_digest.length >= 32 {
     // Prefix-first dispatch: "package:" (8 + 64 = 72) vs "toolchain-source:" (17 + 64 = 81).
     let pkg_prefix: @[u8] = "package:";
     let tc_prefix: @[u8] = "toolchain-source:";
@@ -465,8 +457,7 @@ machine perm_rows_is_sorted(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition rows.length > 0 && idx < rows.length - 1 {
         true -> {
             match perm_row_less(rows[idx + 1], rows[idx]) {
@@ -484,8 +475,7 @@ machine perm_rows_equal(
     idx: u64
 ) -> bool
     requires a.length == b.length, idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         true -> {
             match perm_row_eq(a[idx], b[idx]) {
@@ -505,8 +495,7 @@ machine perm_rows_bsearch(
 ) -> bool
     requires lo <= rows.length
     requires span <= rows.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0 {
         true -> {
             let span_minus_one: u64 = span - 1;
@@ -580,8 +569,7 @@ machine count_unaccepted_components(
     acc: u64
 ) -> u64
     requires idx <= candidate.length, acc <= idx
-    terminates by candidate.length - idx
-{
+    terminates by candidate.length - idx {
     transition idx < candidate.length {
         true -> {
             let row: PermRow = candidate[idx];
@@ -605,8 +593,7 @@ machine copy_perm_rows(
     idx: u64
 ) -> u64
     requires src.length <= dst.length, idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             dst[idx] = src[idx];
@@ -622,8 +609,7 @@ machine sift_down_perm_row(
     heap_size: u64
 )
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -659,8 +645,7 @@ machine build_heap_perm_rows(
     remaining: u64
 )
     requires len <= items.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -676,8 +661,7 @@ machine drain_heap_perm_rows(
     heap_size: u64
 )
     requires heap_size <= items.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -695,8 +679,7 @@ machine heapsort_perm_rows(
     items: @mutable [PermRow],
     len: u64
 )
-    requires len <= items.length
-{
+    requires len <= items.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -712,8 +695,7 @@ public machine compare_permission_rows(
     scratch_cand: @mutable [PermRow],
     scratch_acc: @mutable [PermRow]
 ) -> CompareResult
-    requires candidate.length <= scratch_cand.length, accepted.length <= scratch_acc.length
-{
+    requires candidate.length <= scratch_cand.length, accepted.length <= scratch_acc.length {
     transition candidate.length == 0 && accepted.length == 0 {
         true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
         false -> {

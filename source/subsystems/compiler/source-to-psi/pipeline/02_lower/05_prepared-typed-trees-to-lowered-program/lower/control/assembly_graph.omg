@@ -78,8 +78,7 @@ machine clear_bool_slice(
 ) -> u64
     requires count <= buf.length
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i == count {
         true -> count,
         false -> {
@@ -96,8 +95,7 @@ machine clear_u32_slice(
 ) -> u64
     requires count <= buf.length
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i == count {
         true -> count,
         false -> {
@@ -122,8 +120,7 @@ machine bfs_visit_target(
 ) -> BfsEdgeState
     requires count <= reachable.length
     requires count <= queue.length
-    requires st.q_tail <= count
-{
+    requires st.q_tail <= count {
     match has_target {
         false -> BfsEdgeState { q_tail: st.q_tail, exit_reachable: true },
         true ->
@@ -162,8 +159,7 @@ machine bfs_reach_loop(
     requires count <= queue.length
     requires head <= tail
     requires tail <= count
-    terminates by count - head
-{
+    terminates by count - head {
     transition head == tail {
         true -> exit_reachable,
         false -> {
@@ -217,8 +213,7 @@ machine count_preds_step(
     requires count <= reachable.length
     requires count <= pred_counts.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> count,
         false -> {
@@ -287,8 +282,7 @@ machine prefix_sum_preds(
     requires count <= pred_offsets.length - 1u64
     requires count <= cursors.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {
             pred_offsets[count] = match acc <= 4294967295u64 {
@@ -321,8 +315,7 @@ machine push_pred_edge(
     cursors: @mutable [u32],
     pred_nodes: @mutable [u32]
 ) -> u64
-    requires count <= cursors.length
-{
+    requires count <= cursors.length {
     match dst_idx < count && dst_idx < cursors.length && src_idx <= 4294967295u64 {
         false -> 0u64,
         true -> {
@@ -352,8 +345,7 @@ machine scatter_preds_step(
     requires count <= reachable.length
     requires count <= cursors.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> count,
         false -> {
@@ -404,8 +396,7 @@ public machine analyze_reachability(
     requires count <= pred_counts.length
     requires pred_offsets.length > 0u64
     requires count <= pred_offsets.length - 1u64
-    requires count <= cursors.length
-{
+    requires count <= cursors.length {
     _ = clear_bool_slice(count, 0u64, reachable);
     _ = clear_u32_slice(count, 0u64, pred_counts);
     match count == 0u64 {
@@ -441,8 +432,7 @@ machine push_preds_to_stack(
     requires p_idx <= p_end
     requires s_len <= stack.length
     ensures result.len <= stack.length
-    terminates by p_end - p_idx
-{
+    terminates by p_end - p_idx {
     transition p_idx == p_end {
         true -> PredPushResult { len: s_len, overflow: false },
         false ->
@@ -474,8 +464,7 @@ machine rev_dfs_cycle(
     requires count <= pred_offsets.length - 1u64
     requires count <= seen.length
     requires s_len <= stack.length
-    terminates by budget
-{
+    terminates by budget {
     transition s_len == 0u64 {
         true -> false,
         false ->
@@ -533,8 +522,7 @@ machine scan_unranked_loops(
     requires count <= seen.length
     requires idx <= count
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> count,
         false ->
@@ -586,8 +574,7 @@ public machine find_unranked_loop_block(
     requires pred_offsets.length > 0u64
     requires count <= pred_offsets.length - 1u64
     requires count <= seen.length
-    ensures result <= count
-{
+    ensures result <= count {
     scan_unranked_loops(0u64, count, blocks, reachable, pred_offsets, pred_nodes, seen, stack)
 }
 
@@ -616,8 +603,7 @@ machine init_must_init_step(
     requires count <= in_init.length
     requires count <= out_init.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> count,
         false -> {
@@ -649,8 +635,7 @@ machine clear_u64_slice(
 ) -> u64
     requires count <= buf.length
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i == count {
         true -> count,
         false -> {
@@ -671,8 +656,7 @@ machine intersect_preds(
     requires p_end <= pred_nodes.length
     requires p_idx <= p_end
     requires count <= out_init.length
-    terminates by p_end - p_idx
-{
+    terminates by p_end - p_idx {
     transition p_idx == p_end {
         true -> acc,
         false -> {
@@ -706,8 +690,7 @@ machine must_init_round(
     requires count <= in_init.length
     requires count <= out_init.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> changed,
         false ->
@@ -759,8 +742,7 @@ machine must_init_fixpoint(
     requires count <= pred_offsets.length - 1u64
     requires count <= in_init.length
     requires count <= out_init.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 {
         true -> {
             // Non-convergence leaves greatest-fixpoint slots over-approximated;
@@ -800,8 +782,7 @@ public machine compute_must_init_dataflow(
     requires pred_offsets.length > 0u64
     requires count <= pred_offsets.length - 1u64
     requires count <= in_init.length
-    requires count <= out_init.length
-{
+    requires count <= out_init.length {
     let _: u64 = init_must_init_step(0u64, count, scratch_mask, blocks, reachable, in_init, out_init);
     let budget: u64 = match count <= 1048576u64 {
         true -> count * 64u64 + 2u64,
@@ -823,8 +804,7 @@ machine collect_written_outer_step(
     blocks.length
     requires count <= reachable.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> acc,
         false -> {
@@ -854,8 +834,7 @@ machine plan_params_step(
     requires count <= in_init.length
     requires count <= out_param_masks.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> BlockParamPlanResult {
                 error_code: 0u8,
@@ -950,8 +929,7 @@ public machine plan_block_params(
     blocks.length
     requires count <= reachable.length
     requires count <= in_init.length
-    requires count <= out_param_masks.length
-{
+    requires count <= out_param_masks.length {
     let written_outer: u64 = collect_written_outer_step(0u64, count, scratch_mask, outer_scalar_mask, blocks, reachable, 0u64);
     plan_params_step(0u64, count, scratch_mask, immutable_param_mask, written_outer, blocks, reachable, in_init, out_param_masks)
 }
@@ -969,8 +947,7 @@ machine u64_slice_contains_loop(
 ) -> bool
     requires count <= items.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> false,
         false ->
@@ -992,8 +969,7 @@ machine collect_unique_cases_loop(
     requires pos <= arm_count
     requires out_len <= out_cases.length
     ensures result <= out_cases.length
-    terminates by arm_count - pos
-{
+    terminates by arm_count - pos {
     match pos == arm_count {
         true -> out_len,
         false -> {
@@ -1021,8 +997,7 @@ public machine group_distinct_case_arms(
     out_cases: @mutable [u64]
 ) -> CaseGroupingSummary
     requires arm_count <= arm_cases.length
-    requires arm_count <= out_cases.length
-{
+    requires arm_count <= out_cases.length {
     let unique_count: u64 = collect_unique_cases_loop(arm_cases, arm_count, 0u64, out_cases, 0u64);
     CaseGroupingSummary {
         unique_count: unique_count,
@@ -1069,8 +1044,7 @@ machine find_case_group_loop(
 ) -> u64
     requires unique_count <= unique_cases.length && group_index <= unique_count
     ensures result <= unique_count
-    terminates by unique_count - group_index
-{
+    terminates by unique_count - group_index {
     transition group_index >= unique_count {
         true -> unique_count,
         false ->
@@ -1087,8 +1061,7 @@ machine zero_case_group_buf_loop(
     slot_index: u64
 )
     requires limit <= buf.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index >= limit {
         true -> {},
         false -> {
@@ -1105,8 +1078,7 @@ machine fill_distinct_case_csr_loop(
     arm_index: u64
 )
     requires arm_count < group_offsets.length && arm_count <= group_positions.length && arm_index <= arm_count
-    terminates by arm_count - arm_index
-{
+    terminates by arm_count - arm_index {
     transition arm_index >= arm_count {
         true -> {},
         false -> {
@@ -1129,8 +1101,7 @@ machine count_case_arm_groups_loop(
     requires arm_count <= arm_cases.length && arm_count <= arm_groups.length
     requires unique_count <= unique_cases.length && unique_count < group_offsets.length
     requires arm_index <= arm_count
-    terminates by arm_count - arm_index
-{
+    terminates by arm_count - arm_index {
     transition arm_index >= arm_count {
         true -> {},
         false -> {
@@ -1161,8 +1132,7 @@ machine prefix_sum_case_groups_loop(
     running_total: u64
 )
     requires unique_count < group_offsets.length && unique_count <= write_cursors.length && group_index <= unique_count
-    terminates by unique_count - group_index
-{
+    terminates by unique_count - group_index {
     transition group_index >= unique_count {
         true -> {},
         false -> {
@@ -1189,8 +1159,7 @@ machine scatter_case_arm_positions_loop(
 )
     requires arm_count <= arm_groups.length && arm_count <= group_positions.length
     requires unique_count <= write_cursors.length && arm_index <= arm_count
-    terminates by arm_count - arm_index
-{
+    terminates by arm_count - arm_index {
     transition arm_index >= arm_count {
         true -> {},
         false -> {
@@ -1226,8 +1195,7 @@ public machine group_case_arms_csr(
 ) -> CaseGroupingSummary
     requires arm_count <= arm_cases.length && arm_count <= out_cases.length
     requires arm_count <= arm_groups.length && arm_count < group_offsets.length
-    requires arm_count <= write_cursors.length && arm_count <= group_positions.length
-{
+    requires arm_count <= write_cursors.length && arm_count <= group_positions.length {
     let summary: CaseGroupingSummary = group_distinct_case_arms(arm_cases, arm_count, out_cases);
     match summary.all_distinct_fast_path {
         true -> {
@@ -1282,8 +1250,7 @@ public machine block_param_ranges_init(
         i: u64
     )
         requires count <= ranges.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 ranges[i] = BlockParamRange { start: 0u32, end: 0u32 };
@@ -1303,8 +1270,7 @@ public machine block_param_ranges_commit_u64(
     item_count: u64
 ) -> BlockParamCommitOutcome
     requires pool_len <= pool.length && item_count <= items.length
-    ensures result.next_pool_len <= pool.length
-{
+    ensures result.next_pool_len <= pool.length {
     transition block_index < ranges.length && item_count <= pool.length - pool_len && pool_len + item_count <= 4294967295u64 {
         false -> BlockParamCommitOutcome { ok: false, next_pool_len: pool_len },
         true -> {
@@ -1324,8 +1290,7 @@ public machine block_param_ranges_commit_u64(
     )
         requires base <= pool.length && count <= pool.length - base
         requires count <= src.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 pool[base + i] = src[i];

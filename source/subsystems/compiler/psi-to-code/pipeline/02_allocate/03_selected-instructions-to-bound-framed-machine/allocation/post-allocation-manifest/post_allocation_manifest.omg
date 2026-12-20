@@ -79,8 +79,7 @@ data SpillScanResult [copy] {
 public machine popcount_u64(
     val: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let x1: u64 = (val & 0x5555555555555555u64) +% ((val >> 1u64) & 0x5555555555555555u64);
     let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
     let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
@@ -98,8 +97,7 @@ machine has_u16_loop(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true -> {
@@ -122,8 +120,7 @@ machine count_distinct_views_loop(
     overflow_len: u64
 ) -> DistinctViewCount
     requires idx <= assigned_views.length && overflow_len <= overflow_scratch.length && overflow_len <= idx
-    terminates by assigned_views.length - idx
-{
+    terminates by assigned_views.length - idx {
     match idx < assigned_views.length {
         false -> {
             let lo_cnt: u64 = popcount_u64(lo_mask);
@@ -174,8 +171,7 @@ machine scan_runtime_spill_loop(
     seen_spill: bool
 ) -> SpillScanResult
     requires idx <= transformations.length
-    terminates by transformations.length - idx
-{
+    terminates by transformations.length - idx {
     match idx < transformations.length {
         false -> SpillScanResult { ok: true, realized: seen_spill },
         true -> {
@@ -254,8 +250,7 @@ public machine record_first_use_reload(
     reload_vreg: u32
 ) -> RecordUseReloadResult
     requires len <= entries.length
-    ensures result.len <= entries.length
-{
+    ensures result.len <= entries.length {
     let existing: SlotLookupOutcome = lookup_use_reload_loop(entries, len, inst_id, 0u64);
     match existing.found {
         true -> RecordUseReloadResult { ok: true, len: len },
@@ -278,8 +273,7 @@ machine lookup_use_reload_loop(
     idx: u64
 ) -> SlotLookupOutcome
     requires len <= entries.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> SlotLookupOutcome { found: false, reload_vreg: 0u32 },
         true -> {
@@ -302,8 +296,7 @@ machine resolve_structural_reload_loop(
     found_vreg: u32
 ) -> SlotLookupOutcome
     requires len <= entries.length && idx <= load_ids.length
-    terminates by load_ids.length - idx
-{
+    terminates by load_ids.length - idx {
     match idx < load_ids.length {
         false -> SlotLookupOutcome { found: has_found, reload_vreg: found_vreg },
         true -> {
@@ -331,7 +324,6 @@ public machine resolve_structural_use_reload(
     len: u64,
     load_ids: @[u32]
 ) -> SlotLookupOutcome
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     resolve_structural_reload_loop(entries, len, load_ids, 0u64, false, 0u32)
 }

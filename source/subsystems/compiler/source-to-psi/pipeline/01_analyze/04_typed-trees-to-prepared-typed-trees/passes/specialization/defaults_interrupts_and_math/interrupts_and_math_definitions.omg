@@ -138,8 +138,7 @@ public machine validate_proposition_binder_arguments(
         row_index: u64
     ) -> u32
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index >= rows.length {
             true -> MATH_VALIDATION_OK,
             false -> {
@@ -174,8 +173,7 @@ public machine lookup_cached_generated_definition(
         argument_index: u64
     ) -> bool
         requires argument_index <= actual_type_symbols.length
-        terminates by actual_type_symbols.length - argument_index
-    {
+        terminates by actual_type_symbols.length - argument_index {
         transition argument_index >= actual_type_symbols.length {
             true -> true,
             false ->
@@ -198,8 +196,7 @@ public machine lookup_cached_generated_definition(
         entry_index: u64
     ) -> GeneratedDefinitionLookupOutcome
         requires entry_index <= cache_entries.length
-        terminates by cache_entries.length - entry_index
-    {
+        terminates by cache_entries.length - entry_index {
         transition entry_index >= cache_entries.length {
             true ->
                 GeneratedDefinitionLookupOutcome {

@@ -13,8 +13,7 @@ public trait PsiSemanticsScalarObservationsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -95,8 +94,7 @@ machine empty_producer(
 
 public machine test_application_reads_and_layout_bounds()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let size_entry: |so|::ScalarApplicationEntry = |so|::ScalarApplicationEntry {
         application_id: 1u64,
         subject_type_id: 10u64,
@@ -132,8 +130,7 @@ public machine test_application_reads_and_layout_bounds()
 
 public machine test_structural_read_endpoint_and_extents()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes_decl: |so|::TypeDecl = |so|::TypeDecl {
         type_id: 1u64,
         shape: |so|::SHAPE_BYTE_SEQUENCE,
@@ -324,8 +321,7 @@ public machine test_structural_read_endpoint_and_extents()
 
 public machine test_alignment_bounds_and_inline_chain()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_alloc: |so|::PlaceProducer = |so|::PlaceProducer {
         place_id: 1u64,
         root_type_id: 10u64,
@@ -411,8 +407,7 @@ public machine test_alignment_bounds_and_inline_chain()
 
 public machine test_wired_scalar_observations_subpackages()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. arrays (`psi_semantics_scalar_arrays`)
     assert_true(|oe|::obs_is_plain_packed_array_type(true, false, false, false, false, false));
     assert_true(!|oe|::obs_is_plain_packed_array_type(true, false, true, false, false, false));
@@ -457,8 +452,7 @@ machine fill_apps_unbounded(
 )
     requires idx <= buf.length
     requires buf.length <= 1000u64
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition (idx == buf.length) {
         true -> {},
         false -> {
@@ -483,8 +477,7 @@ machine fill_move_chain(
 )
     requires idx <= buf.length
     requires buf.length <= 1000u64
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition (idx == buf.length) {
         true -> {},
         false -> {
@@ -533,8 +526,7 @@ machine fill_deep_record_chain(
     requires fields.length == 13u64
     requires path.length == 12u64
     requires idx <= 12u64
-    terminates by 12u64 - idx
-{
+    terminates by 12u64 - idx {
     transition (idx == 12u64) {
         true -> {
             types[12u64] = |so|::TypeDecl {
@@ -607,8 +599,7 @@ machine fill_deep_record_chain(
 
 public machine test_scalar_observations_slice_unbounded()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 16-entry application catalog (past legacy 8-entry cap)
     mutable apps: [|so|::ScalarApplicationEntry; 16];
     fill_apps_unbounded(@mutable apps[..], 0u64);

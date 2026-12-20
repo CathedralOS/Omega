@@ -168,8 +168,7 @@ machine domain_tests_loop(
     summary: @mutable DomainTestSummary
 ) -> u64
     requires idx <= tests.length
-    terminates by tests.length - idx
-{
+    terminates by tests.length - idx {
     match (idx < count) && (idx < tests.length) {
         false -> 0u64,
         true -> {

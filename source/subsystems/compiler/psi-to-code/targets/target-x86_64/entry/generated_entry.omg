@@ -121,8 +121,7 @@ machine eff_add_read(
         idx: u8,
         val: |na|::MachineRegister
     )
-        requires arr.length == 4u64
-    {
+        requires arr.length == 4u64 {
         transition idx < 4u8 {
             true -> {
                 arr[idx as u64] = val;
@@ -165,8 +164,7 @@ machine eff_add_write(
         idx: u8,
         val: |na|::MachineRegister
     )
-        requires arr.length == 2u64
-    {
+        requires arr.length == 2u64 {
         transition idx < 2u8 {
             true -> {
                 arr[idx as u64] = val;
@@ -262,8 +260,7 @@ machine decode_operand(
     pos: u64,
     rex: u8
 ) -> OperandDecode
-    requires pos <= 16u64
-{
+    requires pos <= 16u64 {
     transition pos >= bytes.length {
         true -> OperandDecode {
                 ok: false,
@@ -303,8 +300,7 @@ machine decode_operand(
         rm: u8,
         rex: u8
     ) -> OperandDecode
-        requires pos <= 16u64 && pos < bytes.length
-    {
+        requires pos <= 16u64 && pos < bytes.length {
         let base_disp: u64 = match mode {
             1u8 -> 1u64,
             2u8 -> 4u64,
@@ -420,8 +416,7 @@ machine decode_common(
     bytes: @[u8],
     offset: u64
 ) -> OneInstRes
-    requires offset <= 4294967295u64
-{
+    requires offset <= 4294967295u64 {
     let d: |ib|::DecodedInst = |ib|::decode_one(bytes);
     transition !d.ok || d.length > 16u64 {
         true -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE),
@@ -454,8 +449,7 @@ machine decode_common(
         d: |ib|::DecodedInst,
         offset: u64
     ) -> OneInstRes
-        requires offset <= 4294967295u64 && d.length <= 16u64
-    {
+        requires offset <= 4294967295u64 && d.length <= 16u64 {
         let e0: InstEffects = empty_effects();
         transition d.kind {
             35u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
@@ -582,8 +576,7 @@ machine decode_common(
 machine u8_to_i64_signed(
     b: u8
 ) -> i64
-    ensures result >= -128i64 && result <= 127i64
-{
+    ensures result >= -128i64 && result <= 127i64 {
     transition b <= 127u8 {
         true -> {
             b as i64
@@ -598,8 +591,7 @@ machine u8_to_i64_signed(
 machine u32_to_i64_signed(
     raw: u32
 ) -> i64
-    ensures result >= -2147483648i64 && result <= 2147483647i64
-{
+    ensures result >= -2147483648i64 && result <= 2147483647i64 {
     transition raw <= 2147483647u32 {
         true -> {
             raw as i64
@@ -615,8 +607,7 @@ machine decode_instruction(
     bytes: @[u8],
     offset: u64
 ) -> OneInstRes
-    requires offset <= 4294967295u64
-{
+    requires offset <= 4294967295u64 {
     transition bytes.length == 0u64 {
         true -> fail_one(X86_GEN_ERR_EMPTY),
         _ -> {
@@ -668,8 +659,7 @@ machine decode_instruction(
         opcode: u8,
         c3: u64
     ) -> bool
-        requires c3 <= 3u64
-    {
+        requires c3 <= 3u64 {
         transition rex != 0u8 {
             true -> false,
             _ -> {
@@ -695,8 +685,7 @@ machine decode_instruction(
         opcode: u8,
         c3: u64
     ) -> OneInstRes
-        requires offset <= 4294967295u64 && c3 <= 3u64 && c3 <= bytes.length
-    {
+        requires offset <= 4294967295u64 && c3 <= 3u64 && c3 <= bytes.length {
         let bad_mand: bool = (legacy == 242u8 || legacy == 243u8) && !(opcode == 15u8 && c3 < bytes.length && (bytes[c3] == 16u8 || bytes[c3] == 17u8));
         transition bad_mand {
             true -> fail_one(X86_GEN_ERR_UNSUPPORTED_PREFIX),
@@ -744,8 +733,7 @@ machine decode_instruction(
         c3: u64,
         imm_bytes: u64
     ) -> OneInstRes
-        requires offset <= 4294967295u64 && c3 <= 3u64 && c3 <= bytes.length && imm_bytes <= 4u64
-    {
+        requires offset <= 4294967295u64 && c3 <= 3u64 && c3 <= bytes.length && imm_bytes <= 4u64 {
         let e0: InstEffects = empty_effects();
         transition opcode == 144u8 && !has_legacy && rex == 0u8 {
             true -> ok_one(bytes.length, c3, e0, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
@@ -797,8 +785,7 @@ machine decode_instruction(
         c3: u64,
         imm_bytes: u64
     ) -> OneInstRes
-        requires offset <= 4294967295u64 && c3 <= 3u64 && c3 <= bytes.length && imm_bytes <= 4u64
-    {
+        requires offset <= 4294967295u64 && c3 <= 3u64 && c3 <= bytes.length && imm_bytes <= 4u64 {
         let e0: InstEffects = empty_effects();
         transition opcode == 232u8 && !has_legacy && rex == 0u8 {
             true -> {
@@ -872,8 +859,7 @@ machine decode_instruction(
         rex: u8,
         c3: u64
     ) -> OneInstRes
-        requires c3 <= 3u64 && c3 <= bytes.length
-    {
+        requires c3 <= 3u64 && c3 <= bytes.length {
         transition c3 >= bytes.length {
             true -> fail_one(X86_GEN_ERR_TRUNCATED),
             _ -> {
@@ -974,8 +960,7 @@ machine decode_instruction(
         c3: u64,
         imm_bytes: u64
     ) -> OneInstRes
-        requires c3 <= 3u64 && c3 <= bytes.length && imm_bytes <= 4u64
-    {
+        requires c3 <= 3u64 && c3 <= bytes.length && imm_bytes <= 4u64 {
         let allowed: bool = opcode == 1u8 || opcode == 9u8 || opcode == 57u8 || opcode == 133u8 || opcode == 137u8 || opcode == 136u8 || opcode == 139u8
             || opcode == 141u8 || opcode == 128u8 || opcode == 129u8 || opcode == 131u8 || opcode == 193u8 || opcode == 199u8 || opcode == 247u8;
         transition !allowed {
@@ -1012,8 +997,7 @@ machine decode_instruction(
         op: OperandDecode,
         imm_bytes: u64
     ) -> OneInstRes
-        requires op.end <= 16u64 && imm_bytes <= 4u64
-    {
+        requires op.end <= 16u64 && imm_bytes <= 4u64 {
         let e0: InstEffects = empty_effects();
         transition opcode {
             137u8 -> ok_one(bytes_len, op.end, eff_write_op(eff_add_read(e0, reg, false), op), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
@@ -1080,8 +1064,7 @@ machine decode_instruction(
         op: OperandDecode,
         imm_bytes: u64
     ) -> OneInstRes
-        requires op.end <= 16u64 && imm_bytes <= 4u64
-    {
+        requires op.end <= 16u64 && imm_bytes <= 4u64 {
         transition grp == 0u8 || grp == 4u8 || grp == 5u8 || grp == 7u8 {
             true -> {
                 let e1: InstEffects = eff_add_flags(eff_read_op(empty_effects(), op));
@@ -1172,8 +1155,7 @@ public machine decode_x86_64_generated_entry(
     ) -> u64
         requires count <= src.length && reg_index <= count && pos <= dst.length
         ensures result <= dst.length
-        terminates by count - reg_index
-    {
+        terminates by count - reg_index {
         transition reg_index < count && pos < dst.length {
             true -> {
                 dst[pos] = src[reg_index];
@@ -1194,8 +1176,7 @@ public machine decode_x86_64_generated_entry(
         reg_len: u64
     ) -> LoopOut
         requires bytes.length <= 4294967295u64 && offset <= bytes.length && inst_len <= insts_out.length && reg_len <= reg_pool_out.length
-        terminates by bytes.length - offset
-    {
+        terminates by bytes.length - offset {
         transition offset < bytes.length {
             true -> {
                 let one: OneInstRes = decode_instruction(bytes[offset..bytes.length], offset);

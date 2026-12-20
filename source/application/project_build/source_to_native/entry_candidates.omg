@@ -38,8 +38,7 @@ public machine append_installed_target(
     workspace: @mutable InstalledProjection,
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     transition |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
         false -> false,
         true -> {
@@ -131,8 +130,7 @@ public machine select_installed_entry(
     generation: u32,
     workspace: @mutable |frontend|::Workspace
 ) -> |frontend|::Selection
-    crashes? Trap
-{
+    crashes? Trap {
     let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
     transition profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
         true ->
@@ -160,8 +158,7 @@ public machine project_installed_entry(
     storage: @mutable |storage_parent|::Page,
     names: @mutable |identity|::Names
 ) -> |vocabulary|::Binding
-    crashes? Trap
-{
+    crashes? Trap {
     |plans|::clear_shapes(helpers);
     |identity|::clear(names);
     |storage_parent|::clear(storage);
@@ -268,8 +265,7 @@ machine complete_parents(
     surface: @mutable |projection|::LocalSurface,
     storage: @mutable |storage_parent|::Page
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     let index: u64 = workspace.file_index;
     let count: u64 = sources.file_count;
     let first: u64 = sources.files[0].source_id;
@@ -316,8 +312,7 @@ machine complete_parents(
         index: u64
     ) -> bool
         requires index <= files.length
-        terminates by files.length - index
-    {
+        terminates by files.length - index {
         transition {
             index == files.length -> true,
             files[index].source_id != first +| index -> false,
@@ -331,8 +326,7 @@ machine extent_index(
     index: u64
 ) -> u64
     requires index <= |core|::FILE_COUNT
-    terminates by |core|::FILE_COUNT - index
-{
+    terminates by |core|::FILE_COUNT - index {
     transition {
         index == |core|::FILE_COUNT -> index,
         |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, |core|::path(index)) -> index,

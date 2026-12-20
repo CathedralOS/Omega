@@ -9,8 +9,7 @@ public trait ComplexityMeasurementsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine matches_at_loop(
     requires start <= haystack.length
     requires needle.length <= haystack.length - start
     requires offset <= needle.length
-    terminates by needle.length - offset
-{
+    terminates by needle.length - offset {
     match offset < needle.length {
         false -> true,
         true ->
@@ -46,8 +44,7 @@ machine contains_loop(
     idx: u64
 ) -> bool
     requires idx <= haystack.length
-    terminates by haystack.length - idx
-{
+    terminates by haystack.length - idx {
     match needle.length == 0u64 {
         true -> true,
         false ->
@@ -181,8 +178,7 @@ machine sample_identity(
 
 public machine test_sibling_and_control_remain_visible()
     satisfies ComplexityMeasurementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
     let identity: |meas|::MeasurementIdentity = sample_identity();
 
@@ -257,8 +253,7 @@ public machine test_sibling_and_control_remain_visible()
 
 public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binaries()
     satisfies ComplexityMeasurementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
     let identity: |meas|::MeasurementIdentity = sample_identity();
 

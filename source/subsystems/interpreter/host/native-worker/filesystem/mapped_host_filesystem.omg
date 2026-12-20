@@ -87,8 +87,7 @@ machine issue_mapped_descriptor_scan(
     requires scan_index <= slots.length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= slots.length
-    terminates by slots.length - scan_index
-{
+    terminates by slots.length - scan_index {
     match scan_index < slots.length && scan_index <= 2147483647u64 {
         true -> {
             let blocked_by_standard: bool = is_modeled_standard_descriptor(table_state.modeled_standard_mask, scan_index);
@@ -129,8 +128,7 @@ public machine issue_mapped_descriptor(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= slots.length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= slots.length
-{
+    ensures result.table_state.first_free_slot <= slots.length {
     let open_slot_kind: u8 = match is_writable {
         true -> MAPPED_SLOT_OPEN_READ_WRITE,
         false -> MAPPED_SLOT_OPEN_READ_ONLY
@@ -147,8 +145,7 @@ public machine close_mapped_descriptor(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= slots.length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= slots.length
-{
+    ensures result.table_state.first_free_slot <= slots.length {
     match guest_descriptor >= 0i64 {
         true -> {
             let slot_index: u64 = guest_descriptor as u64;
@@ -219,8 +216,7 @@ public machine check_mapped_write_permission(
     active_length: u64,
     guest_descriptor: i64
 ) -> i32
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match guest_descriptor >= 0i64 {
         true -> {
             let slot_index: u64 = guest_descriptor as u64;
@@ -284,8 +280,7 @@ machine contains_slash_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= name_bytes.length
-    terminates by name_bytes.length - byte_index
-{
+    terminates by name_bytes.length - byte_index {
     match byte_index < name_bytes.length {
         true ->
             match name_bytes[byte_index] == 47u8 {
@@ -321,8 +316,7 @@ machine write_decimal_digits_reverse(
 ) -> u64
     requires written_count <= scratch.length
     ensures result <= scratch.length
-    terminates by scratch.length - written_count
-{
+    terminates by scratch.length - written_count {
     match value > 0u32 && written_count < scratch.length {
         true -> {
             let digit: u32 = value % 10u32;
@@ -342,8 +336,7 @@ machine copy_reversed_digits(
     requires digit_count <= scratch.length
     requires digit_count < output_buffer.length
     requires output_index <= digit_count
-    terminates by digit_count - output_index
-{
+    terminates by digit_count - output_index {
     match output_index < digit_count {
         true -> {
             output_buffer[output_index] = scratch[digit_count - 1u64 - output_index];
@@ -411,8 +404,7 @@ machine is_valid_canonical_segment(
     start: u64,
     end: u64
 ) -> bool
-    requires start <= end && end <= bytes.length
-{
+    requires start <= end && end <= bytes.length {
     let segment: @[u8] = @bytes[start..end];
     match segment.length == 0u64 {
         true -> false,
@@ -434,8 +426,7 @@ machine scan_canonical_components(
     byte_index: u64
 ) -> bool
     requires segment_start <= byte_index && byte_index <= bytes.length
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
         false -> is_valid_canonical_segment(bytes, segment_start, bytes.length),
         true -> {
@@ -472,8 +463,7 @@ machine copy_bytes_at(
     requires dest_offset <= destination.length
     requires source.length <= destination.length - dest_offset
     requires index <= source.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     transition index < source.length {
         false -> {},
         true -> {
@@ -489,8 +479,7 @@ machine bytes_prefix_equal(
     index: u64
 ) -> bool
     requires prefix.length <= haystack.length && index <= prefix.length
-    terminates by prefix.length - index
-{
+    terminates by prefix.length - index {
     transition index < prefix.length {
         false -> true,
         true ->
@@ -553,8 +542,7 @@ public machine resolve_mapped_realpath_guest_path(
     leaf_kind: u8,
     output_buffer: @mutable [u8]
 ) -> MappedRealpathResult
-    ensures result.guest_path_length <= output_buffer.length
-{
+    ensures result.guest_path_length <= output_buffer.length {
     match !has_mapped_filesystem {
         true -> MappedRealpathResult { errno: MAPPED_EACCES as i64, guest_path_length: 0u64 },
         false ->

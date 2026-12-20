@@ -159,8 +159,7 @@ public machine elf_hash(
         hash: u32
     ) -> u32
         requires i <= bytes.length
-        terminates by bytes.length - i
-    {
+        terminates by bytes.length - i {
         transition i < bytes.length {
             true -> {
                 let shifted: u64 = (((hash as u64) << 4u64) + (bytes[i] as u64)) & 4294967295u64;
@@ -189,8 +188,7 @@ public machine gnu_hash(
         hash: u32
     ) -> u32
         requires i <= bytes.length
-        terminates by bytes.length - i
-    {
+        terminates by bytes.length - i {
         transition i < bytes.length {
             true -> {
                 let next: u64 = (((hash as u64) * 33u64) + (bytes[i] as u64)) & 4294967295u64;
@@ -245,8 +243,7 @@ public machine build_sysv_hash_slices(
         n: u64
     )
         requires n <= buckets.length && n <= tails.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 buckets[i] = 0u32;
@@ -263,8 +260,7 @@ public machine build_sysv_hash_slices(
         n: u64
     )
         requires n <= chains.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 chains[i] = 0u32;
@@ -290,8 +286,7 @@ public machine build_sysv_hash_slices(
             && bcount <= tails.length
             && ccount <= chains.length
             && i <= names.length
-        terminates by names.length - i
-    {
+        terminates by names.length - i {
         transition i < names.length {
             true -> {
                 let sp: NameSpan = names[i];
@@ -414,8 +409,7 @@ public machine build_gnu_hash_slices(
         bloom: u64
     ) -> GnuFillResult
         requires names.length <= chains.length && i <= names.length
-        terminates by names.length - i
-    {
+        terminates by names.length - i {
         transition i < names.length {
             true -> {
                 let sp: NameSpan = names[i];
@@ -484,8 +478,7 @@ public machine encode_dynsym(
         symbol_index: u64
     ) -> |cb|::WriteResult
         requires symbol_index <= syms.length
-        terminates by syms.length - symbol_index
-    {
+        terminates by syms.length - symbol_index {
         transition symbol_index < syms.length {
             true -> {
                 let s: ElfDynamicSymbol = syms[symbol_index];
@@ -513,8 +506,7 @@ machine write_u32_slice(
     count: u64
 ) -> |cb|::WriteResult
     requires count <= values.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let r: |cb|::WriteResult = |cb|::write_u32(out, pos, values[idx]);
@@ -623,8 +615,7 @@ public machine encode_versym(
         version_index: u64
     ) -> |cb|::WriteResult
         requires version_index <= versions.length
-        terminates by versions.length - version_index
-    {
+        terminates by versions.length - version_index {
         transition version_index < versions.length {
             true -> {
                 let r: |cb|::WriteResult = |cb|::write_u16(out, pos, versions[version_index]);
@@ -653,8 +644,7 @@ public machine encode_verneed(
         aux_index: u64,
         remaining: u64
     ) -> |cb|::WriteResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true ->
                 match aux_index < auxiliaries.length {
@@ -684,8 +674,7 @@ public machine encode_verneed(
         need_index: u64
     ) -> |cb|::WriteResult
         requires need_index <= needs.length
-        terminates by needs.length - need_index
-    {
+        terminates by needs.length - need_index {
         transition need_index < needs.length {
             true -> {
                 let n: ElfVersionNeed = needs[need_index];
@@ -802,8 +791,7 @@ public machine encode_dynamic_table(
         needed_index: u64
     ) -> |cb|::WriteResult
         requires needed_index <= needed.length
-        terminates by needed.length - needed_index
-    {
+        terminates by needed.length - needed_index {
         transition needed_index < needed.length {
             true -> {
                 let r: |cb|::WriteResult = push_dyn_row(out, pos, DT_NEEDED, needed[needed_index] as u64);
@@ -865,8 +853,7 @@ public machine validate_pt_load_headers(
         header_index: u64
     ) -> u8
         requires page_size > 0u64 && header_index <= headers.length
-        terminates by headers.length - header_index
-    {
+        terminates by headers.length - header_index {
         transition header_index < headers.length {
             true -> {
                 let h: PlannedProgramHeader = headers[header_index];
@@ -900,8 +887,7 @@ public machine validate_pt_load_headers(
         header_index: u64
     ) -> u8
         requires header_index <= headers.length
-        terminates by headers.length - header_index
-    {
+        terminates by headers.length - header_index {
         transition headers.length > 1u64 && header_index < headers.length - 1u64 {
             true -> {
                 let a: PlannedProgramHeader = headers[header_index];
@@ -946,8 +932,7 @@ public machine require_disjoint_fragments_with_scratch(
         prev_end: u64
     ) -> bool
         requires i <= frags.length
-        terminates by frags.length - i
-    {
+        terminates by frags.length - i {
         transition i < frags.length {
             true -> {
                 let f: FileFragment = frags[i];
@@ -968,8 +953,7 @@ public machine require_disjoint_fragments_with_scratch(
     ) -> u64
         requires n <= sorted.length && i <= n
         ensures result <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match sorted[i].start > start {
@@ -986,8 +970,7 @@ public machine require_disjoint_fragments_with_scratch(
         pos: u64
     )
         requires slot <= pos && pos < sorted.length
-        terminates by pos - slot
-    {
+        terminates by pos - slot {
         transition pos > slot {
             true -> {
                 sorted[pos] = sorted[pos - 1u64];
@@ -1003,8 +986,7 @@ public machine require_disjoint_fragments_with_scratch(
         i: u64
     ) -> bool
         requires frags.length <= sorted.length && i <= frags.length
-        terminates by frags.length - i
-    {
+        terminates by frags.length - i {
         transition i < frags.length {
             true -> {
                 let f: FileFragment = frags[i];
@@ -1028,8 +1010,7 @@ public machine require_disjoint_fragments_with_scratch(
         n: u64
     ) -> bool
         requires n <= sorted.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition n >= 2u64 && i < n - 1u64 {
             true ->
                 match sorted[i].end <= sorted[i + 1u64].start {

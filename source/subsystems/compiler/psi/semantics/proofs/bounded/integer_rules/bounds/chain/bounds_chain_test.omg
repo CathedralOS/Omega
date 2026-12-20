@@ -8,8 +8,7 @@ public trait BoundedBoundsChainTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_relative_translation_and_preloop_gates()
     satisfies BoundedBoundsChainTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s_add: |bc|::ChainStep = |bc|::ChainStep {
         op: |bc|::OP_ADD,
         arg: 5i64,
@@ -55,8 +53,7 @@ public machine test_relative_translation_and_preloop_gates()
 
 public machine test_chain_step_propagation()
     satisfies BoundedBoundsChainTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let init: |bc|::ChainState = |bc|::ChainState { valid: true, val: 4i64, lower: true };
     let after_mul: |bc|::ChainState = |bc|::eval_chain_step(
         init,
@@ -282,8 +279,7 @@ public machine test_chain_step_propagation()
 
 public machine test_tail_conclusion_classification()
     satisfies BoundedBoundsChainTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|bc|::classify_chain_tail(10i64, 10i64, true, true, false, false) == |bc|::TAIL_EXACT);
     assert_true(|bc|::classify_chain_tail(10i64, 5i64, true, true, false, false) == |bc|::TAIL_SAME_STRICT_TRANS);
     assert_true(|bc|::classify_chain_tail(10i64, 12i64, true, true, false, false) == |bc|::TAIL_REJECTED);
@@ -299,8 +295,7 @@ machine verify_chain_bitlen_and_pow2_loop(
 )
     requires k <= 63u64
     terminates by 63u64 - k
-    crashes? Trap
-{
+    crashes? Trap {
     transition k < 63u64 {
         false -> {},
         true -> {
@@ -315,8 +310,7 @@ machine verify_chain_bitlen_and_pow2_loop(
 
 public machine test_bounds_chain_binary_search_bit_length_and_pow2()
     satisfies BoundedBoundsChainTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|bc|::bit_length_nonneg(0i64) == 0u64);
     assert_true(|bc|::bit_length_nonneg(9223372036854775807i64) == 63u64);
     verify_chain_bitlen_and_pow2_loop(0u64);

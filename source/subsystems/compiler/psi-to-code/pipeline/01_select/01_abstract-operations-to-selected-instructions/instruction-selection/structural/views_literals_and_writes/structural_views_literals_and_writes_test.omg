@@ -11,16 +11,14 @@ public trait StructuralViewsLiteralsAndWritesTests {
 public data StructuralViewsLiteralsAndWritesTestFn = machine() crashes? Trap;
 
 public machine run_structural_views_literals_and_writes_test<const Test: StructuralViewsLiteralsAndWritesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -31,8 +29,7 @@ machine assert_true(
 
 public machine test_byte_literal_and_field_read_plans()
     satisfies StructuralViewsLiteralsAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lit_ok: |sv|::ByteLiteralEstablishPlan = |sv|::plan_byte_literal_establish(false, true, true, false, 42u64);
     assert_true(lit_ok.valid && lit_ok.slot_bytes == 16u64 && lit_ok.slot_align == 8u64 && lit_ok.length_value == 42u64);
 
@@ -54,8 +51,7 @@ public machine test_byte_literal_and_field_read_plans()
 
 public machine test_element_view_write_and_byte_view_field_store()
     satisfies StructuralViewsLiteralsAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Active view with empty path uses active backing pointer + byte view index.
     let w_act: |sv|::ElementViewWritePlan = |sv|::plan_element_view_write(false, true, true, 12u64, 8u64, true, true, 4u64, 4u64);
     assert_true(w_act.valid);
@@ -88,8 +84,7 @@ public machine test_element_view_write_and_byte_view_field_store()
 
 public machine test_byte_views_length_read_and_backing_index()
     satisfies StructuralViewsLiteralsAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|sv|::plan_byte_sequence_length_route(true, false, 0u64, true, false, false) == |sv|::BYTE_LENGTH_ROUTE_BOUNDED_CONST);
     assert_true(|sv|::plan_byte_sequence_length_route(false, true, 0u64, true, true, true) == |sv|::BYTE_LENGTH_ROUTE_VIEW_ALIAS);
     assert_true(|sv|::plan_byte_sequence_length_route(false, true, 8u64, true, true, true) == |sv|::BYTE_LENGTH_ROUTE_INVALID);
@@ -149,8 +144,7 @@ machine default_keys(
 
 public machine test_literal_establish_field_read_and_view_field_store()
     satisfies StructuralViewsLiteralsAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |vlw|::ViewEmitState = |vlw|::ViewEmitState {
         arch: |vlw|::ARCH_X86_64,
         allow_vector128_copy: true,
@@ -278,8 +272,7 @@ public machine test_literal_establish_field_read_and_view_field_store()
 
 public machine test_element_view_write_byte_field_store_and_byte_copy()
     satisfies StructuralViewsLiteralsAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |vlw|::ViewEmitState = |vlw|::ViewEmitState {
         arch: |vlw|::ARCH_X86_64,
         allow_vector128_copy: true,
@@ -507,8 +500,7 @@ machine default_bev_keys(
 
 public machine test_byte_views_read_write_length_predicate_and_equal()
     satisfies StructuralViewsLiteralsAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |bev|::BevEmitState = |bev|::BevEmitState {
         arch: |vlw|::ARCH_X86_64,
         keys: default_bev_keys(),
@@ -724,8 +716,7 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
 
 public machine test_element_views_and_element_establishment()
     satisfies StructuralViewsLiteralsAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |bev|::BevEmitState = |bev|::BevEmitState {
         arch: |vlw|::ARCH_X86_64,
         keys: default_bev_keys(),
@@ -967,8 +958,7 @@ public machine test_element_views_and_element_establishment()
 
 public machine test_wired_views_literals_and_writes_entrypoints()
     satisfies StructuralViewsLiteralsAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lit_ok: |sv|::ByteLiteralEstablishPlan = |ep|::views_plan_byte_literal_establish(false, true, true, false, 12u64);
     let lit_bad: |sv|::ByteLiteralEstablishPlan = |ep|::views_plan_byte_literal_establish(true, true, true, false, 12u64);
     assert_true(lit_ok.valid && lit_ok.length_value == 12u64);

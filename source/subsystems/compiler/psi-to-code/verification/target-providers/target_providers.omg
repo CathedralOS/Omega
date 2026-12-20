@@ -77,8 +77,7 @@ machine check_plans_target_loop(
     i: u64
 ) -> u8
     requires i <= plans.length
-    terminates by plans.length - i
-{
+    terminates by plans.length - i {
     transition i < plans.length {
         true -> {
             let p: |si|::ProviderPlanSpec = plans[i];
@@ -103,8 +102,7 @@ machine rosters_equal_loop(
     i: u64
 ) -> bool
     requires len <= a.length && len <= b.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition !|sel|::installation_eq(a[i], b[i]) {
@@ -123,8 +121,7 @@ machine copy_installations_loop(
     i: u64
 )
     requires len <= src.length && len <= dst.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             dst[i] = src[i];
@@ -142,8 +139,7 @@ machine installation_in_candidates_loop(
     i: u64
 ) -> bool
     requires i <= candidates.length
-    terminates by candidates.length - i
-{
+    terminates by candidates.length - i {
     transition i < candidates.length {
         true -> {
             let c: |sel|::ProviderCandidateConformance = candidates[i];
@@ -164,8 +160,7 @@ machine supplied_nondecreasing_by_boundary_loop(
     i: u64
 ) -> bool
     requires len <= supplied.length && i <= len && i >= 1u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition supplied[i].boundary_id < supplied[i - 1u64].boundary_id {
@@ -184,8 +179,7 @@ machine supplied_has_duplicate_boundary_before(
     idx: u64
 ) -> bool
     requires limit <= supplied.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> false,
         true -> {
@@ -205,8 +199,7 @@ machine check_catalog_installations_loop(
     candidates: @[|sel|::ProviderCandidateConformance]
 ) -> bool
     requires len <= supplied.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let dup: bool = match sorted_by_boundary {

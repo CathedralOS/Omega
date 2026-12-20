@@ -169,8 +169,7 @@ machine contains_sorted_declaration_identity(
         remaining_span: u64
     ) -> bool
         requires low_index <= declarations.length && remaining_span <= declarations.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -200,8 +199,7 @@ machine find_producer_by_conformance(
     producers: @[ProducerAvailabilityRow],
     conformance_identity: u64
 ) -> u64
-    ensures result <= producers.length
-{
+    ensures result <= producers.length {
     binary_search(producers, conformance_identity, 0u64, producers.length)
 
     machine binary_search(
@@ -212,8 +210,7 @@ machine find_producer_by_conformance(
     ) -> u64
         requires low_index <= producers.length && remaining_span <= producers.length - low_index
         ensures result <= producers.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -278,8 +275,7 @@ public machine validate_representation_policy(
         declaration_index: u64
     ) -> u8
         requires declaration_index <= declarations.length
-        terminates by declarations.length - declaration_index
-    {
+        terminates by declarations.length - declaration_index {
         transition declaration_index < declarations.length {
             true -> {
                 let row: RepresentationDeclaration = declarations[declaration_index];
@@ -319,8 +315,7 @@ public machine validate_representation_policy(
         producer_index: u64
     ) -> u8
         requires producer_index <= producers.length
-        terminates by producers.length - producer_index
-    {
+        terminates by producers.length - producer_index {
         transition producer_index < producers.length {
             true -> {
                 let row: ProducerAvailabilityRow = producers[producer_index];
@@ -353,8 +348,7 @@ public machine validate_representation_policy(
     ) -> u64
         requires declaration_cursor <= declarations.length
         ensures result <= declarations.length
-        terminates by declarations.length - declaration_cursor
-    {
+        terminates by declarations.length - declaration_cursor {
         transition declaration_cursor < declarations.length {
             true ->
                 match declarations[declaration_cursor].declaration_identity < target_identity {
@@ -372,8 +366,7 @@ public machine validate_representation_policy(
     ) -> u64
         requires selection_cursor <= selections.length
         ensures result <= selections.length
-        terminates by selections.length - selection_cursor
-    {
+        terminates by selections.length - selection_cursor {
         transition selection_cursor < selections.length {
             true ->
                 match selections[selection_cursor].opaque_identity < target_identity {
@@ -393,8 +386,7 @@ public machine validate_representation_policy(
         declaration_cursor: u64
     ) -> u8
         requires selection_index <= selections.length && declaration_cursor <= declarations.length
-        terminates by selections.length - selection_index
-    {
+        terminates by selections.length - selection_index {
         transition selection_index < selections.length {
             true -> {
                 let row: SelectedAvailabilityRow = selections[selection_index];
@@ -462,8 +454,7 @@ public machine validate_representation_policy(
         requires available_count == demands.length - start_index
         requires group_count <= available_count
         ensures result <= available_count
-        terminates by available_count - group_count
-    {
+        terminates by available_count - group_count {
         transition group_count < available_count {
             true ->
                 match demands[start_index + group_count].calling_application_key == calling_key {
@@ -487,8 +478,7 @@ public machine validate_representation_policy(
             && group_length <= demands.length - group_start
             && offset_index <= group_length
             && selection_cursor <= selections.length
-        terminates by group_length - offset_index
-    {
+        terminates by group_length - offset_index {
         transition offset_index < group_length {
             true -> {
                 let row_index: u64 = group_start + offset_index;
@@ -541,8 +531,7 @@ public machine validate_representation_policy(
         remaining_count: u64
     ) -> u8
         requires group_start <= demands.length && remaining_count == demands.length - group_start
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count > 0u64 && group_start < demands.length {
             true -> {
                 let first_row: RepresentationDemandRow = demands[group_start];
@@ -596,8 +585,7 @@ machine u64_slice_is_sorted(
         value_index: u64
     ) -> bool
         requires value_index >= 1u64 && value_index <= values.length
-        terminates by values.length - value_index
-    {
+        terminates by values.length - value_index {
         transition value_index < values.length {
             true ->
                 match values[value_index - 1u64] <= values[value_index] {
@@ -622,8 +610,7 @@ machine u64_slice_contains_sorted(
         remaining_span: u64
     ) -> bool
         requires low_index <= values.length && remaining_span <= values.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -661,8 +648,7 @@ machine u64_slice_contains_linear(
         value_index: u64
     ) -> bool
         requires value_index <= values.length
-        terminates by values.length - value_index
-    {
+        terminates by values.length - value_index {
         transition value_index < values.length {
             true ->
                 match values[value_index] == target {
@@ -693,8 +679,7 @@ public machine validate_terminal_service_permissions(
         permission_index: u64
     ) -> u8
         requires permission_index <= permission_requirements.length
-        terminates by permission_requirements.length - permission_index
-    {
+        terminates by permission_requirements.length - permission_index {
         transition permission_index < permission_requirements.length {
             true -> {
                 let requirement: u64 = permission_requirements[permission_index];
@@ -734,8 +719,7 @@ public machine opaque_occurrences_strictly_ascending(
         occurrence_index: u64
     ) -> bool
         requires occurrence_index >= 1u64 && occurrence_index <= occurrences.length
-        terminates by occurrences.length - occurrence_index
-    {
+        terminates by occurrences.length - occurrence_index {
         transition occurrence_index < occurrences.length {
             true -> {
                 let prior: OpaqueOccurrenceKey = occurrences[occurrence_index - 1u64];

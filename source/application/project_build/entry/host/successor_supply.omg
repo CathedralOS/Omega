@@ -52,8 +52,7 @@ machine compare(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> true,
         !matches_registration(rows[index], pool, host, work, library, bytes, inventory, index) -> false,

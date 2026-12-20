@@ -108,8 +108,7 @@ machine regs_are_dense_identity_loop(
     idx: u64
 ) -> bool
     requires idx <= regs.length
-    terminates by regs.length - idx
-{
+    terminates by regs.length - idx {
     transition idx < regs.length {
         false -> true,
         true ->
@@ -128,8 +127,7 @@ machine find_vreg_pos_unique_loop(
     found_pos: u64
 ) -> PosLookup
     requires idx <= regs.length
-    terminates by regs.length - idx
-{
+    terminates by regs.length - idx {
     transition idx < regs.length {
         true -> {
             match regs[idx].virtual_register == vreg {
@@ -169,8 +167,7 @@ machine validate_ties_loop(
     idx: u64
 ) -> DomainStatus
     requires idx <= ties.length
-    terminates by ties.length - idx
-{
+    terminates by ties.length - idx {
     transition idx < ties.length {
         true -> {
             let t: TiedPairDesc = ties[idx];
@@ -198,8 +195,7 @@ machine validate_edges_loop(
     idx: u64
 ) -> DomainStatus
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: EdgeTransferDesc = edges[idx];
@@ -252,8 +248,7 @@ machine same_component_interference_loop(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: InterferenceEdgeDesc = edges[idx];
@@ -290,8 +285,7 @@ machine intersect_masks_loop(
     any_empty: bool
 ) -> IntersectAcc
     requires idx <= masks.length
-    terminates by masks.length - idx
-{
+    terminates by masks.length - idx {
     transition idx < masks.length {
         true -> {
             let m: u64 = masks[idx];
@@ -350,8 +344,7 @@ machine sift_down_members(
     heap_count: u64
 )
     requires heap_count <= members.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -387,8 +380,7 @@ machine build_members_heap(
     member_count: u64
 )
     requires member_count <= members.length && remaining_roots <= member_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -404,8 +396,7 @@ machine drain_members_heap(
     heap_count: u64
 )
     requires heap_count <= members.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -438,8 +429,7 @@ machine member_matches_edge_param_loop(
     idx: u64
 ) -> bool
     requires idx <= members.length
-    terminates by members.length - idx
-{
+    terminates by members.length - idx {
     transition idx < members.length {
         true -> {
             match members[idx].virtual_register == param {
@@ -462,8 +452,7 @@ machine find_edge_transfer_for_component_loop(
     idx: u64
 ) -> OptEdgeId
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: EdgeTransferDesc = edges[idx];
@@ -504,8 +493,7 @@ machine fold_component_members_loop(
     shared_mask: u64
 ) -> DomainFoldAcc
     requires idx <= members.length
-    terminates by members.length - idx
-{
+    terminates by members.length - idx {
     transition idx < members.length {
         true -> {
             let m: VirtualRegLegalityDesc = members[idx];
@@ -556,8 +544,7 @@ machine members_strictly_increasing_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= members.length
-    terminates by members.length - idx
-{
+    terminates by members.length - idx {
     transition idx < members.length {
         false -> true,
         true ->

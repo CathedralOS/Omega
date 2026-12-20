@@ -64,8 +64,7 @@ public machine shuffle_bytes(
     table: @|simd|::Lanes<u8, 16>,
     indices: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     mutable values: [u8; 16];
     vpshufb(@write values, table, indices);
     |simd|::Lanes { values: values }
@@ -76,8 +75,7 @@ asm machine vpshufb(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<u8, 16>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     vpshufb $destination, left.values, right.values;
     ret;
 }
@@ -187,8 +185,7 @@ public machine from_slice(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<u8, 16>
-    requires source.length >= 16u64 && offset <= source.length - 16u64
-{
+    requires source.length >= 16u64 && offset <= source.length - 16u64 {
     let raw: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
     |simd|::Lanes { values: $raw }
 }
@@ -198,8 +195,7 @@ public machine store_slice(
     offset: u64,
     value: @|simd|::Lanes<u8, 16>
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64
-{
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
     let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     $raw = value.values;
 }
@@ -472,8 +468,7 @@ public machine swizzle_dyn(
     table: @|simd|::Lanes<u8, 16>,
     indices: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     shuffle_bytes(table, indices)
 }
 
@@ -481,8 +476,7 @@ machine shift_left_index(
     lane: u64,
     count: u64
 ) -> u8
-    requires lane < 16u64
-{
+    requires lane < 16u64 {
     transition count >= 16u64 {
         true -> (128u8),
         false -> check_sum(lane, count)
@@ -492,8 +486,7 @@ machine shift_left_index(
         lane: u64,
         count: u64
     ) -> u8
-        requires lane < 16u64 && count < 16u64
-    {
+        requires lane < 16u64 && count < 16u64 {
         let sum: u64 = lane + count;
         transition sum < 16u64 {
             true -> (sum as u8),
@@ -506,8 +499,7 @@ machine shift_right_index(
     lane: u64,
     count: u64
 ) -> u8
-    requires lane < 16u64
-{
+    requires lane < 16u64 {
     transition count >= 16u64 {
         true -> (128u8),
         false -> check_diff(lane, count)
@@ -517,8 +509,7 @@ machine shift_right_index(
         lane: u64,
         count: u64
     ) -> u8
-        requires lane < 16u64 && count < 16u64
-    {
+        requires lane < 16u64 && count < 16u64 {
         transition lane >= count {
             true -> ((lane - count) as u8),
             false -> (128u8)
@@ -530,8 +521,7 @@ public machine shift_elements_left(
     input: @|simd|::Lanes<u8, 16>,
     count: u64
 ) -> |simd|::Lanes<u8, 16>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     let idx: [u8; 16] = [
         shift_left_index(0u64, count),
         shift_left_index(1u64, count),
@@ -560,8 +550,7 @@ asm machine shift_elements_left_vpshufb(
     left: @|simd|::Lanes<u8, 16>,
     right: @[u8; 16]
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     vpshufb $destination, left.values, right;
     ret;
 }
@@ -570,8 +559,7 @@ public machine shift_elements_right(
     input: @|simd|::Lanes<u8, 16>,
     count: u64
 ) -> |simd|::Lanes<u8, 16>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     let idx: [u8; 16] = [
         shift_right_index(0u64, count),
         shift_right_index(1u64, count),
@@ -599,8 +587,7 @@ public machine shift_elements_right(
 public machine shift_elements_left_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     mutable out: [u8; 16];
     vpsrldq::<Count>(@write out, input);
     |simd|::Lanes { values: out }
@@ -610,8 +597,7 @@ asm machine vpsrldq<const Count: u64>(
     destination: @write [u8; 16],
     left: @|simd|::Lanes<u8, 16>
 )
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     vpsrldq $destination, left.values, Count;
     ret;
 }
@@ -620,8 +606,7 @@ asm machine vpsrldq<const Count: u64>(
 public machine shift_elements_right_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     mutable out: [u8; 16];
     vpslldq::<Count>(@write out, input);
     |simd|::Lanes { values: out }
@@ -631,8 +616,7 @@ asm machine vpslldq<const Count: u64>(
     destination: @write [u8; 16],
     left: @|simd|::Lanes<u8, 16>
 )
-    requires Count < 16u64
-{
+    requires Count < 16u64 {
     vpslldq $destination, left.values, Count;
     ret;
 }
@@ -644,8 +628,7 @@ public machine align_right_const<const Count: u64>(
     low: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
     requires Count < 16u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     mutable out: [u8; 16];
     vpalignr::<Count>(@write out, high, low);
     |simd|::Lanes { values: out }
@@ -657,8 +640,7 @@ asm machine vpalignr<const Count: u64>(
     right: @|simd|::Lanes<u8, 16>
 )
     requires Count < 16u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     vpalignr $destination, left.values, right.values, Count;
     ret;
 }
@@ -670,8 +652,7 @@ public machine ext<const Imm: u64>(
     hi: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
     requires Imm < 16u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     mutable out: [u8; 16];
     ext_vpalignr::<Imm>(@write out, hi, lo);
     |simd|::Lanes { values: out }
@@ -683,8 +664,7 @@ asm machine ext_vpalignr<const Imm: u64>(
     right: @|simd|::Lanes<u8, 16>
 )
     requires Imm < 16u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     vpalignr $destination, left.values, right.values, Imm;
     ret;
 }
@@ -694,8 +674,7 @@ public machine rotate_elements_left_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
     requires Count < 16u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     mutable out: [u8; 16];
     rotate_elements_left_const_vpalignr::<Count>(@write out, input);
     |simd|::Lanes { values: out }
@@ -706,8 +685,7 @@ asm machine rotate_elements_left_const_vpalignr<const Count: u64>(
     left: @|simd|::Lanes<u8, 16>
 )
     requires Count < 16u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     vpalignr $destination, left.values, left.values, Count;
     ret;
 }
@@ -717,8 +695,7 @@ public machine rotate_elements_right_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
     requires Count < 16u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     transition Count {
         0u64 -> (|simd|::Lanes { values: input.values }),
         1u64 -> align_right_const::<15u64>(input, input),
@@ -743,8 +720,7 @@ public machine rotate_elements_left(
     input: @|simd|::Lanes<u8, 16>,
     count: u64
 ) -> |simd|::Lanes<u8, 16>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     let c: u64 = count & 15u64;
     let idx: [u8; 16] = [
         ((0u64 + c) & 15u64) as u8,
@@ -773,8 +749,7 @@ public machine rotate_elements_right(
     input: @|simd|::Lanes<u8, 16>,
     count: u64
 ) -> |simd|::Lanes<u8, 16>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
     let c: u64 = 16u64 - (count & 15u64);
     let idx: [u8; 16] = [
         ((0u64 + c) & 15u64) as u8,

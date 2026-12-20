@@ -133,8 +133,7 @@ machine lay_out_private_ram_step(
 ) -> CheckedU64
     requires end <= recipes.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> CheckedU64 { ok: true, value: minimum_end },
         true -> {

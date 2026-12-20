@@ -10,16 +10,14 @@ public trait MemoryAtomicsAndAccessorsTests {
 public data MemoryAtomicsAndAccessorsTestFn = machine() crashes? Trap;
 
 public machine run_memory_atomics_and_accessors_test<const Test: MemoryAtomicsAndAccessorsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -30,8 +28,7 @@ machine assert_true(
 
 public machine test_atomic_form_and_emission_planning()
     satisfies MemoryAtomicsAndAccessorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Aligned 8-byte atomic load with Shared access and row result -> valid.
     assert_true(|maa|::validate_atomic_form_admission(
         |maa|::ACCESS_SHARED,
@@ -127,8 +124,7 @@ public machine test_atomic_form_and_emission_planning()
 
 public machine test_accessor_transfers()
     satisfies MemoryAtomicsAndAccessorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Structural accessor: Swap needs both replacement & displaced; Write needs only replacement.
     assert_true(|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_SWAP, true, true, false, true, true, true));
     assert_true(!|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_SWAP, true, true, false, true, false, true));
@@ -189,8 +185,7 @@ machine full_x86_keys(
 
 public machine test_atomic_access_standard_outcome_and_wide128_lowering()
     satisfies MemoryAtomicsAndAccessorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |ml|::MemEmitState = |ml|::MemEmitState {
         arch: |maa|::ARCH_X86_64,
         x86_wide_compare_exchange: false,
@@ -392,8 +387,7 @@ public machine test_atomic_access_standard_outcome_and_wide128_lowering()
 
 public machine test_accessor_byte_output_and_register_access_lowering()
     satisfies MemoryAtomicsAndAccessorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |ml|::MemEmitState = |ml|::MemEmitState {
         arch: |maa|::ARCH_X86_64,
         x86_wide_compare_exchange: true,
@@ -620,8 +614,7 @@ public machine test_accessor_byte_output_and_register_access_lowering()
 
 public machine test_wired_memory_atomics_and_accessors_entrypoints()
     satisfies MemoryAtomicsAndAccessorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::memory_atomic_form_supported_on_target(|maa|::ARCH_X86_64, 8u64, false, true));
     assert_true(!|ep|::memory_atomic_form_supported_on_target(|maa|::ARCH_X86_64, 16u64, false, true));
     assert_true(|ep|::memory_integer_carrier_normalization(|ml|::SCALAR_U8) == |ml|::NORM_ZERO_EXT_8);

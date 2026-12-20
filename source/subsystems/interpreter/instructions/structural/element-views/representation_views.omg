@@ -77,8 +77,7 @@ machine checked_mul_rep_loop(
     b: u64,
     acc: u64
 ) -> CheckedMulRep
-    terminates by b
-{
+    terminates by b {
     transition (b == 0u64) {
         true -> CheckedMulRep { ok: true, value: acc },
         false -> {
@@ -151,8 +150,7 @@ public machine of_provider_bytes(
     leaves: [RepLeaf; 8],
     leaf_count: u64
 ) -> RepresentationViewMeta
-    requires leaf_count <= MAX_REP_LEAVES
-{
+    requires leaf_count <= MAX_REP_LEAVES {
     transition (stride == 0u64 || byte_length % stride != 0u64) {
         true ->
             RepresentationViewMeta {
@@ -240,8 +238,7 @@ machine find_rep_leaf_loop(
 ) -> u64
     requires count <= MAX_REP_LEAVES && idx <= count
     ensures result <= MAX_REP_LEAVES
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> MAX_REP_LEAVES,
         false -> {
@@ -453,8 +450,7 @@ public machine find_leaf_at_offset_loop(
 ) -> u64
     requires count <= MAX_REP_LEAVES && idx <= count
     ensures result <= MAX_REP_LEAVES
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> MAX_REP_LEAVES,
         false -> {
@@ -580,8 +576,7 @@ machine find_rep_leaf_slice_loop(
     requires leaf_count <= leaves.length
     requires leaf_index <= leaf_count
     ensures result <= leaf_count
-    terminates by leaf_count - leaf_index
-{
+    terminates by leaf_count - leaf_index {
     transition (leaf_index == leaf_count) {
         true -> leaf_count,
         false -> {
@@ -775,8 +770,7 @@ machine find_leaf_at_offset_slice_loop(
     requires leaf_count <= leaves.length
     requires leaf_index <= leaf_count
     ensures result <= leaf_count
-    terminates by leaf_count - leaf_index
-{
+    terminates by leaf_count - leaf_index {
     transition (leaf_index == leaf_count) {
         true -> leaf_count,
         false -> {

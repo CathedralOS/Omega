@@ -120,8 +120,7 @@ machine clear_trace_slots(
     position: u64
 )
     requires position <= slots.length
-    terminates by slots.length - position
-{
+    terminates by slots.length - position {
     transition position == slots.length {
         true -> {},
         false -> {
@@ -170,8 +169,7 @@ machine record_incoming(
     state: WalkState
 ) -> WalkState
     requires position <= incoming.length
-    terminates by incoming.length - position
-{
+    terminates by incoming.length - position {
     transition state.failed || position == incoming.length {
         true -> state,
         false -> {
@@ -193,8 +191,7 @@ machine trace_values(
     state: WalkState
 ) -> WalkState
     requires position <= queue.length
-    terminates by queue.length - position
-{
+    terminates by queue.length - position {
     let value: u64 = match position < queue.length {
         true -> queue[position],
         false -> definitions.length
@@ -262,8 +259,7 @@ machine queue_dependents(
     queue: @mutable [u64],
     queued: u64
 ) -> u64
-    terminates by handle
-{
+    terminates by handle {
     transition {
         handle == 0u64 -> queued,
         handle > edges.length -> 0u64,
@@ -294,8 +290,7 @@ machine propagate_opaque(
     queued: u64
 ) -> bool
     requires position <= queue.length
-    terminates by queue.length - position
-{
+    terminates by queue.length - position {
     let operand: u64 = match position < queue.length {
         true -> queue[position],
         false -> slots.length
@@ -368,8 +363,7 @@ machine prepend_projection(
     suffix: Projection
 ) -> Projection
     requires remaining <= path.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> suffix,
         false -> {
@@ -416,8 +410,7 @@ machine classify_storage_loop(
     suffix: Projection,
     remaining: u64
 ) -> ClassifyStorageResult
-    terminates by remaining
-{
+    terminates by remaining {
     let opaque: ClassifyStorageResult = ClassifyStorageResult { kind: RET_OPAQUE, .. };
     transition {
         remaining == 0u64 || root >= homes.length || start > segments.length -> opaque,
@@ -475,8 +468,7 @@ machine common_prefix_len_loop(
 ) -> u64
     requires off <= min_len
     ensures result <= min_len
-    terminates by min_len - off
-{
+    terminates by min_len - off {
     match off == min_len {
         true -> min_len,
         false -> {
@@ -513,8 +505,7 @@ machine clear_successor_counts(
     position: u64
 )
     requires position <= remaining.length
-    terminates by remaining.length - position
-{
+    terminates by remaining.length - position {
     transition position == remaining.length {
         true -> {},
         false -> {
@@ -530,8 +521,7 @@ machine count_successors(
     remaining: @mutable [u64]
 ) -> bool
     requires position <= edges.length
-    terminates by edges.length - position
-{
+    terminates by edges.length - position {
     transition position == edges.length {
         true -> true,
         false -> {
@@ -567,8 +557,7 @@ machine visit_predecessors(
     depth: u64
 ) -> WorklistUpdate
     requires position <= end
-    terminates by end - position
-{
+    terminates by end - position {
     transition position == end {
         true -> WorklistUpdate { depth: depth, .. },
         false -> {
@@ -614,8 +603,7 @@ machine drain_required_blocks(
     depth: u64,
     steps: u64
 ) -> bool
-    terminates by steps
-{
+    terminates by steps {
     transition {
         steps == 0u64 || depth == 0u64 || depth > required.length -> false,
         _ -> {
@@ -778,8 +766,7 @@ machine visited_call_input_scan_inline(
     position: u64
 ) -> bool
     requires position <= entry_count && entry_count <= entries.length
-    terminates by entry_count - position
-{
+    terminates by entry_count - position {
     transition position == entry_count {
         true -> false,
         false ->
@@ -795,8 +782,7 @@ machine visited_call_input_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64 && slot_position < slot_count
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     match slot_position + 1u64 < slot_count {
         true -> slot_position + 1u64,
         false -> 0u64
@@ -808,8 +794,7 @@ machine visited_call_input_clear_slots_u64(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx == slots.length {
         true -> {},
         false -> {
@@ -829,8 +814,7 @@ machine visited_call_input_probe_slot_u64(
 ) -> u64
     requires entry_count <= entries.length && slots.length > 0u64 && slot_position < slots.length
     ensures result <= slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
@@ -859,8 +843,7 @@ machine visited_call_input_place_slot_u64(
     remaining_probes: u64
 )
     requires entry_index < 18446744073709551615u64 && slots.length > 0u64 && slot_position < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -883,8 +866,7 @@ machine visited_call_input_promote_slice_loop(
     entry_index: u64
 )
     requires entry_count <= entries.length && entry_index <= entry_count && slots.length > 0u64
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index == entry_count {
         true -> {},
         false -> {
@@ -1003,8 +985,7 @@ machine visited_call_input_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < VISITED_CALL_INPUT_SLOT_COUNT && slots.length == VISITED_CALL_INPUT_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> VISITED_CALL_INPUT_SLOT_COUNT,
         false -> {
@@ -1031,8 +1012,7 @@ machine visited_call_input_place_slot(
     remaining_probes: u64
 )
     requires entry_index < VISITED_CALL_INPUT_MAX_ENTRIES && slot_position < VISITED_CALL_INPUT_SLOT_COUNT && slots.length == VISITED_CALL_INPUT_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -1050,8 +1030,7 @@ machine visited_call_input_promote_loop(
     entry_index: u64
 )
     requires entry_index <= set.entry_count && set.entry_count <= VISITED_CALL_INPUT_MAX_ENTRIES
-    terminates by set.entry_count - entry_index
-{
+    terminates by set.entry_count - entry_index {
     transition entry_index == set.entry_count {
         true -> {},
         false -> {

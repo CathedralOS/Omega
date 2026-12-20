@@ -225,8 +225,7 @@ machine find_numeric_iter(
     first_idx: u64
 ) -> ExternalSelectionOutcome
     requires idx <= providers.length
-    terminates by providers.length - idx
-{
+    terminates by providers.length - idx {
     transition (idx >= providers.length) {
         true -> {
             transition (found_count == 0u64) {
@@ -536,8 +535,7 @@ machine find_sealed_iter(
     first_idx: u64
 ) -> ExternalSelectionOutcome
     requires idx <= providers.length
-    terminates by providers.length - idx
-{
+    terminates by providers.length - idx {
     transition (idx >= providers.length) {
         true -> {
             transition (found_count == 0u64) {

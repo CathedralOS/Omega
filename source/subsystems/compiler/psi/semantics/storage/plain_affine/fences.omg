@@ -95,8 +95,7 @@ public machine may_hold_callable_with_scratch(
         type_index: u64
     )
         requires type_count <= visited.length && type_index <= type_count
-        terminates by type_count - type_index
-    {
+        terminates by type_count - type_index {
         transition type_index < type_count {
             false -> {},
             true -> {
@@ -126,8 +125,7 @@ public machine may_hold_callable_with_scratch(
             && stack_top <= type_count
             && remaining_unvisited <= type_count
         ensures result.stack_top <= type_count && result.remaining_unvisited <= remaining_unvisited
-        terminates by child_count - child_offset
-    {
+        terminates by child_count - child_offset {
         transition child_offset < child_count {
             false -> PushChildrenOutcome {
                     stack_top: stack_top,
@@ -203,8 +201,7 @@ public machine may_hold_callable_with_scratch(
             && type_count <= visited.length
             && stack_top <= type_count
             && remaining_unvisited <= type_count
-        terminates by 2u64 * remaining_unvisited + stack_top
-    {
+        terminates by 2u64 * remaining_unvisited + stack_top {
         transition stack_top > 0u64 {
             false -> false,
             true -> {
@@ -267,8 +264,7 @@ public machine may_hold_callable(
     children: @[u64],
     root_id: u64
 ) -> bool
-    requires num_types <= MAX_CALLABLE_TYPES && num_types <= types.length && children.length <= 256u64
-{
+    requires num_types <= MAX_CALLABLE_TYPES && num_types <= types.length && children.length <= 256u64 {
     mutable stack_scratch: [u64; 64];
     mutable visited_scratch: [bool; 64];
     may_hold_callable_with_scratch(types, num_types, children, root_id, @mutable stack_scratch[..], @mutable visited_scratch[..])
@@ -314,8 +310,7 @@ public machine bodyless_fence_with_scratch(
         param_index: u64
     ) -> bool
         requires param_index <= params.length
-        terminates by params.length - param_index
-    {
+        terminates by params.length - param_index {
         transition param_index < params.length {
             false -> false,
             true ->
@@ -341,8 +336,7 @@ public machine bodyless_fence(
     declared_suspension_not_false: bool,
     published_may_suspend: bool
 ) -> u32
-    requires num_types <= MAX_CALLABLE_TYPES && num_types <= types.length && children.length <= 256u64
-{
+    requires num_types <= MAX_CALLABLE_TYPES && num_types <= types.length && children.length <= 256u64 {
     mutable stack_scratch: [u64; 64];
     mutable visited_scratch: [bool; 64];
     bodyless_fence_with_scratch(
@@ -406,8 +400,7 @@ public machine propagate_machine_fences_with_scratch(
         machine_index: u64
     )
         requires limit <= out_fences.length && machine_index <= limit
-        terminates by limit - machine_index
-    {
+        terminates by limit - machine_index {
         transition machine_index < limit {
             false -> {},
             true -> {
@@ -432,8 +425,7 @@ public machine propagate_machine_fences_with_scratch(
             && machine_index <= machine_count
             && stack_top <= machine_index
         ensures result <= machine_count
-        terminates by machine_count - machine_index
-    {
+        terminates by machine_count - machine_index {
         transition machine_index < machine_count {
             false -> stack_top,
             true -> {
@@ -469,8 +461,7 @@ public machine propagate_machine_fences_with_scratch(
             && stack_top <= machine_count
             && remaining_unfenced <= machine_count
         ensures result.stack_top <= machine_count && result.remaining_unfenced <= remaining_unfenced
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> SpreadCallersOutcome {
                     stack_top: stack_top,
@@ -545,8 +536,7 @@ public machine propagate_machine_fences_with_scratch(
             && machine_count <= pending.length
             && stack_top <= machine_count
             && remaining_unfenced <= machine_count
-        terminates by 2u64 * remaining_unfenced + stack_top
-    {
+        terminates by 2u64 * remaining_unfenced + stack_top {
         transition stack_top > 0u64 {
             false -> true,
             true -> {
@@ -608,8 +598,7 @@ public machine propagate_machine_fences(
     requires num_machines <= MAX_MACHINES
         && num_machines <= local_fences.length
         && num_machines <= out_fences.length
-        && num_machines + 1u64 <= rev_offsets.length
-{
+        && num_machines + 1u64 <= rev_offsets.length {
     mutable pending_scratch: [u64; 64];
     propagate_machine_fences_with_scratch(num_machines, local_fences, rev_offsets, rev_callers, out_fences, @mutable pending_scratch[..])
 }

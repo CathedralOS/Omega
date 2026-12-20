@@ -8,16 +8,14 @@ public trait InternalCallsTests {
 }
 
 public machine run_internal_calls_test<const Test: InternalCallsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_unique_lookup_and_copy_extents()
     satisfies InternalCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entries: [|ic|::InstructionSpanEntry; 3] = [
         |ic|::InstructionSpanEntry {
             instruction_id: 10u64,
@@ -118,8 +115,7 @@ public machine test_unique_lookup_and_copy_extents()
 
 public machine test_streaming_data_relocations()
     satisfies InternalCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let expected: [|ic|::DataRelocationRow; 3] = [
         |ic|::DataRelocationRow {
             is_data_section: false,
@@ -187,8 +183,7 @@ public machine test_streaming_data_relocations()
 
 public machine test_attribution_site_lookup_hint_and_wrap()
     satisfies InternalCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Raw sites: [10, 20, 30, 40, 30]
     let raw_sites: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 30u64];
     let sorted_entries: [|ic|::SiteRowEntry; 5] = [
@@ -216,8 +211,7 @@ public machine test_attribution_site_lookup_hint_and_wrap()
 
 public machine test_fail_closed_unsorted_tables()
     satisfies InternalCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsorted_entries: [|ic|::InstructionSpanEntry; 2] = [
         |ic|::InstructionSpanEntry {
             instruction_id: 20u64,

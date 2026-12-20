@@ -129,8 +129,7 @@ machine index_in_bounds(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit
-{
+    ensures result <= limit {
     match start <= limit {
         true ->
             match offset < limit - start {
@@ -144,8 +143,7 @@ machine index_in_bounds(
 machine bit_for_class(
     class_index: u64
 ) -> u64
-    requires class_index < 64u64
-{
+    requires class_index < 64u64 {
     1u64 << class_index
 }
 
@@ -172,8 +170,7 @@ machine clear_lifetimes_loop(
     idx: u64
 )
     requires idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition idx < 64u64 {
         true -> {
             ws.first_has[idx] = false;
@@ -191,8 +188,7 @@ machine record_first_roots_loop(
     root_pos: u64
 ) -> bool
     requires class_count <= 64u64 && root_pos <= roots.length
-    terminates by roots.length - root_pos
-{
+    terminates by roots.length - root_pos {
     transition root_pos < roots.length {
         true -> {
             let root: u64 = roots[root_pos] as u64;
@@ -224,8 +220,7 @@ machine validate_class_meta_loop(
     offset: u64
 ) -> bool
     requires choices.length == choice_meta.length && offset <= clen
-    terminates by clen - offset
-{
+    terminates by clen - offset {
     transition offset < clen {
         true -> {
             let pos: u64 = index_in_bounds(cstart, offset, choices.length);
@@ -268,8 +263,7 @@ machine build_lifetimes_classes_loop(
 ) -> bool
     requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             let span: |bo|::OracleClassSpan = classes[class_index];
@@ -322,8 +316,7 @@ machine class_is_vector(
     vectors_mask: u64,
     class_index: u64
 ) -> bool
-    requires class_index < 64u64
-{
+    requires class_index < 64u64 {
     (vectors_mask & bit_for_class(class_index)) != 0u64
 }
 
@@ -340,8 +333,7 @@ machine plan_input_cutoff(
     plan_choice: @[u64],
     class_index: u64
 ) -> InputCutoff
-    requires class_count <= 64u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length
-{
+    requires class_count <= 64u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length {
     match class_index < class_count && plan_has[class_index] {
         true -> {
             let span: |bo|::OracleClassSpan = classes[class_index];
@@ -368,8 +360,7 @@ machine clear_actions_loop(
     idx: u64
 )
     requires idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition idx < 64u64 {
         true -> {
             ws.dependencies[idx] = 0u64;
@@ -398,8 +389,7 @@ machine best_literal_source_loop(
     best: LiteralSourcePick
 ) -> LiteralSourcePick
     requires offset <= clen
-    terminates by clen - offset
-{
+    terminates by clen - offset {
     transition offset < clen {
         true -> {
             let pos: u64 = index_in_bounds(cstart, offset, choice_meta.length);
@@ -433,8 +423,7 @@ machine init_actions_literals_loop(
 )
     requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             match ws.plan_has[class_index] && ws.first_has[class_index] {
@@ -494,8 +483,7 @@ machine wire_action_children_loop(
 )
     requires class_index < 64u64 && class_count <= 64u64 && class_count <= classes.length
     requires offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         true -> {
             let pos: u64 = index_in_bounds(children_start, offset, child_edges.length);
@@ -536,8 +524,7 @@ machine record_optional_reads_loop(
     source: u64
 )
     requires consumer < 64u64 && source <= 64u64
-    terminates by 64u64 - source
-{
+    terminates by 64u64 - source {
     transition source < 64u64 {
         true -> {
             match (dep_mask & bit_for_class(source)) != 0u64 && ws.literal_has[source] && ws.optional_len < PLACEMENT_MAX_OPTIONAL_READS {
@@ -566,8 +553,7 @@ machine mark_threatened_sources_loop(
 )
     requires class_index < 64u64 && class_count <= 64u64 && class_count <= classes.length
     requires source <= class_count
-    terminates by class_count - source
-{
+    terminates by class_count - source {
     transition source < class_count {
         true -> {
             match class_is_vector(ws.vectors_mask, source) == class_vec {
@@ -606,8 +592,7 @@ machine init_actions_classes_loop(
 )
     requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             match ws.plan_has[class_index] {
@@ -689,8 +674,7 @@ machine actions_build(
     child_edges: @[u32],
     ws: @mutable PlacementWorkspace
 )
-    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
-{
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length {
     ws.pending_mask = 0u64;
     ws.inputs_mask = 0u64;
     ws.candidates_mask = 0u64;
@@ -706,8 +690,7 @@ machine actions_next_reads_loop(
     opt_idx: u64
 ) -> bool
     requires opt_len <= PLACEMENT_MAX_OPTIONAL_READS && opt_idx <= opt_len
-    terminates by opt_len - opt_idx
-{
+    terminates by opt_len - opt_idx {
     transition opt_idx < opt_len {
         true -> {
             let consumer: u64 = ws.optional_consumer[opt_idx];
@@ -736,8 +719,7 @@ machine restore_optional_reads_loop(
     opt_idx: u64
 )
     requires opt_len <= PLACEMENT_MAX_OPTIONAL_READS && opt_idx <= opt_len
-    terminates by opt_len - opt_idx
-{
+    terminates by opt_len - opt_idx {
     transition opt_idx < opt_len {
         true -> {
             let consumer: u64 = ws.optional_consumer[opt_idx];
@@ -762,8 +744,7 @@ machine threatened_all_clear_loop(
     source: u64
 ) -> bool
     requires readers.length == 64u64 && source <= 64u64
-    terminates by 64u64 - source
-{
+    terminates by 64u64 - source {
     transition source < 64u64 {
         true ->
             match (threat_mask & bit_for_class(source)) != 0u64 {
@@ -788,8 +769,7 @@ machine find_ready_action_loop(
     class_index: u64
 ) -> u64
     requires dependencies.length == 64u64 && threatened.length == 64u64 && readers.length == 64u64 && class_index <= 64u64
-    terminates by 64u64 - class_index
-{
+    terminates by 64u64 - class_index {
     transition class_index < 64u64 {
         true -> {
             let bit: u64 = bit_for_class(class_index);
@@ -821,8 +801,7 @@ machine actions_order_loop(
     steps_left: u64
 ) -> bool
     requires ws.scratch_order_len <= 64u64
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition pending != 0u64 && steps_left > 0u64 {
         true -> {
             let next_class: u64 = find_ready_action_loop(pending, saved, unsaved_inputs_mask, @ws.dependencies[..], @ws.threatened[..], @ws.readers[..], 0u64);
@@ -859,8 +838,7 @@ machine collect_candidates_loop(
     class_index: u64
 )
     requires candidates.length == 64u64 && class_index <= 64u64
-    terminates by 64u64 - class_index
-{
+    terminates by 64u64 - class_index {
     transition class_index < 64u64 {
         true -> {
             match (mask & bit_for_class(class_index)) != 0u64 && $cand_len < 64u64 {
@@ -886,8 +864,7 @@ machine cheapest_copy_price_loop(
     min_price: u64
 ) -> u64
     requires candidates.length == 64u64 && cand_len <= 64u64 && idx <= cand_len
-    terminates by cand_len - idx
-{
+    terminates by cand_len - idx {
     transition idx < cand_len {
         true -> {
             let cls: u64 = candidates[idx];
@@ -921,8 +898,7 @@ machine init_positions_loop(
     idx: u64
 )
     requires positions.length == 64u64 && count <= 64u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             positions[idx] = idx;
@@ -949,8 +925,7 @@ machine build_saved_pricing_loop(
     total: u64
 ) -> SavedPricing
     requires positions.length == 64u64 && candidates.length == 64u64 && count <= 64u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let p: u64 = positions[idx];
@@ -991,8 +966,7 @@ machine save_mask_to_cur_saved_loop(
     class_index: u64
 )
     requires class_index <= 64u64
-    terminates by 64u64 - class_index
-{
+    terminates by 64u64 - class_index {
     transition class_index < 64u64 {
         true -> {
             match (saved_mask & bit_for_class(class_index)) != 0u64 && ws.cur_saved_len < 64u64 {
@@ -1014,8 +988,7 @@ machine save_raw_reads_to_cur_loop(
     class_index: u64
 )
     requires class_count <= 64u64 && class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             match ws.readers[class_index] != 0u64 && ws.literal_has[class_index] && ws.cur_raw_len < 64u64 {
@@ -1039,8 +1012,7 @@ machine copy_u64_slice_loop(
     idx: u64
 )
     requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             dst[idx] = src[idx];
@@ -1057,8 +1029,7 @@ machine copy_bool_slice_loop(
     idx: u64
 )
     requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             dst[idx] = src[idx];
@@ -1075,8 +1046,7 @@ machine find_comb_pivot_loop(
     rev_idx: u64
 ) -> u64
     requires positions.length == 64u64 && count <= cand_len && cand_len <= 64u64 && rev_idx <= count
-    terminates by rev_idx
-{
+    terminates by rev_idx {
     transition rev_idx > 0u64 {
         true -> {
             let idx: u64 = rev_idx - 1u64;
@@ -1095,8 +1065,7 @@ machine fill_comb_tail_loop(
     idx: u64
 )
     requires positions.length == 64u64 && count <= 64u64 && idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let prev: u64 = positions[idx - 1u64];
@@ -1127,8 +1096,7 @@ machine try_reads_for_subset_loop(
     steps_left: u64
 ) -> u8
     requires class_count <= 64u64 && opt_len <= PLACEMENT_MAX_OPTIONAL_READS
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 {
         true ->
             match $remaining_budget == 0u64 {
@@ -1208,8 +1176,7 @@ machine enumerate_combinations_loop(
     steps_left: u64
 ) -> u8
     requires class_count <= 64u64 && count <= cand_len && cand_len <= 64u64 && opt_len <= PLACEMENT_MAX_OPTIONAL_READS
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 {
         true -> {
             let sp: SavedPricing = build_saved_pricing_loop(@ws.positions[..], @ws.candidates[..], count, ws.vectors_mask, copy, 0u64, 0u64, 0u64);
@@ -1290,8 +1257,7 @@ machine cheapest_cardinality_loop(
 ) -> u8
     requires class_count <= 64u64 && cand_len <= 64u64 && count <= cand_len + 1u64 && opt_len <= PLACEMENT_MAX_OPTIONAL_READS
     requires cheapest_copy <= 4294967295u64
-    terminates by cand_len + 1u64 - count
-{
+    terminates by cand_len + 1u64 - count {
     transition count <= cand_len {
         true -> {
             let floor_val: u64 = count * cheapest_copy;
@@ -1351,8 +1317,7 @@ machine placement_cheapest(
     remaining_budget: @mutable u64,
     ws: @mutable PlacementWorkspace
 ) -> CheapestResult
-    requires class_count <= 64u64 && ws.optional_len <= PLACEMENT_MAX_OPTIONAL_READS
-{
+    requires class_count <= 64u64 && ws.optional_len <= PLACEMENT_MAX_OPTIONAL_READS {
     let opt_len: u64 = ws.optional_len;
     mutable cand_len: u64 = 0u64;
     collect_candidates_loop(ws.candidates_mask, @mutable ws.candidates[..], @mutable cand_len, 0u64);
@@ -1408,8 +1373,7 @@ machine init_check_state_loop(
     requires class_count <= 64u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length
     requires chk_written.length == 64u64 && chk_saved.length == 64u64 && chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             chk_written[class_index] = false;
@@ -1453,8 +1417,7 @@ machine check_raw_entries_loop(
     requires class_count <= plan_has.length && class_count <= plan_choice.length && first_has.length == 64u64
     requires chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64
     requires raw_len <= raw_class.length && raw_len <= raw_source.length && idx <= raw_len
-    terminates by raw_len - idx
-{
+    terminates by raw_len - idx {
     transition idx < raw_len {
         true -> {
             let cls: u64 = raw_class[idx];
@@ -1525,8 +1488,7 @@ machine check_saved_entries_loop(
     requires class_count <= 64u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length
     requires first_has.length == 64u64 && chk_saved.length == 64u64 && chk_written.length == 64u64
     requires saved_len <= saved_list.length && idx <= saved_len
-    terminates by saved_len - idx
-{
+    terminates by saved_len - idx {
     transition idx < saved_len {
         true -> {
             let cls: u64 = saved_list[idx];
@@ -1601,8 +1563,7 @@ machine check_children_live_loop(
     offset: u64
 ) -> bool
     requires class_count <= 64u64 && written.length == 64u64 && raw_has.length == 64u64 && offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         true -> {
             let pos: u64 = index_in_bounds(children_start, offset, child_edges.length);
@@ -1631,8 +1592,7 @@ machine kill_threatened_raw_loop(
     source: u64
 )
     requires class_count <= 64u64 && raw_has.length == 64u64 && raw_cutoff.length == 64u64 && source <= class_count
-    terminates by class_count - source
-{
+    terminates by class_count - source {
     transition source < class_count {
         true -> {
             match class_is_vector(vectors_mask, source) == writer_is_vec && raw_has[source] && raw_cutoff[source] <= position {
@@ -1671,8 +1631,7 @@ machine check_replay_order_loop(
     requires first_has.length == 64u64 && first_pos.length == 64u64
     requires chk_written.length == 64u64 && chk_saved.length == 64u64 && chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64
     requires order_len <= order_list.length && idx <= order_len
-    terminates by order_len - idx
-{
+    terminates by order_len - idx {
     transition idx < order_len {
         true -> {
             let cls: u64 = order_list[idx];
@@ -1762,8 +1721,7 @@ machine check_all_covered_loop(
 ) -> bool
     requires class_count <= 64u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length
     requires first_has.length == 64u64 && chk_written.length == 64u64 && class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             let ok: bool = match !plan_has[class_index] || chk_written[class_index] {
@@ -1813,8 +1771,7 @@ machine check_placement_slices(
     requires first_has.length == 64u64 && first_pos.length == 64u64
     requires plan_has.length == class_count && plan_choice.length == class_count
     requires saved_len <= saved_list.length && raw_len <= raw_class.length && raw_len <= raw_source.length && order_len <= order_list.length
-    requires chk_written.length == 64u64 && chk_saved.length == 64u64 && chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64
-{
+    requires chk_written.length == 64u64 && chk_saved.length == 64u64 && chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64 {
     let ver: |bo|::OracleOutcome = |bo|::oracle_verify(class_count, classes, choices, child_edges, roots, plan_has, plan_choice, oracle_ws);
     match ver.status != |bo|::ORACLE_OK {
         true -> false,
@@ -1957,8 +1914,7 @@ machine init_search_arrays_loop(
     idx: u64
 )
     requires idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition idx < 64u64 {
         true -> {
             ws.minimum_cost[idx] = 0u32;
@@ -1982,8 +1938,7 @@ machine push_roots_bfs_loop(
     idx: u64
 ) -> bool
     requires bfs_pending.length == 256u64 && idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     transition idx < roots.length {
         true ->
             match $bfs_len < 256u64 {
@@ -2009,8 +1964,7 @@ machine scan_choice_children_bfs_loop(
     offset: u64
 ) -> bool
     requires class_count <= 64u64 && incoming.length == 64u64 && bfs_pending.length == 256u64 && offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         true -> {
             let pos: u64 = index_in_bounds(children_start, offset, child_edges.length);
@@ -2047,8 +2001,7 @@ machine scan_class_choices_bfs_loop(
     offset: u64
 ) -> bool
     requires class_count <= 64u64 && incoming.length == 64u64 && bfs_pending.length == 256u64 && offset <= clen
-    terminates by clen - offset
-{
+    terminates by clen - offset {
     transition offset < clen {
         true -> {
             let pos: u64 = index_in_bounds(cstart, offset, choices.length);
@@ -2110,8 +2063,7 @@ machine collect_reachable_bfs_loop(
     steps_left: u64
 ) -> bool
     requires class_count <= 64u64 && class_count <= classes.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $bfs_len > 0u64 && $bfs_len <= 256u64 {
         true -> {
             $bfs_len = $bfs_len - 1u64;
@@ -2183,8 +2135,7 @@ machine seed_zero_incoming_loop(
     cls: u64
 )
     requires class_count <= 64u64 && reached.length == 64u64 && incoming.length == 64u64 && bfs_pending.length == 256u64 && cls <= class_count
-    terminates by class_count - cls
-{
+    terminates by class_count - cls {
     transition cls < class_count {
         true -> {
             match reached[cls] && incoming[cls] == 0u64 && $bfs_len < 256u64 {
@@ -2211,8 +2162,7 @@ machine dec_children_kahn_loop(
     offset: u64
 )
     requires class_count <= 64u64 && incoming.length == 64u64 && bfs_pending.length == 256u64 && offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         true -> {
             let pos: u64 = index_in_bounds(children_start, offset, child_edges.length);
@@ -2253,8 +2203,7 @@ machine dec_class_choices_kahn_loop(
     offset: u64
 )
     requires class_count <= 64u64 && incoming.length == 64u64 && bfs_pending.length == 256u64 && offset <= clen
-    terminates by clen - offset
-{
+    terminates by clen - offset {
     transition offset < clen {
         true -> {
             let pos: u64 = index_in_bounds(cstart, offset, choices.length);
@@ -2282,8 +2231,7 @@ machine peel_kahn_loop(
     steps_left: u64
 )
     requires class_count <= 64u64 && class_count <= classes.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $bfs_len > 0u64 && $bfs_len <= 256u64 {
         true -> {
             $bfs_len = $bfs_len - 1u64;
@@ -2326,8 +2274,7 @@ machine seed_initial_demands_loop(
     idx: u64
 ) -> bool
     requires class_count <= 64u64 && idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     transition idx < roots.length {
         true -> {
             let r: u64 = roots[idx] as u64;
@@ -2357,8 +2304,7 @@ machine rollback_demands_loop(
     checkpoint: u64,
     steps_left: u64
 )
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $demand_len > checkpoint && $demand_len <= 64u64 {
         true -> {
             $demand_len = $demand_len - 1u64;
@@ -2386,8 +2332,7 @@ machine push_choice_demands_loop(
     offset: u64
 ) -> bool
     requires class_count <= 64u64 && offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         true -> {
             let pos: u64 = index_in_bounds(children_start, offset, child_edges.length);
@@ -2425,8 +2370,7 @@ machine commit_cur_as_best_placement(
     class_count: u64,
     ws: @mutable PlacementWorkspace
 )
-    requires class_count <= 64u64
-{
+    requires class_count <= 64u64 {
     copy_bool_slice_loop(@ws.plan_has[..], @mutable ws.best_plan_has[..], class_count, 0u64);
     copy_u64_slice_loop(@ws.plan_choice[..], @mutable ws.best_plan_choice[..], class_count, 0u64);
     ws.best_saved_len = ws.cur_saved_len;
@@ -2476,8 +2420,7 @@ machine placement_search_loop(
     steps_left: u64
 ) -> u8
     requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $depth <= 64u64 {
         true -> {
             let cur_depth: u64 = $depth;
@@ -2797,8 +2740,7 @@ machine run_placement_search(
     placement_limit: u64,
     ws: @mutable PlacementWorkspace
 ) -> PlacementOutcome
-    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
-{
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length {
     init_search_arrays_loop(ws, 0u64);
     mutable bfs_len: u64 = 0u64;
     match !push_roots_bfs_loop(roots, @mutable ws.bfs_pending[..], @mutable bfs_len, 0u64) {
@@ -2965,8 +2907,7 @@ machine verify_best_in_workspace(
     answer_bytes: u64,
     ws: @mutable PlacementWorkspace
 ) -> bool
-    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
-{
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length {
     let saved_len: u64 = ws.best_saved_len;
     let raw_len: u64 = ws.best_raw_len;
     let ord_len: u64 = ws.best_order_len;

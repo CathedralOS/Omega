@@ -3,7 +3,7 @@
 public data OptionValue<'input> {
     case Missing;
     case Flag;
-    case Value(bytes: @'input[u8]);
+    case Value(bytes: @'input [u8]);
     case Duplicate;
 }
 
@@ -30,14 +30,14 @@ machine same_bytes(
         true -> compare(left, right, left.length),
         false -> false
     }
+
     machine compare(
         left: @[u8],
         right: @[u8],
         remaining: u64
     ) -> bool
         requires remaining <= left.length && remaining <= right.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             true ->
                 match left[remaining - 1] == right[remaining - 1] {
@@ -75,19 +75,19 @@ machine named(
 }
 
 public machine lookup<'input>(
-    arguments: @[@'input[u8]],
+    arguments: @[@'input [u8]],
     name: @[u8]
 ) -> OptionValue<'input> {
     search(arguments, name, 0, arguments.length)
+
     machine search(
-        arguments: @[@'input[u8]],
+        arguments: @[@'input [u8]],
         name: @[u8],
         index: u64,
         found: u64
     ) -> OptionValue<'input>
         requires index <= arguments.length
-        terminates by arguments.length - index
-    {
+        terminates by arguments.length - index {
         transition index < arguments.length {
             true ->
                 match named(arguments[index], name) {
@@ -105,14 +105,14 @@ public machine lookup<'input>(
                 }
         }
     }
+
     machine value_at(
-        arguments: @[@'input[u8]],
+        arguments: @[@'input [u8]],
         name_length: u64,
         found: u64
     ) -> OptionValue<'input>
-        requires found < arguments.length
-    {
-        let token: @'input[u8] = arguments[found];
+        requires found < arguments.length {
+        let token: @'input [u8] = arguments[found];
         transition token.length >= 3 && name_length <= token.length - 3 {
             true -> OptionValue::Value { bytes: token[name_length + 3..] },
             false ->
@@ -162,14 +162,14 @@ public machine parse_u64(
                 false -> U64Argument::Invalid
             }
     }
+
     machine decimal(
         bytes: @[u8],
         index: u64,
         value: u64
     ) -> U64Argument
         requires index <= bytes.length
-        terminates by bytes.length - index
-    {
+        terminates by bytes.length - index {
         transition index < bytes.length {
             true -> {
                 let digit: u64 = bytes[index] as u64;

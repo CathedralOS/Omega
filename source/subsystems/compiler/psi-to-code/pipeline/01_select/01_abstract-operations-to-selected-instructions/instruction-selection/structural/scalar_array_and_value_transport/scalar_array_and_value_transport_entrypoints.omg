@@ -129,8 +129,7 @@ public machine scalar_array_match_consecutive_byte_reads_sorted(
 ) -> |svt|::ByteSliceAliasMatch
     requires element_values.length <= |svt|::MAX_SCALAR_ARRAY_ELEMENTS
     requires sorted_block_reads.length <= 1048576u64
-    requires matched_read_operations_out.length >= element_values.length
-{
+    requires matched_read_operations_out.length >= element_values.length {
     |svt|::match_consecutive_byte_reads_sorted(element_values, sorted_block_reads, matched_read_operations_out)
 }
 
@@ -142,8 +141,7 @@ public machine scalar_array_compute_required_values_bitset(
 ) -> u64
     requires initial_roots.length <= |svt|::MAX_REQUIRED_VALUE_ROOTS
     requires dependency_edges.length <= |svt|::MAX_REQUIRED_VALUE_EDGES
-    requires worklist.length >= initial_roots.length + dependency_edges.length
-{
+    requires worklist.length >= initial_roots.length + dependency_edges.length {
     |svt|::compute_required_values_bitset(initial_roots, dependency_edges, words, worklist)
 }
 
@@ -156,7 +154,6 @@ public machine scalar_array_compute_required_values_bitset_csr(
 ) -> u64
     requires initial_roots.length <= |svt|::MAX_REQUIRED_VALUE_ROOTS
     requires csr_arguments.length <= |svt|::MAX_REQUIRED_VALUE_EDGES
-    requires worklist.length >= initial_roots.length + csr_arguments.length
-{
+    requires worklist.length >= initial_roots.length + csr_arguments.length {
     |svt|::compute_required_values_bitset_csr(initial_roots, csr_offsets, csr_arguments, words, worklist)
 }

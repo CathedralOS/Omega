@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_equal_clauses_conjunction_and_routes()
     satisfies ContractFormsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Closed boolean equality folds to Truth/Falsehood.
     let bt: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
         kind: |cf|::TERM_BOOL,
@@ -174,8 +172,7 @@ public machine test_equal_clauses_conjunction_and_routes()
 
 public machine test_formal_storage_restatement_and_alignment()
     satisfies ContractFormsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Same-location-view only for whole SharedBorrow or MutableBorrow.
     require_true(|cf|::formal_same_location_view(|cf|::ACCESS_SHARED_BORROW, 0u64));
     require_true(|cf|::formal_same_location_view(|cf|::ACCESS_MUTABLE_BORROW, 0u64));
@@ -314,8 +311,7 @@ public machine test_formal_storage_restatement_and_alignment()
 
 public machine test_clauses_and_routes_heapsorts_72()
     satisfies ContractFormsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 72 unsorted clauses (48 unique keys 100..570 step 10 + 24 duplicates).
     mutable clauses72: [|cf|::ClauseSpec; 72];
     mutable clauses_out: [|cf|::ClauseSpec; 72];
@@ -367,8 +363,7 @@ public machine test_clauses_and_routes_heapsorts_72()
         i: u64
     )
         requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {
@@ -392,8 +387,7 @@ public machine test_clauses_and_routes_heapsorts_72()
         i: u64
     )
         requires dst.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {
@@ -414,8 +408,7 @@ public machine test_clauses_and_routes_heapsorts_72()
     )
         requires arr.length >= 48u64 && i <= 48u64
         crashes? Trap
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {
@@ -430,8 +423,7 @@ public machine test_clauses_and_routes_heapsorts_72()
         i: u64
     )
         requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {
@@ -467,8 +459,7 @@ public machine test_clauses_and_routes_heapsorts_72()
     )
         requires base <= 64u64 && base + 8u64 <= guards.length && i <= 8u64
         crashes? Trap
-        terminates by 8u64 - i
-    {
+        terminates by 8u64 - i {
         transition i < 8u64 {
             false -> {},
             true -> {

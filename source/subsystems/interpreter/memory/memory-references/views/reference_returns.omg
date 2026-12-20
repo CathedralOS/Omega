@@ -120,8 +120,7 @@ machine lower_bound_referent_loop(
     requires count <= MAX_REFERENTS
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -150,8 +149,7 @@ machine count_prefix_from_loop(
     acc: u64
 ) -> u64
     requires count <= MAX_REFERENTS && idx <= count && acc <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> acc,
         false -> {
@@ -168,8 +166,7 @@ public machine count_resident_referents(
     key_count: u64,
     carrier_prefix: ReferentKey
 ) -> u64
-    requires key_count <= MAX_REFERENTS
-{
+    requires key_count <= MAX_REFERENTS {
     transition (key_count == 0u64) {
         true -> 0u64,
         false -> {
@@ -216,8 +213,7 @@ public machine validate_return_counts(
     expected_backings_len: u64,
     active_matched_count: u64
 ) -> ReturnValidationResult
-    requires key_count <= MAX_REFERENTS
-{
+    requires key_count <= MAX_REFERENTS {
     let resident: u64 = count_resident_referents(sorted_keys, key_count, carrier_prefix);
     transition (declared_sources_len == 0u64) {
         true -> {
@@ -260,8 +256,7 @@ machine sum_source_cells_loop(
     acc: u64
 ) -> u64
     requires count <= MAX_REFERENTS && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> acc,
         false -> {
@@ -285,8 +280,7 @@ public machine entry_backing_cell_budget(
     origin_count: u64,
     structural_param_count: u64
 ) -> u64
-    requires origin_count <= MAX_REFERENTS
-{
+    requires origin_count <= MAX_REFERENTS {
     let base: u64 = sum_source_cells_loop(source_lens, origin_count, 0u64, 0u64);
     transition (base == U64_MAX_RR || base > U64_MAX_RR - structural_param_count) {
         true -> U64_MAX_RR,
@@ -310,8 +304,7 @@ machine lower_bound_referent_slice_loop(
     requires high_index <= keys.length
     requires low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition (low_index == high_index) {
         true -> low_index,
         false -> {
@@ -344,8 +337,7 @@ machine count_prefix_slice_loop(
 ) -> u64
     requires key_count <= keys.length
     requires key_index <= key_count
-    terminates by key_count - key_index
-{
+    terminates by key_count - key_index {
     transition (key_index == key_count) {
         true -> matched_count,
         false -> {
@@ -449,8 +441,7 @@ machine sum_source_cells_slice_loop(
 ) -> u64
     requires origin_count <= source_lens.length
     requires origin_index <= origin_count
-    terminates by origin_count - origin_index
-{
+    terminates by origin_count - origin_index {
     transition (origin_index == origin_count) {
         true -> accumulated,
         false -> {
@@ -624,8 +615,7 @@ public machine backing_rows_row_contains_backing(
     ) -> bool
         requires end <= entries.length
         requires idx <= end
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             false -> false,
             true -> {
@@ -660,8 +650,7 @@ public machine backing_rows_count_identity_occurrences(
     ) -> u64
         requires count <= entries.length
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> hits,
             true -> {

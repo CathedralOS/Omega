@@ -11,8 +11,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -48,8 +47,7 @@ machine blank_op(
 // 1. Valid omission transfers: child default -> parent EstablishStructuralCase -> adjacent StoreStructuralField.
 public machine test_omission_transfers_valid_chain_and_lookup()
     satisfies OmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // op 0: EstablishZeroedStructural -> result place 10
     // op 1: EstablishStructuralCase(case 7, fields [0..1)) -> result place 20 (mutable omission site)
     // op 2: StoreStructuralField(dest root 99, seg [Field(5)], val place 20 owned empty)
@@ -150,8 +148,7 @@ public machine test_omission_transfers_valid_chain_and_lookup()
 // 2. Refusal checks: out-of-order sites, non-adjacent store, child >= parent, and parent not mutable literal.
 public machine test_omission_transfers_refuses_malformed_links()
     satisfies OmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ops: [|om|::OpInfo; 3] = [
         |om|::OpInfo {
             kind: |om|::OP_ESTABLISH_RECORD,
@@ -229,8 +226,7 @@ public machine test_omission_transfers_refuses_malformed_links()
 // 3. Multi-hop visit_initialization_places composes `destination.beneath(&place.segments)`.
 public machine test_visit_initialization_places_composes_beneath()
     satisfies OmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Transfer 0 -> 1: dest_root 20, segs [Case(7), Field(3)]
     // Transfer 1 -> 2: dest_root 99, segs [Field(5)]
     let transfers: [|om|::TransferRow; 2] = [
@@ -300,8 +296,7 @@ public machine test_visit_initialization_places_composes_beneath()
 // 4. consumes_hole: transfer skip, retirement skip, releasing edge expiration, and field overlap vs disjointness.
 public machine test_consumes_hole_expiration_and_overlap()
     satisfies OmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let debt_segs: [|om|::Seg; 2] = [|om|::seg_field(1u64), |om|::seg_field(2u64)];
     let holes: [|om|::InitializationDebt; 2] = [
         // Hole 0: transferred to op 5, root 10, [Field(1)]

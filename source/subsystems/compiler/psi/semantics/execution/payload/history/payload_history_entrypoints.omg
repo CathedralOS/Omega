@@ -29,7 +29,6 @@ public machine payload_history_materialize_contract(
     place_id: u64,
     extra_pred_mask: u64
 ) -> |history|::ContractSlot
-    requires state.slot_count <= slots.length
-{
+    requires state.slot_count <= slots.length {
     |history|::state_materialize_contract(state, slots, place_id, extra_pred_mask)
 }

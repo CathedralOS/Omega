@@ -10,8 +10,7 @@ public trait Stage04ConstValueSubstitutionTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -42,8 +41,7 @@ machine plain_expr(
 
 public machine test_static_parameter_lookup_respects_the_first_binding()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let open_parameter: |cvs|::ClosedValueOperand = |cvs|::ClosedValueOperand { parameter_symbol: 20, .. };
     let closed_parameter: |cvs|::ClosedValueOperand = |cvs|::ClosedValueOperand {
         parameter_symbol: 20,
@@ -111,8 +109,7 @@ public machine test_static_parameter_lookup_respects_the_first_binding()
 
 public machine test_literal_projection_follows_an_index_before_the_copy()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let operands: [|cvs|::ClosedValueOperand; 1] = [|cvs|::ClosedValueOperand { parameter_symbol: 10, has_closed_value: true, value_kind: |cvs|::EXPR_KIND_BOOLEAN, bool_value: true,.. }];
     mutable expressions: [|cvs|::ExprNodeRow; 6] = [
         |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_BOOLEAN, bool_value: true, .. },
@@ -150,8 +147,7 @@ public machine test_literal_projection_follows_an_index_before_the_copy()
 
 public machine test_literal_projection_requires_a_valid_field_symbol_and_live_target()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let operands: [|cvs|::ClosedValueOperand; 1] = [|cvs|::ClosedValueOperand { parameter_symbol: 10, has_closed_value: true, value_kind: |cvs|::EXPR_KIND_INTEGER, integer_value: 17,.. }];
     mutable expressions: [|cvs|::ExprNodeRow; 6] = [
         |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_NAME, symbol: 10, member_count: 1, .. },
@@ -192,8 +188,7 @@ public machine test_literal_projection_requires_a_valid_field_symbol_and_live_ta
 
 public machine test_no_projection_fast_path_and_chained_projection_folding()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let operands: [|cvs|::ClosedValueOperand; 2] = [
         |cvs|::ClosedValueOperand {
             parameter_symbol: 10u64,
@@ -326,8 +321,7 @@ public machine test_no_projection_fast_path_and_chained_projection_folding()
 
 public machine test_aggregate_substitution_keeps_fields_until_every_value_resolves()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let expressions: [|cvs|::ExprNodeRow; 4] = [
         plain_expr(|cvs|::EXPR_KIND_INTEGER, 17),
         |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_NAME, symbol: 10, member_count: 1, .. },
@@ -378,8 +372,7 @@ public machine test_aggregate_substitution_keeps_fields_until_every_value_resolv
 
 public machine test_in_place_struct_folding_and_exact_const_binary_checks()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let operands: [|cvs|::ClosedValueOperand; 1] = [|cvs|::ClosedValueOperand { parameter_symbol: 30u64, has_closed_value: true, value_kind: |cvs|::EXPR_KIND_INTEGER, integer_value: 99u64, bool_value: false, aggregate_offset: 2u64, aggregate_count: 0u64 }];
     let exprs: [|cvs|::ExprNodeRow; 3] = [
         plain_expr(|cvs|::EXPR_KIND_INTEGER, 5u64),

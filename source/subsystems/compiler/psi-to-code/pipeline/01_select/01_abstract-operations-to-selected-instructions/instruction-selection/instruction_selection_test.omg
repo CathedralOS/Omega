@@ -21,8 +21,7 @@ public data IsTestBufs {
 public data IsTestFn = machine(bufs: @mutable IsTestBufs) crashes? Trap;
 
 public machine with_is_bufs<const Test: IsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: IsTestBufs;
     Test(@mutable bufs);
 }
@@ -37,8 +36,7 @@ public trait InstructionSelectionTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -51,8 +49,7 @@ public machine test_call_abi_stack_placement_and_register_order(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid 8-byte aligned float stack placement.
     let ok_f64: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_FLOAT, 1u64, true, 16u32, 0u16, 8u16, 8u16, 8u16, 8u16);
     require_ok(ok_f64.valid);
@@ -89,8 +86,7 @@ public machine test_storage_origin_inventory_validation_and_collection(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0 -> 1 (non-width), 1 -> 2 (non-width, storage origin), 0 -> 3 (scalar-width edge).
     let edges: [|cas|::OriginDepEdge; 3] = [
         |cas|::OriginDepEdge { parent: 0u64, child: 1u64, is_scalar_width_edge: false },
@@ -193,8 +189,7 @@ public machine test_storage_origin_inventory_validation_and_collection(
         i: u64
     )
         requires edges.length == 69u64 && reached.length == 70u64 && seen.length == 70u64 && stack.length == 70u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 reached[i] = true;
@@ -217,8 +212,7 @@ public machine test_float_hoist_selection_and_tail_call_detection(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 4 candidates, budget=2:
     //   c0: single immediate, bits=100, uses=10
     //   c1: mat-pair, bits=200, uses=2
@@ -331,8 +325,7 @@ public machine test_topological_block_order_with_cycle_fallback(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG: 0 -> 1, 1 -> 2, 2 -> 1 (loop cycle), 2 -> 3.
     // Ready queue retires 0, then cycle blocks 1 and 2 have in_deg 1 so fallback picks
     // first unselected block in postorder [3, 2, 1, 0] -> wait: postorder fallback in reverse
@@ -421,8 +414,7 @@ public machine test_shared_parameter_root_lattice_and_merge(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 5 slots:
     //   0: anchor (e.g. written/case-dispatched slot)
     //   1: receives from slot 0 and backedge from slot 2 -> Anchor(0)
@@ -458,8 +450,7 @@ public machine test_stage01_instruction_selection_envelope(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_res: |insel|::Stage01InstructionSelectionEnvelopeResult = |insel|::validate_stage01_instruction_selection_envelope(6u64, 0u32, 8u32, 0u64, 8u64);
     require_ok(ok_res.status == |insel|::IS_OK);
     require_ok(ok_res.bit_mask == 8u64 && ok_res.low_bit_mask == 255u64);
@@ -476,8 +467,7 @@ public machine test_stage01_instruction_selection_closure_phases(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |insel|::Stage01InstructionSelectionClosureSpec = |insel|::default_stage01_instruction_selection_closure_spec();
     let ok_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(base);
     require_ok(ok_res.status == |insel|::IS_OK && ok_res.checked_subpackages == 38u64);
@@ -518,8 +508,7 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. block_order_and_shared_params: lattice meet & anchor merge positive/negative twins
     let l_top: |bosp|::RootLattice = |bosp|::lattice_top();
     let l_a: |bosp|::RootLattice = |bosp|::lattice_invariant(7u64);
@@ -683,8 +672,7 @@ public machine test_instruction_selection_entrypoints(
     _bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // block_order_and_shared_params
     let top: |bosp|::RootLattice = |insel|::lattice_top();
     let anc: |bosp|::RootLattice = |insel|::lattice_anchor(3u64);
@@ -734,8 +722,7 @@ machine fill_reverse_chain_graph(
     requires edge_start.length == 72u64 && edge_count.length == 72u64
     requires edge_targets.length == 71u64 && fallback.length == 72u64
     requires i <= 72u64
-    terminates by 72u64 - i
-{
+    terminates by 72u64 - i {
     transition i < 72u64 {
         false -> {},
         true -> {
@@ -768,8 +755,7 @@ machine fill_slot_chain(
     requires edge_start.length == 72u64 && edge_count.length == 72u64
     requires edge_kind.length == 72u64 && edge_val.length == 72u64 && is_anchor.length == 72u64
     requires i <= 72u64
-    terminates by 72u64 - i
-{
+    terminates by 72u64 - i {
     transition i < 72u64 {
         false -> {},
         true -> {
@@ -795,8 +781,7 @@ public machine test_unbounded_block_order_and_slot_roots_beyond_64(
     _bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72-block reverse chain (71 -> 70 -> ... -> 0) exceeds the old 64-block cap.
     mutable edge_start: [u64; 72];
     mutable edge_count: [u64; 72];

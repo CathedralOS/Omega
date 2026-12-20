@@ -79,8 +79,7 @@ public machine indexed(
         slot: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining <= 1 {
             true -> true,
             false ->
@@ -107,8 +106,7 @@ machine walk(
     end: u64,
     remaining: u64
 ) -> |conditions|::Term
-    terminates by remaining
-{
+    terminates by remaining {
     let invalid: |conditions|::Term = |conditions|::Term::Invalid;
     transition {
         remaining == 0 || block >= table.rows.length || end > ops.length || place == 0 -> invalid,
@@ -254,8 +252,7 @@ machine nested(
     field: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u64 = (span.first as u64) +| (remaining -| 1);
     transition {
         remaining == 0 || slot >= records.count || slot >= records.rows.length -> records.rows.length,
@@ -276,8 +273,7 @@ machine initializer(
     field: u64,
     remaining: u64
 ) -> |conditions|::Term
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u64 = op.argument_count -| remaining;
     let slot: u64 = op.argument_start +| index;
     transition {

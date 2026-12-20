@@ -6,37 +6,32 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 public LinuxArm64TimeHost satisfies |time_host|::TimeHost {
     machine monotonic_ticks(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         |linux_time|::read_clock_ticks::<|raw_time|::LinuxArm64ClockGettime>(1)
     }
 
     machine monotonic_ticks_per_second(
     ) -> u64
         ensures result > 0
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         1000000000
     }
 
     machine wall_clock_raw(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         |linux_time|::read_clock_ticks::<|raw_time|::LinuxArm64ClockGettime>(0)
     }
 
     machine wall_clock_units_per_second(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         1000000000
     }
 
     machine wall_clock_epoch_offset_seconds(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         0
     }
 
@@ -45,8 +40,7 @@ public LinuxArm64TimeHost satisfies |time_host|::TimeHost {
     )
         reaches |time_host|::TimeHost
         blocks?
-        terminates?
-    {
+        terminates? {
         transition {
             _ -> blocks? wait(milliseconds)
         }
@@ -55,8 +49,7 @@ public LinuxArm64TimeHost satisfies |time_host|::TimeHost {
             milliseconds: u32
         )
             blocks?
-            terminates?
-        {
+            terminates? {
             let request: |linux_time|::LinuxTimeHostInstant = |linux_time|::LinuxTimeHostInstant {
                 seconds: |numeric|::widen_u32_to_i64(milliseconds / 1000),
                 nanoseconds: |numeric|::widen_u32_to_i64(milliseconds % 1000) * 1000000

@@ -120,8 +120,7 @@ machine bounded_index(
     off: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit
-{
+    ensures result <= limit {
     transition start <= limit && off < limit - start {
         true -> start + off,
         false -> limit
@@ -143,8 +142,7 @@ machine lookup_witness_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= pub_w.length && pub_w.length == act_w.length
-    terminates by pub_w.length - idx
-{
+    terminates by pub_w.length - idx {
     match idx < pub_w.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -172,8 +170,7 @@ machine find_type_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx < types.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -190,8 +187,7 @@ machine find_callable_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= callables.length
-    terminates by callables.length - idx
-{
+    terminates by callables.length - idx {
     match idx < callables.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -209,8 +205,7 @@ machine domain_matches_loop(
     idx: u64
 ) -> bool
     requires idx <= pairs.length
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     match idx < pairs.length {
         false -> false,
         true ->
@@ -238,8 +233,7 @@ machine zero_used_bytes(
     i: u64
 )
     requires len <= used.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             used[i] = 0u8;
@@ -258,8 +252,7 @@ machine whole_domains_equal_loop(
     off: u64
 ) -> bool
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true -> {
@@ -287,8 +280,7 @@ machine find_unused_domain_match_slice(
     off: u64
 ) -> LookupU64
     requires off <= len && len <= used.length
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
@@ -316,8 +308,7 @@ machine match_whole_domains_slice_loop(
     used: @mutable [u8]
 ) -> bool
     requires off <= len && len <= used.length
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true -> {
@@ -392,8 +383,7 @@ machine proj_quals_equal_loop(
     off: u64
 ) -> bool
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true -> {
@@ -421,8 +411,7 @@ machine find_unused_proj_match_slice(
     off: u64
 ) -> LookupU64
     requires off <= len && len <= used.length
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
@@ -450,8 +439,7 @@ machine match_proj_quals_slice_loop(
     used: @mutable [u8]
 ) -> bool
     requires off <= len && len <= used.length
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true -> {
@@ -525,8 +513,7 @@ machine field_ids_identical_loop(
     off: u64
 ) -> bool
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true -> {
@@ -552,8 +539,7 @@ machine reqs_equal_loop(
     off: u64
 ) -> bool
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true -> {
@@ -582,8 +568,7 @@ machine find_field_offset_loop(
     off: u64
 ) -> LookupU64
     requires off <= f_len
-    terminates by f_len - off
-{
+    terminates by f_len - off {
     match off < f_len {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
@@ -609,8 +594,7 @@ machine find_unused_req_match_slice(
     off: u64
 ) -> LookupU64
     requires off <= len && len <= used.length
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
@@ -643,8 +627,7 @@ machine reqs_remapped_slice_loop(
     used: @mutable [u8]
 ) -> bool
     requires off <= len && len <= used.length
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true -> {
@@ -808,8 +791,7 @@ machine check_record_fields_loop(
     pending_len: u64
 ) -> PushOutcome
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> PushOutcome { ok: true, pending_len: pending_len },
         true -> {
@@ -968,8 +950,7 @@ machine check_params_loop(
     used_scratch: @mutable [u8]
 ) -> PushOutcome
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> PushOutcome { ok: true, pending_len: pending_len },
         true -> {
@@ -1269,8 +1250,7 @@ machine seen_scan_inline(
     position: u64
 ) -> bool
     requires position <= seen_len && seen_len <= seen.length
-    terminates by seen_len - position
-{
+    terminates by seen_len - position {
     transition position == seen_len {
         true -> false,
         false ->
@@ -1286,8 +1266,7 @@ machine zero_u32_slots(
     i: u64
 )
     requires i <= slots.length
-    terminates by slots.length - i
-{
+    terminates by slots.length - i {
     transition i < slots.length {
         true -> {
             slots[i] = 0u32;
@@ -1305,8 +1284,7 @@ machine seen_probe_slot_u32(
     remaining_probes: u64
 ) -> u64
     requires slots.length > 0u64 && slot_position < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
@@ -1338,8 +1316,7 @@ machine seen_place_slot_u32(
     remaining_probes: u64
 )
     requires entry_index < MAX_SUBSTITUTION_ITEMS && slots.length > 0u64 && slot_position < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -1365,8 +1342,7 @@ machine seen_promote_loop_u32(
     entry_index: u64
 )
     requires entry_index <= seen_len && seen_len <= seen.length && seen.length <= MAX_SUBSTITUTION_ITEMS && slots.length > 0u64
-    terminates by seen_len - entry_index
-{
+    terminates by seen_len - entry_index {
     transition entry_index == seen_len {
         true -> {},
         false -> {
@@ -1386,8 +1362,7 @@ public machine seen_comparison_insert_slice(
     promoted: bool,
     target: Comparison
 ) -> SeenInsertOutcome
-    requires seen_len <= seen.length && seen.length <= MAX_SUBSTITUTION_ITEMS
-{
+    requires seen_len <= seen.length && seen.length <= MAX_SUBSTITUTION_ITEMS {
     match !promoted {
         true ->
             match seen_scan_inline(seen, seen_len, target, 0u64) {
@@ -1489,8 +1464,7 @@ machine seen_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < SEEN_COMPARISON_SLOT_COUNT && slots.length == SEEN_COMPARISON_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> SEEN_COMPARISON_SLOT_COUNT,
         false -> {
@@ -1516,8 +1490,7 @@ machine seen_place_slot(
     remaining_probes: u64
 )
     requires entry_index < 1024u64 && slot_position < SEEN_COMPARISON_SLOT_COUNT && slots.length == SEEN_COMPARISON_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -1537,8 +1510,7 @@ machine seen_promote_loop(
     entry_index: u64
 )
     requires entry_index <= seen_len && seen_len <= seen.length && seen.length <= 1024u64 && slots.length == SEEN_COMPARISON_SLOT_COUNT
-    terminates by seen_len - entry_index
-{
+    terminates by seen_len - entry_index {
     transition entry_index == seen_len {
         true -> {},
         false -> {
@@ -1556,8 +1528,7 @@ public machine seen_comparison_insert(
     promoted: bool,
     target: Comparison
 ) -> SeenInsertOutcome
-    requires seen_len <= seen.length && seen.length <= 1024u64
-{
+    requires seen_len <= seen.length && seen.length <= 1024u64 {
     match !promoted {
         true ->
             match seen_scan_inline(seen, seen_len, target, 0u64) {
@@ -1670,8 +1641,7 @@ machine substitution_dfs_slice(
     used_scratch: @mutable [u8]
 ) -> bool
     requires pending_len <= pending.length && seen_len <= seen.length && pending.length <= MAX_SUBSTITUTION_ITEMS && seen.length <= MAX_SUBSTITUTION_ITEMS
-    terminates by (((pending.length + 1u64) * (seen.length - seen_len)) + pending_len)
-{
+    terminates by (((pending.length + 1u64) * (seen.length - seen_len)) + pending_len) {
     match pending_len == 0u64 {
         true -> true,
         false -> {

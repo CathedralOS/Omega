@@ -52,8 +52,7 @@ machine peel_constrained(
     current_node: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u32 || (current_node as u64) >= type_nodes.length {
         true -> REBORROW_ABSENT,
         false -> {
@@ -71,8 +70,7 @@ machine peel_array_or_slice_to_primitive(
     current_node: u32,
     remaining_steps: u32
 ) -> bool
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u32 {
         true -> false,
         false -> {
@@ -127,8 +125,7 @@ public machine select_reborrowed_opening(
         selected_opening: u32
     ) -> u32
         requires argument_index <= arguments.length
-        terminates by arguments.length - argument_index
-    {
+        terminates by arguments.length - argument_index {
         transition argument_index >= arguments.length {
             true -> selected_opening,
             false -> {

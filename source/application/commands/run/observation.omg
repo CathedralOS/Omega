@@ -19,8 +19,7 @@ public machine work_exhausted(
     required: u64,
     schedule: u64
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     let start: u64 = |src|::append_bytes(output, 0, "Work budget exhausted: ");
     let count: u64 = |src|::append_u64_decimal(output, start, used);
     let units: u64 = |src|::append_bytes(
@@ -48,8 +47,7 @@ public machine write(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     mutable buffer: [u8; 4096];
     transition |argv|::ProcessArgumentReader::read_argument(directory_index, @mutable buffer[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
@@ -66,8 +64,7 @@ machine create_directory(
     path: @[u8]
 ) -> |fs|::UnitResult
     reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
-    blocks?
-{
+    blocks? {
     transition |bytes|::no_nul(path) {
         true -> blocks? create(path),
         false -> |fs|::UnitResult::Error { kind: |fs|::ErrorKind::InvalidInput }
@@ -78,8 +75,7 @@ machine create_directory(
     ) -> |fs|::UnitResult
         reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
         blocks?
-        requires |bytes|::no_nul(input)
-    {
+        requires |bytes|::no_nul(input) {
         blocks? |fs|::Filesystem::create_dir(input as + |paths|::Path)
     }
 }
@@ -93,8 +89,7 @@ machine publish(
 ) -> i32
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition blocks? create_directory(directory) {
         |fs|::UnitResult::Error { kind } ->
             failed(
@@ -124,8 +119,7 @@ machine write_file(
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     mutable path: [u8; 4128];
     let start: u64 = |src|::append_bytes(@mutable path[..], 0, directory);
     let end: u64 = |src|::append_bytes(@mutable path[..], start, suffix);
@@ -139,8 +133,7 @@ machine failed(
     directory: @[u8],
     reason: @[u8]
 ) -> i32
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write("cannot write execution observation in ");
     |err|::ErrorConsole::write(directory);
     |err|::ErrorConsole::write(": ");

@@ -9,8 +9,7 @@ public trait MembershipTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine check(
 machine subject(
     node: |values|::ExpressionNode
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     transition node {
         |values|::ExpressionNode::Membership { expression } -> expression.value.arena_index,
         _ -> {
@@ -34,8 +32,7 @@ machine subject(
 
 public machine test_connected_domains_share_the_arithmetic_subject()
     satisfies MembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { x + y in A // next domain\n & B | C }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 8);
@@ -67,8 +64,7 @@ public machine test_connected_domains_share_the_arithmetic_subject()
 
 public machine test_membership_domain_path_and_argument_ranges()
     satisfies MembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { x in |m|::T::A }", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.tables.expressions.nodes[1] {
@@ -98,8 +94,7 @@ public machine test_membership_domain_path_and_argument_ranges()
 
 public machine test_membership_binds_inside_comparisons_calls_and_match_arms()
     satisfies MembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { x == y in A }", @mutable file) in |syntax|::ParseResult::Complete);
     check(subject(file.roots.tables.expressions.nodes[2]) == 2);
@@ -120,8 +115,7 @@ public machine test_membership_binds_inside_comparisons_calls_and_match_arms()
 
 public machine test_failed_domain_test_rewinds_arguments_and_members()
     satisfies MembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { x in }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { x in D | }", @mutable file) in |syntax|::ParseResult::Parse);

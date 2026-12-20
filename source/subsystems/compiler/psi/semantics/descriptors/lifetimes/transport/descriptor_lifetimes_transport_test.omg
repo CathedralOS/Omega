@@ -11,8 +11,7 @@ public trait DescriptorLifetimesTransportTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_loc_set_and_arrivals()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let e: |lsa|::LocSet128 = |lsa|::loc_set_empty();
     let r1: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(e, 3u64);
     let r2: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(r1.set, 3u64);
@@ -95,8 +93,7 @@ public machine test_loc_set_and_arrivals()
 
 public machine test_authority_transport_may_vs_must()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Locations: 0 = (p1, whole), 1 = (p1, field 1), 2 = (p2, whole), 3 = (p3, whole)
     let locs: |at|::LocTable4 = |at|::LocTable4 {
         len: 4u64,
@@ -137,8 +134,7 @@ public machine test_authority_transport_may_vs_must()
 
 public machine test_occurrence_key_and_backward_liveness()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k: u64 = |at|::occ_key(12u64, 5u64);
     assert_true((k & 4294967295u64) == 12u64);
     assert_true((k >> 32u64) == 5u64);
@@ -158,8 +154,7 @@ public machine test_occurrence_key_and_backward_liveness()
 
 public machine test_flat_transport_loc_table_overflow_and_captures()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locs: |fio|::FlatTransportLocTable;
     let k0: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 1u64, field: 0u64 };
     let k1: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 1u64, field: 1u64 };
@@ -229,8 +224,7 @@ public machine test_flat_transport_loc_table_overflow_and_captures()
 
 public machine test_fail_closed_tables_tags_and_acyclic_cutoff()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unknown StepKind, unknown AccessKind, and cyclic DeadTailCutoffTable fail closed.
     let bad_step: |lsa|::ContentsStep = |lsa|::ContentsStep { kind: 99u64, payload: 0u64 };
     assert_true(!|lsa|::contents_step_may_match(bad_step, bad_step));
@@ -289,8 +283,7 @@ public machine test_fail_closed_tables_tags_and_acyclic_cutoff()
 
 public machine test_wired_all_transport_entrypoints()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entry|::transport_root_bit(3u64) == 8u64);
 
     mutable tbl: |fio|::FlatTransportLocTable;
@@ -303,8 +296,7 @@ public machine test_wired_all_transport_entrypoints()
 
 public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. TransportLocTable slices past LOC_MAX_ENTRIES=16 (24 distinct keys into non-power-of-two 40 buckets).
     mutable locs: [|fio|::TransportLocKey; 24];
     mutable hashes: [u64; 24];
@@ -399,8 +391,7 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
     ) -> |fio|::LocInternSliceResult
         requires step <= limit && limit <= 24u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> |fio|::LocInternSliceResult { ok: true, id: 0u64, next_len: len, table_active: active },
             false -> {
@@ -425,8 +416,7 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
     ) -> u64
         requires step <= total && total == 24u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == total {
             true -> step,
             false -> {
@@ -445,8 +435,7 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
     ) -> u64
         requires step <= total && total == 24u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == total {
             true -> step,
             false -> {

@@ -78,8 +78,7 @@ public machine block_dominated_by_entry(
     block_count: u64,
     dominance: @[DominanceInterval]
 ) -> u8
-    requires block_count <= dominance.length
-{
+    requires block_count <= dominance.length {
     match entry_block == 0u64 || entry_block > block_count || block_id == 0u64 || block_id > block_count {
         true -> DOM_ERR_FOREIGN,
         false ->
@@ -110,8 +109,7 @@ public machine build_csr_topology(
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
     requires block_count <= succ_cursor.length
-    requires block_count <= pred_cursor.length
-{
+    requires block_count <= pred_cursor.length {
     zero_u64_prefix(succ_offsets, block_count + 1u64);
     zero_u64_prefix(pred_offsets, block_count + 1u64);
 
@@ -136,8 +134,7 @@ machine zero_u64_prefix(
     buf: @mutable [u64],
     count: u64
 )
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     zero_u64_step(buf, 0u64, count);
 }
 
@@ -148,8 +145,7 @@ machine zero_u64_step(
 )
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -171,8 +167,7 @@ machine count_csr_degrees(
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires pred_offsets.length > 0u64
-    requires block_count <= pred_offsets.length - 1u64
-{
+    requires block_count <= pred_offsets.length - 1u64 {
     count_csr_step(0u64, block_count, edge_count, edges, succ_offsets, pred_offsets)
 }
 
@@ -191,8 +186,7 @@ machine count_csr_step(
     requires block_count <= succ_offsets.length - 1u64
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     match idx >= edge_count {
         true -> TOPO_OK,
         false -> {
@@ -234,8 +228,7 @@ machine prefix_sum_offsets(
     requires block_count <= 1048576u64
     requires offsets.length > 0u64
     requires block_count <= offsets.length - 1u64
-    requires block_count <= cursor.length
-{
+    requires block_count <= cursor.length {
     offsets[0u64] = 0u64;
     prefix_sum_step(0u64, block_count, 0u64, offsets, cursor)
 }
@@ -252,8 +245,7 @@ machine prefix_sum_step(
     requires offsets.length > 0u64
     requires block_count <= offsets.length - 1u64
     requires block_count <= cursor.length
-    terminates by block_count - slot
-{
+    terminates by block_count - slot {
     match slot >= block_count {
         true -> running,
         false -> {
@@ -284,8 +276,7 @@ machine scatter_csr_edges(
     requires block_count <= 1048576u64
     requires edge_count <= edges.length
     requires block_count <= succ_cursor.length
-    requires block_count <= pred_cursor.length
-{
+    requires block_count <= pred_cursor.length {
     scatter_csr_step(0u64, block_count, edge_count, edges, succ_cursor, succ_targets, pred_cursor, pred_sources, incoming_edges);
 }
 
@@ -305,8 +296,7 @@ machine scatter_csr_step(
     requires edge_count <= edges.length
     requires block_count <= succ_cursor.length
     requires block_count <= pred_cursor.length
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     match idx >= edge_count {
         true -> {},
         false -> {
@@ -350,8 +340,7 @@ public machine ordered_blocks(
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= visited.length
     requires block_count <= stack.length
-    requires block_count <= out_order.length
-{
+    requires block_count <= out_order.length {
     zero_u8_prefix(visited, block_count);
     let after_entry: u64 = match entry_slot < block_count {
         true -> dfs_from_root(entry_slot, 0u64, block_count, succ_offsets, succ_targets, visited, stack, out_order),
@@ -371,8 +360,7 @@ machine zero_u8_prefix(
     buf: @mutable [u8],
     count: u64
 )
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     zero_u8_step(buf, 0u64, count);
 }
 
@@ -383,8 +371,7 @@ machine zero_u8_step(
 )
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -411,8 +398,7 @@ machine ordered_remaining_roots(
     requires block_count <= visited.length
     requires block_count <= stack.length
     requires block_count <= out_order.length
-    terminates by block_count - root
-{
+    terminates by block_count - root {
     match root >= block_count {
         true -> post_len,
         false -> {
@@ -441,8 +427,7 @@ machine dfs_from_root(
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= visited.length
     requires block_count <= stack.length
-    requires block_count <= out_order.length
-{
+    requires block_count <= out_order.length {
     match visited[root] != 0u8 {
         true -> post_len,
         false -> {
@@ -477,8 +462,7 @@ machine dfs_loop(
     requires block_count <= visited.length
     requires block_count <= stack.length
     requires block_count <= out_order.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 || budget == 0u64 {
         true -> post_len,
         false -> {
@@ -543,8 +527,7 @@ machine reverse_u64_prefix(
     buf: @mutable [u64],
     count: u64
 )
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     match count <= 1u64 {
         true -> {},
         false -> reverse_u64_step(buf, 0u64, count - 1u64)
@@ -557,8 +540,7 @@ machine reverse_u64_step(
     right: u64
 )
     requires right < buf.length
-    terminates by right
-{
+    terminates by right {
     match left >= right {
         true -> {},
         false -> {
@@ -599,8 +581,7 @@ public machine virtual_entries(
     requires block_count <= components.length
     requires block_count <= source_comp.length
     requires block_count <= pending.length
-    requires block_count <= out_roots.length
-{
+    requires block_count <= out_roots.length {
     zero_u8_prefix(reachable, block_count);
     zero_u8_prefix(out_roots, block_count);
     match entry_slot >= block_count {
@@ -644,8 +625,7 @@ machine mark_reachable_loop(
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= reachable.length
-    requires block_count <= pending.length
-{
+    requires block_count <= pending.length {
     let budget: u64 = block_count + 1u64;
     mark_reachable_step(sp, budget, block_count, succ_offsets, succ_targets, reachable, pending);
 }
@@ -664,8 +644,7 @@ machine mark_reachable_step(
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= reachable.length
     requires block_count <= pending.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 || budget == 0u64 {
         true -> {},
         false -> {
@@ -705,8 +684,7 @@ machine push_unvisited_neighbors(
     requires end <= targets.length
     requires block_count <= visited.length
     requires block_count <= pending.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> sp,
         false -> {
@@ -736,8 +714,7 @@ machine all_u8_nonzero(
 ) -> bool
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -757,8 +734,7 @@ machine fill_u64_prefix(
 )
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -776,8 +752,7 @@ machine fill_u8_prefix(
 )
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -806,8 +781,7 @@ machine assign_unreachable_sccs(
     requires block_count <= reachable.length
     requires block_count <= components.length
     requires block_count <= pending.length
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     match idx >= block_count {
         true -> comp_count,
         false -> {
@@ -848,8 +822,7 @@ machine flood_unreachable_scc(
     requires block_count <= reachable.length
     requires block_count <= components.length
     requires block_count <= pending.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 || budget == 0u64 {
         true -> {},
         false -> {
@@ -892,8 +865,7 @@ machine push_unreachable_preds(
     requires block_count <= reachable.length
     requires block_count <= components.length
     requires block_count <= pending.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> sp,
         false -> {
@@ -933,8 +905,7 @@ machine clear_non_source_sccs(
     requires block_count <= reachable.length
     requires block_count <= components.length
     requires comp_count <= source_comp.length
-    terminates by block_count - slot
-{
+    terminates by block_count - slot {
     match slot >= block_count {
         true -> {},
         false -> {
@@ -972,8 +943,7 @@ machine check_pred_cross_comp(
     requires block_count <= reachable.length
     requires block_count <= components.length
     requires my_comp < source_comp.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> {},
         false -> {
@@ -1011,8 +981,7 @@ machine mark_virtual_roots(
     requires block_count <= components.length
     requires comp_count <= source_comp.length
     requires block_count <= out_roots.length
-    terminates by block_count - slot
-{
+    terminates by block_count - slot {
     match slot >= block_count {
         true -> root_count,
         false -> {
@@ -1062,8 +1031,7 @@ public machine cyclic_blocks(
     requires block_count <= assigned.length
     requires block_count <= component_buf.length
     requires block_count <= pending.length
-    requires block_count <= out_cyclic.length
-{
+    requires block_count <= out_cyclic.length {
     zero_u8_prefix(out_cyclic, block_count);
     transition block_count == 0u64 || succ_targets.length == 0u64 {
         true -> {},
@@ -1106,8 +1074,7 @@ machine fill_rpo_rank(
     requires order_index <= block_count
     requires block_count <= ordered.length
     requires block_count <= rank_buf.length
-    terminates by block_count - order_index
-{
+    terminates by block_count - order_index {
     transition order_index >= block_count {
         true -> true,
         false -> {
@@ -1134,8 +1101,7 @@ machine scan_rpo_backedges(
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires block_count <= rank_buf.length
-    terminates by block_count - source_slot
-{
+    terminates by block_count - source_slot {
     transition source_slot >= block_count {
         true -> false,
         false -> {
@@ -1163,8 +1129,7 @@ machine scan_block_backedges(
 ) -> bool
     requires edge_index <= edge_end
     requires edge_end <= succ_targets.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index >= edge_end {
         true -> false,
         false -> {
@@ -1205,8 +1170,7 @@ machine cyclic_blocks_step(
     requires block_count <= component_buf.length
     requires block_count <= pending.length
     requires block_count <= out_cyclic.length
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     match idx >= block_count {
         true -> {},
         false -> {
@@ -1276,8 +1240,7 @@ machine collect_kosaraju_scc(
     requires block_count <= assigned.length
     requires block_count <= component_buf.length
     requires block_count <= pending.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 || budget == 0u64 {
         true -> comp_len,
         false -> {
@@ -1358,8 +1321,7 @@ machine push_kosaraju_preds(
     requires block_count <= assigned.length
     requires block_count <= component_buf.length
     requires block_count <= pending.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> KosarajuPush { sp: sp, comp_len: comp_len },
         false -> {
@@ -1389,8 +1351,7 @@ machine slot_has_edge_to(
     succ_targets: @[u64]
 ) -> bool
     requires succ_offsets.length > 0u64
-    requires src_slot < succ_offsets.length - 1u64
-{
+    requires src_slot < succ_offsets.length - 1u64 {
     let start: u64 = succ_offsets[src_slot];
     let end: u64 = succ_offsets[src_slot + 1u64];
     match start <= end && end <= succ_targets.length {
@@ -1407,8 +1368,7 @@ machine slice_contains_u64(
 ) -> bool
     requires idx <= end
     requires end <= buf.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> false,
         false -> {
@@ -1430,8 +1390,7 @@ machine mark_component_cyclic(
     requires idx <= comp_len
     requires comp_len <= component_buf.length
     requires block_count <= out_cyclic.length
-    terminates by comp_len - idx
-{
+    terminates by comp_len - idx {
     match idx >= comp_len {
         true -> {},
         false -> {
@@ -1455,8 +1414,7 @@ public machine locate_program_point(
     cleanup_counts: @[u64],
     block_ends: @[u64]
 ) -> LocatedPoint
-    requires block_count <= block_ends.length
-{
+    requires block_count <= block_ends.length {
     match point.kind {
         0u8 -> {
             match point.primary_id > 0u64 && point.primary_id <= block_count {
@@ -1505,8 +1463,7 @@ machine locate_cleanup_point(
     cleanup_counts: @[u64],
     block_ends: @[u64]
 ) -> LocatedPoint
-    requires block_count <= block_ends.length
-{
+    requires block_count <= block_ends.length {
     match point.primary_id > 0u64 && point.primary_id - 1u64 < edges.length && point.primary_id - 1u64 < cleanup_counts.length {
         true -> {
             let e_slot: u64 = point.primary_id - 1u64;
@@ -1538,8 +1495,7 @@ public machine edge_dominator(
 ) -> u64
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
-    requires block_count <= dominance.length
-{
+    requires block_count <= dominance.length {
     match edge_id == 0u64 || edge_id - 1u64 >= edges.length {
         true -> 0u64,
         false -> {
@@ -1600,8 +1556,7 @@ public machine dominates_program_point(
     requires block_count <= block_ends.length
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
-    requires block_count <= dominance.length
-{
+    requires block_count <= dominance.length {
     let used_loc: LocatedPoint = locate_program_point(used, block_count, op_locations, edges, cleanup_counts, block_ends);
     match !used_loc.ok || used_loc.block_slot >= block_count {
         true -> DOM_ERR_FOREIGN,
@@ -1676,8 +1631,7 @@ machine dominates_from_cleanup(
 ) -> u8
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
-    requires block_count <= dominance.length
-{
+    requires block_count <= dominance.length {
     match is_cleanup_kind(used.kind) && available.primary_id == used.primary_id {
         true -> {
             let avail_after: bool = available.kind == POINT_AFTER_CLEANUP;
@@ -1722,8 +1676,7 @@ machine dominates_from_edge(
 ) -> u8
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
-    requires block_count <= dominance.length
-{
+    requires block_count <= dominance.length {
     let dom_target: u64 = edge_dominator(edge_id, block_count, edges, pred_offsets, dominance);
     match dom_target == 0u64 || dom_target > block_count {
         true -> DOM_OK_FALSE,

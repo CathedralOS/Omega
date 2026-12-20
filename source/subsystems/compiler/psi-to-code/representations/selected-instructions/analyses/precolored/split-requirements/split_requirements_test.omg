@@ -8,8 +8,7 @@ public trait PrecoloredSplitTests {
 public data PrecoloredSplitTestFn = machine() crashes? Trap;
 
 public machine run_precolored_split_test<const Test: PrecoloredSplitTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -17,8 +16,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -31,8 +29,7 @@ machine assert_eq_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -43,8 +40,7 @@ machine assert_eq_u8(
 
 public machine test_intra_block_split_and_cross_block_transition()
     satisfies PrecoloredSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Block 1 [0..4): span [0..2) mask {0,1} -> span [2..4) mask {2} (authenticated fixed Use cut at (1,2), view 2).
     // Block 2 [4..6): incoming edge from Block 1, span [4..6) mask {2,3} -> compatible! narrows to {2}.
     // Block 3 [6..8): incoming edge from Block 2, span [6..8) mask {4} -> incompatible, authenticated by fixed Use cut at (3,6) + transition (2 -> 4).
@@ -253,8 +249,7 @@ public machine test_intra_block_split_and_cross_block_transition()
 
 public machine test_rejects_ambiguous_cut_non_use_and_missing_transition()
     satisfies PrecoloredSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let m2: u64 = |sr|::view_bit(2u16);
     let sp: |sr|::LegalitySpanSpec = |sr|::LegalitySpanSpec {
         block_id: 1u32,
@@ -303,8 +298,7 @@ public machine test_rejects_ambiguous_cut_non_use_and_missing_transition()
 
 public machine test_rejects_bad_topology_and_empty_domain_intersection()
     satisfies PrecoloredSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Forward connector referencing unadmitted block 2 from block 1 -> rejected.
     let frags: [|sr|::FragmentSpec; 2] = [
         |sr|::FragmentSpec { block_id: 1u32, start_point: 0u32, end_point: 2u32 },

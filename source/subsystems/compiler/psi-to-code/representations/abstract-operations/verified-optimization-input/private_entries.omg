@@ -71,8 +71,7 @@ machine contains_sorted_u64_loop(
     rem: u64
 ) -> bool
     requires len <= arr.length && lo <= hi && hi <= len
-    terminates by rem
-{
+    terminates by rem {
     match rem > 0u64 && lo < hi {
         false -> false,
         true -> {
@@ -102,8 +101,7 @@ machine u64_sift_down(
 )
     requires heap_len <= arr.length
     requires root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -139,8 +137,7 @@ machine u64_build_heap(
     cursor: u64
 )
     requires len <= arr.length && cursor <= len
-    terminates by cursor
-{
+    terminates by cursor {
     match cursor > 0u64 {
         false -> {},
         true -> {
@@ -156,8 +153,7 @@ machine u64_drain_heap(
     remaining: u64
 )
     requires remaining <= arr.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining > 1u64 {
         false -> {},
         true -> {
@@ -179,8 +175,7 @@ machine u64_compact_sorted(
 ) -> u64
     requires len <= arr.length && write_len >= 1u64 && write_len <= read_index && read_index <= len
     ensures result <= len
-    terminates by len - read_index
-{
+    terminates by len - read_index {
     transition read_index < len {
         false -> write_len,
         true -> {
@@ -201,8 +196,7 @@ machine sort_dedup_u64(
     len: u64
 ) -> u64
     requires len <= arr.length
-    ensures result <= len
-{
+    ensures result <= len {
     match len <= 1u64 {
         true -> len,
         false -> {
@@ -255,8 +249,7 @@ machine collect_unique_ids_loop(
     out_count: @mutable u64
 ) -> u8
     requires i <= requested.length
-    terminates by requested.length - i
-{
+    terminates by requested.length - i {
     transition i < requested.length {
         true -> {
             let st: u8 = append_u64_compacting(out_ids, out_count, requested[i]);
@@ -275,8 +268,7 @@ machine find_machine_loop(
     i: u64
 ) -> u64
     requires i <= machines.length
-    terminates by machines.length - i
-{
+    terminates by machines.length - i {
     transition i < machines.length {
         true -> {
             transition machines[i].machine_id == id {
@@ -296,8 +288,7 @@ machine resolve_selected_machines_loop(
     out_indices: @mutable [u64]
 ) -> u8
     requires id_count <= ids.length && id_count <= out_indices.length && i <= id_count
-    terminates by id_count - i
-{
+    terminates by id_count - i {
     transition i < id_count {
         true -> {
             let midx: u64 = find_machine_loop(machines, ids[i], 0u64);
@@ -347,8 +338,7 @@ machine find_worker_loop(
     i: u64
 ) -> u64
     requires i <= workers.length
-    terminates by workers.length - i
-{
+    terminates by workers.length - i {
     transition i < workers.length {
         true -> {
             transition workers[i].boundary_id == boundary_id {
@@ -367,8 +357,7 @@ machine has_admitted_helper_loop(
     i: u64
 ) -> bool
     requires i <= helpers.length
-    terminates by helpers.length - i
-{
+    terminates by helpers.length - i {
     transition i < helpers.length {
         true -> {
             let h: AdmittedInterruptHelperSpec = helpers[i];
@@ -388,8 +377,7 @@ machine find_installed_helper_group_loop(
     i: u64
 ) -> u64
     requires i <= groups.length
-    terminates by groups.length - i
-{
+    terminates by groups.length - i {
     transition i < groups.length {
         true -> {
             let g: InstalledHelperRootGroup = groups[i];
@@ -411,8 +399,7 @@ machine append_u64_slice_loop(
     out_count: @mutable u64
 ) -> u8
     requires start <= src.length && len <= src.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let st: u8 = append_u64_compacting(out_arr, out_count, src[start + i]);
@@ -434,8 +421,7 @@ machine collect_matching_callbacks_loop(
     out_count: @mutable u64
 ) -> u8
     requires i <= callbacks.length
-    terminates by callbacks.length - i
-{
+    terminates by callbacks.length - i {
     transition i < callbacks.length {
         true -> {
             let cb: AdmittedCallbackEntrySpec = callbacks[i];
@@ -463,8 +449,7 @@ machine collect_matching_interrupt_entries_loop(
     out_count: @mutable u64
 ) -> u8
     requires i <= entries.length
-    terminates by entries.length - i
-{
+    terminates by entries.length - i {
     transition i < entries.length {
         true -> {
             let e: AdmittedInterruptEntrySpec = entries[i];
@@ -491,8 +476,7 @@ machine copy_entries_to_flat_loop(
     dst_count: @mutable u64
 ) -> u8
     requires len <= src.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let n: u64 = $dst_count;
@@ -552,8 +536,7 @@ machine scan_roots_order_loop(
     idx: u64
 ) -> u8
     requires len <= arr.length && idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> ROOT_ORDER_STRICTLY_SORTED,
         true -> {
@@ -577,8 +560,7 @@ machine root_sift_down(
     root_index: u64
 )
     requires heap_len <= arr.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -614,8 +596,7 @@ machine root_build_heap(
     cursor: u64
 )
     requires len <= arr.length && cursor <= len
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0u64 {
         false -> {},
         true -> {
@@ -631,8 +612,7 @@ machine root_drain_heap(
     remaining: u64
 )
     requires remaining <= arr.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
@@ -650,8 +630,7 @@ machine sort_roots_and_reject_dups(
     arr: @mutable [CallableInvocationRootSlice],
     len: u64
 ) -> u8
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     transition len <= 1u64 {
         true -> PE_OK,
         false -> {
@@ -691,8 +670,7 @@ machine collect_machine_op_roots_loop(
     out_flat_count: @mutable u64
 ) -> u8
     requires bc_start <= boundary_calls.length && bc_len <= boundary_calls.length - bc_start && bi <= bc_len
-    terminates by bc_len - bi
-{
+    terminates by bc_len - bi {
     transition bi < bc_len {
         true -> {
             let op: BoundaryCallOpSpec = boundary_calls[bc_start + bi];
@@ -884,8 +862,7 @@ machine collect_selected_machines_roots_loop(
     out_flat_count: @mutable u64
 ) -> u8
     requires sel_count <= selected_indices.length && si <= sel_count
-    terminates by sel_count - si
-{
+    terminates by sel_count - si {
     transition si < sel_count {
         true -> {
             let midx: u64 = selected_indices[si];

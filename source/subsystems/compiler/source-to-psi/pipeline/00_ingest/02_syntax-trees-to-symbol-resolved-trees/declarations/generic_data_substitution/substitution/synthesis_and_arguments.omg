@@ -49,8 +49,7 @@ machine has_blocked_param_step(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length {
         true -> false,
         false -> {
@@ -73,8 +72,7 @@ machine has_const_or_value_param_step(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length {
         true -> false,
         false -> {
@@ -157,8 +155,7 @@ machine lifetimes_equal_step(
     idx: u64
 ) -> bool
     requires left.length == right.length && idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     match idx >= left.length {
         true -> true,
         false -> {
@@ -216,8 +213,7 @@ machine find_prior_instance_step(
 ) -> u64
     requires idx <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> rows.length,
         false -> {
@@ -240,8 +236,7 @@ machine has_display_name_step(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> false,
         false -> {

@@ -8,16 +8,14 @@ public trait ImportAndInternetEntriesTests {
 public data ImportAndInternetEntriesTestFn = machine() crashes? Trap;
 
 public machine run_import_and_internet_entries_test<const Test: ImportAndInternetEntriesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_import_templates_match_rust_bytes_and_operands()
     satisfies ImportAndInternetEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty recipe has no body and no resolver.
     let empty: |ent|::EncodedImportTemplate = |ent|::encode_import_template(|ent|::RECIPE_EMPTY);
     assert_true(empty.status == |ent|::STATUS_OK && !empty.has_body && !empty.has_resolver);
@@ -61,8 +58,7 @@ public machine test_import_templates_match_rust_bytes_and_operands()
 
 public machine test_windows_internet_rel8_and_hosted_failure_patchers()
     satisfies ImportAndInternetEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Forward JAE (0x73) +3 bytes over a 3-byte instruction, then backward JMP (0xeb) -7 bytes to label 0.
     let zero_raw: [u8; 8];
     mutable steps: [|ent|::AuxStep; 16];

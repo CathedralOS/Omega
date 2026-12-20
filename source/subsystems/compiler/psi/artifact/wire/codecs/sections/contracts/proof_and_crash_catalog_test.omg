@@ -16,8 +16,7 @@ machine require_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -34,8 +33,7 @@ machine write_repeated_byte_loop(
     byte_count: u64
 ) -> bool
     requires written_index <= byte_count
-    terminates by byte_count - written_index
-{
+    terminates by byte_count - written_index {
     match written_index == byte_count {
         true -> true,
         false ->
@@ -53,8 +51,7 @@ machine write_zero_bytes(
     byte_count: u64
 )
     requires written_index <= byte_count
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(write_repeated_byte_loop(writer, buffer, 0u8, written_index, byte_count));
 }
 
@@ -63,8 +60,7 @@ machine write_digest_bytes(
     buffer: @mutable [u8],
     fill_byte: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(write_repeated_byte_loop(writer, buffer, fill_byte, 0u64, 32u64));
 }
 
@@ -72,8 +68,7 @@ machine write_truth_proposition(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Postorder proposition table: 1 row, tag 1 = Truth.
     require_true(|wire|::write_u32(writer, buffer, 1u32) == |codec|::CODEC_OK);
     require_true(|wire|::write_u8(writer, buffer, 1u8) == |codec|::CODEC_OK);
@@ -84,8 +79,7 @@ machine write_atom_proposition(
     buffer: @mutable [u8],
     proposition_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Postorder proposition table: 1 row, tag 3 = Atom(id).
     require_true(|wire|::write_u32(writer, buffer, 1u32) == |codec|::CODEC_OK);
     require_true(|wire|::write_u8(writer, buffer, 3u8) == |codec|::CODEC_OK);
@@ -98,8 +92,7 @@ machine write_atom_proposition(
 
 public machine test_empty_fast_paths_and_combined_empty_stream()
     satisfies ProofAndCrashCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 64];
     bytes[0] = 255u8;
     bytes[1] = 170u8;
@@ -160,8 +153,7 @@ public machine test_empty_fast_paths_and_combined_empty_stream()
 
 public machine test_closed_conformance_catalog_rows_and_rejections()
     satisfies ProofAndCrashCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 576];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // Prefix 1 byte to verify non-zero offset handling.
@@ -387,8 +379,7 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
 
 public machine test_operation_crash_contracts_rows_and_rejections()
     satisfies ProofAndCrashCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // 2 operation crash contracts.
@@ -566,8 +557,7 @@ public machine test_operation_crash_contracts_rows_and_rejections()
 
 public machine test_float_meaning_catalogs_and_rejections()
     satisfies ProofAndCrashCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 320];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // 3 projections
@@ -688,8 +678,7 @@ public machine test_float_meaning_catalogs_and_rejections()
 
 public machine test_proof_declarations_and_evidence_roundtrip()
     satisfies ProofAndCrashCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 384];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -815,8 +804,7 @@ public machine test_proof_declarations_and_evidence_roundtrip()
 
 public machine test_combined_nonempty_catalogs_and_suspension_validation()
     satisfies ProofAndCrashCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 1024];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 

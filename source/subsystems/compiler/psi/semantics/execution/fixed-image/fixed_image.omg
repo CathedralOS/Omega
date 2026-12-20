@@ -254,8 +254,7 @@ machine select_loop(
     matched_pos: u64
 ) -> SelectionResult
     requires idx <= supplies.length
-    terminates by supplies.length - idx
-{
+    terminates by supplies.length - idx {
     transition idx < supplies.length {
         true -> {
             let row: ExternalSupplyRow = supplies[idx];

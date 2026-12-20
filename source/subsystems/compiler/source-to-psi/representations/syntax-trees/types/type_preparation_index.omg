@@ -55,11 +55,9 @@ machine clear_bucket_slots_loop(
     bucket_index: u64
 )
     requires bucket_index <= buckets.length
-    terminates by buckets.length - bucket_index
-{
+    terminates by buckets.length - bucket_index {
     match bucket_index == buckets.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             buckets[bucket_index] = EMPTY_BUCKET;
             clear_bucket_slots_loop(buckets, bucket_index + 1u64)
@@ -86,8 +84,7 @@ machine cyclic_distance(
     bucket_capacity: u64
 ) -> u64
     requires ideal_slot < bucket_capacity
-    requires target_slot < bucket_capacity
-{
+    requires target_slot < bucket_capacity {
     match target_slot >= ideal_slot {
         true -> target_slot - ideal_slot,
         false -> bucket_capacity - (ideal_slot - target_slot)
@@ -109,8 +106,7 @@ machine find_set_slot_loop(
     requires entry_count <= entries.length
     requires buckets.length > 0u64
     requires slot_index < buckets.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> FlatLookupResult {
                 found: false,
@@ -157,8 +153,7 @@ public machine flat_set_contains(
     entry_count: u64,
     target_handle: u32
 ) -> bool
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
         true -> false,
         false -> {
@@ -178,8 +173,7 @@ public machine flat_set_insert(
     target_handle: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 || target_handle == INVALID_HANDLE {
         true -> entry_count,
         false -> {
@@ -219,8 +213,7 @@ machine find_target_slot_loop(
     requires entry_count <= entries.length
     requires buckets.length > 0u64
     requires slot_index < buckets.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> FlatLookupResult {
                 found: false,
@@ -270,8 +263,7 @@ machine find_bucket_entry_index_loop(
     requires buckets.length > 0u64
     requires slot_index < buckets.length
     ensures result <= buckets.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> buckets.length,
         false ->
@@ -304,8 +296,7 @@ machine backward_shift_target_loop(
     requires buckets.length > 0u64
     requires hole_slot < buckets.length
     requires scan_slot < buckets.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> {
             buckets[hole_slot] = EMPTY_BUCKET;
@@ -361,8 +352,7 @@ public machine target_reference_count(
     entry_count: u64,
     target_handle: u32
 ) -> u32
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
         true -> 0u32,
         false -> {
@@ -390,8 +380,7 @@ public machine increment_target_count(
     delta: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 || delta == 0u32 {
         true -> entry_count,
         false -> {
@@ -413,8 +402,7 @@ public machine increment_target_count(
                                     };
                                     entries[entry_position] = TargetCountEntry { target_handle: target_handle, reference_count: updated };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             entry_count
                         },
@@ -441,8 +429,7 @@ public machine decrement_target_count(
     target_handle: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
         true -> entry_count,
         false -> {
@@ -496,16 +483,13 @@ public machine decrement_target_count(
                                                                 true -> {
                                                                     buckets[moved_slot] = entry_position as u32;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             last_entry_position
                                         }
@@ -534,8 +518,7 @@ machine find_origin_slot_loop(
     requires entry_count <= entries.length
     requires buckets.length > 0u64
     requires slot_index < buckets.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> FlatLookupResult {
                 found: false,
@@ -582,8 +565,7 @@ public machine lookup_origin_pair(
     entry_count: u64,
     instance_handle: u32
 ) -> OriginPairLookup
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
         true -> OriginPairLookup {
                 found: false,
@@ -629,8 +611,7 @@ public machine record_origin_slot(
     origin_handle: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 || instance_handle == INVALID_HANDLE {
         true -> entry_count,
         false -> {
@@ -661,8 +642,7 @@ public machine record_origin_slot(
                                             }
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             entry_count
                         },
@@ -713,8 +693,7 @@ public machine is_unexpanded_generic_node(
 ) -> bool
     requires alias_header_count <= alias_header_entries.length
     requires generic_target_count <= generic_target_entries.length
-    requires alias_target_count <= alias_target_entries.length
-{
+    requires alias_target_count <= alias_target_entries.length {
     !flat_set_contains(alias_header_entries, alias_header_buckets, alias_header_count, candidate_handle) && target_reference_count(
         generic_target_entries,
         generic_target_buckets,

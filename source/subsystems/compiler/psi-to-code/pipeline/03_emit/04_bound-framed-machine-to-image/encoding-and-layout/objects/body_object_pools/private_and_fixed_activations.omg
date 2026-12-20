@@ -90,8 +90,7 @@ machine contains_private_id(
     idx: u64
 ) -> bool
     requires count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true ->
             match private_id_eq(rows[idx], target) {
@@ -109,8 +108,7 @@ machine push_unique_id(
     out: @mutable [PrivateFunctionId],
     out_count: u64
 ) -> UniquePrivateResult
-    requires out_count <= out.length
-{
+    requires out_count <= out.length {
     match !id.valid || id.caller_vocab != psi_vocab || id.caller_fp != psi_fp {
         true -> UniquePrivateResult { error: FA_ERR_MISMATCH, count: out_count },
         _ ->
@@ -138,8 +136,7 @@ machine collect_callbacks_loop(
     out_count: u64
 ) -> UniquePrivateResult
     requires idx <= callbacks.length && out_count <= out.length
-    terminates by callbacks.length - idx
-{
+    terminates by callbacks.length - idx {
     transition idx < callbacks.length {
         true -> {
             let r: UniquePrivateResult = push_unique_id(callbacks[idx], psi_vocab, psi_fp, out, out_count);
@@ -161,8 +158,7 @@ machine collect_addr_ids_loop(
     out_count: u64
 ) -> UniquePrivateResult
     requires idx <= addresses.length && out_count <= out.length
-    terminates by addresses.length - idx
-{
+    terminates by addresses.length - idx {
     transition idx < addresses.length {
         true -> {
             let row: PrivateAddressRow = addresses[idx];
@@ -188,8 +184,7 @@ machine validate_callbacks_loop(
     idx: u64
 ) -> bool
     requires idx <= callbacks.length
-    terminates by callbacks.length - idx
-{
+    terminates by callbacks.length - idx {
     transition idx < callbacks.length {
         false -> true,
         true -> {
@@ -209,8 +204,7 @@ machine validate_addr_ids_loop(
     idx: u64
 ) -> bool
     requires idx <= addresses.length
-    terminates by addresses.length - idx
-{
+    terminates by addresses.length - idx {
     transition idx < addresses.length {
         false -> true,
         true -> {
@@ -236,8 +230,7 @@ machine seen_in_callbacks_before(
     idx: u64
 ) -> bool
     requires limit <= callbacks.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> false,
         true ->
@@ -255,8 +248,7 @@ machine seen_in_addrs_before(
     idx: u64
 ) -> bool
     requires limit <= addresses.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> false,
         true -> {
@@ -275,8 +267,7 @@ machine count_unique_callbacks_loop(
     acc: u64
 ) -> u64
     requires idx <= callbacks.length && acc <= idx
-    terminates by callbacks.length - idx
-{
+    terminates by callbacks.length - idx {
     transition idx < callbacks.length {
         false -> acc,
         true ->
@@ -295,8 +286,7 @@ machine unique_addrs_fit_loop(
     cap: u64
 ) -> bool
     requires idx <= addresses.length && acc <= cap
-    terminates by addresses.length - idx
-{
+    terminates by addresses.length - idx {
     transition idx < addresses.length {
         false -> true,
         true -> {
@@ -355,8 +345,7 @@ machine has_any_private_address(
     idx: u64
 ) -> bool
     requires idx <= addresses.length
-    terminates by addresses.length - idx
-{
+    terminates by addresses.length - idx {
     transition idx < addresses.length {
         true ->
             match addresses[idx].is_private {
@@ -373,8 +362,7 @@ machine has_duplicate_symbol_from(
     idx: u64
 ) -> bool
     requires idx <= symbols.length
-    terminates by symbols.length - idx
-{
+    terminates by symbols.length - idx {
     transition idx < symbols.length {
         true ->
             match private_id_eq(symbols[idx].id, target) {
@@ -390,8 +378,7 @@ machine has_duplicate_declared_symbols(
     idx: u64
 ) -> bool
     requires idx <= symbols.length
-    terminates by symbols.length - idx
-{
+    terminates by symbols.length - idx {
     transition idx < symbols.length {
         true ->
             match has_duplicate_symbol_from(symbols, symbols[idx].id, idx + 1u64) {
@@ -408,8 +395,7 @@ machine has_duplicate_function_from(
     idx: u64
 ) -> bool
     requires idx <= functions.length
-    terminates by functions.length - idx
-{
+    terminates by functions.length - idx {
     transition idx < functions.length {
         true ->
             match functions[idx].machine_id == machine_id {
@@ -425,8 +411,7 @@ machine has_duplicate_functions(
     idx: u64
 ) -> bool
     requires idx <= functions.length
-    terminates by functions.length - idx
-{
+    terminates by functions.length - idx {
     transition idx < functions.length {
         true ->
             match has_duplicate_function_from(functions, functions[idx].machine_id, idx + 1u64) {
@@ -442,8 +427,7 @@ machine functions_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= functions.length
-    terminates by functions.length - idx
-{
+    terminates by functions.length - idx {
     transition idx < functions.length {
         true -> {
             let next: u64 = idx + 1u64;
@@ -466,8 +450,7 @@ machine find_declared_symbol(
     idx: u64
 ) -> |di|::FunctionLookup
     requires idx <= symbols.length
-    terminates by symbols.length - idx
-{
+    terminates by symbols.length - idx {
     transition idx < symbols.length {
         true ->
             match private_id_eq(symbols[idx].id, target) {
@@ -497,8 +480,7 @@ machine emit_private_records_loop(
     out_idx: u64
 ) -> PrivateRelocResult
     requires idx <= addresses.length && out_idx <= out.length
-    terminates by addresses.length - idx
-{
+    terminates by addresses.length - idx {
     transition idx < addresses.length {
         true -> {
             let addr: PrivateAddressRow = addresses[idx];
@@ -582,8 +564,7 @@ machine validate_private_records_loop(
     out_idx: u64
 ) -> PrivateRelocResult
     requires idx <= addresses.length && out_idx <= out_cap
-    terminates by addresses.length - idx
-{
+    terminates by addresses.length - idx {
     transition idx < addresses.length {
         true -> {
             let addr: PrivateAddressRow = addresses[idx];
@@ -703,8 +684,7 @@ machine read_le_u32(
     text: @[u8],
     offset: u64
 ) -> u32
-    requires offset <= |bop|::MAX_U64 - 4u64 && offset + 4u64 <= text.length
-{
+    requires offset <= |bop|::MAX_U64 - 4u64 && offset + 4u64 <= text.length {
     let b0: u32 = text[offset] as u32;
     let b1: u32 = text[offset + 1u64] as u32;
     let b2: u32 = text[offset + 2u64] as u32;
@@ -717,8 +697,7 @@ machine write_le_u32(
     offset: u64,
     word: u32
 )
-    requires offset <= |bop|::MAX_U64 - 4u64 && offset + 4u64 <= text.length
-{
+    requires offset <= |bop|::MAX_U64 - 4u64 && offset + 4u64 <= text.length {
     text[offset] = (word & 0xffu32) as u8;
     text[offset + 1u64] = ((word >> 8u32) & 0xffu32) as u8;
     text[offset + 2u64] = ((word >> 16u32) & 0xffu32) as u8;
@@ -762,8 +741,7 @@ machine write_x86_rel32(
     end: u64,
     target: u64
 ) -> u64
-    requires field <= |bop|::MAX_U64 - 4u64 && field + 4u64 == end && end <= text.length
-{
+    requires field <= |bop|::MAX_U64 - 4u64 && field + 4u64 == end && end <= text.length {
     let packed: u64 = signed_delta_u32_bits(target, end, 0x7fffffffu64, 0x80000000u64);
     match (packed >> 32u64) == 0u64 {
         true -> FA_ERR_OVERFLOW,
@@ -782,8 +760,7 @@ machine write_aarch64_branch26(
     target: u64,
     opcode_base: u32
 ) -> u64
-    requires field <= |bop|::MAX_U64 - 4u64 && field + 4u64 == end && end <= text.length
-{
+    requires field <= |bop|::MAX_U64 - 4u64 && field + 4u64 == end && end <= text.length {
     let target_words: u64 = target / 4u64;
     let field_words: u64 = field / 4u64;
     let packed: u64 = signed_delta_u32_bits(target_words, field_words, 0x01ffffffu64, 0x02000000u64);
@@ -989,8 +966,7 @@ machine find_unique_fixed_call_loop(
     found_binding: u64
 ) -> MatchBindingResult
     requires idx <= calls.length
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     transition idx < calls.length {
         true -> {
             let c: FixedActivationCall = calls[idx];
@@ -1015,8 +991,7 @@ machine find_unique_routine_loop(
     found_offset: u64
 ) -> MatchBindingResult
     requires idx <= routines.length
-    terminates by routines.length - idx
-{
+    terminates by routines.length - idx {
     transition idx < routines.length {
         true -> {
             let r: FixedActivationRoutine = routines[idx];
@@ -1039,8 +1014,7 @@ machine count_fixed_calls_loop(
     acc: u64
 ) -> u64
     requires idx <= calls.length && acc <= idx
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     transition idx < calls.length {
         true ->
             match calls[idx].is_fixed_activation {
@@ -1119,8 +1093,7 @@ machine fixed_field_overlaps_before(
     idx: u64
 ) -> bool
     requires limit <= fields.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> false,
         true -> {
@@ -1147,8 +1120,7 @@ machine validate_fields_loop(
     idx: u64
 ) -> u64
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition idx < fields.length {
         true -> {
             let f: FixedActivationField = fields[idx];
@@ -1201,8 +1173,7 @@ machine patch_fields_loop(
     idx: u64
 ) -> u64
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition idx < fields.length {
         true -> {
             let f: FixedActivationField = fields[idx];

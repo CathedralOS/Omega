@@ -42,8 +42,7 @@ public machine bit_test(
     word_count: u64,
     reg_id: u32
 ) -> bool
-    requires base <= words.length && word_count <= words.length - base
-{
+    requires base <= words.length && word_count <= words.length - base {
     let w: u64 = (reg_id as u64) >> 6u64;
     let bit: u64 = (reg_id as u64) & 63u64;
     match w < word_count && w < words.length - base {
@@ -64,8 +63,7 @@ public machine bit_set(
     word_count: u64,
     reg_id: u32
 )
-    requires base <= words.length && word_count <= words.length - base
-{
+    requires base <= words.length && word_count <= words.length - base {
     let w: u64 = (reg_id as u64) >> 6u64;
     let bit: u64 = (reg_id as u64) & 63u64;
     match w < word_count && w < words.length - base {
@@ -90,8 +88,7 @@ machine advance_sparse_cursor(
 ) -> u64
     requires end <= words.length && idx <= end
     ensures result <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx < end) {
         false -> idx,
         true -> {
@@ -111,8 +108,7 @@ machine trim_lo_loop(
 ) -> u64
     requires base <= bits.length && hi <= bits.length - base && cur <= hi
     ensures result <= hi
-    terminates by hi - cur
-{
+    terminates by hi - cur {
     transition (cur < hi) {
         false -> cur,
         true -> {
@@ -132,8 +128,7 @@ machine trim_hi_loop(
 ) -> u64
     requires base <= bits.length && cur <= bits.length - base && lo <= cur
     ensures result <= cur
-    terminates by cur - lo
-{
+    terminates by cur - lo {
     transition (cur > lo) {
         false -> cur,
         true -> {
@@ -176,8 +171,7 @@ machine apply_transfer_words_loop(
         && use_end <= uses.length
         && ui <= use_end
         && w <= hi
-    terminates by hi - w
-{
+    terminates by hi - w {
     transition (w < hi) {
         false -> diff,
         true -> {
@@ -267,8 +261,7 @@ public machine apply_transfer_range(
         && lo <= hi
         && hi <= word_count
         && hi <= entry_bits.length - entry_base
-        && hi <= exit_bits.length - exit_base
-{
+        && hi <= exit_bits.length - exit_base {
     let ki: u64 = advance_sparse_cursor(kills, kill_end, lo, kill_start);
     let ui: u64 = advance_sparse_cursor(uses, use_end, lo, use_start);
     let diff: u64 = apply_transfer_words_loop(entry_bits, entry_base, exit_bits, exit_base, kills, kill_end, ki, uses, use_end, ui, hi, lo, 0u64);
@@ -293,8 +286,7 @@ machine apply_uses_only_loop(
     diff: u64
 ) -> u64
     requires entry_base <= entry_bits.length && hi <= entry_bits.length - entry_base && use_end <= uses.length && ui <= use_end && w <= hi
-    terminates by hi - w
-{
+    terminates by hi - w {
     transition (w < hi) {
         false -> diff,
         true -> {
@@ -328,8 +320,7 @@ machine zero_words_loop(
     w: u64
 )
     requires hi <= words.length && w <= hi
-    terminates by hi - w
-{
+    terminates by hi - w {
     transition (w < hi) {
         false -> {},
         true -> {
@@ -347,8 +338,7 @@ machine or_words_loop(
     w: u64
 )
     requires hi <= dst.length && src_base <= src.length && hi <= src.length - src_base && w <= hi
-    terminates by hi - w
-{
+    terminates by hi - w {
     transition (w < hi) {
         false -> {},
         true -> {
@@ -366,8 +356,7 @@ machine set_param_bits_loop(
     idx: u64
 )
     requires word_count <= param_bits.length && sub_end <= subs.length && idx <= sub_end
-    terminates by sub_end - idx
-{
+    terminates by sub_end - idx {
     transition (idx < sub_end) {
         false -> {},
         true -> {
@@ -385,8 +374,7 @@ machine clear_param_bits_loop(
     idx: u64
 )
     requires word_count <= param_bits.length && sub_end <= subs.length && idx <= sub_end
-    terminates by sub_end - idx
-{
+    terminates by sub_end - idx {
     transition (idx < sub_end) {
         false -> {},
         true -> {
@@ -411,8 +399,7 @@ machine or_masked_words_loop(
     w: u64
 )
     requires hi <= dst.length && hi <= param_bits.length && src_base <= src.length && hi <= src.length - src_base && w <= hi
-    terminates by hi - w
-{
+    terminates by hi - w {
     transition (w < hi) {
         false -> {},
         true -> {
@@ -440,8 +427,7 @@ machine apply_sub_args_loop(
         && idx <= sub_end
         && exit_lo <= word_count
         && exit_hi <= word_count
-    terminates by sub_end - idx
-{
+    terminates by sub_end - idx {
     transition (idx < sub_end) {
         false -> ExitRange { lo: exit_lo, hi: exit_hi, unit_exit_mask: 0u64 },
         true -> {
@@ -503,8 +489,7 @@ machine accumulate_edges_loop(
         && word_count <= scratch_param.length
         && exit_lo <= word_count
         && exit_hi <= word_count
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     transition (edge_idx < edge_end) {
         false -> ExitRange { lo: exit_lo, hi: exit_hi, unit_exit_mask: unit_exit_mask },
         true -> {
@@ -645,8 +630,7 @@ machine count_preds_loop(
     pred_counts: @mutable [u32]
 ) -> u32
     requires edge_count <= edge_targets.length && block_count <= pred_counts.length && idx <= edge_count
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     transition (idx < edge_count) {
         false -> FLOW_OK,
         true -> {
@@ -676,8 +660,7 @@ machine prefix_sum_preds_loop(
     pred_cursors: @mutable [u32]
 ) -> u32
     requires block_count <= pred_counts.length && block_count < pred_offsets.length && block_count <= pred_cursors.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition (idx < block_count) {
         false -> {
             match running > 4294967295u64 {
@@ -712,8 +695,7 @@ machine scatter_block_preds_loop(
     pred_entries: @mutable [u32]
 ) -> u32
     requires edge_end <= edge_targets.length && edge_idx <= edge_end && block_count <= pred_cursors.length
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     transition (edge_idx < edge_end) {
         false -> FLOW_OK,
         true -> {
@@ -745,8 +727,7 @@ machine scatter_all_preds_loop(
     pred_entries: @mutable [u32]
 ) -> u32
     requires block_count < edge_offsets.length && block_count <= pred_cursors.length && block_idx <= block_count
-    terminates by block_count - block_idx
-{
+    terminates by block_count - block_idx {
     transition (block_idx < block_count) {
         false -> FLOW_OK,
         true -> {
@@ -772,8 +753,7 @@ machine zero_u32_loop(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> {},
         true -> {
@@ -790,8 +770,7 @@ machine u32_offsets_monotonic_loop(
     idx: u64
 ) -> bool
     requires count < offsets.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> (offsets[count] as u64) <= max_val,
         true -> {
@@ -814,8 +793,7 @@ public machine build_predecessor_csr(
     pred_cursors: @mutable [u32],
     pred_entries: @mutable [u32]
 ) -> u32
-    requires block_count < edge_offsets.length && block_count <= pred_counts.length && block_count < pred_offsets.length && block_count <= pred_cursors.length
-{
+    requires block_count < edge_offsets.length && block_count <= pred_counts.length && block_count < pred_offsets.length && block_count <= pred_cursors.length {
     let total_edges: u64 = edge_offsets[block_count] as u64;
     match edge_offsets[0u64] == 0u32 && total_edges <= edge_targets.length && total_edges <= pred_entries.length && u32_offsets_monotonic_loop(
             edge_offsets,
@@ -849,8 +827,7 @@ machine prefix_sum_preds_in_place_loop(
     pred_cursors: @mutable [u32]
 ) -> u32
     requires block_count < pred_offsets.length && block_count <= pred_cursors.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition (idx < block_count) {
         false -> {
             transition (acc <= 4294967295u64) {
@@ -885,8 +862,7 @@ public machine build_predecessor_csr_in_place(
     pred_cursors: @mutable [u32],
     pred_entries: @mutable [u32]
 ) -> u32
-    requires block_count < edge_offsets.length && block_count < pred_offsets.length && block_count <= pred_cursors.length
-{
+    requires block_count < edge_offsets.length && block_count < pred_offsets.length && block_count <= pred_cursors.length {
     let total_edges: u64 = edge_offsets[block_count] as u64;
     match edge_offsets[0u64] == 0u32 && total_edges <= edge_targets.length && total_edges <= pred_entries.length && u32_offsets_monotonic_loop(
             edge_offsets,
@@ -931,8 +907,7 @@ machine enqueue_preds_loop(
         && q_tail < queue.length
         && q_len <= block_count
     ensures result <= block_count
-    terminates by p_end - p_idx
-{
+    terminates by p_end - p_idx {
     transition (p_idx < p_end) {
         false -> q_len,
         true -> {
@@ -971,8 +946,7 @@ machine init_worklist_loop(
         && block_count <= unit_entry.length
         && block_count <= unit_exit.length
         && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition (idx < block_count) {
         false -> {},
         true -> {
@@ -1040,8 +1014,7 @@ machine worklist_solve_loop(
         && block_count <= queue.length
         && q_head < block_count
         && q_len <= block_count
-    terminates by budget
-{
+    terminates by budget {
     transition (q_len == 0u64) {
         true -> FlowSolveResult {
                 status: FLOW_OK,
@@ -1259,8 +1232,7 @@ machine check_valid_words_loop(
     w: u64
 ) -> bool
     requires b_base <= entry_bits.length && hi <= entry_bits.length - b_base && hi <= valid_bits.length && w <= hi
-    terminates by hi - w
-{
+    terminates by hi - w {
     transition (w < hi) {
         false -> true,
         true -> {
@@ -1290,8 +1262,7 @@ machine validate_live_entries_loop(
         && word_count > 0u64
         && word_count < 1000000u64
         && b <= block_count
-    terminates by block_count - b
-{
+    terminates by block_count - b {
     transition (b < block_count) {
         false -> FlowSolveResult { status: FLOW_OK, iterations: 0u64, first_bad_block: 0u64 },
         true -> {
@@ -1327,8 +1298,7 @@ machine edge_subs_in_range_loop(
     idx: u64
 ) -> bool
     requires sub_count <= subs.length && idx <= sub_count
-    terminates by sub_count - idx
-{
+    terminates by sub_count - idx {
     transition (idx < sub_count) {
         false -> true,
         true -> {
@@ -1350,8 +1320,7 @@ machine sparse_slice_strictly_valid_loop(
     prev_word: u64
 ) -> bool
     requires end_idx <= words.length && idx <= end_idx
-    terminates by end_idx - idx
-{
+    terminates by end_idx - idx {
     transition (idx < end_idx) {
         false -> true,
         true -> {
@@ -1372,8 +1341,7 @@ machine sparse_blocks_valid_loop(
     b: u64
 ) -> bool
     requires block_count < offsets.length && b <= block_count
-    terminates by block_count - b
-{
+    terminates by block_count - b {
     transition (b < block_count) {
         false -> true,
         true -> {
@@ -1399,8 +1367,7 @@ machine use_bounds_valid_loop(
     b: u64
 ) -> bool
     requires block_count <= use_lo_arr.length && block_count <= use_hi_arr.length && b <= block_count
-    terminates by block_count - b
-{
+    terminates by block_count - b {
     transition (b < block_count) {
         false -> true,
         true ->
@@ -1465,8 +1432,7 @@ public machine solve_sparse_liveness_flow(
         && word_count <= scratch_exit.length
         && word_count <= scratch_param.length
         && block_count <= pending.length
-        && block_count <= queue.length
-{
+        && block_count <= queue.length {
     let total_words: u64 = block_count * word_count;
     let total_edges: u64 = edge_offsets[block_count] as u64;
     match total_words <= entry_bits.length && 0u64 < edge_sub_offsets.length && total_edges < edge_sub_offsets.length && edge_sub_offsets[0u64] == 0u32
@@ -1590,8 +1556,7 @@ machine sorted_unit_union_diff_loop(
         && use_len <= 1000000u64
         && out_len <= out.length
     ensures result.len <= out.length
-    terminates by exit_len - ei + (kill_len - ki) + (use_len - ui)
-{
+    terminates by exit_len - ei + (kill_len - ki) + (use_len - ui) {
     match ei < exit_len && ki < kill_len {
         true -> {
             let ev: u16 = exit_units[ei];
@@ -1773,8 +1738,7 @@ machine u16_strictly_ascending_loop(
     idx: u64
 ) -> bool
     requires len <= items.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         false -> true,
         true ->
@@ -1804,8 +1768,7 @@ public machine sorted_unit_union_diff(
         && exit_len <= 1000000u64
         && kill_len <= 1000000u64
         && use_len <= 1000000u64
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     match u16_strictly_ascending_loop(exit_units, exit_len, 0u64) && u16_strictly_ascending_loop(kills, kill_len, 0u64) && u16_strictly_ascending_loop(
             uses,
             use_len,
@@ -1826,8 +1789,7 @@ machine subs_strictly_ascending_loop(
     idx: u64
 ) -> bool
     requires sub_count <= subs.length && idx <= sub_count
-    terminates by sub_count - idx
-{
+    terminates by sub_count - idx {
     transition (idx < sub_count) {
         false -> true,
         true ->
@@ -1849,8 +1811,7 @@ machine incoming_arg_linear_loop(
     idx: u64
 ) -> u32
     requires sub_count <= subs.length && idx <= sub_count
-    terminates by sub_count - idx
-{
+    terminates by sub_count - idx {
     transition (idx < sub_count) {
         false -> destination,
         true -> {
@@ -1870,8 +1831,7 @@ machine incoming_arg_search_span(
     span: u64
 ) -> u32
     requires lo <= subs.length && span <= subs.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> destination,
         false -> {
@@ -1902,8 +1862,7 @@ public machine incoming_argument(
     sub_count: u64,
     destination: u32
 ) -> u32
-    requires sub_count <= subs.length
-{
+    requires sub_count <= subs.length {
     match sub_count == 0u64 {
         true -> destination,
         false ->

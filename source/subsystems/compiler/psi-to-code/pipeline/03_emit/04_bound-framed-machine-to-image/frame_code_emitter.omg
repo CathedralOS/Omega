@@ -97,8 +97,7 @@ public machine digests_equal_32(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> true,
             true ->
@@ -129,8 +128,7 @@ machine expected_probe_touches(
     frame_size_bytes: u64,
     interval_bytes: u64
 ) -> u64
-    requires interval_bytes >= 2u64
-{
+    requires interval_bytes >= 2u64 {
     match frame_size_bytes > interval_bytes {
         false -> 0u64,
         true -> {
@@ -184,8 +182,7 @@ machine append_x86_stack_adjust(
     subtract: bool
 ) -> CursorStep
     requires offset <= output.length
-    ensures result.next_offset <= output.length
-{
+    ensures result.next_offset <= output.length {
     match amount_bytes == 0u64 {
         true -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
         false ->
@@ -236,8 +233,7 @@ machine append_x86_gpr_slot_transfer(
     is_load: bool
 ) -> CursorStep
     requires offset <= output.length && reg_code < 16u8
-    ensures result.next_offset <= output.length
-{
+    ensures result.next_offset <= output.length {
     let rex_byte: u8 = 0x48u8 | ((reg_code >> 3u8) << 2u8);
     let opcode_byte: u8 = match is_load {
         true -> 0x8bu8,
@@ -309,8 +305,7 @@ machine slot_view_seen_before(
     index: u64
 ) -> bool
     requires limit <= slots.length && index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition index < limit {
         false -> false,
         true ->
@@ -328,8 +323,7 @@ machine validate_slots_canonical(
     previous_end: u64
 ) -> u8
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> FRAME_CODE_OK,
         true -> {
@@ -354,8 +348,7 @@ machine validate_x86_slot_views(
     slot_index: u64
 ) -> bool
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> true,
         true -> {
@@ -464,8 +457,7 @@ public machine encode_x86_frame_protocol(
     ) -> CursorStep
         requires offset <= output.length
         ensures result.next_offset <= output.length
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
             false -> {
@@ -499,8 +491,7 @@ public machine encode_x86_frame_protocol(
     ) -> CursorStep
         requires slot_index <= slots.length && offset <= output.length
         ensures result.next_offset <= output.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
             true -> {
@@ -529,8 +520,7 @@ public machine encode_x86_frame_protocol(
     ) -> CursorStep
         requires remaining_slots <= slots.length && offset <= output.length
         ensures result.next_offset <= output.length
-        terminates by remaining_slots
-    {
+        terminates by remaining_slots {
         transition remaining_slots > 0u64 {
             false -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
             true -> {
@@ -558,8 +548,7 @@ machine append_arm_word(
     word: u32
 ) -> CursorStep
     requires offset <= output.length
-    ensures result.next_offset >= offset && result.next_offset <= output.length
-{
+    ensures result.next_offset >= offset && result.next_offset <= output.length {
     match output.length >= 4u64 && offset <= output.length - 4u64 {
         false -> CursorStep { ok: false, next_offset: offset, next_steps: step_count },
         true -> {
@@ -585,8 +574,7 @@ machine append_arm_stack_adjust(
     subtract: bool
 ) -> CursorStep
     requires offset <= output.length
-    ensures result.next_offset <= output.length
-{
+    ensures result.next_offset <= output.length {
     let base_opcode: u32 = match subtract {
         true -> 0xd10003ffu32,
         false -> 0x910003ffu32
@@ -613,8 +601,7 @@ machine append_arm_stack_adjust(
     ) -> CursorStep
         requires offset <= output.length
         ensures result.next_offset <= output.length
-        terminates by remaining_pages
-    {
+        terminates by remaining_pages {
         transition remaining_pages == 0u64 {
             true -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
             false -> {
@@ -644,8 +631,7 @@ machine validate_arm_slot_views(
     slot_index: u64
 ) -> bool
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> true,
         true -> {
@@ -753,8 +739,7 @@ public machine encode_arm_frame_protocol(
     ) -> CursorStep
         requires offset <= output.length && interval_bytes > 0u64
         ensures result.next_offset <= output.length
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
             false -> {
@@ -787,8 +772,7 @@ public machine encode_arm_frame_protocol(
     ) -> CursorStep
         requires slot_index <= slots.length && offset <= output.length
         ensures result.next_offset <= output.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
             true -> {
@@ -850,8 +834,7 @@ public machine encode_arm_frame_protocol(
     ) -> CursorStep
         requires slot_index <= slots.length && offset <= output.length
         ensures result.next_offset <= output.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> CursorStep { ok: true, next_offset: offset, next_steps: step_count },
             true -> {
@@ -913,8 +896,7 @@ public machine encode_x86_integer_constant(
     output: @mutable [u8],
     offset: u64
 ) -> EncodedScalarResult
-    requires offset <= output.length
-{
+    requires offset <= output.length {
     match !digests_equal_32(model_identity, canonical_model_identity) {
         true -> EncodedScalarResult { error: FRAME_CODE_ERR_MODEL_MISMATCH, byte_count: 0u64 },
         false -> {
@@ -981,8 +963,7 @@ public machine encode_arm_integer_constant(
     output: @mutable [u8],
     offset: u64
 ) -> EncodedScalarResult
-    requires offset <= output.length
-{
+    requires offset <= output.length {
     match !digests_equal_32(model_identity, canonical_model_identity) {
         true -> EncodedScalarResult { error: FRAME_CODE_ERR_MODEL_MISMATCH, byte_count: 0u64 },
         false -> {
@@ -1021,8 +1002,7 @@ public machine encode_arm_integer_constant(
     ) -> CursorStep
         requires current_offset <= output.length && chunk_index >= 1u64 && chunk_index <= 4u64
         ensures result.next_offset <= output.length
-        terminates by 4u64 - chunk_index
-    {
+        terminates by 4u64 - chunk_index {
         transition chunk_index < 4u64 {
             false -> CursorStep { ok: true, next_offset: current_offset, next_steps: 0u64 },
             true -> {

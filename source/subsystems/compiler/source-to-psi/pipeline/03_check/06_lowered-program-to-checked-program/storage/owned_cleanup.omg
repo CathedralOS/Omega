@@ -62,8 +62,7 @@ machine any_invoke_owned_loop(
 ) -> bool
     requires action_count <= actions.length
     requires index <= action_count
-    terminates by action_count - index
-{
+    terminates by action_count - index {
     match index < action_count {
         false -> false,
         true ->
@@ -82,8 +81,7 @@ machine find_type_target_scan_loop(
 ) -> u64
     requires type_count <= types.length
     requires index <= type_count
-    terminates by type_count - index
-{
+    terminates by type_count - index {
     match index < type_count {
         false -> type_count,
         true ->
@@ -99,8 +97,7 @@ machine find_type_target(
     type_count: u64,
     type_id: u64
 ) -> u64
-    requires type_count <= types.length
-{
+    requires type_count <= types.length {
     let dense_hit: bool = match type_id > 0u64 && type_id <= type_count {
         true -> types[type_id - 1u64].type_id == type_id,
         false -> false
@@ -119,8 +116,7 @@ machine find_machine_meta_scan_loop(
 ) -> u64
     requires machine_count <= machines.length
     requires index <= machine_count
-    terminates by machine_count - index
-{
+    terminates by machine_count - index {
     match index < machine_count {
         false -> machine_count,
         true ->
@@ -136,8 +132,7 @@ machine find_machine_meta(
     machine_count: u64,
     machine_id: u64
 ) -> u64
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     let dense_hit: bool = match machine_id > 0u64 && machine_id <= machine_count {
         true -> machines[machine_id - 1u64].id == machine_id,
         false -> false
@@ -160,8 +155,7 @@ machine count_existing_site_loop(
     requires site_count <= existing_sites.length
     requires index <= site_count
     requires hits <= index
-    terminates by site_count - index
-{
+    terminates by site_count - index {
     match index < site_count {
         false -> hits,
         true -> {
@@ -185,8 +179,7 @@ machine already_materialized_site_loop(
 ) -> bool
     requires written <= out_rows.length
     requires index <= written
-    terminates by written - index
-{
+    terminates by written - index {
     match index < written {
         false -> false,
         true -> {
@@ -218,8 +211,7 @@ machine materialize_actions_loop(
     requires site_count <= existing_sites.length
     requires index <= action_count
     requires written <= out_rows.length
-    terminates by action_count - index
-{
+    terminates by action_count - index {
     match index < action_count {
         false -> MaterializeCleanupsOut { status: CLEANUP_OK, materialized_count: written },
         true -> {
@@ -361,8 +353,7 @@ public machine materialize_owned_cleanups(
     requires action_count <= actions.length
     requires type_count <= types.length
     requires machine_count <= machines.length
-    requires site_count <= existing_sites.length
-{
+    requires site_count <= existing_sites.length {
     match any_invoke_owned_loop(actions, action_count, 0u64) {
         false -> MaterializeCleanupsOut { status: CLEANUP_OK, materialized_count: 0u64 },
         true -> materialize_actions_loop(actions, action_count, types, type_count, machines, machine_count, existing_sites, site_count, 0u64, out_rows, 0u64)

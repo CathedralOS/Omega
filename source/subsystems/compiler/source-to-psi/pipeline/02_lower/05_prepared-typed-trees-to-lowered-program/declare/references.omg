@@ -103,8 +103,7 @@ machine keys_is_sorted_loop(
     idx: u64
 ) -> bool
     requires len <= keys.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false ->
@@ -121,8 +120,7 @@ machine keys_sift_down(
     heap_len: u64
 )
     requires heap_len <= keys.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -158,8 +156,7 @@ machine keys_heapify_loop(
     len: u64
 )
     requires len <= keys.length && idx <= len
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -175,8 +172,7 @@ machine keys_extract_loop(
     end: u64
 )
     requires end <= keys.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -195,8 +191,7 @@ machine sort_keys_step(
     count: u64,
     _idx: u64
 ) -> u64
-    requires _idx <= count
-{
+    requires _idx <= count {
     let len: u64 = match count <= keys.length {
         true -> count,
         false -> keys.length
@@ -218,8 +213,7 @@ machine dedup_keys_step(
     write_idx: u64
 ) -> u64
     requires read_idx <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx == count {
         true -> write_idx,
         false ->
@@ -258,8 +252,7 @@ machine collect_lowered_step(
     mask: u64
 ) -> CollectLoweredOut
     requires idx <= symbols.length
-    terminates by symbols.length - idx
-{
+    terminates by symbols.length - idx {
     match idx == symbols.length {
         true -> CollectLoweredOut { ok: true, count: count, mask: mask },
         false -> {
@@ -312,8 +305,7 @@ machine binary_search_key_step(
     hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> count,
         false -> {
@@ -366,8 +358,7 @@ machine rows_is_sorted_loop(
     idx: u64
 ) -> bool
     requires len <= rows.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false ->
@@ -384,8 +375,7 @@ machine rows_sift_down(
     heap_len: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -421,8 +411,7 @@ machine rows_heapify_loop(
     len: u64
 )
     requires len <= rows.length && idx <= len
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -438,8 +427,7 @@ machine rows_extract_loop(
     end: u64
 )
     requires end <= rows.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -458,8 +446,7 @@ machine sort_rows_step(
     count: u64,
     _idx: u64
 ) -> u64
-    requires _idx <= count
-{
+    requires _idx <= count {
     let len: u64 = match count <= rows.length {
         true -> count,
         false -> rows.length
@@ -481,8 +468,7 @@ machine dedup_rows_step(
     write_idx: u64
 ) -> u64
     requires read_idx <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx == count {
         true -> write_idx,
         false ->
@@ -528,8 +514,7 @@ machine partition_point_rows_step(
     hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> lo,
         false -> {
@@ -556,8 +541,7 @@ machine any_outside_run_step(
     idx: u64
 ) -> bool
     requires idx <= row_count
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     match idx == row_count {
         true -> false,
         false ->
@@ -604,8 +588,7 @@ machine collect_valid_targets_step(
     mask: u64
 ) -> CollectLoweredOut
     requires idx <= targets.length
-    terminates by targets.length - idx
-{
+    terminates by targets.length - idx {
     match idx == targets.length {
         true -> CollectLoweredOut { ok: true, count: count, mask: mask },
         false -> {
@@ -633,8 +616,7 @@ machine zero_found_slice(
 )
     requires count <= found.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -655,8 +637,7 @@ machine scan_unit_refs_step(
     found: @mutable [bool]
 ) -> u64
     requires offset <= ref_count
-    terminates by ref_count - offset
-{
+    terminates by ref_count - offset {
     match offset == ref_count {
         true -> ref_count,
         false -> {
@@ -697,8 +678,7 @@ machine scan_units_step(
     scanned: u64
 ) -> u64
     requires idx <= units.length
-    terminates by units.length - idx
-{
+    terminates by units.length - idx {
     match idx == units.length {
         true -> scanned,
         false -> {
@@ -728,8 +708,7 @@ machine collect_hits_step(
     written: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> written,
         false -> {

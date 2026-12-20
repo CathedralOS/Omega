@@ -50,8 +50,7 @@ machine mps_clear_flags_slice(
 )
     requires n <= flags.length && i <= n
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             flags[i] = false;
@@ -68,8 +67,7 @@ machine mps_scopes_strictly_sorted_slice(
 ) -> bool
     requires scope_count <= scopes.length && scope_index <= scope_count
     reaches none
-    terminates by scope_count - scope_index
-{
+    terminates by scope_count - scope_index {
     transition scope_index < scope_count {
         false -> true,
         true -> {
@@ -98,8 +96,7 @@ machine mps_bsearch_scope_slice(
     requires span <= scope_count - low
     ensures result <= scope_count
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> scope_count,
         true -> {
@@ -141,8 +138,7 @@ machine mps_find_scope_linear_slice(
     requires scope_count <= scopes.length && scope_index <= scope_count
     ensures result <= scope_count
     reaches none
-    terminates by scope_count - scope_index
-{
+    terminates by scope_count - scope_index {
     transition scope_index < scope_count {
         true -> {
             transition scopes[scope_index].scope_symbol == scope_symbol {
@@ -162,8 +158,7 @@ machine mps_lookup_scope_index_slice(
 ) -> u64
     requires scope_count <= scopes.length
     ensures result <= scope_count
-    reaches none
-{
+    reaches none {
     transition scopes_sorted {
         true -> {
             let direct_index: u64 = scope_symbol as u64;
@@ -190,8 +185,7 @@ machine mps_find_param_in_slice(
     requires param_index <= param_end && param_end <= params.length
     ensures result >= param_index, result <= param_end
     reaches none
-    terminates by param_end - param_index
-{
+    terminates by param_end - param_index {
     transition param_index < param_end {
         true -> {
             transition params[param_index].symbol == target_symbol {
@@ -211,8 +205,7 @@ machine mps_slice_contains_name_id(
 ) -> bool
     requires param_index <= param_end && param_end <= params.length
     reaches none
-    terminates by param_end - param_index
-{
+    terminates by param_end - param_index {
     transition param_index < param_end {
         true -> {
             transition params[param_index].name_id == target_name_id {
@@ -237,8 +230,7 @@ machine mps_nearer_scopes_shadow_name_slice(
     requires scope_count <= scopes.length && param_count <= params.length
     requires visited_count <= visited_scopes.length && visited_cursor <= visited_count
     reaches none
-    terminates by visited_count - visited_cursor
-{
+    terminates by visited_count - visited_cursor {
     transition visited_cursor < visited_count {
         false -> false,
         true -> {
@@ -311,8 +303,7 @@ machine mps_walk_scopes_slice(
     requires param_count <= params.length
     requires visited_depth <= scope_count
     reaches none
-    terminates by scope_count - visited_depth
-{
+    terminates by scope_count - visited_depth {
     transition visited_depth < scope_count {
         false -> MachineContractLookup { found: false, contract_id: 0u32 },
         true -> {
@@ -395,8 +386,7 @@ public machine mps_lookup_machine_parameter_contract_slices(
     machine_scope_sym: u32,
     target_sym: u32
 ) -> MachineContractLookup
-    reaches none
-{
+    reaches none {
     transition scope_count <= scopes.length && scope_count <= visited_flags.length && scope_count <= visited_scopes.length && scope_count <= 4294967295u64
             && param_count <= params.length {
         false -> MachineContractLookup { found: false, contract_id: 0u32 },
@@ -414,8 +404,7 @@ public machine mps_lookup_machine_parameter_contract(
     machine_scope_sym: u32,
     target_sym: u32
 ) -> MachineContractLookup
-    reaches none
-{
+    reaches none {
     scratch.nearer_len = 0u64;
     scratch.visited_len = 0u64;
     mutable visited_flags: [bool; 64] = zero_value::<[bool; 64]>();

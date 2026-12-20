@@ -12,8 +12,7 @@ public data DirtyRangeState [copy] {
 
 public machine dirty_range_init(
 ) -> DirtyRangeState
-    reaches none
-{
+    reaches none {
     DirtyRangeState { len: 0u64, dirty_end: 0u64 }
 }
 
@@ -21,8 +20,7 @@ public machine dirty_range_mark(
     state: @mutable DirtyRangeState,
     end_offset: u64
 )
-    reaches none
-{
+    reaches none {
     match end_offset > state.dirty_end {
         true -> {
             state.dirty_end = end_offset;
@@ -45,8 +43,7 @@ public machine dirty_range_write_bytes(
     offset: u64,
     source: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match source.length <= buffer.length && offset <= buffer.length - source.length {
         false -> false,
         true -> {
@@ -64,8 +61,7 @@ public machine dirty_range_write_bytes(
     )
         requires source_index <= src.length && dst_pos <= dst.length
         reaches none
-        terminates by src.length - source_index
-    {
+        terminates by src.length - source_index {
         transition source_index < src.length && dst_pos < dst.length {
             true -> {
                 dst[dst_pos] = src[source_index];
@@ -84,8 +80,7 @@ public machine dirty_range_reset(
     buffer: @mutable [u8]
 ) -> u64
     ensures result <= buffer.length
-    reaches none
-{
+    reaches none {
     let limit: u64 = match
     state.dirty_end <= buffer.length {
         true -> state.dirty_end, false -> buffer.length
@@ -103,8 +98,7 @@ public machine dirty_range_reset(
     )
         requires offset <= end_offset && end_offset <= dst.length
         reaches none
-        terminates by end_offset - offset
-    {
+        terminates by end_offset - offset {
         transition end_offset >= 8u64 && offset <= end_offset - 8u64 {
             true -> {
                 dst[offset] = 0u8;
@@ -128,8 +122,7 @@ public machine dirty_range_reset(
     )
         requires offset <= end_offset && end_offset <= dst.length
         reaches none
-        terminates by end_offset - offset
-    {
+        terminates by end_offset - offset {
         transition offset < end_offset {
             true -> {
                 dst[offset] = 0u8;

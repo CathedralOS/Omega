@@ -8,16 +8,14 @@ public trait PrivateEntryOriginTests {
 public data PrivateEntryOriginTestFn = machine() crashes? Trap;
 
 public machine run_private_entry_origin_test<const Test: PrivateEntryOriginTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_in_place_merge_and_verify_installed_entry()
     satisfies PrivateEntryOriginTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two sorted rows for identity 100 complement each other's optional fields,
     // plus one ordinary callback for identity 200.
     mutable rows: [|peo|::EntryOriginRow; 3] = [
@@ -142,8 +139,7 @@ public machine test_in_place_merge_and_verify_installed_entry()
 
 public machine test_recipe_conflict_detection()
     satisfies PrivateEntryOriginTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|peo|::EntryOriginRow; 2] = [
         |peo|::EntryOriginRow {
             identity: 55u64,
@@ -186,8 +182,7 @@ public machine test_recipe_conflict_detection()
 
 public machine test_fail_closed_private_entry_origin()
     satisfies PrivateEntryOriginTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |peo|::EntryOriginRow = |peo|::EntryOriginRow {
         identity: 10u64,
         entry_hash: 1u64,
@@ -333,8 +328,7 @@ public machine test_fail_closed_private_entry_origin()
 
 public machine test_unique_scope_lookup_soa()
     satisfies PrivateEntryOriginTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s_machines: [u64; 5] = [1u64, 2u64, 2u64, 4u64, 7u64];
     let s_ops: [u64; 5] = [10u64, 20u64, 20u64, 5u64, 9u64];
     let sorted: bool = |peo|::scope_keys_sorted(@s_machines[..], @s_ops[..]);

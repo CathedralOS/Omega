@@ -10,8 +10,7 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 machine linux_posix_encode_open_options(
     filesystem: @mutable |adapter|::PosixFilesystem
 )
-    satisfies |raw_fs|::PosixFilesystemTarget::encode_open_options
-{
+    satisfies |raw_fs|::PosixFilesystemTarget::encode_open_options {
     filesystem.open_writable = |adapter|::posix_flag_bit(filesystem.open_options.write) | |adapter|::posix_flag_bit(filesystem.open_options.append);
     filesystem.open_readable = |adapter|::posix_flag_bit(filesystem.open_options.read);
     filesystem.open_creating = |adapter|::posix_flag_bit(filesystem.open_options.create) | |adapter|::posix_flag_bit(filesystem.open_options.create_new);
@@ -53,8 +52,7 @@ machine linux_posix_decode_metadata_fields(
         atime: i64,
         ctime: i64
     ) -> |filesystem|::MetadataResult
-        requires block_count >= 0 && block_size >= 0
-    {
+        requires block_count >= 0 && block_size >= 0 {
         // Linux stat has reserved words where Darwin stores a birth timestamp.
         let details: |filesystem|::PosixMetadata = |filesystem|::PosixMetadata {
             mode: mode,
@@ -100,15 +98,13 @@ machine linux_posix_metadata_no_follow_flag(
 
 machine linux_posix_directory_type_offset(
 ) -> u64 satisfies |raw_fs|::PosixFilesystemTarget::directory_type_offset
-    ensures result >= 18 && result <= 20
-{
+    ensures result >= 18 && result <= 20 {
     18
 }
 
 machine linux_posix_directory_name_offset(
 ) -> u64 satisfies |raw_fs|::PosixFilesystemTarget::directory_name_offset
-    ensures result >= 19 && result <= 21
-{
+    ensures result >= 19 && result <= 21 {
     19
 }
 

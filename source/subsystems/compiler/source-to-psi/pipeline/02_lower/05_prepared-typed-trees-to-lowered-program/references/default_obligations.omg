@@ -93,8 +93,7 @@ machine path_contains_referent_step(
     offset: u64
 ) -> bool
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> false,
         false ->
@@ -117,8 +116,7 @@ machine copy_segments_step(
     dst: @mutable [|re|::PathSegment]
 ) -> u64
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> count,
         false -> {
@@ -181,8 +179,7 @@ machine find_child_place_step(
     idx: u64
 ) -> u64
     requires idx <= places.length
-    terminates by places.length - idx
-{
+    terminates by places.length - idx {
     match idx == places.length {
         true -> places.length,
         false ->
@@ -204,8 +201,7 @@ machine resolve_interned_place_step(
     cur_place: u64
 ) -> u64
     requires offset <= seg_count
-    terminates by seg_count - offset
-{
+    terminates by seg_count - offset {
     match offset == seg_count {
         true -> cur_place,
         false ->
@@ -230,8 +226,7 @@ machine clear_bool_slice_step(
 )
     requires limit <= dst.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx == limit {
         true -> {},
         false -> {
@@ -249,8 +244,7 @@ machine mark_existing_contents_step(
 )
     requires idx <= values.length
     requires place_limit <= contents_present.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx == values.length {
         true -> {},
         false -> {
@@ -341,8 +335,7 @@ machine collect_extra_clauses_step(
     extra_clause_count: u64
 ) -> u64
     requires offset <= clause_count
-    terminates by clause_count - offset
-{
+    terminates by clause_count - offset {
     match offset == clause_count {
         true -> extra_clause_count,
         false -> {
@@ -391,8 +384,7 @@ machine collect_extra_reads_step(
     extra_read_count: u64
 ) -> ReadBackingsOut
     requires offset <= backing_count
-    terminates by backing_count - offset
-{
+    terminates by backing_count - offset {
     match offset == backing_count {
         true -> ReadBackingsOut {
                 ok: true,
@@ -504,8 +496,7 @@ machine push_data_domain_obligations_step(
     ob_count: u64
 ) -> PushObsOut
     requires clause_idx <= clause_count
-    terminates by clause_count - clause_idx
-{
+    terminates by clause_count - clause_idx {
     match clause_idx == clause_count {
         true -> PushObsOut { ok: true, ob_count: ob_count },
         false ->
@@ -552,8 +543,7 @@ machine install_block_ops_defaults_step(
     contents_present: @mutable [bool]
 ) -> DefaultsLoopOut
     requires pos <= op_count
-    terminates by op_count - pos
-{
+    terminates by op_count - pos {
     match pos == op_count {
         true ->
             DefaultsLoopOut {
@@ -708,8 +698,7 @@ machine install_blocks_defaults_step(
     requires block_idx <=
     blocks.length
     terminates by
-    blocks.length - block_idx
-{
+    blocks.length - block_idx {
     match block_idx == blocks.length {
         true ->
             DefaultsLoopOut {

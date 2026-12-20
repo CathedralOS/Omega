@@ -61,8 +61,7 @@ machine retain_names(
     slot: u64
 ) -> bool
     requires slot <= host.catalog.names.length
-    terminates by host.catalog.names.length - slot
-{
+    terminates by host.catalog.names.length - slot {
     transition {
         slot == host.catalog.count -> true,
         slot >= host.catalog.names.length || slot >= host.catalog.services.length -> false,
@@ -82,8 +81,7 @@ machine retain_name(
     span: |prefix|::IdentitySlot,
     slot: u64
 ) -> bool
-    requires slot < host.catalog.names.length
-{
+    requires slot < host.catalog.names.length {
     let start: u64 = host.service_bytes;
     transition {
         span.start >= span.end || span.end > semantic.length -> false,
@@ -120,8 +118,7 @@ machine pair(
     committed: u64
 ) -> bool
     requires index <= calls.length
-    terminates by calls.length - index
-{
+    terminates by calls.length - index {
     transition index == calls.length {
         true -> prepared == committed,
         false -> {
@@ -197,8 +194,7 @@ machine preparation(
     found: |tickets|::Site
 ) -> |tickets|::Site
     requires index <= calls.length
-    terminates by calls.length - index
-{
+    terminates by calls.length - index {
     transition index == calls.length {
         true -> found,
         false -> {

@@ -8,8 +8,7 @@ public trait PsiSemanticsOperationCohortsTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine expect(
 
 public machine structural_effect_cohort_and_multiplicity_test()
     satisfies PsiSemanticsOperationCohortsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|se|::StructuralEffectRow; 12];
     rows[0u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_BORROW_AT).row;
     rows[1u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_ESTABLISH_REFERENCE).row;
@@ -76,8 +74,7 @@ public machine structural_effect_cohort_and_multiplicity_test()
 
 public machine descriptor_coordinate_equality_test()
     satisfies PsiSemanticsOperationCohortsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable segs: [|se|::StructuralPathSeg; 5];
     segs[0u64] = |se|::StructuralPathSeg {
         kind: |se|::SEG_FIELD,

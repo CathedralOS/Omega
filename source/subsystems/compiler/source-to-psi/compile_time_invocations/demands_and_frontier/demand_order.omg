@@ -75,8 +75,7 @@ public data NeedSliceBounds [copy] {
 
 public machine demand_order_header_empty(
 ) -> DemandOrderHeader
-    reaches none
-{
+    reaches none {
     DemandOrderHeader {
         value_count: 0u64,
         need_edge_count: 0u64,
@@ -88,8 +87,7 @@ public machine demand_order_header_empty(
 
 public machine demand_order_empty(
 ) -> DemandOrderState
-    reaches none
-{
+    reaches none {
     DemandOrderState { value_count: 0u64, .. }
 }
 
@@ -97,8 +95,7 @@ machine holder_binding_less(
     left: HolderBinding,
     right: HolderBinding
 ) -> bool
-    reaches none
-{
+    reaches none {
     match |demand_types|::symbol_key_equals(left.symbol, right.symbol) {
         true -> left.value_index < right.value_index,
         false -> |demand_types|::symbol_key_less(left.symbol, right.symbol)
@@ -109,8 +106,7 @@ machine holder_binding_equals(
     left: HolderBinding,
     right: HolderBinding
 ) -> bool
-    reaches none
-{
+    reaches none {
     |demand_types|::symbol_key_equals(left.symbol, right.symbol) && left.value_index == right.value_index
 }
 
@@ -120,8 +116,7 @@ machine sort_and_deduplicate_holder_bindings(
 ) -> u64
     reaches none
     requires binding_count <= bindings.length
-    ensures result <= binding_count
-{
+    ensures result <= binding_count {
     match binding_count <= 1u64 {
         true -> binding_count,
         false -> {
@@ -143,8 +138,7 @@ machine sort_and_deduplicate_holder_bindings(
     ) -> bool
         reaches none
         requires count <= buf.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count {
             true -> true,
             false ->
@@ -162,8 +156,7 @@ machine sort_and_deduplicate_holder_bindings(
     )
         reaches none
         requires heap_size <= bindings.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -200,8 +193,7 @@ machine sort_and_deduplicate_holder_bindings(
     )
         reaches none
         requires binding_count <= bindings.length && remaining_roots <= binding_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             true -> {
                 let parent_index: u64 = remaining_roots - 1u64;
@@ -218,8 +210,7 @@ machine sort_and_deduplicate_holder_bindings(
     )
         reaches none
         requires heap_size <= bindings.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -245,8 +236,7 @@ machine sort_and_deduplicate_holder_bindings(
         requires write_count <= read_index
         requires read_index <= binding_count
         ensures result <= binding_count
-        terminates by binding_count - read_index
-    {
+        terminates by binding_count - read_index {
         transition read_index < binding_count {
             false -> write_count,
             true -> {
@@ -271,8 +261,7 @@ machine find_holder_partition_point(
 ) -> u64
     reaches none
     requires binding_count <= bindings.length
-    ensures result <= binding_count
-{
+    ensures result <= binding_count {
     search_range(bindings, 0u64, binding_count, target_symbol)
 
     machine search_range(
@@ -285,8 +274,7 @@ machine find_holder_partition_point(
         requires high_index <= bindings.length
         requires low_index <= high_index
         ensures result <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             false -> low_index,
             true -> {
@@ -322,8 +310,7 @@ machine sort_u32_range(
 )
     reaches none
     requires range_start <= range_end
-    requires range_end <= values.length
-{
+    requires range_end <= values.length {
     let len: u64 = range_end - range_start;
     let sub: @mutable [u32] = @mutable values[range_start..range_end];
     match len > 1u64 && len <= sub.length && !is_sorted(sub, len, 1u64) {
@@ -341,8 +328,7 @@ machine sort_u32_range(
     ) -> bool
         reaches none
         requires count <= buf.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count {
             true -> true,
             false ->
@@ -360,8 +346,7 @@ machine sort_u32_range(
     )
         reaches none
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -398,8 +383,7 @@ machine sort_u32_range(
     )
         reaches none
         requires value_count <= values.length && remaining_roots <= value_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             true -> {
                 let parent_index: u64 = remaining_roots - 1u64;
@@ -416,8 +400,7 @@ machine sort_u32_range(
     )
         reaches none
         requires heap_size <= values.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -441,8 +424,7 @@ machine sort_and_deduplicate_u32_range(
     requires range_start <= range_end
     requires range_end <= values.length
     ensures result >= range_start
-    ensures result <= range_end
-{
+    ensures result <= range_end {
     match range_end - range_start <= 1u64 {
         true -> range_end,
         false -> {
@@ -464,8 +446,7 @@ machine sort_and_deduplicate_u32_range(
         requires read_index <= range_end
         ensures result >= write_index
         ensures result <= range_end
-        terminates by range_end - read_index
-    {
+        terminates by range_end - read_index {
         transition read_index < range_end {
             false -> write_index,
             true -> {
@@ -489,8 +470,7 @@ machine edge_is_suppressed(
     target_index: u32,
     holder_symbol: |demand_types|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(suppressed_edges, 0u64, reader_index, target_index, holder_symbol)
 
     machine scan(
@@ -502,8 +482,7 @@ machine edge_is_suppressed(
     ) -> bool
         reaches none
         requires entry_index <= suppressed_edges.length
-        terminates by suppressed_edges.length - entry_index
-    {
+        terminates by suppressed_edges.length - entry_index {
         transition entry_index < suppressed_edges.length {
             false -> false,
             true -> {
@@ -553,8 +532,7 @@ machine zero_u32_prefix(
 )
     reaches none
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -586,8 +564,7 @@ public machine demand_order_build_slices(
     waits_for_itself: @[bool],
     suppressed_edges: @[EdgePolicyPair]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let value_count: u64 = waits_for_itself.length;
     let needs_cap: u64 = needs.length;
     let readers_cap: u64 = readers.length;
@@ -684,8 +661,7 @@ public machine demand_order_build_slices(
         requires holder_end <= holder_symbols.length
         requires binding_count <= held_bindings.length
         ensures result.binding_count <= held_bindings.length
-        terminates by holder_end - holder_offset
-    {
+        terminates by holder_end - holder_offset {
         transition holder_offset < holder_end {
             false -> HolderCollectionOutcome { status: ORDER_STATUS_OK, binding_count: binding_count },
             true ->
@@ -719,8 +695,7 @@ public machine demand_order_build_slices(
         requires value_index <= value_count
         requires binding_count <= held_bindings.length
         ensures result.binding_count <= held_bindings.length
-        terminates by value_count - value_index
-    {
+        terminates by value_count - value_index {
         transition value_index < value_count {
             false -> HolderCollectionOutcome { status: ORDER_STATUS_OK, binding_count: binding_count },
             true -> {
@@ -767,8 +742,7 @@ public machine demand_order_build_slices(
         requires scan_index <= held_count
         requires edge_count <= needs.length
         ensures result.edge_count <= needs.length
-        terminates by held_count - scan_index
-    {
+        terminates by held_count - scan_index {
         transition scan_index < held_count {
             false -> NeedBuildOutcome { status: ORDER_STATUS_OK, edge_count: edge_count },
             true -> {
@@ -845,8 +819,7 @@ public machine demand_order_build_slices(
         requires held_count <= held_bindings.length
         requires edge_count <= needs.length
         ensures result.edge_count <= needs.length
-        terminates by read_end - read_offset
-    {
+        terminates by read_end - read_offset {
         transition read_offset < read_end {
             false -> NeedBuildOutcome { status: ORDER_STATUS_OK, edge_count: edge_count },
             true -> {
@@ -913,8 +886,7 @@ public machine demand_order_build_slices(
         reaches none
         requires edge_offset <= edge_end
         requires edge_end <= needs.length
-        terminates by edge_end - edge_offset
-    {
+        terminates by edge_end - edge_offset {
         transition edge_offset < edge_end {
             false -> {},
             true -> {
@@ -953,8 +925,7 @@ public machine demand_order_build_slices(
         requires held_count <= held_bindings.length
         requires edge_count <= needs.length
         ensures result.edge_count <= needs.length
-        terminates by value_count - reader_index
-    {
+        terminates by value_count - reader_index {
         transition reader_index < value_count {
             false -> NeedBuildOutcome { status: ORDER_STATUS_OK, edge_count: edge_count },
             true ->
@@ -1030,8 +1001,7 @@ public machine demand_order_build_slices(
         requires value_index <= value_count
         requires running_total <= readers_cap
         ensures result.total <= readers_cap
-        terminates by value_count - value_index
-    {
+        terminates by value_count - value_index {
         transition value_index < value_count {
             false -> ReaderStartsOutcome { overflow: false, total: running_total },
             true ->
@@ -1060,8 +1030,7 @@ public machine demand_order_build_slices(
         requires value_count < reader_starts.length
         requires value_count <= next_reader_cursors.length
         requires value_index <= value_count
-        terminates by value_count - value_index
-    {
+        terminates by value_count - value_index {
         transition value_index < value_count {
             false -> {},
             true -> {
@@ -1083,8 +1052,7 @@ public machine demand_order_build_slices(
         requires value_index <= 4294967294u64
         requires edge_offset <= edge_end
         requires edge_end <= needs.length
-        terminates by edge_end - edge_offset
-    {
+        terminates by edge_end - edge_offset {
         transition edge_offset < edge_end {
             false -> {},
             true -> {
@@ -1123,8 +1091,7 @@ public machine demand_order_build_slices(
         requires value_count <= waiting_for.length
         requires value_count <= settled.length
         requires value_index <= value_count
-        terminates by value_count - value_index
-    {
+        terminates by value_count - value_index {
         transition value_index < value_count {
             false -> {},
             true -> {
@@ -1159,8 +1126,7 @@ public machine demand_order_build_slices(
         requires value_index <= value_count
         requires ready_count <= value_index
         ensures result <= value_count
-        terminates by value_count - value_index
-    {
+        terminates by value_count - value_index {
         transition value_index < value_count {
             false -> ready_count,
             true ->
@@ -1185,8 +1151,7 @@ public machine demand_order_build(
     waits_for_itself: @[bool],
     suppressed_edges: @[EdgePolicyPair]
 ) -> u8
-    reaches none
-{
+    reaches none {
     mutable header: DemandOrderHeader = demand_order_header_empty();
     mutable scratch: OrderBuildScratch = OrderBuildScratch { .. };
     let status: u8 = demand_order_build_slices(
@@ -1221,8 +1186,7 @@ public machine demand_order_needs_bounds_slices(
     need_starts: @[u32],
     value_index: u64
 ) -> NeedSliceBounds
-    reaches none
-{
+    reaches none {
     match value_index < header.value_count && value_index + 1u64 < need_starts.length {
         false -> NeedSliceBounds { start_offset: 0u64, end_offset: 0u64 },
         true -> NeedSliceBounds {
@@ -1236,8 +1200,7 @@ public machine demand_order_needs_bounds(
     order: @DemandOrderState,
     value_index: u64
 ) -> NeedSliceBounds
-    reaches none
-{
+    reaches none {
     let header: DemandOrderHeader = DemandOrderHeader {
         value_count: order.value_count,
         need_edge_count: order.need_edge_count,
@@ -1261,8 +1224,7 @@ machine find_first_unsettled_value_slice(
     reaches none
     requires value_count <= settled.length
     requires value_index <= value_count
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     transition value_index < value_count {
         false -> OptionalValueIndex { found: false, value_index: 0u64 },
         true ->
@@ -1285,8 +1247,7 @@ machine select_unsettled_need_slice(
     reaches none
     requires value_count <= settled.length
     requires value_count < need_starts.length
-    requires current_value < value_count
-{
+    requires current_value < value_count {
     let row_start: u64 = need_starts[current_value] as u64;
     let row_end: u64 = need_starts[current_value + 1u64] as u64;
     match row_start <= row_end && row_end <= needs.length {
@@ -1308,8 +1269,7 @@ machine select_unsettled_need_slice(
         requires value_count <= settled.length
         requires edge_offset <= edge_end
         requires edge_end <= needs.length
-        terminates by edge_end - edge_offset
-    {
+        terminates by edge_end - edge_offset {
         transition edge_offset < edge_end {
             false -> OptionalValueIndex { found: found_first, value_index: first_unsettled },
             true -> {
@@ -1349,8 +1309,7 @@ public machine demand_order_extract_cycle_slices(
     walk_path_scratch: @mutable [u32],
     output_cycle: @mutable [u32]
 ) -> RoundOutcome
-    reaches none
-{
+    reaches none {
     let value_count: u64 = header.value_count;
     let caps_ok: bool = value_count <= 4294967294u64 && value_count <= settled.length && value_count < need_starts.length && value_count <= visit_steps_plus_one_scratch.length
         && value_count <= walk_path_scratch.length;
@@ -1420,8 +1379,7 @@ public machine demand_order_extract_cycle_slices(
         requires value_count <= walk_path.length
         requires path_length <= value_count
         ensures result.path_length <= value_count
-        terminates by value_count - path_length
-    {
+        terminates by value_count - path_length {
         match current_value < value_count {
             false -> CycleWalkResult {
                     repeated_found: false,
@@ -1485,8 +1443,7 @@ public machine demand_order_extract_cycle_slices(
         requires best_offset < cycle_length
         requires candidate_offset <= cycle_length
         ensures result < cycle_length
-        terminates by cycle_length - candidate_offset
-    {
+        terminates by cycle_length - candidate_offset {
         transition candidate_offset < cycle_length {
             false -> best_offset,
             true -> {
@@ -1515,8 +1472,7 @@ public machine demand_order_extract_cycle_slices(
         requires cycle_length <= walk_path.length - cycle_start
         requires rotation_offset < cycle_length
         requires output_index <= cycle_length
-        terminates by cycle_length - output_index
-    {
+        terminates by cycle_length - output_index {
         transition output_index < cycle_length {
             false -> output_index,
             true ->
@@ -1541,8 +1497,7 @@ public machine demand_order_extract_cycle(
     order: @DemandOrderState,
     output_cycle: @mutable [u32]
 ) -> RoundOutcome
-    reaches none
-{
+    reaches none {
     let header: DemandOrderHeader = DemandOrderHeader {
         value_count: order.value_count,
         need_edge_count: order.need_edge_count,
@@ -1573,8 +1528,7 @@ public machine demand_order_next_round_slices(
     walk_path_scratch: @mutable [u32],
     output_positions: @mutable [u32]
 ) -> RoundOutcome
-    reaches none
-{
+    reaches none {
     match header.unsettled_count == 0u64 {
         true -> RoundOutcome { kind: ROUND_KIND_FINISHED, item_count: 0u64 },
         false ->
@@ -1604,8 +1558,7 @@ public machine demand_order_next_round_slices(
         requires ready_count <= ready.length
         requires entry_index <= ready_count
         ensures result <= output_positions.length
-        terminates by ready_count - entry_index
-    {
+        terminates by ready_count - entry_index {
         transition entry_index < ready_count {
             false ->
                 match entry_index <= output_positions.length {
@@ -1629,8 +1582,7 @@ public machine demand_order_next_round(
     order: @mutable DemandOrderState,
     output_positions: @mutable [u32]
 ) -> RoundOutcome
-    reaches none
-{
+    reaches none {
     mutable header: DemandOrderHeader = DemandOrderHeader {
         value_count: order.value_count,
         need_edge_count: order.need_edge_count,
@@ -1663,8 +1615,7 @@ public machine demand_order_settle_slices(
     ready: @mutable [u32],
     value_index: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let value_count: u64 = header.value_count;
     let in_bounds: bool = value_index < value_count && value_index < settled.length && value_index < waiting_for.length && value_index + 1u64 < reader_starts.length;
     match !in_bounds {
@@ -1707,8 +1658,7 @@ public machine demand_order_settle_slices(
         reaches none
         requires edge_offset <= edge_end
         requires edge_end <= readers.length
-        terminates by edge_end - edge_offset
-    {
+        terminates by edge_end - edge_offset {
         transition edge_offset < edge_end {
             false -> {},
             true -> {
@@ -1741,8 +1691,7 @@ public machine demand_order_settle(
     order: @mutable DemandOrderState,
     value_index: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     mutable header: DemandOrderHeader = DemandOrderHeader {
         value_count: order.value_count,
         need_edge_count: order.need_edge_count,

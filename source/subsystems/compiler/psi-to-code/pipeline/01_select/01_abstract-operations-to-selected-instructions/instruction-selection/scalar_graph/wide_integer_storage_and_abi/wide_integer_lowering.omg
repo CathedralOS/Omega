@@ -595,8 +595,7 @@ machine find_frame_slot_id(
 ) -> u64
     requires slot_len <= slots.length
     requires slot_index <= slot_len
-    terminates by slot_len - slot_index
-{
+    terminates by slot_len - slot_index {
     match slot_index >= slot_len {
         true -> 0u64,
         false -> {
@@ -928,8 +927,7 @@ machine find_wide_def_entry(
 ) -> WideDefLookup
     requires def_count <= defs.length
     requires def_index <= def_count
-    terminates by def_count - def_index
-{
+    terminates by def_count - def_index {
     match def_index >= def_count {
         true -> WideDefLookup { found: false, slot_id: 0u64, bit_width: 0u64, signed: false },
         false -> {
@@ -966,8 +964,7 @@ machine find_narrow_def_entry(
 ) -> NarrowDefLookup
     requires def_count <= defs.length
     requires def_index <= def_count
-    terminates by def_count - def_index
-{
+    terminates by def_count - def_index {
     match def_index >= def_count {
         true -> NarrowDefLookup { found: false, reg: 0u64, bit_width: 0u64, signed: false },
         false -> {
@@ -1065,8 +1062,7 @@ machine find_pair_entry(
 ) -> PairLookup
     requires pair_count <= pairs.length
     requires pair_index <= pair_count
-    terminates by pair_count - pair_index
-{
+    terminates by pair_count - pair_index {
     match pair_index >= pair_count {
         true -> PairLookup {
                 found: false,
@@ -1273,8 +1269,7 @@ machine copy_words_straight_line_loop(
 )
     requires limb_index <= count
     requires count <= 64u64
-    terminates by count - limb_index
-{
+    terminates by count - limb_index {
     match limb_index >= count {
         true -> {},
         false -> {
@@ -1329,8 +1324,7 @@ machine fill_limbs_straight_loop(
 )
     requires limb_index <= end_limb
     requires end_limb <= 128u64
-    terminates by end_limb - limb_index
-{
+    terminates by end_limb - limb_index {
     match limb_index >= end_limb {
         true -> {},
         false -> {
@@ -1462,8 +1456,7 @@ machine emit_load_tail_chunks_loop(
 ) -> u64
     requires chunk_count <= chunks.length
     requires chunk_index <= chunk_count
-    terminates by chunk_count - chunk_index
-{
+    terminates by chunk_count - chunk_index {
     match chunk_index >= chunk_count {
         true -> accumulated,
         false -> {
@@ -1545,8 +1538,7 @@ machine emit_store_tail_chunks_loop(
 )
     requires chunk_count <= chunks.length
     requires chunk_index <= chunk_count
-    terminates by chunk_count - chunk_index
-{
+    terminates by chunk_count - chunk_index {
     match chunk_index >= chunk_count {
         true -> {},
         false -> {
@@ -1624,8 +1616,7 @@ machine emit_split_entry_regs_loop(
     dst_ptr: u64
 )
     requires location_index <= locations.length
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     match location_index >= locations.length {
         true -> {},
         false -> {
@@ -1663,8 +1654,7 @@ machine emit_chunk_copy_loop(
     requires limb_count <= 64u64
     requires src_base <= 1000000000u64
     requires dst_base <= 1000000000u64
-    terminates by limb_count - limb_index
-{
+    terminates by limb_count - limb_index {
     match limb_index >= limb_count {
         true -> {},
         false -> {
@@ -1685,8 +1675,7 @@ machine emit_split_entry_stacks_loop(
     dst_ptr: u64
 )
     requires location_index <= locations.length
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     match location_index >= locations.length {
         true -> {},
         false -> {
@@ -1804,8 +1793,7 @@ machine marshal_split_regs_loop(
 ) -> u64
     requires location_index <= locations.length
     requires out_len <= out_regs.length
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     match location_index >= locations.length {
         true -> out_len,
         false -> {
@@ -1841,8 +1829,7 @@ machine marshal_split_stacks_loop(
     base_stack: u64
 )
     requires location_index <= locations.length
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     match location_index >= locations.length {
         true -> {},
         false -> {
@@ -2113,8 +2100,7 @@ machine copy_u64_slice_loop(
     requires count <= src.length
     requires count <= dst.length
     requires elem_index <= count
-    terminates by count - elem_index
-{
+    terminates by count - elem_index {
     match elem_index >= count {
         true -> {},
         false -> {
@@ -2131,8 +2117,7 @@ machine shift_u64_right_one_loop(
 )
     requires insert_at <= cursor
     requires cursor < buffer.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     match cursor <= insert_at {
         true -> {},
         false -> {
@@ -2155,8 +2140,7 @@ machine alloc_call_result_regs_loop(
     requires location_index <= locations.length
     requires operand_count <= operands_out.length
     requires locations.length <= result_regs_out.length
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     match location_index >= locations.length {
         true -> operand_count,
         false -> {
@@ -2186,8 +2170,7 @@ machine store_call_result_regs_loop(
 )
     requires location_index <= locations.length
     requires locations.length <= result_regs.length
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     match location_index >= locations.length {
         true -> {},
         false -> {
@@ -2353,8 +2336,7 @@ machine load_return_regs_loop(
 )
     requires location_index <= locations.length
     requires locations.length <= out_regs.length
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     match location_index >= locations.length {
         true -> {},
         false -> {
@@ -3610,8 +3592,7 @@ machine emit_barrett_fold(
     divisor: u64
 ) -> u64
     requires radix > 0u64
-    requires divisor > 0u64
-{
+    requires divisor > 0u64 {
     let low_mask: u64 = emit_const_u64(state, insts, regs, radix - 1u64);
     let low_part: u64 = emit_binary_i64(state, insts, regs, WideInstKind::BitwiseAndI64, value_reg, low_mask);
     let shift_reg: u64 = emit_const_u64(state, insts, regs, shift_bits);

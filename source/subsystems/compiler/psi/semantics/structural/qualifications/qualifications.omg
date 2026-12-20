@@ -20,8 +20,7 @@ public machine sq_append_unique_u64_loop(
     dst: @mutable [u64],
     dst_count: u64
 ) -> u64
-    requires idx <= src.length
-{
+    requires idx <= src.length {
     |dop|::append_unique_u64_loop(src, src_count, idx, dst, dst_count)
 }
 
@@ -102,8 +101,7 @@ public machine sq_path_slices_eq_loop(
     len: u64,
     idx: u64
 ) -> bool
-    requires idx <= len
-{
+    requires idx <= len {
     |sq|::path_slices_eq_loop(pool_a, start_a, pool_b, start_b, len, idx)
 }
 
@@ -125,8 +123,7 @@ public machine sq_u64_slice_contains_loop(
     target: u64,
     idx: u64
 ) -> bool
-    requires idx <= len
-{
+    requires idx <= len {
     |sq|::u64_slice_contains_loop(items, start, len, target, idx)
 }
 

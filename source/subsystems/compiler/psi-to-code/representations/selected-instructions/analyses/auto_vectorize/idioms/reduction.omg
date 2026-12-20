@@ -103,8 +103,7 @@ machine slot_present_loop(
     idx: u64
 ) -> bool
     requires len <= slots.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> false,
         true ->
@@ -122,8 +121,7 @@ machine parse_forwarded_pairs_loop(
     count: u64
 ) -> ForwardedParseResult
     requires pairs.length <= 1073741824u64 && idx <= pairs.length && count <= out_slots.length && count <= idx
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     transition idx < pairs.length {
         false -> ForwardedParseResult {
                 ok: true,
@@ -164,8 +162,7 @@ public machine parse_forwarded_bases_into(
     pairs: @[ForwardedHeaderPair],
     out_slots: @mutable [ForwardedBaseSlot]
 ) -> ForwardedParseResult
-    requires pairs.length <= 1073741824u64
-{
+    requires pairs.length <= 1073741824u64 {
     parse_forwarded_pairs_loop(pairs, 0u64, out_slots, 0u64)
 }
 
@@ -177,8 +174,7 @@ machine forwarded_slot_matches_loop(
     idx: u64
 ) -> bool
     requires len <= slots.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> false,
         true ->
@@ -218,8 +214,7 @@ machine has_candidate_binding_loop(
     idx: u64
 ) -> bool
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     transition idx < bindings.length {
         false -> false,
         true -> {
@@ -238,8 +233,7 @@ machine init_originals_identity_loop(
     idx: u64
 )
     requires vreg_count <= originals.length && vreg_count <= 4294967295u64 && idx <= vreg_count
-    terminates by vreg_count - idx
-{
+    terminates by vreg_count - idx {
     transition idx < vreg_count {
         false -> {},
         true -> {
@@ -254,8 +248,7 @@ machine lookup_original(
     vreg_count: u64,
     vreg: u32
 ) -> u32
-    requires vreg_count <= originals.length
-{
+    requires vreg_count <= originals.length {
     let idx: u64 = vreg as u64;
     transition idx < vreg_count {
         true -> originals[idx],
@@ -269,8 +262,7 @@ machine record_copy_original(
     src_vreg: u32,
     dst_vreg: u32
 )
-    requires vreg_count <= originals.length
-{
+    requires vreg_count <= originals.length {
     let dst_idx: u64 = dst_vreg as u64;
     transition dst_idx < vreg_count {
         false -> {},
@@ -288,8 +280,7 @@ machine collect_copy_originals_loop(
     idx: u64
 )
     requires vreg_count <= originals.length && idx <= body.length
-    terminates by body.length - idx
-{
+    terminates by body.length - idx {
     transition idx < body.length {
         false -> {},
         true -> {
@@ -319,8 +310,7 @@ machine find_single_carried_loop(
     res: u32
 ) -> SingleCarriedResult
     requires vreg_count <= originals.length && idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     transition idx < bindings.length {
         false -> SingleCarriedResult { ok: found, accumulator: acc, result_vreg: res },
         true -> {
@@ -370,8 +360,7 @@ machine scan_recurrence_rev_loop(
     term_vreg: u32
 ) -> RecurrenceResult
     requires remaining <= body.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true ->
             match found {
@@ -498,8 +487,7 @@ public machine recognize_reduction_recurrence_with_scratch(
     vreg_count: u64,
     originals_scratch: @mutable [u32]
 ) -> RecurrenceResult
-    requires vreg_count <= originals_scratch.length && vreg_count <= 4294967295u64
-{
+    requires vreg_count <= originals_scratch.length && vreg_count <= 4294967295u64 {
     match !has_candidate_binding_loop(bindings, index_vreg, 0u64) || has_boundary_settlement {
         true -> recurrence_fail(),
         false -> {
@@ -532,8 +520,7 @@ machine leaves_valid_loop(
     seen_load: bool
 ) -> bool
     requires leaf_len <= dag.length && idx <= leaf_len
-    terminates by leaf_len - idx
-{
+    terminates by leaf_len - idx {
     transition idx < leaf_len {
         false -> seen_load,
         true ->
@@ -555,8 +542,7 @@ machine leaves_use_base_loop(
     idx: u64
 ) -> bool
     requires leaf_len <= dag.length && idx <= leaf_len
-    terminates by leaf_len - idx
-{
+    terminates by leaf_len - idx {
     transition idx < leaf_len {
         false -> false,
         true ->
@@ -576,8 +562,7 @@ machine header_conflicts_loop(
     idx: u64
 ) -> bool
     requires leaf_len <= dag.length && idx <= header_defs.length
-    terminates by header_defs.length - idx
-{
+    terminates by header_defs.length - idx {
     transition idx < header_defs.length {
         false -> false,
         true -> {
@@ -612,8 +597,7 @@ public machine finish_reduction_into(
     reloads: u64,
     accumulator: u32
 ) -> ReductionFinishResult
-    requires dag_len <= dag.length && root < dag_len
-{
+    requires dag_len <= dag.length && root < dag_len {
     let base_caps_ok: bool = (caps & CAP_RED_MATERIALIZE_ZERO) != 0u32 && (caps & CAP_RED_ADD_U32X4) != 0u32 && (caps & CAP_RED_REDUCE_INT) != 0u32;
     match !base_caps_ok {
         true -> finish_fail(dag_len),

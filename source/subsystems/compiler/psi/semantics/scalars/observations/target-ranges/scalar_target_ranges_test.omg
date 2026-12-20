@@ -17,8 +17,7 @@ public trait PsiSemanticsScalarTargetRangesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_true(
 
 public machine test_storage_trace_and_cycle_rejection()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Location 3 copies from 1 and 2; location 1 writes term 42, location 2 writes terms 17 and 42.
     let writes: [|st|::StorageWriteRow; 5] = [
         |st|::StorageWriteRow {
@@ -93,8 +91,7 @@ public machine test_storage_trace_and_cycle_rejection()
 
 public machine test_guard_extraction_canonicalization_and_indicators()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Block 0 (entry) -> true:1, false:2; Block 1 -> true:2, false:3.
     // Targets list: [1, 2, 2, 3]. Block 2 has 2 incoming edges (excluded); 1 and 3 have 1 incoming edge.
     let blocks: [|gd|::ConditionalBlockRow; 2] = [
@@ -140,8 +137,7 @@ public machine test_guard_extraction_canonicalization_and_indicators()
 
 public machine test_call_substitution_and_interval_range_requirements()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let subs: [|cl|::SubstitutionRow; 1] = [|cl|::SubstitutionRow { formal_id: 1u64, replacement: |cl|::ScalarTermRow { kind: |cl|::TERM_APP, id_or_val: 99u64 } }];
     let prop_eq: |cl|::AtomicProp = |cl|::AtomicProp {
         kind: |cl|::PROP_EQUAL,
@@ -182,8 +178,7 @@ public machine test_call_substitution_and_interval_range_requirements()
 
 public machine test_flat_visit_subst_and_owned_frontier()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // SortedVisitTable: out-of-order insert succeeds (0), duplicate cycle detected (1)
     mutable vt: |ft|::SortedVisitTable;
     let k1: |ft|::VisitKey = |ft|::VisitKey { block_id: 2u64, op_index: 4u64, location_id: 9u64 };
@@ -270,8 +265,7 @@ public machine test_flat_visit_subst_and_owned_frontier()
 
 public machine test_frontier_matches_follow_inserted_claims()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable frontier: |ft|::OwnedFrontierMatcher;
     assert_true(|ft|::frontier_all_matched(@frontier));
     assert_true(|ft|::frontier_register_claim(@mutable frontier, 40u64));
@@ -289,8 +283,7 @@ public machine test_frontier_matches_follow_inserted_claims()
 
 public machine test_frontier_inserts_at_capacity_boundary()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable frontier: |ft|::OwnedFrontierMatcher;
     fill(@mutable frontier, |ft|::FT_MAX_ROWS);
     assert_true(|ft|::frontier_all_matched(@frontier));
@@ -303,8 +296,7 @@ public machine test_frontier_inserts_at_capacity_boundary()
         remaining: u64
     )
         crashes? Trap
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 assert_true(|ft|::frontier_register_claim(matcher, remaining));
@@ -319,8 +311,7 @@ public machine test_frontier_inserts_at_capacity_boundary()
 
 public machine test_flat_scalar_and_resident_captures()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted input takes the O(N) fast path.
     mutable sorted_rows: [|fc|::FlatCaptureRow; 3] = [
         |fc|::FlatCaptureRow {
@@ -386,8 +377,7 @@ machine fill_storage_writes_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step == limit {
         true -> {},
         false -> {
@@ -405,8 +395,7 @@ machine fill_visited_reads_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step == limit {
         true -> {},
         false -> {
@@ -424,8 +413,7 @@ machine fill_visited_reads_loop(
 
 public machine test_storage_write_table_and_visited_read_set()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable writes: |st|::StorageWriteTable = |st|::storage_write_table_new();
     fill_storage_writes_loop(@mutable writes, 0u64, 16u64);
     assert_true(!writes.promoted && writes.entry_count == 16u64);
@@ -448,8 +436,7 @@ public machine test_storage_write_table_and_visited_read_set()
 
 public machine test_wired_all_target_ranges_entrypoints()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. calls
     let uniq: [u64; 2] = [1u64, 2u64];
     let dup: [u64; 2] = [2u64, 2u64];
@@ -503,8 +490,7 @@ public machine test_wired_all_target_ranges_entrypoints()
 
 public machine test_unbounded_flat_tables_past_16()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. SortedVisitTable slices past FT_MAX_ROWS=16 (24 distinct keys inserted in reverse).
     mutable visits: [|ft|::VisitKey; 24];
     let v_len: u64 = enter_visits_desc(@mutable visits[..], 0u64, 0u64, 24u64);
@@ -581,8 +567,7 @@ public machine test_unbounded_flat_tables_past_16()
     ) -> u64
         requires step <= total && total <= 24u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step < total {
             false -> len,
             true -> {
@@ -606,8 +591,7 @@ public machine test_unbounded_flat_tables_past_16()
     ) -> u64
         requires step <= total && total <= 24u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step < total {
             false -> len,
             true -> {
@@ -628,8 +612,7 @@ public machine test_unbounded_flat_tables_past_16()
     ) -> u64
         requires step <= total && total <= 12u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step < total {
             false -> len,
             true -> {
@@ -649,8 +632,7 @@ public machine test_unbounded_flat_tables_past_16()
     ) -> u64
         requires step <= total && total <= 12u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step < total {
             false -> len,
             true -> {
@@ -670,8 +652,7 @@ public machine test_unbounded_flat_tables_past_16()
     )
         requires step <= total && total <= 24u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step < total {
             false -> {},
             true -> {
@@ -685,8 +666,7 @@ public machine test_unbounded_flat_tables_past_16()
 
 public machine test_unbounded_storage_tables_past_64()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. StorageWriteTable slices past STORAGE_OPEN_MAX_ENTRIES=64 (80 entries, non-power-of-two 160 slots).
     mutable w_entries: [|st|::StorageWriteBucket; 80];
     mutable w_slots: [u64; 160];
@@ -845,8 +825,7 @@ public machine test_unbounded_storage_tables_past_64()
     ) -> |st|::StorageWriteUpdateSliceResult
         requires step <= limit && limit <= 80u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> |st|::StorageWriteUpdateSliceResult { ok: true, entry_count: count, promoted: promoted },
             false -> {
@@ -875,8 +854,7 @@ public machine test_unbounded_storage_tables_past_64()
     ) -> |st|::VisitedReadInsertSliceResult
         requires step <= limit && limit <= 80u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> |st|::VisitedReadInsertSliceResult {
                     ok: true,
@@ -906,8 +884,7 @@ public machine test_unbounded_storage_tables_past_64()
 
 public machine test_storage_trace_heapsort_compaction_and_capacity()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 160 reverse-ordered writes (two interleaved waves of 80 distinct terms: 1080..1001, then 1080..1001)
     // into an exact-capacity 80-slot output buffer exercises mid-stream heapsort compaction + dedup at capacity.
     mutable writes: [|st|::StorageWriteRow; 161] = zero_value::<[|st|::StorageWriteRow; 161]>();
@@ -949,8 +926,7 @@ public machine test_storage_trace_heapsort_compaction_and_capacity()
         idx: u64
     )
         requires buf.length >= 160u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -976,8 +952,7 @@ public machine test_storage_trace_heapsort_compaction_and_capacity()
     )
         requires terms.length >= 80u64 && idx <= 80u64
         terminates by 80u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -990,8 +965,7 @@ public machine test_storage_trace_heapsort_compaction_and_capacity()
 
 public machine test_canonicalize_capture_table_heapsort_48_reverse()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|fc|::FlatCaptureRow; 48];
     fill_rev_rows(@mutable rows[..], 0u64);
 
@@ -1008,8 +982,7 @@ public machine test_canonicalize_capture_table_heapsort_48_reverse()
         idx: u64
     )
         requires buf.length >= 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         transition idx < 48u64 {
             false -> {},
             true -> {
@@ -1030,8 +1003,7 @@ public machine test_canonicalize_capture_table_heapsort_48_reverse()
     )
         requires buf.length >= 48u64 && idx <= 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 48u64 {
             false -> {},
             true -> {

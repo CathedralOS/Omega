@@ -66,8 +66,7 @@ machine find_capture_reverse(
     target_head: u32
 ) -> SavedSubjectLookup
     requires limit <= captures.length
-    terminates by limit
-{
+    terminates by limit {
     match limit == 0u64 {
         true -> SavedSubjectLookup { found: false, resolved_capture: 0u32, resolved_head: 0u32 },
         false -> {
@@ -106,8 +105,7 @@ machine count_equal_field_actions(
     count: u32
 ) -> u32
     requires index <= field_actions.length
-    terminates by field_actions.length - index
-{
+    terminates by field_actions.length - index {
     match index < field_actions.length {
         false -> count,
         true -> {

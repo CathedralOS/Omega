@@ -192,8 +192,7 @@ public machine recipe_index_for_runtime_position(
         i: u64
     ) -> RecipeLookup
         requires i <= rps.length
-        terminates by rps.length - i
-    {
+        terminates by rps.length - i {
         transition i < rps.length {
             true ->
                 match (rps[i] as u64) == ord {

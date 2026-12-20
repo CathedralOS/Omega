@@ -103,8 +103,7 @@ machine append_sized_memory(
     load: bool
 ) -> SmallEncodedResult
     requires pos <= out.length && reg_num < 32u8 && base_register < 32u8 && scratch < 32u8
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     transition byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8 || byte_size == 16u8 {
         true -> {
             let bs64: u64 = byte_size as u64;
@@ -226,8 +225,7 @@ machine append_pair_memory(
     load: bool
 ) -> SmallEncodedResult
     requires pos <= out.length && first_num < 32u8 && second_num < 32u8
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     transition (offset_bytes % 8u64) == 0u64 && offset_bytes <= |tfp|::MAX_DIRECT_SAVE_OFFSET_BYTES {
         true -> {
             let imm7: u32 = (offset_bytes / 8u64) as u32;
@@ -275,8 +273,7 @@ machine append_stack_adjust(
     subtract: bool
 ) -> AppendStepResult
     requires pos <= out.length && step_count <= steps.length
-    ensures result.next_len <= out.length && result.next_steps <= steps.length
-{
+    ensures result.next_len <= out.length && result.next_steps <= steps.length {
     let opcode: u32 = match subtract {
         true -> |io|::SUBTRACT_IMMEDIATE,
         _ -> |io|::ADD_IMMEDIATE
@@ -329,8 +326,7 @@ machine append_stack_adjust(
     ) -> AppendStepResult
         requires pos <= out.length && step_count <= steps.length
         ensures result.next_len <= out.length && result.next_steps <= steps.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> AppendStepResult { ok: true, next_len: pos, next_steps: step_count },
             _ -> {
@@ -365,8 +361,7 @@ machine append_frame_allocation(
     probe: |tfp|::Aarch64StackProbe
 ) -> AppendStepResult
     requires pos <= out.length && step_count <= steps.length
-    ensures result.next_len <= out.length && result.next_steps <= steps.length
-{
+    ensures result.next_len <= out.length && result.next_steps <= steps.length {
     transition probe.touches == 0u32 {
         true -> append_stack_adjust(out, pos, steps, step_count, bytes, true),
         _ -> {
@@ -387,8 +382,7 @@ machine append_frame_allocation(
     ) -> AppendStepResult
         requires pos <= out.length && step_count <= steps.length && interval > 0u64
         ensures result.next_len <= out.length && result.next_steps <= steps.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> AppendStepResult { ok: true, next_len: pos, next_steps: step_count },
             _ -> {
@@ -534,8 +528,7 @@ public machine encode_aapcs64_frame_protocol(
     ) -> PlanTransfersResult
         requires idx <= slots.length && slots.length <= out.length && count <= idx
         ensures result.count <= out.length
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         transition idx < slots.length {
             true -> {
                 let s0: |tfp|::Aarch64FrameSlot = slots[idx];
@@ -653,8 +646,7 @@ public machine encode_aapcs64_frame_protocol(
     ) -> AppendStepResult
         requires step_count <= steps.length && cur <= end
         ensures result.next_steps <= steps.length
-        terminates by end - cur
-    {
+        terminates by end - cur {
         transition cur < end {
             true -> {
                 let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(steps, step_count, cur, |fu|::effect_unchanged());
@@ -678,8 +670,7 @@ public machine encode_aapcs64_frame_protocol(
         load: bool
     ) -> AppendStepResult
         requires pos <= out.length && step_count <= steps.length && scratch < 32u8
-        ensures result.next_len <= out.length && result.next_steps <= steps.length
-    {
+        ensures result.next_len <= out.length && result.next_steps <= steps.length {
         transition t.first_num < 32u8 && t.second_num < 32u8 && t.offset_bytes <= 4294967295u64 {
             true -> {
                 let off32: u32 = t.offset_bytes as u32;
@@ -752,8 +743,7 @@ public machine encode_aapcs64_frame_protocol(
     ) -> AppendStepResult
         requires count <= transfers.length && idx <= count && pos <= out.length && step_count <= steps.length && scratch < 32u8
         ensures result.next_len <= out.length && result.next_steps <= steps.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 let r: AppendStepResult = emit_one_transfer(transfers[idx], out, pos, steps, step_count, has_scratch, scratch, false);
@@ -778,8 +768,7 @@ public machine encode_aapcs64_frame_protocol(
     ) -> AppendStepResult
         requires rem <= transfers.length && pos <= out.length && step_count <= steps.length && scratch < 32u8
         ensures result.next_len <= out.length && result.next_steps <= steps.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let r: AppendStepResult = emit_one_transfer(transfers[rem - 1u64], out, pos, steps, step_count, has_scratch, scratch, true);
@@ -803,8 +792,7 @@ public machine encode_aarch64_frame_memory(
     address_scratch_view: u16,
     out: @mutable [u8]
 ) -> SmallEncodedResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     transition |af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
             let val: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);
@@ -833,8 +821,7 @@ public machine encode_aarch64_pointer_memory(
     load: bool,
     out: @mutable [u8]
 ) -> SmallEncodedResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     transition |af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
             let val: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);
@@ -860,8 +847,7 @@ public machine encode_aarch64_frame_address(
     offset_bytes: u32,
     out: @mutable [u8]
 ) -> SmallEncodedResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     transition |af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
             let dst: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);
@@ -889,8 +875,7 @@ public machine encode_aarch64_aligned_frame_address(
     member_offset_bytes: u32,
     out: @mutable [u8]
 ) -> SmallEncodedResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     transition |af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
             let dst: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);
@@ -916,8 +901,7 @@ public machine encode_aarch64_integer_constant(
     value: u64,
     out: @mutable [u8]
 ) -> SmallEncodedResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     transition |af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
             let dst: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);

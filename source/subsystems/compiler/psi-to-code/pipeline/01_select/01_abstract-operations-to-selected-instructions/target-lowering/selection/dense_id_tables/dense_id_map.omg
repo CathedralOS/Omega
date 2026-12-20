@@ -102,8 +102,7 @@ machine shift_slots_right(
     remaining_slots: u64
 )
     requires remaining_slots <= slots.length
-    terminates by remaining_slots
-{
+    terminates by remaining_slots {
     match remaining_slots == 0u64 {
         true -> {},
         false -> {
@@ -131,8 +130,7 @@ machine clear_slot_range(
     end_index: u64
 )
     requires cursor_index <= end_index && end_index <= slots.length
-    terminates by end_index - cursor_index
-{
+    terminates by end_index - cursor_index {
     match cursor_index == end_index {
         true -> {},
         false -> {
@@ -402,8 +400,7 @@ machine export_dense_slots_loop(
 ) -> DenseIdExportResult
     requires slot_offset <= header.slot_count && header.slot_count <= slots.length
     requires written_count <= output_pairs.length
-    terminates by header.slot_count - slot_offset
-{
+    terminates by header.slot_count - slot_offset {
     match slot_offset == header.slot_count {
         true ->
             DenseIdExportResult {
@@ -456,8 +453,7 @@ machine preflight_export_dense_slots_loop(
 ) -> u8
     requires slot_offset <= header.slot_count && header.slot_count <= slots.length
     requires counted <= output_capacity
-    terminates by header.slot_count - slot_offset
-{
+    terminates by header.slot_count - slot_offset {
     match slot_offset == header.slot_count {
         true ->
             match counted == header.entry_count {
@@ -507,8 +503,7 @@ machine find_next_occupied_slot(
 ) -> u64
     requires cursor_index <= slot_count && slot_count <= slots.length
     ensures result >= cursor_index && result <= slot_count
-    terminates by slot_count - cursor_index
-{
+    terminates by slot_count - cursor_index {
     match cursor_index == slot_count {
         true -> slot_count,
         false ->
@@ -532,8 +527,7 @@ machine compare_occupied_streams(
 ) -> bool
     requires left_cursor <= left_slot_count && left_slot_count <= left_slots.length
     requires right_cursor <= right_slot_count && right_slot_count <= right_slots.length
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     let next_left: u64 = find_next_occupied_slot(left_slots, left_slot_count, left_cursor);
     let next_right: u64 = find_next_occupied_slot(right_slots, right_slot_count, right_cursor);
     match next_left == left_slot_count && next_right == right_slot_count {

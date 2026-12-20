@@ -114,8 +114,7 @@ public data EvalArena [copy] {
 machine eval_arena_to_header(
     arena: @EvalArena
 ) -> EvalArenaHeader
-    reaches none
-{
+    reaches none {
     EvalArenaHeader {
         count: arena.count,
         two_zero: arena.two_zero,
@@ -127,8 +126,7 @@ machine eval_header_to_arena(
     arena: @mutable EvalArena,
     header: EvalArenaHeader
 )
-    reaches none
-{
+    reaches none {
     arena.count = header.count;
     arena.two_zero = header.two_zero;
     arena.two_one = header.two_one;
@@ -138,8 +136,7 @@ public machine eval_arena_header_init(
     header: @mutable EvalArenaHeader,
     terms: @mutable [EvalTerm]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match terms.length < 2u64 {
         true -> {
             header.count = 0u32;
@@ -161,8 +158,7 @@ public machine eval_arena_header_init(
 public machine eval_arena_init(
     arena: @mutable EvalArena
 )
-    reaches none
-{
+    reaches none {
     mutable header: EvalArenaHeader = eval_arena_to_header(arena);
     let _initialized: bool = eval_arena_header_init(@mutable header, @mutable arena.terms[..]);
     eval_header_to_arena(arena, header);
@@ -172,8 +168,7 @@ machine eval_terms_equal(
     left_term: EvalTerm,
     right_term: EvalTerm
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_term.kind == right_term.kind && left_term.a == right_term.a && left_term.b == right_term.b && left_term.c == right_term.c && left_term.val == right_term.val
 }
 
@@ -185,8 +180,7 @@ machine find_interned_eval_term(
 ) -> u32
     requires term_index <= terms.length
     reaches none
-    terminates by terms.length - term_index
-{
+    terminates by terms.length - term_index {
     match term_index >= (count as u64) || term_index >= terms.length || term_index >= (INVALID_U32 as u64) {
         true -> INVALID_U32,
         _ ->
@@ -202,8 +196,7 @@ public machine eval_intern_slice(
     terms: @mutable [EvalTerm],
     term: EvalTerm
 ) -> u32
-    reaches none
-{
+    reaches none {
     let existing: u32 = find_interned_eval_term(terms, header.count, term, 0u64);
     match existing != INVALID_U32 {
         true -> existing,
@@ -224,8 +217,7 @@ public machine eval_intern(
     arena: @mutable EvalArena,
     term: EvalTerm
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EvalArenaHeader = eval_arena_to_header(arena);
     let term_id: u32 = eval_intern_slice(@mutable header, @mutable arena.terms[..], term);
     eval_header_to_arena(arena, header);
@@ -237,8 +229,7 @@ public machine eval_lit_slice(
     terms: @mutable [EvalTerm],
     value: i64
 ) -> u32
-    reaches none
-{
+    reaches none {
     eval_intern_slice(header, terms, EvalTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: value })
 }
 
@@ -246,8 +237,7 @@ public machine eval_lit(
     arena: @mutable EvalArena,
     value: i64
 ) -> u32
-    reaches none
-{
+    reaches none {
     eval_intern(arena, EvalTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: value })
 }
 
@@ -255,8 +245,7 @@ public machine bit_length_u64(
     value: u64
 ) -> u32
     reaches none
-    ensures result <= 64u32
-{
+    ensures result <= 64u32 {
     match value == 0u64 {
         true -> 0u32,
         false -> {
@@ -323,8 +312,7 @@ machine bitwise_step_replay(
 ) -> u64
     requires bits_remaining <= 64u32
     reaches none
-    terminates by bits_remaining
-{
+    terminates by bits_remaining {
     match bits_remaining == 0u32 {
         true -> current_result,
         _ -> {
@@ -358,8 +346,7 @@ public machine summarize_closed_nonneg_bitwise(
     left_value: u64,
     right_value: u64
 ) -> BitwiseStepSummary
-    reaches none
-{
+    reaches none {
     match left_value == 0u64 || right_value == 0u64 {
         true -> {
             let bitwise_result: u64 = match is_and {
@@ -410,8 +397,7 @@ public machine summarize_closed_nonneg_bitwise(
 machine words_needed_for_count(
     count: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     ((count as u64) + 63u64) >> 6u64
 }
 
@@ -422,8 +408,7 @@ machine clear_u64_prefix(
 )
     requires limit <= words.length && word_index <= limit
     reaches none
-    terminates by limit - word_index
-{
+    terminates by limit - word_index {
     match word_index >= limit {
         true -> {},
         _ -> {
@@ -437,8 +422,7 @@ machine mark_visited(
     visited: @mutable [u64],
     term_index: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     let word_index: u64 = (term_index >> 6u32) as u64;
     match word_index >= visited.length {
         true -> false,
@@ -461,8 +445,7 @@ machine is_int_literal_slice(
     terms: @[EvalTerm],
     term_id: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     term_id < header.count && (term_id as u64) < terms.length && terms[term_id as u64].kind == TK_INT_LIT
 }
 
@@ -471,8 +454,7 @@ machine int_literal_value_slice(
     terms: @[EvalTerm],
     term_id: u32
 ) -> i64
-    reaches none
-{
+    reaches none {
     match term_id < header.count && (term_id as u64) < terms.length {
         true -> terms[term_id as u64].val,
         _ -> 0i64
@@ -488,8 +470,7 @@ machine checked_add_i64(
     left_val: i64,
     right_val: i64
 ) -> OptI64
-    reaches none
-{
+    reaches none {
     match right_val >= 0i64 {
         true ->
             match left_val <= 9223372036854775807i64 - right_val {
@@ -508,8 +489,7 @@ machine checked_sub_i64(
     left_val: i64,
     right_val: i64
 ) -> OptI64
-    reaches none
-{
+    reaches none {
     match right_val >= 0i64 {
         true ->
             match left_val >= -9223372036854775808i64 + right_val {
@@ -528,8 +508,7 @@ machine checked_mul_i64(
     left_val: i64,
     right_val: i64
 ) -> OptI64
-    reaches none
-{
+    reaches none {
     match left_val == 0i64 || right_val == 0i64 {
         true -> OptI64 { ok: true, value: 0i64 },
         _ ->
@@ -594,8 +573,7 @@ machine eval_floor_div_i64(
     divisor: i64
 ) -> OptI64
     requires divisor > 0i64
-    reaches none
-{
+    reaches none {
     match divisor == 1i64 {
         true -> OptI64 { ok: true, value: dividend },
         _ -> {
@@ -615,8 +593,7 @@ machine eval_wrap_range_i64(
     value: i64
 ) -> OptI64
     requires modulus > 0i64
-    reaches none
-{
+    reaches none {
     let diff: OptI64 = checked_sub_i64(value, lower_bound);
     match diff.ok {
         false -> OptI64 { ok: false, value: 0i64 },
@@ -639,8 +616,7 @@ machine try_rewrite_node_slice(
     terms: @mutable [EvalTerm],
     term: u32
 ) -> RewriteHit
-    reaches none
-{
+    reaches none {
     let none: RewriteHit = RewriteHit { rule: RW_NONE, from_id: term, to_id: term };
     match term >= header.count || (term as u64) >= terms.length {
         true -> none,
@@ -1044,8 +1020,7 @@ machine try_rewrite_node_slice(
 machine term_arity(
     kind: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match kind {
         0u8 -> 0u8,
         1u8 -> 0u8,
@@ -1084,8 +1059,7 @@ machine find_rewrite_stack_slice(
 ) -> FindResult
     requires work_len <= work.length && work_len <= 1000000000u64 && remaining_unvisited <= 1000000000u32
     reaches none
-    terminates by 4u64 * (remaining_unvisited as u64) + work_len
-{
+    terminates by 4u64 * (remaining_unvisited as u64) + work_len {
     let empty_hit: RewriteHit = RewriteHit { rule: RW_NONE, from_id: INVALID_U32, to_id: INVALID_U32 };
     match work_len == 0u64 {
         true -> FindResult { hit: empty_hit, overflow: false },
@@ -1159,8 +1133,7 @@ machine is_visited(
     visited: @[u64],
     term_index: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     let word_index: u64 = (term_index >> 6u32) as u64;
     match word_index >= visited.length {
         true -> false,
@@ -1182,8 +1155,7 @@ machine mark_reachable_stack_slice(
 ) -> bool
     requires stack_depth <= stack.length && stack_depth <= 1000000000u64 && remaining_unvisited <= 1000000000u32
     reaches none
-    terminates by 3u64 * (remaining_unvisited as u64) + stack_depth
-{
+    terminates by 3u64 * (remaining_unvisited as u64) + stack_depth {
     match stack_depth == 0u64 {
         true -> true,
         _ -> {
@@ -1243,8 +1215,7 @@ machine rebuild_bottom_up_slice(
 ) -> bool
     requires (orig_count as u64) <= terms.length && (orig_count as u64) <= mapped.length && term_index <= orig_count
     reaches none
-    terminates by orig_count - term_index
-{
+    terminates by orig_count - term_index {
     match term_index == orig_count {
         true -> true,
         _ -> {
@@ -1379,8 +1350,7 @@ machine replace_subterm_dag_slice(
     reach_stack: @mutable [u32],
     mapped: @mutable [u32]
 ) -> u32
-    reaches none
-{
+    reaches none {
     let orig_count: u32 = header.count;
     let needed_words: u64 = words_needed_for_count(orig_count);
     match root >= orig_count || (orig_count as u64) > terms.length || (orig_count as u64) > mapped.length || orig_count > 1000000000u32 || needed_words > reach.length
@@ -1416,8 +1386,7 @@ machine normalize_transport_loop(
 ) -> NormalizeSliceResult
     requires steps <= max_steps
     reaches none
-    terminates by max_steps - steps
-{
+    terminates by max_steps - steps {
     match steps == max_steps {
         true -> NormalizeSliceResult {
                 ok: true,
@@ -1528,8 +1497,7 @@ public machine normalize_transport_term_slice(
     reach_stack: @mutable [u32],
     mapped: @mutable [u32]
 ) -> NormalizeSliceResult
-    reaches none
-{
+    reaches none {
     normalize_transport_loop(header, terms, root, 0u32, RW_NONE, max_steps, visited, find_work, reach, reach_stack, mapped)
 }
 
@@ -1537,8 +1505,7 @@ public machine normalize_transport_term(
     arena: @mutable EvalArena,
     root: u32
 ) -> NormalizeResult
-    reaches none
-{
+    reaches none {
     mutable header: EvalArenaHeader = eval_arena_to_header(arena);
     mutable visited: [u64; 2];
     mutable find_work: [FindFrame; 64];
@@ -1575,8 +1542,7 @@ public machine classify_bitwise_and_closed_bound_slice(
     lhs: u32,
     rhs: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     let upper_result: u8 = match lhs < header.count && (lhs as u64) < terms.length && terms[lhs as u64].kind == TK_AND && is_int_literal_slice(
             header,
             terms,
@@ -1651,8 +1617,7 @@ public machine classify_bitwise_and_closed_bound(
     lhs: u32,
     rhs: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     let header: EvalArenaHeader = eval_arena_to_header(arena);
     classify_bitwise_and_closed_bound_slice(@header, @arena.terms[..], strict, lhs, rhs)
 }

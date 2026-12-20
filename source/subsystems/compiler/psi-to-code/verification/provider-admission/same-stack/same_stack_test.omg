@@ -21,8 +21,7 @@ public trait SameStackTests {
 public data SameStackTestFn = machine(bufs: @mutable SameStackTestBufs) crashes? Trap;
 
 public machine with_same_stack_bufs<const Test: SameStackTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SameStackTestBufs;
     Test(@mutable bufs);
 }
@@ -30,17 +29,17 @@ public machine with_same_stack_bufs<const Test: SameStackTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -100,8 +99,7 @@ public machine test_zero_byte_provider_leaf_exact_golden(
     bufs: @mutable SameStackTestBufs
 )
     satisfies SameStackTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cand: |ss|::SameStackContributionAdmissionCandidate = sample_candidate();
     let sel_comm: [u8; 32] = cand.provider_plan_commitment;
     let rc: u8 = |ss|::admit_same_stack_contribution(
@@ -158,8 +156,7 @@ public machine test_changed_plan_or_requirement_refused(
     bufs: @mutable SameStackTestBufs
 )
     satisfies SameStackTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cand: |ss|::SameStackContributionAdmissionCandidate = sample_candidate();
     let c7: [u8; 32] = filled32(7u8);
     let c0: [u8; 32] = filled32(0u8);
@@ -180,8 +177,7 @@ public machine test_zero_receipts_and_invalid_alignment_refused(
     bufs: @mutable SameStackTestBufs
 )
     satisfies SameStackTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_id: |ss|::NormalizedIdResult = |ss|::normalized_id_from_u64(0u64);
     let good_id: |ss|::NormalizedIdResult = |ss|::normalized_id_from_u64(19u64);
     let c7: [u8; 32] = filled32(7u8);
@@ -223,8 +219,7 @@ public machine test_hosted_foreign_frames_canonical_ordering(
     bufs: @mutable SameStackTestBufs
 )
     satisfies SameStackTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cand: |ss|::SameStackContributionAdmissionCandidate = sample_candidate();
     let sel_comm: [u8; 32] = cand.provider_plan_commitment;
     let rca: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_a);
@@ -268,8 +263,7 @@ public machine test_hosted_foreign_frames_canonical_ordering(
         oi: u64
     )
         requires oi <= dst.length && dst.length <= 64u64
-        terminates by dst.length - oi
-    {
+        terminates by dst.length - oi {
         transition oi < dst.length {
             true -> {
                 dst[oi] = filled32((oi + 10u64) as u8);
@@ -284,8 +278,7 @@ public machine test_unbounded_hosted_foreign_frames_into(
     bufs: @mutable SameStackTestBufs
 )
     satisfies SameStackTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cand: |ss|::SameStackContributionAdmissionCandidate = sample_candidate();
     let sel_comm: [u8; 32] = cand.provider_plan_commitment;
     let rca: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_a);
@@ -354,8 +347,7 @@ public machine test_unbounded_hosted_foreign_frames_into(
         index: u64
     )
         requires index <= 80u64 && dst.length >= 80u64
-        terminates by 80u64 - index
-    {
+        terminates by 80u64 - index {
         transition index < 80u64 {
             true -> {
                 dst[index] = filled32((index + 1u64) as u8);
@@ -370,8 +362,7 @@ public machine test_unbounded_hosted_foreign_frames_into(
         index: u64
     )
         requires index <= 96u64 && dst.length >= 96u64
-        terminates by 96u64 - index
-    {
+        terminates by 96u64 - index {
         transition index < 96u64 {
             true -> {
                 let tag: u64 = match index < 80u64 {

@@ -59,8 +59,7 @@ machine accumulate_stack_calls(
     stack_alignment: u32
 ) -> FunctionStackProjection
     requires call_index <= calls.length && unit_count <= call_index && scalar_count <= call_index
-    terminates by calls.length - call_index
-{
+    terminates by calls.length - call_index {
     transition call_index < calls.length {
         true -> {
             let call: StackCallInput = calls[call_index];
@@ -206,8 +205,7 @@ machine check_attribution_offsets(
     attribution_index: u64
 ) -> u32
     requires attribution_index <= code_offsets.length
-    terminates by code_offsets.length - attribution_index
-{
+    terminates by code_offsets.length - attribution_index {
     transition attribution_index < code_offsets.length {
         true -> {
             let code_offset: u64 = code_offsets[attribution_index];
@@ -260,8 +258,7 @@ public machine compact_sorted_attribution_intervals_soa(
 ) -> IntervalCompactResult
     requires site_ids.length == code_offsets.length
     requires site_ids.length == byte_counts.length
-    ensures result.count <= site_ids.length
-{
+    ensures result.count <= site_ids.length {
     compact_loop(site_ids, code_offsets, byte_counts, 0u64, 0u64)
 
     machine compact_loop(
@@ -275,8 +272,7 @@ public machine compact_sorted_attribution_intervals_soa(
         requires site_ids.length == byte_counts.length
         requires write_idx <= read_idx && read_idx <= site_ids.length
         ensures result.count <= site_ids.length
-        terminates by site_ids.length - read_idx
-    {
+        terminates by site_ids.length - read_idx {
         transition read_idx < site_ids.length {
             false -> IntervalCompactResult { status: STATUS_OK, count: write_idx },
             true -> {

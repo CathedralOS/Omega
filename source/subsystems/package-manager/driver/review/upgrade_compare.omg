@@ -185,8 +185,7 @@ machine tally_aligned_packages_loop(
     requires pair_count <= aligned_pairs.length
     requires pair_index <= pair_count
     requires added_count <= pair_index && removed_count <= pair_index && shared_count <= pair_index
-    terminates by pair_count - pair_index
-{
+    terminates by pair_count - pair_index {
     transition pair_index >= pair_count {
         true -> AlignmentCounts {
                 added_count: added_count,

@@ -104,8 +104,7 @@ machine write_u32_le(
     word: u32
 )
     requires out.length >= 4u64
-    requires offset <= out.length - 4u64
-{
+    requires offset <= out.length - 4u64 {
     out[offset] = (word & 0xffu32) as u8;
     out[offset + 1u64] = ((word >> 8u32) & 0xffu32) as u8;
     out[offset + 2u64] = ((word >> 16u32) & 0xffu32) as u8;
@@ -378,8 +377,7 @@ machine aux_clear_bools_loop(
 )
     requires idx <= count
     requires count <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -397,8 +395,7 @@ machine aux_copy_bytes_loop(
 )
     requires idx <= count
     requires count <= raw.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -423,8 +420,7 @@ machine aux_emit_steps_loop(
     requires count <= steps.length
     requires label_set.length == label_pos.length
     requires fixup_field.length == fixup_target.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count && out.status == STATUS_OK {
         false -> {},
         true -> {
@@ -527,8 +523,7 @@ machine aux_patch_fixups_loop(
     requires fixup_field.length == fixup_target.length
     requires idx <= count
     requires count <= fixup_field.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count && out.status == STATUS_OK {
         false -> {},
         true -> {
@@ -548,7 +543,7 @@ machine aux_patch_fixups_loop(
                             let next_pc: u64 = field + 1u64;
                             match target >= next_pc {
                                 true -> {
-                                    let fwd: u64 = target - next_pc;
+                                    let fwd: u64 = target -next_pc;
                                     match fwd > 127u64 {
                                         true -> {
                                             out.status = STATUS_BRANCH_OUT_OF_RANGE;
@@ -590,24 +585,13 @@ public machine encode_windows_internet_steps_with_scratch(
 ) -> AuxExportCode
     requires count <= steps.length
     requires label_set.length == label_pos.length
-    requires fixup_field.length == fixup_target.length
-{
+    requires fixup_field.length == fixup_target.length {
     let zero_bytes: [u8; 256];
     mutable out: AuxExportCode = AuxExportCode { status: STATUS_OK, bytes: zero_bytes, len: 0u64 };
     let label_cap: u64 = label_set.length;
     aux_clear_bools_loop(label_set, 0u64, label_cap);
     mutable fixup_count: u64 = 0u64;
-    aux_emit_steps_loop(
-        @mutable out,
-        steps,
-        0u64,
-        count,
-        label_set,
-        label_pos,
-        fixup_field,
-        fixup_target,
-        @mutable fixup_count
-    );
+    aux_emit_steps_loop(@mutable out, steps, 0u64, count, label_set, label_pos, fixup_field, fixup_target, @mutable fixup_count);
     match out.status == STATUS_OK && fixup_count <= fixup_field.length {
         true -> aux_patch_fixups_loop(@mutable out, label_set, label_pos, fixup_field, fixup_target, 0u64, fixup_count),
         false -> {}
@@ -619,8 +603,7 @@ public machine encode_windows_internet_steps(
     steps: @[AuxStep],
     count: u64
 ) -> AuxExportCode
-    requires count <= steps.length
-{
+    requires count <= steps.length {
     mutable label_set: [bool; 4];
     mutable label_pos: [u64; 4];
     mutable fixup_field: [u64; 8];
@@ -650,7 +633,7 @@ public machine patch_hosted_failure_branch(
                     let next_pc: u64 = offset + 4u64;
                     match target >= next_pc {
                         true -> {
-                            let diff: u64 = target - next_pc;
+                            let diff: u64 = target -next_pc;
                             match diff > 0x7fffffffu64 {
                                 true -> STATUS_BRANCH_OUT_OF_RANGE,
                                 false -> {
@@ -681,7 +664,7 @@ public machine patch_hosted_failure_branch(
                                 false -> {
                                     let is_fwd: bool = target >= offset;
                                     let abs_delta: u64 = match is_fwd {
-                                        true -> target - offset,
+                                        true -> target -offset,
                                         false -> offset - target
                                     };
                                     let words_delta: u64 = abs_delta >> 2u64;

@@ -198,8 +198,7 @@ machine zero_bool_buf(
 ) -> u64
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             buf[idx] = false;
@@ -262,8 +261,7 @@ machine push_incoming_edges(
     requires node_count <= seen.length
     requires work_len <= worklist.length
     ensures result.len <= worklist.length
-    terminates by remaining
-{
+    terminates by remaining {
     let refused: IncomingPushResult = IncomingPushResult { ok: false, len: work_len };
     transition {
         start > incoming_edges.length || remaining > incoming_edges.length - start -> refused,
@@ -340,8 +338,7 @@ machine view_arrival_dfs_step(
     requires node_count <= nodes.length
     requires node_count <= seen.length
     requires work_len <= worklist.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition {
         work_len == 0u64 -> entered,
         steps_left == 0u64 -> false,
@@ -428,8 +425,7 @@ public machine view_arrives_with_element(
 ) -> bool
     requires node_count <= nodes.length
     requires node_count <= seen.length
-    requires worklist.length >= 1u64
-{
+    requires worklist.length >= 1u64 {
     match start_node < node_count && (requested_access == |vc|::ACCESS_SHARED_BORROW || requested_access == |vc|::ACCESS_MUTABLE_BORROW) {
         false -> false,
         true -> {

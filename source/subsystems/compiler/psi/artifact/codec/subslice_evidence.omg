@@ -160,8 +160,7 @@ machine source_type(
         index: u64
     ) -> bool
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition {
             index == rows.length -> false,
             rows[index].place_id == source -> rows[index].structural_type == storage && rows[index].access == expected_access,

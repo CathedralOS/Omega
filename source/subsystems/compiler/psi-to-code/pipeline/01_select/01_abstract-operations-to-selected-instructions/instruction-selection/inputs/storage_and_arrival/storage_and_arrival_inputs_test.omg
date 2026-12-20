@@ -11,16 +11,14 @@ public trait StorageAndArrivalInputsTests {
 public data StorageAndArrivalInputsTestFn = machine() crashes? Trap;
 
 public machine run_storage_and_arrival_inputs_test<const Test: StorageAndArrivalInputsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -31,8 +29,7 @@ machine assert_true(
 
 public machine test_activation_footprint_and_native_code_layout()
     satisfies StorageAndArrivalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Ordinary 13B align 4 + bound 64 => align up to 16 + 8 + 64 = 88B, align 8.
     let fp: |sa|::ActivationFootprint = |sa|::activation_claim_footprint(13u64, 4u64, 64u64);
     assert_true(fp.valid);
@@ -98,8 +95,7 @@ public machine test_activation_footprint_and_native_code_layout()
 
 public machine test_arrival_store_structural_local_and_copied_view()
     satisfies StorageAndArrivalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|sa|::validate_owned_block_home_store(false, true, false, true, true));
     assert_true(!|sa|::validate_owned_block_home_store(true, true, false, true, true));
 
@@ -203,8 +199,7 @@ public machine test_arrival_store_structural_local_and_copied_view()
 
 public machine test_storage_origin_inventory_and_resolution()
     satisfies StorageAndArrivalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Replayable memory role detection & fast-path skip check.
     let no_resolution_roles: [u8; 2] = [|soi|::ROLE_OTHER, |soi|::ROLE_OTHER];
     let with_resolution_roles: [u8; 2] = [|soi|::ROLE_OTHER, |soi|::ROLE_READ_BYTE_SEQUENCE];
@@ -318,8 +313,7 @@ public machine test_storage_origin_inventory_and_resolution()
 
 public machine test_storage_origin_csr_bfs_and_dfs_parity()
     satisfies StorageAndArrivalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 5-node dependency graph with a cycle (1 <-> 2), a deep chain (0 -> 1 -> 2 -> 4),
     // and a scalar_width_edge (0 -> 3) pointing to an unknown-storage node.
     let nodes: [|soi|::OriginNodeFacts; 5] = [
@@ -598,8 +592,7 @@ public machine test_storage_origin_csr_bfs_and_dfs_parity()
 
 public machine test_primitive_local_codecs_and_read_geometry()
     satisfies StorageAndArrivalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Primitive local lookup: unique valid Unrestricted passes; duplicate or non-Unrestricted fails closed.
     let locals: [|pli|::PrimitiveLocalCand; 4] = [
         |pli|::PrimitiveLocalCand {
@@ -832,8 +825,7 @@ public machine test_primitive_local_codecs_and_read_geometry()
 
 public machine test_wired_all_storage_and_arrival_inputs_entrypoints()
     satisfies StorageAndArrivalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. storage_and_arrival_inputs.omg (positive footprint vs fail-closed oversized bytes)
     let ok_fp: |sa|::ActivationFootprint = |saie|::sai_activation_claim_footprint(16u64, 8u64, 32u64);
     assert_true(ok_fp.valid && ok_fp.byte_size == 56u64 && ok_fp.alignment == 8u64);
@@ -856,8 +848,7 @@ machine fill_300_origin_chain_nodes(
     node_index: u64
 )
     requires nodes.length == 300u64 && node_index <= 300u64
-    terminates by 300u64 - node_index
-{
+    terminates by 300u64 - node_index {
     transition node_index < 300u64 {
         false -> {},
         true -> {
@@ -883,8 +874,7 @@ machine fill_300_origin_chain_deps(
     edge_index: u64
 )
     requires deps.length == 300u64 && edge_index <= 299u64
-    terminates by 299u64 - edge_index
-{
+    terminates by 299u64 - edge_index {
     transition edge_index < 299u64 {
         false -> {
             // Extra scalar-width-only edge 0 -> 299 (ignored by forward DFS).
@@ -907,8 +897,7 @@ machine fill_300_origin_chain_deps(
 
 public machine test_origin_inventory_and_scalar_resolution_above_256_nodes()
     satisfies StorageAndArrivalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 300-node chain (> legacy 256 cap): 0 -> 1 -> ... -> 299 (origin + storage origin).
     // Even nodes (0, 2, ..., 298) carry 8-byte scalar widths (150 widths = 1200 bytes).
     mutable nodes: [|soi|::OriginNodeFacts; 300];

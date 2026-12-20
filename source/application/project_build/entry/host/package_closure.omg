@@ -216,8 +216,7 @@ machine retain_requests_scoped(
         index: u64
     ) -> bool
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition {
             index == rows.length -> true,
             !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) || (!reflected && rows[index].service_count != 0) || (rows[index].deferred_count != 0 && !allow_deferred) ->
@@ -307,8 +306,7 @@ public machine identity(
     result: @Closure,
     owner: u64
 ) -> |provenance|::PackageKeyIdentity
-    requires owner <= result.packages.length
-{
+    requires owner <= result.packages.length {
     transition owner == 0 {
         true -> |provenance|::PackageKeyIdentity { digest: result.root.bytes },
         false -> |provenance|::PackageKeyIdentity { digest: result.packages[owner - 1].bytes }
@@ -370,8 +368,7 @@ machine insert(
         end: u64
     )
         requires first <= end && end < spans.length
-        terminates by end - first
-    {
+        terminates by end - first {
         transition first < end {
             true -> {
                 spans[end] = spans[end - 1];
@@ -507,8 +504,7 @@ public machine retain(
         index: u64
     ) -> Status
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition {
             index == rows.length -> Status::Pending,
             index >= work.keys.length || index >= work.sources.length || index >= work.prepared.length || index >= work.bindings.length -> Status::Invalid,

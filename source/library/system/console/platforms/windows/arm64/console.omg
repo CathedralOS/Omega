@@ -83,8 +83,7 @@ WindowsArm64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
         n_std_handle: i32
     ) -> i64
         requires n_std_handle == -10i32
-        reaches |process|::StandardInput
-    {
+        reaches |process|::StandardInput {
         WindowsArm64StdHandleIo::get_std_input_handle(n_std_handle)
     }
 
@@ -92,15 +91,13 @@ WindowsArm64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
         n_std_handle: i32
     ) -> i64
         requires n_std_handle == -11i32
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         WindowsArm64StdHandleIo::get_std_output_handle(n_std_handle)
     }
 
     machine get_last_error(
     ) -> u32
-        reaches none
-    {
+        reaches none {
         WindowsArm64StdHandleIo::get_last_error()
     }
 
@@ -112,8 +109,7 @@ WindowsArm64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
     ) -> i32
         requires bytes.length <= 4294967295 && overlapped == 0
         reaches |process|::StandardInput
-        blocks?
-    {
+        blocks? {
         blocks? WindowsArm64StdHandleIo::read_file(handle, bytes, transferred, overlapped)
     }
 
@@ -124,8 +120,7 @@ WindowsArm64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
         overlapped: u64
     ) -> i32
         requires bytes.length <= 4294967295 && overlapped == 0
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         WindowsArm64StdHandleIo::write_file(handle, bytes, transferred, overlapped)
     }
 }
@@ -137,8 +132,7 @@ WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
         count: u32
     ) -> i32
         requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         WindowsArm64ConsoleIo::write(descriptor, buffer, count)
     }
 
@@ -149,8 +143,7 @@ WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
     ) -> i32
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
-        blocks?
-    {
+        blocks? {
         blocks? WindowsArm64ConsoleIo::read(descriptor, buffer, count)
     }
 
@@ -159,8 +152,7 @@ WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
         mode: i32
     ) -> i32
         requires descriptor == 0 && mode == 32768
-        reaches |process|::StandardInput
-    {
+        reaches |process|::StandardInput {
         WindowsArm64ConsoleIo::set_input_mode(descriptor, mode)
     }
 
@@ -169,8 +161,7 @@ WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
         mode: i32
     ) -> i32
         requires descriptor == 1 && mode == 32768
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         WindowsArm64ConsoleIo::set_output_mode(descriptor, mode)
     }
 
@@ -178,16 +169,14 @@ WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
         buffer: @mutable [u8]
     ) -> |filesystem|::IoResult
         reaches |process|::StandardInput
-        blocks?
-    {
+        blocks? {
         blocks? |windows_stdio|::read_stdin_bytes::<WindowsArm64StdioAdapter>(buffer)
     }
 
     machine write_stdout_bytes(
         bytes: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         |windows_stdio|::write_stdout_bytes::<WindowsArm64StdioAdapter>(bytes)
     }
 }

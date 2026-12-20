@@ -16,8 +16,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -33,8 +32,7 @@ machine resolve(
     start: u64,
     end: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let files: [|custody|::SourceFile; 1] = [|custody|::SourceFile { source_id: |source_text|::source_id_new(0), source: |custody|::TextSpan { start: 0, len: source.length }, origin: origin,.. }];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 1];
@@ -74,8 +72,7 @@ machine resolve(
 
 public machine test_qualified_bodyless_boundary_uses_captured_file_origin()
     satisfies QualifiedMachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "machine read() {}\npublic boundary data Accessor<T>;\nboundary machine Accessor :: read<T>(accessor: @Accessor<T>) -> T;\nmachine main() {}\n";
     resolve(source, |custody|::SOURCE_ORIGIN_TOOLCHAIN, |side|::REFUSAL_NONE, 69, 85);
     resolve(source, |custody|::SOURCE_ORIGIN_USER, |side|::REFUSAL_DATA_OWNED_MACHINE, 69, 85);
@@ -85,8 +82,7 @@ public machine test_qualified_bodyless_boundary_uses_captured_file_origin()
 
 public machine test_attached_machine_resolution_policy()
     satisfies QualifiedMachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     resolve(
         "data Counter { value: u64; }\nmachine Counter::reset(counter: @mutable Counter) { counter.value = 0u64; }\nmachine main() {}\n",
         |custody|::SOURCE_ORIGIN_USER,
@@ -122,8 +118,7 @@ public machine test_attached_machine_resolution_policy()
 
 public machine test_helper_calls_respect_declaration_precedence()
     satisfies QualifiedMachineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     resolve(
         "data Extent { base: address; length: u64; } machine Vacant::content(extent: @Extent) -> u64 { embed(extent.base) + embed(extent.length) }",
         |custody|::SOURCE_ORIGIN_USER,
@@ -149,8 +144,7 @@ machine helper(
     source: @[u8],
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let files: [|custody|::SourceFile; 1] = [|custody|::SourceFile { source_id: |source_text|::source_id_new(0), source: |custody|::TextSpan { start: 0, len: source.length },.. }];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 1];

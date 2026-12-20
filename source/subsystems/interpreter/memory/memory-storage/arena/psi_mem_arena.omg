@@ -254,8 +254,7 @@ machine check_access_range(
     address: u64,
     width: u64
 ) -> u8
-    requires width == 1u64 || width == 2u64 || width == 4u64 || width == 8u64
-{
+    requires width == 1u64 || width == 2u64 || width == 4u64 || width == 8u64 {
     let end: u64 = address +| width;
     let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill_len;
     transition {
@@ -447,8 +446,7 @@ public machine psi_mem_write_slice(
         index: u64
     )
         requires index <= bytes.length
-        terminates by bytes.length - index
-    {
+        terminates by bytes.length - index {
         transition index < bytes.length {
             false -> {},
             true -> {
@@ -484,8 +482,7 @@ public machine psi_mem_read_slice(
         index: u64
     )
         requires index <= destination.length
-        terminates by destination.length - index
-    {
+        terminates by destination.length - index {
         transition index < destination.length {
             false -> {},
             true -> {
@@ -532,8 +529,7 @@ public machine psi_mem_reset(
         limit: u64
     )
         requires index <= limit && limit <= slab.length
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             false -> {},
             true -> {
@@ -549,8 +545,7 @@ public machine psi_mem_reset(
         limit: u64
     )
         requires index <= limit && limit <= slice.length
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             false -> {},
             true -> {
@@ -739,8 +734,7 @@ public machine psi_mem_mark_initialized(
     start_byte: u64,
     byte_len: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match byte_len > U64_MAXIMUM - start_byte {
         true -> MEM_ERR_OVERFLOW,
         false -> mark_loop(init_bits, start_byte, start_byte + byte_len)
@@ -752,8 +746,7 @@ public machine psi_mem_mark_initialized(
         end_byte: u64
     ) -> u8
         requires cursor <= end_byte
-        terminates by end_byte - cursor
-    {
+        terminates by end_byte - cursor {
         transition cursor < end_byte {
             false -> MEM_OK,
             true -> {
@@ -777,8 +770,7 @@ public machine psi_mem_is_range_initialized(
     start_byte: u64,
     byte_len: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match byte_len > U64_MAXIMUM - start_byte {
         true -> false,
         false -> check_loop(init_bits, start_byte, start_byte + byte_len)
@@ -790,8 +782,7 @@ public machine psi_mem_is_range_initialized(
         end_byte: u64
     ) -> bool
         requires cursor <= end_byte
-        terminates by end_byte - cursor
-    {
+        terminates by end_byte - cursor {
         transition cursor < end_byte {
             false -> true,
             true -> {
@@ -822,8 +813,7 @@ public machine psi_mem_check_extent_access(
     required_perm: u8
 ) -> ArenaAccessCheck
     requires extent_count <= extents.length
-    reaches none
-{
+    reaches none {
     match extent_handle == 0u32 {
         true -> ArenaAccessCheck { status: MEM_ERR_INVALID_HANDLE, abs_address: 0u64 },
         false -> {
@@ -871,8 +861,7 @@ public machine psi_mem_has_active_borrows_or_loans(
 ) -> bool
     requires ref_count <= refs.length
     requires loan_count <= loans.length
-    reaches none
-{
+    reaches none {
     match scan_refs(refs, ref_count, 0u64, extent_handle) {
         true -> true,
         false -> scan_loans(loans, loan_count, 0u64, extent_handle)
@@ -885,8 +874,7 @@ public machine psi_mem_has_active_borrows_or_loans(
         target: u32
     ) -> bool
         requires n <= r.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> false,
             true -> {
@@ -906,8 +894,7 @@ public machine psi_mem_has_active_borrows_or_loans(
         target: u32
     ) -> bool
         requires n <= l.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> false,
             true -> {
@@ -935,8 +922,7 @@ public machine psi_mem_free_extent(
     requires extent_count <= extents.length
     requires ref_count <= refs.length
     requires loan_count <= loans.length
-    reaches none
-{
+    reaches none {
     match extent_handle == 0u32 {
         true -> MEM_ERR_INVALID_HANDLE,
         false -> {
@@ -991,8 +977,7 @@ public machine psi_mem_create_ref(
     requires extent_count <= extents.length
     requires ref_count <= refs.length
     ensures result.next_count <= refs.length
-    reaches none
-{
+    reaches none {
     let required_perm: u8 = match is_mutable {
         true -> EXTENT_PERM_RW,
         false -> EXTENT_PERM_READ
@@ -1054,8 +1039,7 @@ public machine psi_mem_create_ref(
         new_mut: bool
     ) -> bool
         requires n <= r.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> false,
             true -> {
@@ -1087,8 +1071,7 @@ public machine psi_mem_check_return_ref(
     returning_frame_depth: u64
 ) -> u8
     requires ref_count <= refs.length
-    reaches none
-{
+    reaches none {
     match ref_handle == 0u32 {
         true -> MEM_ERR_INVALID_HANDLE,
         false -> {
@@ -1114,8 +1097,7 @@ public machine psi_mem_release_frame_refs(
     frame_depth: u64
 )
     requires ref_count <= refs.length
-    reaches none
-{
+    reaches none {
     release_loop(refs, ref_count, 0u64, frame_depth)
 
     machine release_loop(
@@ -1125,8 +1107,7 @@ public machine psi_mem_release_frame_refs(
         depth: u64
     )
         requires n <= r.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> {},
             true -> {
@@ -1166,8 +1147,7 @@ public machine psi_mem_begin_loan(
     requires extent_count <= extents.length
     requires loan_count <= loans.length
     ensures result.next_count <= loans.length
-    reaches none
-{
+    reaches none {
     let access: ArenaAccessCheck = psi_mem_check_extent_access(extents, extent_count, extent_handle, offset, len, 1u64, EXTENT_PERM_RW);
     match access.status != MEM_OK {
         true -> ArenaHandleResult { status: access.status, handle: 0u32, next_count: loan_count },
@@ -1227,8 +1207,7 @@ public machine psi_mem_validate_scalar_loan_write(
 ) -> LoanWritePlan
     requires extent_count <= extents.length
     requires loan_count <= loans.length
-    reaches none
-{
+    reaches none {
     match loan_handle == 0u32 {
         true -> LoanWritePlan {
                 status: MEM_ERR_INVALID_HANDLE,
@@ -1323,8 +1302,7 @@ public machine psi_mem_end_loan(
     loan_handle: u32
 ) -> u8
     requires loan_count <= loans.length
-    reaches none
-{
+    reaches none {
     match loan_handle == 0u32 {
         true -> MEM_ERR_INVALID_HANDLE,
         false -> {

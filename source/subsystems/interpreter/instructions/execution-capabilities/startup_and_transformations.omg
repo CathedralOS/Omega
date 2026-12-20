@@ -86,8 +86,7 @@ machine scan_sorted_projected_host_atoms(
 ) -> u32
     requires atom_count <= atoms.length
     requires entry_index <= atom_count
-    terminates by atom_count - entry_index
-{
+    terminates by atom_count - entry_index {
     match entry_index == atom_count {
         true -> STARTUP_OK,
         false -> {
@@ -182,8 +181,7 @@ machine scan_content_parents(
     parent_count: u64
 ) -> u32
     requires parent_index <= parent_count
-    terminates by parent_count - parent_index
-{
+    terminates by parent_count - parent_index {
     match parent_index == parent_count {
         true -> STARTUP_OK,
         false ->
@@ -227,8 +225,7 @@ machine sorted_claim_slices_equal(
     claim_count: u64
 ) -> bool
     requires claim_index <= claim_count
-    terminates by claim_count - claim_index
-{
+    terminates by claim_count - claim_index {
     match claim_index == claim_count {
         true -> true,
         false ->

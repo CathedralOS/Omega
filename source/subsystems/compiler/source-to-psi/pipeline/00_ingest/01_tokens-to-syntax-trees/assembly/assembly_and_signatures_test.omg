@@ -10,8 +10,7 @@ public trait Stage01AssemblyAndSignaturesTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_assembly_clauses_and_descending_view()
     satisfies Stage01AssemblyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let requires_word: [u8; 8] = [114u8, 101u8, 113u8, 117u8, 105u8, 114u8, 101u8, 115u8];
     let ensures_word: [u8; 7] = [101u8, 110u8, 115u8, 117u8, 114u8, 101u8, 115u8];
     let terminates_word: [u8; 10] = [
@@ -84,8 +82,7 @@ public machine test_assembly_clauses_and_descending_view()
 
 public machine test_assembly_validation_and_transfers()
     satisfies Stage01AssemblyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let jmp_word: [u8; 3] = [106u8, 109u8, 112u8];
     let branch_word: [u8; 1] = [98u8];
     let mov_word: [u8; 3] = [109u8, 111u8, 118u8];
@@ -104,8 +101,7 @@ public machine test_assembly_validation_and_transfers()
 
 public machine test_signature_clauses_and_boundaries()
     satisfies Stage01AssemblyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let requires_word: [u8; 8] = [114u8, 101u8, 113u8, 117u8, 105u8, 114u8, 101u8, 115u8];
     let ensures_word: [u8; 7] = [101u8, 110u8, 115u8, 117u8, 114u8, 101u8, 115u8];
     let effects_word: [u8; 7] = [101u8, 102u8, 102u8, 101u8, 99u8, 116u8, 115u8];
@@ -148,8 +144,7 @@ public machine test_signature_clauses_and_boundaries()
 
 public machine test_membership_fact_classification()
     satisfies Stage01AssemblyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let single_domain: [u32; 7] = [
         |signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER,
         |signature_and_fact_clauses|::FACT_TOKEN_COLON_COLON,
@@ -186,8 +181,7 @@ public machine test_membership_fact_classification()
 
 public machine test_assembly_label_lookahead()
     satisfies Stage01AssemblyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|assembly_contracts|::is_assembly_instruction_end(|assembly_contracts|::ASM_TOK_SEMICOLON));
     assert_true(|assembly_contracts|::is_assembly_instruction_end(|assembly_contracts|::ASM_TOK_RIGHT_BRACE));
     assert_true(!|assembly_contracts|::is_assembly_instruction_end(|assembly_contracts|::ASM_TOK_OTHER));
@@ -201,8 +195,7 @@ public machine test_assembly_label_lookahead()
 
 public machine test_wired_all_assembly_and_signatures_entrypoints()
     satisfies Stage01AssemblyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entrypoints|::stage01_assembly_is_instruction_end(|assembly_contracts|::ASM_TOK_SEMICOLON));
     assert_true(!|entrypoints|::stage01_assembly_is_instruction_end(|assembly_contracts|::ASM_TOK_OTHER));
     assert_true(|entrypoints|::stage01_assembly_label_starts(true, |assembly_contracts|::ASM_TOK_COLON));

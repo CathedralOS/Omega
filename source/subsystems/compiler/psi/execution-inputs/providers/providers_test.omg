@@ -54,8 +54,7 @@ public trait ProviderSelectionsTests {
 public data ProviderSelectionsTestFn = machine(bufs: @mutable ProviderTestBufs) crashes? Trap;
 
 public machine with_provider_selections_bufs<const Test: ProviderSelectionsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ProviderTestBufs;
     Test(@mutable bufs);
 }
@@ -63,8 +62,7 @@ public machine with_provider_selections_bufs<const Test: ProviderSelectionsTestF
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -74,8 +72,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -148,8 +145,7 @@ public machine test_provider_admission_enforces_boundary_termination_guarantee(
     bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id: |prov|::TerminalExecutionIdentity = make_exec_id(1u8);
     mutable sels: [|prov|::ProviderInstallationSelection; 1];
 
@@ -174,8 +170,7 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
     bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id: |prov|::TerminalExecutionIdentity = make_exec_id(3u8);
     let sel1: |prov|::ProviderInstallationSelection = setup_fixture(@mutable bufs.prov_mod, true, true);
 
@@ -273,8 +268,7 @@ public machine test_component_provider_admission_and_invocation_scope(
     bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let recv_id: |prov|::TerminalExecutionIdentity = make_exec_id(10u8);
     let prov_id: |prov|::TerminalExecutionIdentity = make_exec_id(20u8);
     _ = setup_fixture(@mutable bufs.recv_mod, true, true);
@@ -317,8 +311,7 @@ public machine test_dependency_reach_complete_paths_and_call_path(
     bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let n_entry: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
     let n_mid: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 2u32 };
     let n_dep_entry: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 3u32 };
@@ -361,8 +354,7 @@ public machine test_logical_reach_closure_and_interpreter_admission(
     _bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Sort & dedup bindings, detect competing bodies vs convergence vs monotonicity violation.
     mutable b1: [|lr|::BindingPair; 3] = [
         |lr|::BindingPair { boundary: 2u32, machine_id: 20u32 },
@@ -438,8 +430,7 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
     bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `toolchain_boundary_provider_is_attributed_only_to_calling_package_edge`.
     let root_m: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
     let child_m: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 2u32 };
@@ -581,8 +572,7 @@ machine setup_domain_fixture(
     deny_issuance: bool,
     with_parent: bool
 )
-    requires domain_id < 1000u32
-{
+    requires domain_id < 1000u32 {
     view.identities.byte_len = 0u64;
     view.identities.count = 0u64;
     match pad_identity {
@@ -675,8 +665,7 @@ public machine test_component_memberships_admission_and_denial_distinction(
     bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Distinguish empty issuer denial (`has_establishment_routes = true`, `route_count = 0`)
     // from unrestricted issuance (`has_establishment_routes = false`) across different local IDs.
     setup_domain_fixture(@mutable bufs.recv_dom, 1u32, 1u32, false, false, false);
@@ -855,8 +844,7 @@ public machine test_dense_predecessor_table_and_path_reconstruction(
     bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let m1: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
     let m2: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 2u32 };
     let b1: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 1u32 };
@@ -908,8 +896,7 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
     _bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. normalize_accessor_boundaries handles both unsorted duplicates and already-sorted input.
     mutable acc: [u32; 5] = [9u32, 3u32, 9u32, 1u32, 3u32];
     let n1: u64 = |dr|::normalize_accessor_boundaries(@mutable acc[..], 5u64);
@@ -1010,8 +997,7 @@ public machine test_wired_providers_entrypoints(
     bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exec_a: |prov|::TerminalExecutionIdentity = zero_value::<|prov|::TerminalExecutionIdentity>();
     require_true(|pe|::ps_exec_identity_eq(@exec_a, @exec_a));
     let cprov: |comp|::AdmittedComponentProvider = zero_value::<|comp|::AdmittedComponentProvider>();
@@ -1035,8 +1021,7 @@ machine fill_unbounded_csr_chain(
     i: u64
 )
     requires i <= 161u64 && edge_offsets.length == 161u64 && edge_callees.length == 144u64
-    terminates by 161u64 - i
-{
+    terminates by 161u64 - i {
     transition i < 161u64 {
         true -> {
             // Slots 0..69 (machines m0..m69): each m_i calls m_{i+1} and back-edge m_0 (2 edges each -> 138 edges for i=0..68).
@@ -1087,8 +1072,7 @@ machine fill_unbounded_flat_chain(
     i: u64
 )
     requires i <= 69u64 && edges.length >= 69u64
-    terminates by 69u64 - i
-{
+    terminates by 69u64 - i {
     transition i < 69u64 {
         true -> {
             edges[i] = |cp|::CallEdge {
@@ -1105,8 +1089,7 @@ public machine test_unbounded_call_paths_csr_and_slices(
     _bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. O(V + E) dense CSR BFS and cross-table reconstruction with half_cap = 80 (> 64), total_cap = 160 (> 128).
     mutable edge_offsets: [u64; 161];
     mutable edge_callees: [|cp|::CallableId; 144];
@@ -1272,8 +1255,7 @@ machine fill_unbounded_dep_gate_fixture(
     i: u64
 )
     requires i <= 70u64 && edges.length >= 70u64 && owners.length >= 71u64
-    terminates by 70u64 - i
-{
+    terminates by 70u64 - i {
     transition i < 70u64 {
         true -> {
             let node: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: i as u32 };
@@ -1312,8 +1294,7 @@ machine fill_wide_toolchain_edges(
     i: u64
 )
     requires i <= 258u64 && edges.length >= 260u64
-    terminates by 258u64 - i
-{
+    terminates by 258u64 - i {
     transition i < 258u64 {
         true -> {
             edges[i] = |cp|::CallEdge {
@@ -1330,8 +1311,7 @@ public machine test_unbounded_dependency_gate_slice(
     _bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 70-node chain (> MAX_NODES = 64) where node 69 requires safe bit 1 and unsafe intrinsic bit 3.
     mutable edges: [|cp|::CallEdge; 70];
     mutable owners: [|dr|::CallablePackageOwner; 71];
@@ -1486,8 +1466,7 @@ machine fill_unbounded_domains(
     i: u64
 )
     requires i <= 20u64 && domains.length >= 20u64 && base_id < 1000u32
-    terminates by 20u64 - i
-{
+    terminates by 20u64 - i {
     transition i < 20u64 {
         true -> {
             let slot: u64 = match reverse_order {
@@ -1537,8 +1516,7 @@ public machine test_unbounded_memberships_slice(
     bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.recv_dom.identities.byte_len = 0u64;
     bufs.recv_dom.identities.count = 0u64;
     let src_carrier_ident: u32 = |prov|::intern_identity(@mutable bufs.recv_dom.identities, @CELL_CARRIER_TEXT[..]);
@@ -1752,8 +1730,7 @@ machine fill_unbounded_provider_fixture(
         && candidates.length >= 130u64
         && region_args.length >= 280u64
         && selections.length >= 70u64
-    terminates by 70u64 - i
-{
+    terminates by 70u64 - i {
     transition i < 70u64 {
         true -> {
             let b_id: u32 = (i + 1u64) as u32;
@@ -1840,8 +1817,7 @@ machine fill_unbounded_membership_map(
     i: u64
 )
     requires i <= 70u64 && entries.length >= 70u64
-    terminates by 70u64 - i
-{
+    terminates by 70u64 - i {
     transition i < 70u64 {
         true -> {
             entries[i] = |comp|::MembershipMapEntry {
@@ -1859,8 +1835,7 @@ public machine test_unbounded_provider_and_component_admission(
     _bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ident_bytes: [u8; 256];
     mutable ident_byte_len: u64 = 0u64;
     mutable ident_spans: [|prov|::TextSpan; 8];

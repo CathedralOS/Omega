@@ -8,16 +8,14 @@ public trait X86PeepholeTests {
 public data X86PeepholeTestFn = machine() crashes? Trap;
 
 public machine run_x86_peephole_test<const Test: X86PeepholeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_logic_test_and_mov_zero_peepholes()
     satisfies X86PeepholeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // and rax, 0x7f (48 83 e0 7f)
     let and_rax_imm8: [u8; 4] = [0x48u8, 0x83u8, 0xe0u8, 0x7fu8];
     let m1: |xp|::RegMatch = |xp|::match_logic64_reg_dst(@and_rax_imm8[..]);
@@ -66,8 +63,7 @@ public machine test_logic_test_and_mov_zero_peepholes()
 
 public machine test_sete_movzbl_and_linear_flags_cursor()
     satisfies X86PeepholeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // sete al (0f 94 c0) -> flip to setne al (0f 95 c0)
     mutable sete_al: [u8; 3] = [0x0fu8, 0x94u8, 0xc0u8];
     let s0: |xp|::RegMatch = |xp|::match_sete_r8(@sete_al[..]);
@@ -114,8 +110,7 @@ public machine test_sete_movzbl_and_linear_flags_cursor()
 
 public machine test_fail_closed_x86_peephole()
     satisfies X86PeepholeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. encode_xor_r32_self rejects reg >= 16u8 with len == 0.
     let bad_xor: |xp|::EncodedXorSelf = |xp|::encode_xor_r32_self(16u8);
     assert_true(bad_xor.len == 0u64 && bad_xor.b0 == 0u8 && bad_xor.b1 == 0u8 && bad_xor.b2 == 0u8);
@@ -202,8 +197,7 @@ machine make_row(
 
 public machine test_avx_stack_lane_forwarding_and_split_reload()
     satisfies X86PeepholeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Direct forwarding (#17400) + disjoint destination copy (#17461):
     //   lea rax, [rsp+0x20]         (48 8d 44 24 20)
     //   lea rcx, [rsp+0x60]         (48 8d 4c 24 60)   -- disjoint [0x60..0x80) vs [0x20..0x60)
@@ -276,8 +270,7 @@ public machine test_avx_stack_lane_forwarding_and_split_reload()
 // plus Rule C `test` and `add` load-folding checks.
 public machine test_rule_c_load_folding_into_alu_cmp_and_imul()
     satisfies X86PeepholeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. r14 = [rsp+32]; r13 *= r14 (live = r13 only) -> 4c 0f af 6c 24 20.
     let load_r14: [u8; 5] = [0x4cu8, 0x8bu8, 0x74u8, 0x24u8, 0x20u8];
     let mul_r13_r14: [u8; 4] = [0x4du8, 0x0fu8, 0xafu8, 0xeeu8];
@@ -345,8 +338,7 @@ machine check_three_addr_case(
     exp2: u8
 )
     requires dst < 8u8
-    crashes? Trap
-{
+    crashes? Trap {
     let modrm_k: u8 = (dst * 8u8) | 4u8;
     mutable rows: [|xp|::PeepholeSpanRow; 3] = [
         make_row(6u8, 0x0fu8, 0x92u8, 0xc0u8, 0x0fu8, 0xb6u8, 0xc0u8, false),
@@ -382,8 +374,7 @@ machine check_three_addr_case(
 // carry_into_distinct_high_sum_respects_liveness_and_aliasing}` (`#16751`).
 public machine test_high_limb_carry_folding()
     satisfies X86PeepholeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Two-step ADC: setc al; movzbl al, eax; lea rdx,[rdx+r9]; lea rax,[rdx+rax]
     mutable adc_rows: [|xp|::PeepholeSpanRow; 4] = [
         make_row(3u8, 0x0fu8, 0x92u8, 0xc0u8, 0u8, 0u8, 0u8, false),
@@ -500,8 +491,7 @@ public machine test_high_limb_carry_folding()
 // invalid reg-reg memory-only forms fail closed, and `vmaskmovdqu` (`0xf7`) is rejected.
 public machine test_vex_simd_mem_gpr_and_vec_use_def_classification()
     satisfies X86PeepholeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `vmovntdq [rsi], xmm1` (`c5 f9 e7 0e`): store to non-SP, reads rsi (bit 6), reads xmm1, writes 0.
     let vmovntdq_rsi: [u8; 4] = [0xc5u8, 0xf9u8, 0xe7u8, 0x0eu8];
     let eff_nt: |xp|::VexMemEffectResult = |xp|::classify_vex_simd_mem(@vmovntdq_rsi[..]);

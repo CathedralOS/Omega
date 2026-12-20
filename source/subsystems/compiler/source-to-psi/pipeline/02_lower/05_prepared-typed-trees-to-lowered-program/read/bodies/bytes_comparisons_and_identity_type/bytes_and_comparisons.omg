@@ -117,8 +117,7 @@ machine push_arms_loop(
     requires cur <= end && end <= arms.length
     requires sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur >= end {
         true -> ArmPushResult { sp: sp, overflow: false },
         false ->
@@ -140,8 +139,7 @@ machine math_stack_loop(
     steps_left: u64
 ) -> StackClassifyResult
     requires sp <= stack.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match sp == 0u64 {
         true -> StackClassifyResult { matched: false, overflow: false },
         false ->
@@ -211,8 +209,7 @@ machine math_unary_fast_loop(
     stack: @mutable [u64],
     steps_left: u64
 ) -> ClassifyResult
-    terminates by steps_left
-{
+    terminates by steps_left {
     match cur >= nodes.length || steps_left == 0u64 {
         true -> ClassifyResult { matched: false, used_stack: false, overflow: true },
         false -> {
@@ -244,23 +241,11 @@ machine math_unary_fast_loop(
                                             match n.arm_start <= arms.length && n.arm_len <= arms.length - n.arm_start {
                                                 false -> ClassifyResult { matched: false, used_stack: false, overflow: true },
                                                 true -> {
-                                                    let pushed: ArmPushResult = push_arms_loop(
-                                                        arms,
-                                                        n.arm_start,
-                                                        n.arm_start + n.arm_len,
-                                                        stack,
-                                                        0u64
-                                                    );
+                                                    let pushed: ArmPushResult = push_arms_loop(arms, n.arm_start, n.arm_start + n.arm_len, stack, 0u64);
                                                     match pushed.overflow {
                                                         true -> ClassifyResult { matched: false, used_stack: true, overflow: true },
                                                         false -> {
-                                                            let res: StackClassifyResult = math_stack_loop(
-                                                                nodes,
-                                                                arms,
-                                                                stack,
-                                                                pushed.sp,
-                                                                steps_left
-                                                            );
+                                                            let res: StackClassifyResult = math_stack_loop(nodes, arms, stack, pushed.sp, steps_left);
                                                             ClassifyResult {
                                                                 matched: res.matched,
                                                                 used_stack: true,
@@ -308,8 +293,7 @@ machine rational_stack_loop(
     steps_left: u64
 ) -> StackClassifyResult
     requires sp <= stack.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match sp == 0u64 {
         true -> StackClassifyResult { matched: false, overflow: false },
         false ->
@@ -379,8 +363,7 @@ machine rational_unary_fast_loop(
     stack: @mutable [u64],
     steps_left: u64
 ) -> ClassifyResult
-    terminates by steps_left
-{
+    terminates by steps_left {
     match cur >= nodes.length || steps_left == 0u64 {
         true -> ClassifyResult { matched: false, used_stack: false, overflow: true },
         false -> {
@@ -412,23 +395,11 @@ machine rational_unary_fast_loop(
                                             match n.arm_start <= arms.length && n.arm_len <= arms.length - n.arm_start {
                                                 false -> ClassifyResult { matched: false, used_stack: false, overflow: true },
                                                 true -> {
-                                                    let pushed: ArmPushResult = push_arms_loop(
-                                                        arms,
-                                                        n.arm_start,
-                                                        n.arm_start + n.arm_len,
-                                                        stack,
-                                                        0u64
-                                                    );
+                                                    let pushed: ArmPushResult = push_arms_loop(arms, n.arm_start, n.arm_start + n.arm_len, stack, 0u64);
                                                     match pushed.overflow {
                                                         true -> ClassifyResult { matched: false, used_stack: true, overflow: true },
                                                         false -> {
-                                                            let res: StackClassifyResult = rational_stack_loop(
-                                                                nodes,
-                                                                arms,
-                                                                stack,
-                                                                pushed.sp,
-                                                                steps_left
-                                                            );
+                                                            let res: StackClassifyResult = rational_stack_loop(nodes, arms, stack, pushed.sp, steps_left);
                                                             ClassifyResult {
                                                                 matched: res.matched,
                                                                 used_stack: true,

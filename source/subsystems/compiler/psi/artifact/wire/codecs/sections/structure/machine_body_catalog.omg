@@ -552,8 +552,7 @@ machine decode_ranked_components(
     bytes: @[u8],
     remaining_components: u64
 ) -> u8
-    terminates by remaining_components
-{
+    terminates by remaining_components {
     match remaining_components == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -606,8 +605,7 @@ machine rank_rows(
     remaining: u64,
     edges: bool
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -684,8 +682,7 @@ machine rank_values(
     compare: bool,
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -734,8 +731,7 @@ machine skip_structural_place_entries(
     remaining_places: u64,
     allow_block_parameter: bool
 ) -> u8
-    terminates by remaining_places
-{
+    terminates by remaining_places {
     match remaining_places == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -775,8 +771,7 @@ machine skip_entry_claim_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_claims: u64
 ) -> u8
-    terminates by remaining_claims
-{
+    terminates by remaining_claims {
     match remaining_claims == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -817,8 +812,7 @@ machine skip_call_formation_rows(
     bytes: @[u8],
     remaining_formations: u64
 ) -> u8
-    terminates by remaining_formations
-{
+    terminates by remaining_formations {
     match remaining_formations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -904,8 +898,7 @@ machine skip_loan_completion_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_completions: u64
 ) -> u8
-    terminates by remaining_completions
-{
+    terminates by remaining_completions {
     match remaining_completions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -952,8 +945,7 @@ machine skip_content_reshuffle_rows(
     bytes: @[u8],
     remaining_reshuffles: u64
 ) -> u8
-    terminates by remaining_reshuffles
-{
+    terminates by remaining_reshuffles {
     match remaining_reshuffles == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -994,8 +986,7 @@ machine skip_partition_composition_rows(
     bytes: @[u8],
     remaining_compositions: u64
 ) -> u8
-    terminates by remaining_compositions
-{
+    terminates by remaining_compositions {
     match remaining_compositions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1072,8 +1063,7 @@ machine decode_block_rows(
     remaining_blocks: u64,
     previous_block: u64
 ) -> u8
-    terminates by remaining_blocks
-{
+    terminates by remaining_blocks {
     match remaining_blocks == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1182,8 +1172,7 @@ public machine read_values(
         values: @mutable [|evidence|::ValueSlot],
         remaining: u64
     ) -> u8
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1216,8 +1205,7 @@ machine skip_proof_formal_rows(
     bytes: @[u8],
     remaining_formals: u64
 ) -> u8
-    terminates by remaining_formals
-{
+    terminates by remaining_formals {
     match remaining_formals == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1268,8 +1256,7 @@ machine decode_block_parameter_rows(
     index: u64
 ) -> u8
     requires index <= parameter_count
-    terminates by parameter_count - index
-{
+    terminates by parameter_count - index {
     match index >= parameter_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1333,8 +1320,7 @@ machine decode_operation_rows(
     values: @mutable [|evidence|::ValueSlot],
     remaining_operations: u64
 ) -> u8
-    terminates by remaining_operations
-{
+    terminates by remaining_operations {
     match remaining_operations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1479,8 +1465,7 @@ machine skip_establishment_rows(
     bytes: @[u8],
     remaining_establishments: u64
 ) -> u8
-    terminates by remaining_establishments
-{
+    terminates by remaining_establishments {
     match remaining_establishments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1989,8 +1974,7 @@ machine read_full_call(
         sites: @mutable |evidence|::SiteMatches,
         left: u64
     ) -> u8
-        terminates by left
-    {
+        terminates by left {
         transition left == 0 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2019,8 +2003,7 @@ machine read_full_call(
         expected: u64,
         previous: u8
     ) -> |wire|::ReadU64Result
-        requires minimum >= 1
-    {
+        requires minimum >= 1 {
         transition previous == |codec|::CODEC_OK {
             false -> |wire|::ReadU64Result { status: previous, .. },
             true -> {
@@ -2195,8 +2178,7 @@ machine skip_scalar_case_fields(
     bytes: @[u8],
     remaining_fields: u64
 ) -> u8
-    terminates by remaining_fields
-{
+    terminates by remaining_fields {
     match remaining_fields == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3204,8 +3186,7 @@ machine skip_shuffle_lanes_u8(
     bytes: @[u8],
     remaining_lanes: u64
 ) -> u8
-    terminates by remaining_lanes
-{
+    terminates by remaining_lanes {
     match remaining_lanes == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3471,8 +3452,7 @@ machine skip_case_successors(
     sites: @mutable |evidence|::SiteMatches,
     remaining_cases: u64
 ) -> u8
-    terminates by remaining_cases
-{
+    terminates by remaining_cases {
     match remaining_cases == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3675,8 +3655,7 @@ machine skip_assembly_register_views(
     bytes: @[u8],
     remaining_registers: u64
 ) -> u8
-    terminates by remaining_registers
-{
+    terminates by remaining_registers {
     match remaining_registers == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3728,8 +3707,7 @@ machine skip_cleanup_action_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_actions: u64
 ) -> u8
-    terminates by remaining_actions
-{
+    terminates by remaining_actions {
     match remaining_actions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3802,8 +3780,7 @@ machine skip_selected_evidence_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_rows: u64
 ) -> u8
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     match remaining_rows == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3900,8 +3877,7 @@ machine skip_argument_substitution_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_substitutions: u64
 ) -> u8
-    terminates by remaining_substitutions
-{
+    terminates by remaining_substitutions {
     match remaining_substitutions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3970,8 +3946,7 @@ machine skip_evidence_requirements(
     bytes: @[u8],
     remaining_requirements: u64
 ) -> u8
-    terminates by remaining_requirements
-{
+    terminates by remaining_requirements {
     match remaining_requirements == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4008,8 +3983,7 @@ machine skip_evidence_use_rows(
     bytes: @[u8],
     remaining_uses: u64
 ) -> u8
-    terminates by remaining_uses
-{
+    terminates by remaining_uses {
     match remaining_uses == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4063,8 +4037,7 @@ machine skip_content_place_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4111,8 +4084,7 @@ machine skip_claim_content_projection_rows(
     bytes: @[u8],
     remaining_projections: u64
 ) -> u8
-    terminates by remaining_projections
-{
+    terminates by remaining_projections {
     match remaining_projections == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4160,8 +4132,7 @@ machine skip_content_place_substitution_rows(
     bytes: @[u8],
     remaining_substitutions: u64
 ) -> u8
-    terminates by remaining_substitutions
-{
+    terminates by remaining_substitutions {
     match remaining_substitutions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4224,8 +4195,7 @@ machine skip_separated_content_members(
     bytes: @[u8],
     remaining_members: u64
 ) -> u8
-    terminates by remaining_members
-{
+    terminates by remaining_members {
     match remaining_members == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4277,8 +4247,7 @@ machine skip_content_derivation_rows(
     bytes: @[u8],
     remaining_derivations: u64
 ) -> u8
-    terminates by remaining_derivations
-{
+    terminates by remaining_derivations {
     match remaining_derivations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4327,8 +4296,7 @@ machine skip_content_lineage_step_rows(
     bytes: @[u8],
     remaining_steps: u64
 ) -> u8
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4365,8 +4333,7 @@ machine skip_content_claim_subject_rows(
     bytes: @[u8],
     remaining_subjects: u64
 ) -> u8
-    terminates by remaining_subjects
-{
+    terminates by remaining_subjects {
     match remaining_subjects == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4426,8 +4393,7 @@ machine skip_content_body_requirement_rows(
     bytes: @[u8],
     remaining_requirements: u64
 ) -> u8
-    terminates by remaining_requirements
-{
+    terminates by remaining_requirements {
     match remaining_requirements == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4472,8 +4438,7 @@ machine skip_content_body_substitution_rows(
     bytes: @[u8],
     remaining_substitutions: u64
 ) -> u8
-    terminates by remaining_substitutions
-{
+    terminates by remaining_substitutions {
     match remaining_substitutions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4506,8 +4471,7 @@ machine skip_content_address_transport_rows(
     bytes: @[u8],
     remaining_transports: u64
 ) -> u8
-    terminates by remaining_transports
-{
+    terminates by remaining_transports {
     match remaining_transports == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4552,8 +4516,7 @@ machine skip_scalar_term_rows(
     bytes: @[u8],
     remaining_terms: u64
 ) -> u8
-    terminates by remaining_terms
-{
+    terminates by remaining_terms {
     match remaining_terms == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4586,8 +4549,7 @@ machine decode_scalar_table_rows(
     stack: @mutable |term_table|::TermTableStack,
     remaining_rows: u32
 ) -> u8
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     match remaining_rows == 0u32 {
         true -> |term_table|::term_table_finish_single_root(stack),
         false -> {
@@ -4743,8 +4705,7 @@ machine count_scalar_read_projections(
     remaining_segments: u64,
     dynamic_indices: u64
 ) -> |wire|::ReadU64Result
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     match remaining_segments == 0u64 {
         true -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: dynamic_indices },
         false -> {
@@ -4811,8 +4772,7 @@ machine skip_wide_integer_limbs(
     remaining_limbs: u64,
     last_limb: u64
 ) -> u8
-    terminates by remaining_limbs
-{
+    terminates by remaining_limbs {
     match remaining_limbs == 0u64 {
         true ->
             match last_limb == 0u64 {
@@ -4849,8 +4809,7 @@ machine decode_integer_math_rows(
     stack: @mutable |term_table|::TermTableStack,
     remaining_rows: u32
 ) -> u8
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     match remaining_rows == 0u32 {
         true -> |term_table|::term_table_finish_single_root(stack),
         false -> {
@@ -4926,8 +4885,7 @@ machine skip_proof_term_rows(
     bytes: @[u8],
     remaining_terms: u64
 ) -> u8
-    terminates by remaining_terms
-{
+    terminates by remaining_terms {
     match remaining_terms == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4960,8 +4918,7 @@ machine decode_proof_table_rows(
     stack: @mutable |term_table|::TermTableStack,
     remaining_rows: u32
 ) -> u8
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     match remaining_rows == 0u32 {
         true -> |term_table|::term_table_finish_single_root(stack),
         false -> {
@@ -5088,8 +5045,7 @@ machine skip_mathematical_arguments(
     remaining_arguments: u64,
     is_mixed: bool
 ) -> u8
-    terminates by remaining_arguments
-{
+    terminates by remaining_arguments {
     match remaining_arguments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5193,8 +5149,7 @@ machine skip_math_term_nodes(
     node_count: u64
 ) -> u8
     requires node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     match node_index == node_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5245,8 +5200,7 @@ machine skip_math_levels(
     bytes: @[u8],
     remaining_levels: u64
 ) -> u8
-    terminates by remaining_levels
-{
+    terminates by remaining_levels {
     match remaining_levels == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5284,8 +5238,7 @@ machine scan_math_level_prefix(
     pending_levels: u64
 ) -> |wire|::ReadU64Result
     requires byte_offset <= bytes.length
-    terminates by bytes.length - byte_offset
-{
+    terminates by bytes.length - byte_offset {
     transition {
         pending_levels == 0u64 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: byte_offset },
         byte_offset >= bytes.length -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_UNEXPECTED_END, value: 0u64 },
@@ -5335,8 +5288,7 @@ machine skip_math_handles(
     remaining_handles: u64,
     handle_bound: u64
 ) -> u8
-    terminates by remaining_handles
-{
+    terminates by remaining_handles {
     match remaining_handles == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5379,8 +5331,7 @@ machine skip_math_signature_rows(
     remaining_declarations: u64,
     node_count: u64
 ) -> u8
-    terminates by remaining_declarations
-{
+    terminates by remaining_declarations {
     match remaining_declarations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5438,8 +5389,7 @@ machine skip_crash_route_buckets(
     bytes: @[u8],
     remaining_buckets: u64
 ) -> u8
-    terminates by remaining_buckets
-{
+    terminates by remaining_buckets {
     match remaining_buckets == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5468,8 +5418,7 @@ machine skip_crash_route_guards(
     bytes: @[u8],
     remaining_guards: u64
 ) -> u8
-    terminates by remaining_guards
-{
+    terminates by remaining_guards {
     match remaining_guards == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5493,8 +5442,7 @@ machine skip_proposition_rows(
     bytes: @[u8],
     remaining_propositions: u64
 ) -> u8
-    terminates by remaining_propositions
-{
+    terminates by remaining_propositions {
     match remaining_propositions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5527,8 +5475,7 @@ machine decode_proposition_table_rows(
     stack: @mutable |term_table|::TermTableStack,
     remaining_rows: u32
 ) -> u8
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     match remaining_rows == 0u32 {
         true -> |term_table|::term_table_finish_single_root(stack),
         false -> {
@@ -5735,8 +5682,7 @@ machine skip_clause_identity_values(
     bytes: @[u8],
     remaining_values: u64
 ) -> u8
-    terminates by remaining_values
-{
+    terminates by remaining_values {
     match remaining_values == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5822,8 +5768,7 @@ machine skip_float_meaning_clause_operands(
     bytes: @[u8],
     remaining_operands: u64
 ) -> u8
-    terminates by remaining_operands
-{
+    terminates by remaining_operands {
     match remaining_operands == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5866,8 +5811,7 @@ machine skip_fixed_ids(
     bytes: @[u8],
     remaining_ids: u64
 ) -> u8
-    terminates by remaining_ids
-{
+    terminates by remaining_ids {
     match remaining_ids == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5896,8 +5840,7 @@ machine skip_u32_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -5962,8 +5905,7 @@ machine skip_text_entries(
     bytes: @[u8],
     remaining_texts: u64
 ) -> u8
-    terminates by remaining_texts
-{
+    terminates by remaining_texts {
     match remaining_texts == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -6152,8 +6094,7 @@ machine read_path_segments(
     operation: u64,
     goals: @mutable [|evidence|::GoalLink]
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -6209,8 +6150,7 @@ machine skip_canonical_field_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -6250,8 +6190,7 @@ machine skip_path_qualification_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_rows: u64
 ) -> u8
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     match remaining_rows == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -6292,8 +6231,7 @@ machine skip_fixed_structural_arguments(
     sites: @mutable |evidence|::SiteMatches,
     remaining_arguments: u64
 ) -> u8
-    terminates by remaining_arguments
-{
+    terminates by remaining_arguments {
     match remaining_arguments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -6339,8 +6277,7 @@ machine skip_claim_binding_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_bindings: u64
 ) -> u8
-    terminates by remaining_bindings
-{
+    terminates by remaining_bindings {
     match remaining_bindings == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -6377,8 +6314,7 @@ machine skip_claim_transfer_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_transfers: u64
 ) -> u8
-    terminates by remaining_transfers
-{
+    terminates by remaining_transfers {
     match remaining_transfers == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -6419,8 +6355,7 @@ machine skip_record_field_rows(
     sites: @mutable |evidence|::SiteMatches,
     remaining_fields: u64
 ) -> u8
-    terminates by remaining_fields
-{
+    terminates by remaining_fields {
     match remaining_fields == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -6560,8 +6495,7 @@ machine sync_copy_bytes(
     idx: u64
 )
     requires dst_offset <= dst.length, src.length <= dst.length - dst_offset, idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             dst[dst_offset + idx] = src[idx];
@@ -6609,8 +6543,7 @@ machine sync_write_u64(
     ) -> u64
         requires pos <= digits.length
         ensures result <= pos
-        terminates by pos
-    {
+        terminates by pos {
         transition rem > 0u64 && pos > 0u64 {
             true -> {
                 let p: u64 = pos - 1u64;
@@ -7006,8 +6939,7 @@ machine sync_scan_cleanup_actions(
         st: @mutable MachineSyncScanState,
         dst: @mutable [u8]
     ) -> u8
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || !st.out_ok {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -7129,8 +7061,7 @@ machine sync_scan_case_successors(
     state: @mutable MachineSyncScanState,
     out: @mutable [u8]
 ) -> u8
-    terminates by remaining_cases
-{
+    terminates by remaining_cases {
     transition remaining_cases == 0u64 || !state.out_ok {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -7484,8 +7415,7 @@ public machine scan_machine_body_sync(
         st: @mutable MachineSyncScanState,
         dst: @mutable [u8]
     ) -> u8
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || !st.out_ok {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -7566,8 +7496,7 @@ public machine scan_machine_body_sync(
         st: @mutable MachineSyncScanState,
         dst: @mutable [u8]
     ) -> u8
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || !st.out_ok {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -7665,8 +7594,7 @@ machine skip_path_segments_no_sites(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -7703,8 +7631,7 @@ machine skip_entry_claim_rows_no_sites(
     bytes: @[u8],
     remaining_claims: u64
 ) -> u8
-    terminates by remaining_claims
-{
+    terminates by remaining_claims {
     match remaining_claims == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -7737,8 +7664,7 @@ machine skip_claim_binding_rows_no_sites(
     bytes: @[u8],
     remaining_bindings: u64
 ) -> u8
-    terminates by remaining_bindings
-{
+    terminates by remaining_bindings {
     match remaining_bindings == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -7771,8 +7697,7 @@ machine skip_loan_completion_rows_no_sites(
     bytes: @[u8],
     remaining_completions: u64
 ) -> u8
-    terminates by remaining_completions
-{
+    terminates by remaining_completions {
     match remaining_completions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {

@@ -214,8 +214,7 @@ public machine verify_elf64_image(
         entry_covered: bool
     ) -> ObjVerifyResult
         requires index <= phnum
-        terminates by phnum - index
-    {
+        terminates by phnum - index {
         transition index < phnum {
             false -> {
                 transition load_count > 0u32 && entry_covered {
@@ -273,8 +272,7 @@ public machine verify_elf64_image(
         prior_index: u64
     ) -> bool
         requires prior_index <= current_index
-        terminates by current_index - prior_index
-    {
+        terminates by current_index - prior_index {
         transition prior_index < current_index {
             false -> false,
             true -> {
@@ -378,8 +376,7 @@ public machine verify_pe64_image(
         entry_covered: bool
     ) -> ObjVerifyResult
         requires index <= section_count && section_count <= 65535u64 && section_align > 0u64 && file_align > 0u64
-        terminates by section_count - index
-    {
+        terminates by section_count - index {
         transition index < section_count {
             false -> {
                 transition entry_covered {
@@ -444,8 +441,7 @@ public machine verify_pe64_image(
         prior_index: u64
     ) -> bool
         requires prior_index <= current_index
-        terminates by current_index - prior_index
-    {
+        terminates by current_index - prior_index {
         transition prior_index < current_index {
             false -> false,
             true -> {
@@ -506,8 +502,7 @@ public machine verify_macho64_image(
         sect_idx: u64
     ) -> bool
         requires sect_idx <= nsects
-        terminates by nsects - sect_idx
-    {
+        terminates by nsects - sect_idx {
         transition sect_idx < nsects {
             false -> true,
             true -> {
@@ -542,8 +537,7 @@ public machine verify_macho64_image(
         has_codesig: bool
     ) -> ObjVerifyResult
         requires index <= ncmds
-        terminates by ncmds - index
-    {
+        terminates by ncmds - index {
         transition index < ncmds {
             false -> {
                 let entry_present_ok: bool = filetype != 2u32 || has_entry;
@@ -705,8 +699,7 @@ public machine verify_macho64_image(
         prior_index: u64
     ) -> bool
         requires prior_index <= current_index
-        terminates by current_index - prior_index
-    {
+        terminates by current_index - prior_index {
         transition prior_index < current_index && range_fits_u64(cursor, 8u64, cmds_end) {
             false -> false,
             true -> {
@@ -757,8 +750,7 @@ public machine verify_macho64_image(
         index: u64
     ) -> bool
         requires index <= ncmds
-        terminates by ncmds - index
-    {
+        terminates by ncmds - index {
         transition index < ncmds && range_fits_u64(cursor, 8u64, cmds_end) {
             false -> false,
             true -> {

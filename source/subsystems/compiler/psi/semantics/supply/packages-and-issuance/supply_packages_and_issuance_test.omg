@@ -10,8 +10,7 @@ public trait SupplyPackagesAndIssuanceTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_domain_issuance_and_conservation()
     satisfies SupplyPackagesAndIssuanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable routes: [|dic|::IssuerRouteCheck; 2];
     // Specialized ExactMachine authorized via template identity
     routes[0u64] = |dic|::IssuerRouteCheck {
@@ -107,8 +105,7 @@ public machine test_domain_issuance_and_conservation()
 
 public machine test_package_requirements_remapping()
     satisfies SupplyPackagesAndIssuanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pub_f: [u64; 2];
     pub_f[0u64] = 10u64;
     pub_f[1u64] = 20u64;
@@ -138,8 +135,7 @@ public machine test_package_requirements_remapping()
 
 public machine test_owned_origin_chain_and_cycle()
     satisfies SupplyPackagesAndIssuanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1: Opening(77), 2: Move(1), 3: Move(2), 4: Move(4) (self-cycle)
     mutable nodes: [|pro|::OwnedOriginNode; 4];
     nodes[0u64] = |pro|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 77u64 };
@@ -196,8 +192,7 @@ public machine test_owned_origin_chain_and_cycle()
     )
         requires step >= 1u64 && step <= limit + 1u64 && limit <= 16u64
         terminates by limit + 1u64 - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step <= limit {
             false -> {},
             true -> {
@@ -218,8 +213,7 @@ public machine test_owned_origin_chain_and_cycle()
 
 public machine test_wired_all_supply_packages_and_issuance_entrypoints()
     satisfies SupplyPackagesAndIssuanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_routes: [|dic|::IssuerRouteCheck; 0] = [];
     assert_true(|entrypoints|::supply_packages_excludes_machine(true, @empty_routes[..], 0u64));
     assert_true(!|entrypoints|::supply_packages_excludes_machine(false, @empty_routes[..], 0u64));
@@ -232,8 +226,7 @@ public machine test_wired_all_supply_packages_and_issuance_entrypoints()
 
 public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
     satisfies SupplyPackagesAndIssuanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. requirements_same_with_scratch past 16 clauses (24 clauses in reversed order + remapped self fields).
     mutable pub_f: [u64; 24];
     mutable sup_f: [u64; 24];
@@ -370,8 +363,7 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
         requires pub_f.length == 24u64 && sup_f.length == 24u64
         requires pub_c.length == 24u64 && act_c.length == 24u64
         requires idx <= 24u64
-        terminates by 24u64 - idx
-    {
+        terminates by 24u64 - idx {
         transition idx < 24u64 {
             false -> {},
             true -> {
@@ -391,8 +383,7 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
         total: u64
     )
         requires total <= nodes.length && idx >= 1u64 && idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         transition idx < total {
             false -> {},
             true -> {
@@ -412,8 +403,7 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
     ) -> |pro|::LenderInternSliceOutcome
         requires step >= 1u64 && step <= limit + 1u64 && limit <= 40u64
         terminates by limit + 1u64 - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step <= limit {
             false -> |pro|::LenderInternSliceOutcome {
                     ok: true,

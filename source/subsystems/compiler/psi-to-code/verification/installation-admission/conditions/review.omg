@@ -243,8 +243,7 @@ machine copy_digest_from_slice(
     src: @[u8],
     out: @mutable [u8; 32]
 )
-    requires src.length == 32u64
-{
+    requires src.length == 32u64 {
     walk(src, out, 0u64)
 
     machine walk(
@@ -253,8 +252,7 @@ machine copy_digest_from_slice(
         i: u64
     )
         requires src.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true -> {
                 out[i] = src[i];
@@ -487,8 +485,7 @@ public machine encode_installation_assumptions(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
 ) -> ReviewStatus
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     let v_err: u8 = validate_all(rows, count, arena, host_fallback, 0u64);
     match v_err == |env|::DESC_OK {
         true -> {
@@ -516,8 +513,7 @@ public machine encode_installation_assumptions(
         i: u64
     ) -> u8
         requires count <= rows.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let err: u8 = |env|::validate_assumption_in_arena(@rows[i], arena, host_fallback);
@@ -539,8 +535,7 @@ public machine encode_installation_assumptions(
         i: u64
     ) -> ReviewStatus
         requires count <= rows.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let st: ReviewStatus = write_assumption(@rows[i], arena, w, out);
@@ -569,8 +564,7 @@ machine schema_matches(
         i: u64
     ) -> bool
         requires hdr.length == 8u64 && i <= 8u64
-        terminates by 8u64 - i
-    {
+        terminates by 8u64 - i {
         transition i < 8u64 {
             true ->
                 match hdr[i] == REVIEW_SCHEMA[i] {
@@ -659,8 +653,7 @@ public machine decode_installation_assumptions(
         i: u64
     ) -> DecodeAssumptionsResult
         requires count <= out_rows.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let st: ReviewStatus = read_assumption(r, bytes, @mutable out_rows[i]);
@@ -680,8 +673,7 @@ public machine decode_installation_assumptions(
         out_rows: @[|env|::InstallationEnvironmentAssumption],
         count: u64
     ) -> DecodeAssumptionsResult
-        requires count <= out_rows.length
-    {
+        requires count <= out_rows.length {
         let fin: |lim|::RecordStatus = |rr|::rr_finish(r, bytes);
         match fin.code == |lim|::REC_OK {
             true -> validate_decoded(bytes, host_fallback, out_rows, count, 0u64),
@@ -697,8 +689,7 @@ public machine decode_installation_assumptions(
         i: u64
     ) -> DecodeAssumptionsResult
         requires count <= out_rows.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let err: u8 = |env|::validate_assumption_in_arena(@out_rows[i], bytes, host_fallback);

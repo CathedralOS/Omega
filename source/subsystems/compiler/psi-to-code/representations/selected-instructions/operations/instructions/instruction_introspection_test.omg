@@ -17,8 +17,7 @@ public trait IntrospectionTests {
 public data IntrospectionTestFn = machine(bufs: @mutable IntrospectionTestBufs) crashes? Trap;
 
 public machine with_introspection_bufs<const Test: IntrospectionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: IntrospectionTestBufs;
     Test(@mutable bufs);
 }
@@ -26,17 +25,17 @@ public machine with_introspection_bufs<const Test: IntrospectionTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -61,8 +60,7 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
     bufs: @mutable IntrospectionTestBufs
 )
     satisfies IntrospectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _unused: u16 = bufs.desc.tag;
     // Barriers (CallUnit, CallScalar, TailCall, NormalizedForeignCall, AtomicFence, Crash)
     // must be call_or_barrier, may_write_memory, never pure/LICM/if-convert/load-preserving.
@@ -165,8 +163,7 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
     )
         requires idx <= 6u64
         crashes? Trap
-        terminates by 6u64 - idx
-    {
+        terminates by 6u64 - idx {
         transition idx < 6u64 {
             true -> {
                 let d: |ii|::SelectedInstructionKindDesc = mk_desc(tags[idx]);
@@ -188,8 +185,7 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
     )
         requires idx <= 5u64
         crashes? Trap
-        terminates by 5u64 - idx
-    {
+        terminates by 5u64 - idx {
         transition idx < 5u64 {
             true -> {
                 let d: |ii|::SelectedInstructionKindDesc = mk_desc(tags[idx]);
@@ -209,8 +205,7 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
     bufs: @mutable IntrospectionTestBufs
 )
     satisfies IntrospectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pointer access windows for loads & stores + non-pointer rejection.
     let store4: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
         tag: |ii|::SIK_STORE,

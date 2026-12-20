@@ -52,8 +52,7 @@ machine bsearch_plan_loop(
 ) -> u64
     requires low_index <= plans.length
     requires remaining_span <= plans.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> NOT_FOUND,
         false -> {
@@ -95,8 +94,7 @@ machine bsearch_structural_loop(
 ) -> u64
     requires low_index <= rows.length
     requires remaining_span <= rows.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> NOT_FOUND,
         false -> {
@@ -153,8 +151,7 @@ machine has_dup_field_spec_loop(
 ) -> bool
     requires cur <= end
     requires end <= specs.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     match end <= 1u64 || cur >= end - 1u64 {
         true -> false,
         false ->
@@ -175,8 +172,7 @@ machine bsearch_field_spec_loop(
     requires upper_bound <= specs.length
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> NOT_FOUND,
         false -> {
@@ -214,8 +210,7 @@ machine publish_fields_loop(
     requires len <= mod_fields.length - m_start
     requires s_start <= s_end
     requires s_end <= src_specs.length
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos >= len {
         true -> STATUS_OK,
         false -> {
@@ -257,8 +252,7 @@ machine publish_records_loop(
 ) -> PublishDeclResult
     requires pos <= records.length
     requires dense_hits <= pos
-    terminates by records.length - pos
-{
+    terminates by records.length - pos {
     match pos >= records.length {
         true -> PublishDeclResult {
                 status: STATUS_OK,

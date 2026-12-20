@@ -31,8 +31,7 @@ public machine ss_owned_allocation_at(
     target_seg0: u64,
     target_seg1: u64
 ) -> |ss_oa|::OriginalAllocationResult
-    requires row_len <= rows.length
-{
+    requires row_len <= rows.length {
     |ss_oa|::owned_allocation_at(rows, row_len, target_id, target_len, target_seg0, target_seg1)
 }
 
@@ -42,8 +41,7 @@ public machine ss_region_may_retain_field_parent(
 ) -> bool
     requires region.root.len <= 8u64
     requires region.proj_len <= 8u64
-    requires parent.len <= 8u64
-{
+    requires parent.len <= 8u64 {
     |ss_rr|::region_may_retain_field_parent(region, parent)
 }
 
@@ -63,8 +61,7 @@ public machine ss_bindings_get_live(
     state: |ss_sab|::BindingsState,
     place_id: u64
 ) -> |ss_sab|::BindingLookup
-    requires state.row_len <= rows.length
-{
+    requires state.row_len <= rows.length {
     |ss_sab|::bindings_get_live(rows, state, place_id)
 }
 

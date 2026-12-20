@@ -50,8 +50,7 @@ public data WasmClosureSpec [copy] {
 
 public machine default_wasm_closure_spec(
 ) -> WasmClosureSpec
-    reaches none
-{
+    reaches none {
     WasmClosureSpec {
         boundary_id_a: 1u64,
         boundary_id_b: 2u64,
@@ -79,8 +78,7 @@ public machine default_wasm_closure_spec(
 public machine admit_wasm_closure(
     spec: WasmClosureSpec
 ) -> WasmEnvelopeResult
-    reaches none
-{
+    reaches none {
     // 1. backend_wasm_id_table_and_imports_exports: deduplicated import planning + proc_exit + boundary signature.
     mutable import_plan: |wasm_ids|::WasmImportPlanTable;
     |wasm_ids|::import_plan_reset(@mutable import_plan);
@@ -189,8 +187,7 @@ public machine admit_wasm_closure(
 public machine validate_wasm_envelope(
     enabled: bool
 ) -> WasmEnvelopeResult
-    reaches none
-{
+    reaches none {
     transition !enabled {
         true -> WasmEnvelopeResult {
                 status: WASM_ENVELOPE_ERR_DISABLED,
@@ -205,8 +202,7 @@ public machine verify_wasm_direct_modules_readiness(
     align_input: u64,
     section_id: u8
 ) -> bool
-    requires align_input <= 1073741824u64
-{
+    requires align_input <= 1073741824u64 {
     mutable enc_buf: [u8; 8];
     let enc_res: |leb|::EncodeResult = |wasm_ep|::wasm_encode_u32(@mutable enc_buf[..], 0u64, value_to_encode);
     let aligned: u64 = |wasm_ep|::wasm_align_up_u64(align_input, 16u64);

@@ -157,8 +157,7 @@ machine repair_owners_loop(
 )
     requires index <= MAX_OWNERS
     requires repair.repaired_count <= index
-    terminates by MAX_OWNERS - index
-{
+    terminates by MAX_OWNERS - index {
     transition index < count && index < MAX_OWNERS {
         false -> {},
         true -> {
@@ -247,8 +246,7 @@ machine repair_owners_slice_loop(
     requires owner_count <= owners.length
     requires owner_index <= owner_count
     requires repaired_count <= owner_index
-    terminates by owner_count - owner_index
-{
+    terminates by owner_count - owner_index {
     transition (owner_index >= owner_count) {
         true -> MembershipRepairSliceOutcome {
                 status: MUT_OK,

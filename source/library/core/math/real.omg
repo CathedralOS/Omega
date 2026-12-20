@@ -41,8 +41,7 @@ public let Regularity(s: |cauchy|::Samples): |proof|::Type<0> = (i: |nat|::Nat) 
 );
 
 public data Regular
-    requires |proof|::Squash::<Positive(samples)>, |proof|::Squash::<Regularity(samples)>
-{
+    requires |proof|::Squash::<Positive(samples)>, |proof|::Squash::<Regularity(samples)> {
     samples: |cauchy|::Samples;
 }
 
@@ -70,8 +69,7 @@ machine related_at(
     i: |nat|::Nat
 )
     requires Pointwise(left, right)
-    ensures |proof|::Identity::<|nat|::Nat>(distance(left, right, positive_index(i)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(distance(left, right, positive_index(i)), |nat|::Nat::Zero) {
 }
 
 machine regular_at(
@@ -80,8 +78,7 @@ machine regular_at(
     j: |nat|::Nat
 )
     requires Regularity(s)
-    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(s, positive_index(i), positive_index(j)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(s, positive_index(i), positive_index(j)), |nat|::Nat::Zero) {
 }
 
 machine positive_at(
@@ -89,8 +86,7 @@ machine positive_at(
     n: |nat|::Nat
 )
     requires Positive(s)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(s, n))), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(s, n))), |nat|::Nat::Zero) {
 }
 
 public Convergence satisfies |relation|::MereEquivalence<Regular, converges> {
@@ -98,8 +94,7 @@ public Convergence satisfies |relation|::MereEquivalence<Regular, converges> {
         value: Regular,
         i: |nat|::Nat
     )
-        ensures |proof|::Identity::<|nat|::Nat>(distance(value, value, positive_index(i)), |nat|::Nat::Zero)
-    {
+        ensures |proof|::Identity::<|nat|::Nat>(distance(value, value, positive_index(i)), |nat|::Nat::Zero) {
         let n: |nat|::Nat = positive_index(i);
         |rat|::rat_within_reflexive(|cauchy|::sample(value.samples, n), |nat|::four(), n);
     }
@@ -110,8 +105,7 @@ public Convergence satisfies |relation|::MereEquivalence<Regular, converges> {
         i: |nat|::Nat
     )
         requires Pointwise(left, right)
-        ensures |proof|::Identity::<|nat|::Nat>(distance(right, left, positive_index(i)), |nat|::Nat::Zero)
-    {
+        ensures |proof|::Identity::<|nat|::Nat>(distance(right, left, positive_index(i)), |nat|::Nat::Zero) {
         let n: |nat|::Nat = positive_index(i);
         related_at(left, right, i);
         |rat|::rat_within_symmetric(|cauchy|::sample(left.samples, n), |cauchy|::sample(right.samples, n), |nat|::four(), n);
@@ -124,8 +118,7 @@ public Convergence satisfies |relation|::MereEquivalence<Regular, converges> {
         i: |nat|::Nat
     )
         requires Pointwise(left, middle), Pointwise(middle, right), Positive(left.samples), Positive(middle.samples), Positive(right.samples), Regularity(left.samples), Regularity(right.samples)
-        ensures |proof|::Identity::<|nat|::Nat>(distance(left, right, positive_index(i)), |nat|::Nat::Zero)
-    {
+        ensures |proof|::Identity::<|nat|::Nat>(distance(left, right, positive_index(i)), |nat|::Nat::Zero) {
         let n: |nat|::Nat = positive_index(i);
         let m: |nat|::Nat = |nat|::mul(|nat|::five(), n);
         let j: |nat|::Nat = |nat|::add(i, |nat|::mul(|nat|::four(), n));
@@ -151,8 +144,7 @@ public Convergence satisfies |relation|::MereEquivalence<Regular, converges> {
         a: Regular,
         b: Regular
     )
-        ensures |relation|::IsMere(converges(a, b))
-    {
+        ensures |relation|::IsMere(converges(a, b)) {
     }
 }
 
@@ -161,8 +153,7 @@ public data Real = Regular % converges requires converges satisfies |relation|::
 public machine project(
     s: |cauchy|::Samples
 ) -> Real
-    requires |proof|::Squash::<Positive(s)>, |proof|::Squash::<Regularity(s)>
-{
+    requires |proof|::Squash::<Positive(s)>, |proof|::Squash::<Regularity(s)> {
     let regular: Regular = Regular { samples: s };
     regular as Real
 }
@@ -181,18 +172,17 @@ machine sum_positive(
     right: Regular,
     index: |nat|::Nat
 )
-    ensures |proof|::Squash::<Positive(|sums|::source(|sums|::added(inputs(left, right))))>
-{
+    ensures |proof|::Squash::<Positive(|sums|::source(|sums|::added(inputs(left, right))))> {
     |sums|::packed_positive(inputs(left, right), index);
 }
+
 machine sum_regular(
     left: Regular,
     right: Regular,
     first: |nat|::Nat,
     second: |nat|::Nat
 )
-    ensures |proof|::Squash::<Regularity(|sums|::source(|sums|::added(inputs(left, right))))>
-{
+    ensures |proof|::Squash::<Regularity(|sums|::source(|sums|::added(inputs(left, right))))> {
     |sums|::packed_regular(inputs(left, right), first, second);
 }
 
@@ -215,8 +205,7 @@ machine sum_respects(
     index: |nat|::Nat
 )
     requires Pointwise(left, other_left), Pointwise(right, other_right), Positive(left.samples), Positive(right.samples), Positive(other_left.samples), Positive(other_right.samples)
-    ensures |proof|::Identity::<|nat|::Nat>(distance(sum_representative(left, right), sum_representative(other_left, other_right), positive_index(index)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(distance(sum_representative(left, right), sum_representative(other_left, other_right), positive_index(index)), |nat|::Nat::Zero) {
     let position: |nat|::Nat = |sums|::previous_double(index);
     related_at(left, other_left, position);
     related_at(right, other_right, position);
@@ -235,18 +224,17 @@ machine product_positive(
     right: Regular,
     index: |nat|::Nat
 )
-    ensures |proof|::Squash::<Positive(|sums|::source(|products|::multiplied(inputs(left, right))))>
-{
+    ensures |proof|::Squash::<Positive(|sums|::source(|products|::multiplied(inputs(left, right))))> {
     |products|::positive(inputs(left, right), index);
 }
+
 machine product_regular(
     left: Regular,
     right: Regular,
     first: |nat|::Nat,
     second: |nat|::Nat
 )
-    ensures |proof|::Squash::<Regularity(|sums|::source(|products|::multiplied(inputs(left, right))))>
-{
+    ensures |proof|::Squash::<Regularity(|sums|::source(|products|::multiplied(inputs(left, right))))> {
     |products|::regular(inputs(left, right), first, second);
 }
 
@@ -271,8 +259,7 @@ machine product_respects(
     index: |nat|::Nat
 )
     requires Pointwise(left, other_left), Pointwise(right, other_right), Positive(inputs(left, right).left), Positive(inputs(left, right).right), Positive(inputs(other_left, other_right).left), Positive(inputs(other_left, other_right).right), Regularity(inputs(left, right).left), Regularity(inputs(left, right).right), Regularity(inputs(other_left, other_right).left), Regularity(inputs(other_left, other_right).right)
-    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(left, right), product_representative(other_left, other_right), positive_index(index)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(left, right), product_representative(other_left, other_right), positive_index(index)), |nat|::Nat::Zero) {
     let position: |nat|::Nat = |products|::before_common(inputs(left, right), inputs(other_left, other_right), index);
     related_at(left, other_left, position);
     related_at(right, other_right, position);
@@ -306,8 +293,7 @@ machine negative_within(
     precision: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(left, right, bound, precision), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(negative(left), negative(right), bound, precision), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(negative(left), negative(right), bound, precision), |nat|::Nat::Zero) {
     let forward: |nat|::Nat = |nat|::add(|nat|::mul(left.num.pos, right.den), |nat|::mul(right.num.neg, left.den));
     let backward: |nat|::Nat = |nat|::add(|nat|::mul(left.num.neg, right.den), |nat|::mul(right.num.pos, left.den));
     |nat|::add_comm(|nat|::saturating_sub(forward, backward), |nat|::saturating_sub(backward, forward));
@@ -318,8 +304,7 @@ machine opposite_positive(
     index: |nat|::Nat
 )
     requires Positive(value.samples)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(|sums|::source(opposite(value)), index))), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(|sums|::source(opposite(value)), index))), |nat|::Nat::Zero) {
     positive_at(value.samples, index);
 }
 
@@ -329,8 +314,7 @@ machine opposite_regular(
     second: |nat|::Nat
 )
     requires Regularity(value.samples)
-    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(|sums|::source(opposite(value)), positive_index(first), positive_index(second)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(|sums|::source(opposite(value)), positive_index(first), positive_index(second)), |nat|::Nat::Zero) {
     regular_at(value.samples, first, second);
     let start: |nat|::Nat = positive_index(first);
     let end_index: |nat|::Nat = positive_index(second);
@@ -346,8 +330,7 @@ machine negative_positive(
     value: Regular,
     index: |nat|::Nat
 )
-    ensures |proof|::Squash::<Positive(|sums|::source(opposite(value)))>
-{
+    ensures |proof|::Squash::<Positive(|sums|::source(opposite(value)))> {
     opposite_positive(value, index);
 }
 
@@ -356,8 +339,7 @@ machine negative_regular(
     first: |nat|::Nat,
     second: |nat|::Nat
 )
-    ensures |proof|::Squash::<Regularity(|sums|::source(opposite(value)))>
-{
+    ensures |proof|::Squash::<Regularity(|sums|::source(opposite(value)))> {
     opposite_regular(value, first, second);
 }
 
@@ -377,8 +359,7 @@ machine negate_respects(
     index: |nat|::Nat
 )
     requires Pointwise(left, right)
-    ensures |proof|::Identity::<|nat|::Nat>(distance(negate_representative(left), negate_representative(right), positive_index(index)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(distance(negate_representative(left), negate_representative(right), positive_index(index)), |nat|::Nat::Zero) {
     related_at(left, right, index);
     let position: |nat|::Nat = positive_index(index);
     negative_within(|cauchy|::sample(left.samples, position), |cauchy|::sample(right.samples, position), |nat|::four(), position);
@@ -405,8 +386,7 @@ machine equal_within(
     position: |nat|::Nat
 )
     requires |proof|::Identity::<|rat|::Rat>(left, right)
-    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(left, right, |nat|::four(), position), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(left, right, |nat|::four(), position), |nat|::Nat::Zero) {
     |rat|::rat_within_reflexive(left, |nat|::four(), position);
 }
 
@@ -415,8 +395,7 @@ machine sum_swap_at(
     right: Regular,
     index: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(distance(sum_representative(left, right), sum_representative(right, left), positive_index(index)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(distance(sum_representative(left, right), sum_representative(right, left), positive_index(index)), |nat|::Nat::Zero) {
     let position: |nat|::Nat = positive_index(index);
     |sums|::packed_commutative(inputs(left, right), position);
     equal_within(
@@ -431,8 +410,7 @@ machine product_swap_at(
     right: Regular,
     index: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(left, right), product_representative(right, left), positive_index(index)), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(left, right), product_representative(right, left), positive_index(index)), |nat|::Nat::Zero) {
     let position: |nat|::Nat = positive_index(index);
     |products|::packed_commutative(inputs(left, right), position);
     equal_within(
@@ -447,8 +425,7 @@ machine sum_commutes(
     right: Regular,
     index: |nat|::Nat
 )
-    ensures Pointwise(sum_representative(left, right), sum_representative(right, left))
-{
+    ensures Pointwise(sum_representative(left, right), sum_representative(right, left)) {
     sum_swap_at(left, right, index);
 }
 
@@ -457,8 +434,7 @@ machine product_commutes(
     right: Regular,
     index: |nat|::Nat
 )
-    ensures Pointwise(product_representative(left, right), product_representative(right, left))
-{
+    ensures Pointwise(product_representative(left, right), product_representative(right, left)) {
     product_swap_at(left, right, index);
 }
 
@@ -467,8 +443,7 @@ machine convergent_pair(
     right: Regular
 )
     requires Pointwise(left, right)
-    ensures converges(left, right)
-{
+    ensures converges(left, right) {
 }
 
 machine same_class(
@@ -476,16 +451,14 @@ machine same_class(
     right: Regular
 )
     requires converges(left, right)
-    ensures |proof|::Identity::<Real>(left as Real, right as Real)
-{
+    ensures |proof|::Identity::<Real>(left as Real, right as Real) {
 }
 
 public machine sum_classes(
     left: Regular,
     right: Regular
 )
-    ensures |proof|::Identity::<Real>(sum_representative(left, right) as Real, sum_representative(right, left) as Real)
-{
+    ensures |proof|::Identity::<Real>(sum_representative(left, right) as Real, sum_representative(right, left) as Real) {
     sum_commutes(left, right, |nat|::zero());
     convergent_pair(sum_representative(left, right), sum_representative(right, left));
     same_class(sum_representative(left, right), sum_representative(right, left));
@@ -495,8 +468,7 @@ public machine product_classes(
     left: Regular,
     right: Regular
 )
-    ensures |proof|::Identity::<Real>(product_representative(left, right) as Real, product_representative(right, left) as Real)
-{
+    ensures |proof|::Identity::<Real>(product_representative(left, right) as Real, product_representative(right, left) as Real) {
     product_commutes(left, right, |nat|::zero());
     convergent_pair(product_representative(left, right), product_representative(right, left));
     same_class(product_representative(left, right), product_representative(right, left));

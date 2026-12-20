@@ -22,8 +22,7 @@ machine identify(
     index: u64
 ) -> u32
     requires index <= terms.entries.length
-    terminates by terms.entries.length - index
-{
+    terminates by terms.entries.length - index {
     transition {
         start >= end || end > bytes.length || index == terms.entries.length -> 0,
         index == terms.count -> {

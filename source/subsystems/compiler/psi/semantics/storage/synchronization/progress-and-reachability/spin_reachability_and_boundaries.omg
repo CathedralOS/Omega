@@ -80,8 +80,7 @@ machine find_type_index(
     type_id: u64
 ) -> u64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx < types.length) {
         false -> types.length,
         true -> {
@@ -100,8 +99,7 @@ machine find_boundary_index(
     boundary_id: u64
 ) -> u64
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     transition (idx < boundaries.length) {
         false -> boundaries.length,
         true -> {
@@ -173,8 +171,7 @@ machine type_atomic_walk(
     seen: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     match {
         pending == 0u64 -> false,
         remaining == 0u64 -> true,
@@ -262,8 +259,7 @@ machine scan_parameter_types(
 ) -> u64
     requires index <= parameters.length
     requires parameters.length <= 3u64
-    terminates by parameters.length - index
-{
+    terminates by parameters.length - index {
     match {
         index == parameters.length -> mask,
         parameters[index] == 0u64 -> BOUNDARY_FAIL_CLOSED,
@@ -299,8 +295,7 @@ machine scan_machines(
     facts: SpinFacts
 ) -> SpinFacts
     requires slot <= machines.length
-    terminates by machines.length - slot
-{
+    terminates by machines.length - slot {
     match slot == machines.length {
         true -> facts,
         false -> {
@@ -346,8 +341,7 @@ machine graph_position(
     index: u64
 ) -> u64
     requires index <= handles.length
-    terminates by handles.length - index
-{
+    terminates by handles.length - index {
     match {
         index == handles.length -> index,
         handles[index] == 0u64 || handles[index] == handle -> index,
@@ -360,8 +354,7 @@ machine graph_bit(
     machine_count: u64,
     slot: u64
 ) -> u64
-    requires slot < machine_count
-{
+    requires slot < machine_count {
     match machine_count <= 64u64 {
         true -> 1u64 << slot,
         false -> {
@@ -379,8 +372,7 @@ machine register_slot(
     machine_count: u64,
     slot: u64
 ) -> u64
-    requires slot < machine_count
-{
+    requires slot < machine_count {
     match machine_count <= 64u64 {
         true -> slot,
         false -> {
@@ -409,8 +401,7 @@ machine index_calls(
 ) -> bool
     requires index <= edges.length
     requires handles.length == 64u64 && (callers.length == 0u64 || callers.length == 64u64) && callees.length == 64u64
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     match index == edges.length {
         true -> true,
         false -> {
@@ -448,8 +439,7 @@ machine reachable_slots(
     remaining: u64
 ) -> u64
     requires neighbors.length == 64u64
-    terminates by remaining
-{
+    terminates by remaining {
     match {
         pending == 0u64 || remaining == 0u64 -> seen,
         _ -> {
@@ -469,8 +459,7 @@ machine observer_cycle(
     callees: @[u64],
     observers: u64
 ) -> bool
-    requires callers.length == 64u64 && callees.length == 64u64
-{
+    requires callers.length == 64u64 && callees.length == 64u64 {
     let roots: u64 = observer_roots(callers, observers, observers, 0u64);
     remove_roots(callers, callees, observers, roots, 64u64)
 
@@ -482,8 +471,7 @@ machine observer_cycle(
         remaining: u64
     ) -> bool
         requires callers.length == 64u64 && callees.length == 64u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match {
             observers == 0u64 -> false,
             roots == 0u64 || remaining == 0u64 -> true,
@@ -504,8 +492,7 @@ machine observer_cycle(
         roots: u64
     ) -> u64
         requires callers.length == 64u64
-        terminates by pending
-    {
+        terminates by pending {
         match pending == 0u64 {
             true -> roots,
             false -> {
@@ -583,8 +570,7 @@ machine reached_observer(
     reached: u64
 ) -> bool
     requires handles.length == 64u64
-    terminates by reached
-{
+    terminates by reached {
     match reached == 0u64 {
         true -> false,
         false -> {
@@ -610,8 +596,7 @@ machine observe_by_pages(
     edges: @[CallEdge],
     start_slot: u64
 ) -> bool
-    requires start_slot < machines.length
-{
+    requires start_slot < machines.length {
     mutable pages: [u64; 64];
     mutable seen: [u64; 64];
     let first: u64 = page_position(@pages[..], machines.length, start_slot);
@@ -652,8 +637,7 @@ machine propagate_calls(
     remaining: u64
 ) -> bool
     requires pages.length == 64u64 && seen.length == 64u64
-    terminates by remaining
-{
+    terminates by remaining {
     let pass: ObservationPass = follow_edges(machines, edges, 0u64, pages, seen, false);
     match {
         pass.observed -> true,
@@ -673,8 +657,7 @@ machine follow_edges(
 ) -> ObservationPass
     requires pages.length == 64u64 && seen.length == 64u64
     requires index <= edges.length
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     match index == edges.length {
         true -> ObservationPass { observed: false, changed: changed },
         false -> {
@@ -713,8 +696,7 @@ machine any_observing_callee(
     index: u64
 ) -> bool
     requires index <= edges.length
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     match index == edges.length {
         true -> false,
         false -> {
@@ -736,8 +718,7 @@ machine clear_bools_n(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -753,8 +734,7 @@ machine find_boundary_slice_index(
     boundary_id: u64
 ) -> u64
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     transition idx < boundaries.length {
         false -> boundaries.length,
         true ->
@@ -840,8 +820,7 @@ public machine structural_type_may_contain_atomic_into(
     ) -> EnqueueChildResult
         requires types.length <= seen.length && types.length <= queue.length
         requires tail <= types.length
-        ensures result.tail >= tail && result.tail <= types.length
-    {
+        ensures result.tail >= tail && result.tail <= types.length {
         match child_id == 0u64 {
             true -> EnqueueChildResult { ok: true, missing: false, tail: tail },
             false -> {
@@ -875,8 +854,7 @@ public machine structural_type_may_contain_atomic_into(
     ) -> SpinBoolResult
         requires types.length <= seen.length && types.length <= queue.length
         requires head <= tail && tail <= types.length
-        terminates by types.length - head
-    {
+        terminates by types.length - head {
         transition head < tail {
             false -> SpinBoolResult { ok: true, value: false },
             true -> {
@@ -1007,8 +985,7 @@ public machine pure_external_boundary_atomic_params_into(
         requires start <= pool.length && len <= pool.length - start
         requires len <= out_flags.length
         requires i <= len && atomic_count <= i
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             false -> BoundaryAtomicParamsResult { ok: true, failed_closed: false, atomic_count: atomic_count },
             true -> {
@@ -1111,8 +1088,7 @@ public machine is_non_atomic_external_boundary_into(
     ) -> SpinBoolResult
         requires start <= pool.length && len <= pool.length - start
         requires i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             false -> SpinBoolResult { ok: true, value: true },
             true -> {
@@ -1234,8 +1210,7 @@ public machine may_any_machine_spin_into(
     ) -> InitScan
         requires machines.length <= observer_flags.length && machines.length <= reached_flags.length && machines.length <= indegree.length
         requires i <= machines.length
-        terminates by machines.length - i
-    {
+        terminates by machines.length - i {
         transition i < machines.length {
             false -> InitScan {
                     has_atomic: has_atomic,
@@ -1269,8 +1244,7 @@ public machine may_any_machine_spin_into(
         i: u64
     ) -> bool
         requires i <= edges.length
-        terminates by edges.length - i
-    {
+        terminates by edges.length - i {
         transition i < edges.length {
             false -> true,
             true ->
@@ -1291,8 +1265,7 @@ public machine may_any_machine_spin_into(
         requires n <= flags.length && n <= queue.length
         requires i <= n && tail <= i
         ensures result <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> tail,
             true ->
@@ -1318,8 +1291,7 @@ public machine may_any_machine_spin_into(
         requires n <= observer_flags.length && n <= queue.length
         requires tail <= n && ei <= edges.length
         ensures result.tail >= tail && result.tail <= n
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> QueueStep { ok: true, tail: tail },
             true -> {
@@ -1354,8 +1326,7 @@ public machine may_any_machine_spin_into(
     ) -> bool
         requires n <= observer_flags.length && n <= queue.length
         requires head <= tail && tail <= n
-        terminates by n - head
-    {
+        terminates by n - head {
         transition head < tail {
             false -> true,
             true -> {
@@ -1375,8 +1346,7 @@ public machine may_any_machine_spin_into(
         i: u64
     ) -> bool
         requires machines.length <= observer_flags.length && i <= machines.length
-        terminates by machines.length - i
-    {
+        terminates by machines.length - i {
         transition i < machines.length {
             false -> false,
             true ->
@@ -1398,8 +1368,7 @@ public machine may_any_machine_spin_into(
         requires n <= observer_flags.length && n <= reached_flags.length && n <= queue.length
         requires i <= n && tail <= i
         ensures result <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> tail,
             true ->
@@ -1426,8 +1395,7 @@ public machine may_any_machine_spin_into(
         requires n <= reached_flags.length && n <= queue.length
         requires tail <= n && ei <= edges.length
         ensures result.tail >= tail && result.tail <= n
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> QueueStep { ok: true, tail: tail },
             true -> {
@@ -1462,8 +1430,7 @@ public machine may_any_machine_spin_into(
     ) -> bool
         requires n <= reached_flags.length && n <= queue.length
         requires head <= tail && tail <= n
-        terminates by n - head
-    {
+        terminates by n - head {
         transition head < tail {
             false -> true,
             true -> {
@@ -1483,8 +1450,7 @@ public machine may_any_machine_spin_into(
         i: u64
     ) -> bool
         requires machines.length <= reached_flags.length && i <= machines.length
-        terminates by machines.length - i
-    {
+        terminates by machines.length - i {
         transition i < machines.length {
             false -> false,
             true ->
@@ -1504,8 +1470,7 @@ public machine may_any_machine_spin_into(
     ) -> bool
         requires n <= observer_flags.length && n <= indegree.length
         requires ei <= edges.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> true,
             true -> {
@@ -1539,8 +1504,7 @@ public machine may_any_machine_spin_into(
         requires n <= observer_flags.length && n <= indegree.length && n <= queue.length
         requires i <= n && tail <= i && total_observers <= i
         ensures result.tail <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> KahnSeed { tail: tail, total_observers: total_observers },
             true ->
@@ -1571,8 +1535,7 @@ public machine may_any_machine_spin_into(
         requires n <= observer_flags.length && n <= indegree.length && n <= queue.length
         requires tail <= n && ei <= edges.length
         ensures result.tail >= tail && result.tail <= n
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> QueueStep { ok: true, tail: tail },
             true -> {
@@ -1616,8 +1579,7 @@ public machine may_any_machine_spin_into(
     ) -> KahnOutcome
         requires n <= observer_flags.length && n <= indegree.length && n <= queue.length
         requires head <= tail && tail <= n
-        terminates by n - head
-    {
+        terminates by n - head {
         transition head < tail {
             false -> KahnOutcome { ok: true, popped: head },
             true -> {
@@ -1678,8 +1640,7 @@ public machine may_observe_from_into(
         requires machines.length <= seen.length && machines.length <= queue.length
         requires tail <= machines.length && ei <= edges.length
         ensures result.tail >= tail && result.tail <= machines.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> ObsStep { ok: true, observed: false, tail: tail },
             true -> {
@@ -1718,8 +1679,7 @@ public machine may_observe_from_into(
     ) -> SpinBoolResult
         requires machines.length <= seen.length && machines.length <= queue.length
         requires head <= tail && tail <= machines.length
-        terminates by machines.length - head
-    {
+        terminates by machines.length - head {
         transition head < tail {
             false -> SpinBoolResult { ok: true, value: false },
             true -> {

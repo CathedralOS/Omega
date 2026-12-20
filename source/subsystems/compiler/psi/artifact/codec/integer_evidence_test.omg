@@ -12,8 +12,7 @@ machine require_ok(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -28,8 +27,7 @@ machine contract_bytes_eq(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         false -> true,
         true ->
@@ -46,8 +44,7 @@ machine fill_contract_props_48(
     idx: u64
 )
     requires out.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition idx < 48u64 {
         false -> {},
         true -> {
@@ -70,8 +67,7 @@ machine fill_contract_props_48(
 
 public machine test_contract_prop_lists_unbounded_heapsort()
     satisfies IntegerEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 propositions (48 * 47 = 2256 bytes) exceed both MAX_MACHINE_CONTRACT_PROPS (32)
     // and the legacy 2048-byte pool.
     mutable rev_props: [|evidence|::ScalarContractProp; 48];

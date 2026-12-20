@@ -198,8 +198,7 @@ machine bsearch_u64(
     target: u64
 ) -> bool
     requires lo <= hi && hi <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -227,8 +226,7 @@ machine asm_ret_is_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].machine_id < arr[i - 1].machine_id {
@@ -245,8 +243,7 @@ machine asm_ret_heap_sift_down(
     heap_size: u64
 )
     requires heap_size <= plans.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -282,8 +279,7 @@ machine asm_ret_heap_build(
     remaining_parents: u64
 )
     requires plan_count <= plans.length && remaining_parents <= plan_count
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -299,8 +295,7 @@ machine asm_ret_heap_extract(
     heap_size: u64
 )
     requires heap_size <= plans.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -318,8 +313,7 @@ machine sort_asm_ret_heapsort(
     arr: @mutable [AssemblyCallingPlan],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -337,8 +331,7 @@ machine bsearch_asm_ret(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -366,8 +359,7 @@ machine asm_hw_is_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].machine_id < arr[i - 1].machine_id {
@@ -384,8 +376,7 @@ machine asm_hw_heap_sift_down(
     heap_size: u64
 )
     requires heap_size <= plans.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -421,8 +412,7 @@ machine asm_hw_heap_build(
     remaining_parents: u64
 )
     requires plan_count <= plans.length && remaining_parents <= plan_count
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -438,8 +428,7 @@ machine asm_hw_heap_extract(
     heap_size: u64
 )
     requires heap_size <= plans.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -457,8 +446,7 @@ machine sort_asm_hw_heapsort(
     arr: @mutable [AssemblyHardwareEntryPlan],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -476,8 +464,7 @@ machine bsearch_asm_hw(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -505,8 +492,7 @@ machine workers_is_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].preparation_boundary < arr[i - 1].preparation_boundary {
@@ -523,8 +509,7 @@ machine workers_is_strictly_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].preparation_boundary <= arr[i - 1].preparation_boundary {
@@ -541,8 +526,7 @@ machine worker_heap_sift_down(
     heap_size: u64
 )
     requires heap_size <= workers.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -578,8 +562,7 @@ machine worker_heap_build(
     remaining_parents: u64
 )
     requires worker_count <= workers.length && remaining_parents <= worker_count
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -595,8 +578,7 @@ machine worker_heap_extract(
     heap_size: u64
 )
     requires heap_size <= workers.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -614,8 +596,7 @@ machine sort_workers_heapsort(
     arr: @mutable [PreparedWorkerRow],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -636,8 +617,7 @@ machine workers_valid_loop(
     emitted_m_n: u64
 ) -> bool
     requires i <= n && n <= arr.length && emitted_b_n <= emitted_b.length && emitted_m_n <= emitted_m.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let w: PreparedWorkerRow = arr[i];
@@ -663,8 +643,7 @@ machine bsearch_worker(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -691,8 +670,7 @@ machine u64_is_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i] <= arr[i - 1] {
@@ -709,8 +687,7 @@ machine asm_ret_has_duplicates(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].machine_id == arr[i - 1].machine_id {
@@ -727,8 +704,7 @@ machine asm_hw_has_duplicates(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].machine_id == arr[i - 1].machine_id {
@@ -945,8 +921,7 @@ machine find_module_machine(
 ) -> u64
     requires i <= n && n <= arr.length && found_count <= i && found_idx <= n
     ensures result <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match arr[i].machine_id == mid {
@@ -969,8 +944,7 @@ machine validate_cohort_roots_loop(
     m_n: u64
 ) -> u64
     requires i <= n && n <= roots.length && m_n <= machines.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let m_idx: u64 = find_module_machine(machines, 0, m_n, roots[i], 0, m_n);
@@ -996,8 +970,7 @@ machine copy_u64_prefix(
     n: u64
 )
     requires i <= n && n <= dst.length && n <= src.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -1014,8 +987,7 @@ machine copy_asm_ret_prefix(
     n: u64
 )
     requires i <= n && n <= dst.length && n <= src.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -1032,8 +1004,7 @@ machine copy_asm_hw_prefix(
     n: u64
 )
     requires i <= n && n <= dst.length && n <= src.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -1050,8 +1021,7 @@ machine copy_workers_prefix(
     n: u64
 )
     requires i <= n && n <= dst.length && n <= src.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];

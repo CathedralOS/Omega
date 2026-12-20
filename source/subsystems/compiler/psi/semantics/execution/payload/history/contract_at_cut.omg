@@ -73,8 +73,7 @@ machine apply_history_steps(
     budget: u64
 ) -> PayloadAtCut
     requires idx <= steps.length
-    terminates by budget
-{
+    terminates by budget {
     transition (idx == steps.length) {
         true -> PayloadAtCut { error: HISTORY_ERR_MISSING, qual_mask: 0u64, req_mask: 0u64 },
         false -> {
@@ -168,8 +167,7 @@ machine restoration_lower_bound(
     target: CallRestorationPosition
 ) -> u64
     requires lo <= rows.length && span <= rows.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -195,8 +193,7 @@ machine restoration_shift_right(
     cur: u64
 )
     requires pos <= cur && cur < rows.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     match cur == pos {
         true -> {},
         false -> {

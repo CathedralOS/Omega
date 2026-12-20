@@ -5,58 +5,72 @@ public machine lift_ok(
 ) -> u64 {
     0u64
 }
+
 public machine lift_err_own_guarantee(
 ) -> u64 {
     1u64
 }
+
 public machine lift_err_arg_arity(
 ) -> u64 {
     2u64
 }
+
 public machine lift_err_lost_formal(
 ) -> u64 {
     3u64
 }
+
 public machine lift_err_define_order(
 ) -> u64 {
     4u64
 }
+
 public machine lift_err_type_mismatch(
 ) -> u64 {
     5u64
 }
+
 public machine lift_err_no_result(
 ) -> u64 {
     6u64
 }
+
 public machine lift_err_private_requires(
 ) -> u64 {
     7u64
 }
+
 public machine lift_err_class_count(
 ) -> u64 {
     8u64
 }
+
 public machine lift_err_result_not_set(
 ) -> u64 {
     9u64
 }
+
 public machine lift_err_congruence_laws(
 ) -> u64 {
     10u64
 }
+
 public machine lift_err_congruence_premises(
 ) -> u64 {
     11u64
 }
+
 public machine lift_err_transport_non_bijective(
 ) -> u64 {
     12u64
 }
+
 public machine lift_err_transport_laws(
 ) -> u64 {
     13u64
 }
+
 public machine lift_err_capacity(
 ) -> u64 {
     14u64
@@ -141,8 +155,7 @@ machine clear_bool_scratch(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -158,8 +171,7 @@ machine all_received_loop(
     idx: u64
 ) -> bool
     requires count <= received.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -188,8 +200,7 @@ machine check_lift_args_slice_loop(
     requires formals.length <= received.length
     requires formals.length <= class_seen.length
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     transition idx == args.length {
         true -> true,
         false -> {

@@ -269,8 +269,7 @@ machine copy_fields_loop(
     limit: u64
 )
     requires limit <= src.length && limit <= dst.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -286,8 +285,7 @@ machine fields_sorted_loop(
     pos: u64
 ) -> bool
     requires count <= rows.length && pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     transition pos < count {
         false -> true,
         true ->
@@ -308,8 +306,7 @@ machine field_sift_down(
     end: u64
 )
     requires end <= rows.length && root_index < end
-    terminates by end - root_index
-{
+    terminates by end - root_index {
     let remaining_after_root: u64 = (end - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -345,8 +342,7 @@ machine field_heapify_loop(
     count: u64
 )
     requires count <= rows.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -362,8 +358,7 @@ machine field_extract_loop(
     end: u64
 )
     requires end <= rows.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> {},
         true -> {
@@ -384,8 +379,7 @@ machine sort_fields_loop(
     count: u64
 ) -> bool
     requires dst.length > 0u64
-    requires idx <= src.length
-{
+    requires idx <= src.length {
     let n_src: u64 = match count <= src.length {
         true -> count,
         false -> src.length
@@ -411,8 +405,7 @@ machine has_duplicate_fields_loop(
     count: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match rows.length > 1u64 && idx < rows.length - 1u64 && count > 1u64 && idx < count - 1u64 {
         true ->
             match sym_key_eq(rows[idx].symbol, rows[idx + 1u64].symbol) {
@@ -442,8 +435,7 @@ machine package_fields_bsearch(
     symbol: SymbolKey
 ) -> u64
     requires low_index <= rows.length && remaining_span <= rows.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> 0u64,
         false -> {
@@ -478,8 +470,7 @@ machine check_type_refs_valid_loop(
     table: @[TypeRefInfo]
 ) -> bool
     requires idx <= refs.length
-    terminates by refs.length - idx
-{
+    terminates by refs.length - idx {
     match idx < count && idx < refs.length {
         true -> {
             let tr: u64 = refs[idx];
@@ -503,8 +494,7 @@ machine any_unsized_witness_loop(
     table: @[TypeRefInfo]
 ) -> bool
     requires idx <= refs.length
-    terminates by refs.length - idx
-{
+    terminates by refs.length - idx {
     match idx < count && idx < refs.length {
         true -> {
             let tr: u64 = refs[idx];
@@ -530,8 +520,7 @@ machine check_members_loop(
     table: @[TypeRefInfo]
 ) -> u64
     requires idx <= members.length
-    terminates by members.length - idx
-{
+    terminates by members.length - idx {
     match idx < member_count && idx < members.length {
         true -> {
             let m: DataMemberEntry = members[idx];
@@ -718,8 +707,7 @@ machine witness_bsearch(
     symbol: SymbolKey
 ) -> u64
     requires low_index <= rows.length && remaining_span <= rows.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> 0u64,
         false -> {
@@ -750,8 +738,7 @@ machine witness_insert_slot(
     symbol: SymbolKey
 ) -> u64
     requires low_index <= rows.length && remaining_span <= rows.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -775,8 +762,7 @@ machine shift_witness_right_loop(
     idx: u64,
     slot: u64
 ) -> bool
-    terminates by idx
-{
+    terminates by idx {
     match idx > slot && idx < rows.length {
         true -> {
             let prev: u64 = idx - 1u64;
@@ -799,8 +785,7 @@ machine match_witness_binder_loop(
     interned_count: u64
 ) -> bool
     requires idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     match idx < binder_count && idx < witness_count && idx < binders.length && idx < witness_rows.length {
         true -> {
             let chosen: u64 = witness_rows[idx];
@@ -851,8 +836,7 @@ machine array_or_ref_agrees_loop(
     rem_unvisited: u64
 ) -> bool
     requires rem_unvisited <= 16u64
-    terminates by rem_unvisited
-{
+    terminates by rem_unvisited {
     match rem_unvisited == 0u64 || actual_row >= 16u64 || actual_row >= records.length || public_row >= records.length {
         true -> false,
         false -> {
@@ -946,8 +930,7 @@ machine sym_in_list_loop(
     target: SymbolKey
 ) -> bool
     requires idx <= list.length
-    terminates by list.length - idx
-{
+    terminates by list.length - idx {
     match idx < count && idx < list.length {
         true ->
             match sym_key_eq(list[idx], target) {
@@ -1056,8 +1039,7 @@ machine retain_schema_loop(
     out_witnesses: @mutable [u64]
 ) -> u64
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < param_count && idx < params.length && idx < out_witnesses.length {
         true -> {
             let p: WitnessSymbolInfo = params[idx];
@@ -1206,8 +1188,7 @@ public data VisitedHandleSet [copy] {
 machine symbol_key_hash_slot(
     symbol_key: SymbolKey
 ) -> u64
-    ensures result < REQ_TABLE_SLOT_COUNT
-{
+    ensures result < REQ_TABLE_SLOT_COUNT {
     let low_mix: u64 = (symbol_key.arena_index as u64) * 2654435761u64;
     let high_mix: u64 = (symbol_key.generation as u64) * 2246822519u64;
     let mixed: u64 = (low_mix ^ (low_mix >> 16u64)) ^ (high_mix ^ (high_mix >> 13u64));
@@ -1233,8 +1214,7 @@ machine req_linear_find(
 ) -> u64
     requires entry_index <= REQ_TABLE_MAX_ENTRIES
     ensures result <= REQ_TABLE_MAX_ENTRIES
-    terminates by REQ_TABLE_MAX_ENTRIES - entry_index
-{
+    terminates by REQ_TABLE_MAX_ENTRIES - entry_index {
     match entry_index < table.entry_count && entry_index < REQ_TABLE_MAX_ENTRIES {
         false -> REQ_TABLE_MAX_ENTRIES,
         true ->
@@ -1254,8 +1234,7 @@ machine req_probe_find(
     requires slot_position < REQ_TABLE_SLOT_COUNT
     requires probe_step <= REQ_TABLE_SLOT_COUNT
     ensures result <= REQ_TABLE_MAX_ENTRIES
-    terminates by REQ_TABLE_SLOT_COUNT - probe_step
-{
+    terminates by REQ_TABLE_SLOT_COUNT - probe_step {
     match probe_step < REQ_TABLE_SLOT_COUNT {
         false -> REQ_TABLE_MAX_ENTRIES,
         true -> {
@@ -1278,8 +1257,7 @@ machine req_find_entry(
     table: @RequirementTable,
     requirement_key: SymbolKey
 ) -> u64
-    ensures result <= REQ_TABLE_MAX_ENTRIES
-{
+    ensures result <= REQ_TABLE_MAX_ENTRIES {
     match table.use_slots {
         false -> req_linear_find(table, requirement_key, 0u64),
         true -> req_probe_find(table, requirement_key, symbol_key_hash_slot(requirement_key), 0u64)
@@ -1295,8 +1273,7 @@ machine req_place_slot(
     requires entry_index < REQ_TABLE_MAX_ENTRIES
     requires slot_position < REQ_TABLE_SLOT_COUNT
     requires probe_step <= REQ_TABLE_SLOT_COUNT
-    terminates by REQ_TABLE_SLOT_COUNT - probe_step
-{
+    terminates by REQ_TABLE_SLOT_COUNT - probe_step {
     transition probe_step < REQ_TABLE_SLOT_COUNT {
         false -> {},
         true -> {
@@ -1316,8 +1293,7 @@ machine req_rebuild_slots(
     entry_index: u64
 )
     requires entry_index <= REQ_TABLE_MAX_ENTRIES
-    terminates by REQ_TABLE_MAX_ENTRIES - entry_index
-{
+    terminates by REQ_TABLE_MAX_ENTRIES - entry_index {
     transition entry_index < table.entry_count && entry_index < REQ_TABLE_MAX_ENTRIES {
         false -> {},
         true -> {
@@ -1405,8 +1381,7 @@ machine visited_linear_contains(
     entry_index: u64
 ) -> bool
     requires entry_index <= REQ_TABLE_MAX_ENTRIES
-    terminates by REQ_TABLE_MAX_ENTRIES - entry_index
-{
+    terminates by REQ_TABLE_MAX_ENTRIES - entry_index {
     match entry_index < visited.entry_count && entry_index < REQ_TABLE_MAX_ENTRIES {
         false -> false,
         true ->
@@ -1425,8 +1400,7 @@ machine visited_probe_contains(
 ) -> bool
     requires slot_position < REQ_TABLE_SLOT_COUNT
     requires probe_step <= REQ_TABLE_SLOT_COUNT
-    terminates by REQ_TABLE_SLOT_COUNT - probe_step
-{
+    terminates by REQ_TABLE_SLOT_COUNT - probe_step {
     match probe_step < REQ_TABLE_SLOT_COUNT {
         false -> false,
         true -> {
@@ -1454,8 +1428,7 @@ machine visited_place_slot(
     requires entry_index < REQ_TABLE_MAX_ENTRIES
     requires slot_position < REQ_TABLE_SLOT_COUNT
     requires probe_step <= REQ_TABLE_SLOT_COUNT
-    terminates by REQ_TABLE_SLOT_COUNT - probe_step
-{
+    terminates by REQ_TABLE_SLOT_COUNT - probe_step {
     transition probe_step < REQ_TABLE_SLOT_COUNT {
         false -> {},
         true -> {
@@ -1475,8 +1448,7 @@ machine visited_rebuild_slots(
     entry_index: u64
 )
     requires entry_index <= REQ_TABLE_MAX_ENTRIES
-    terminates by REQ_TABLE_MAX_ENTRIES - entry_index
-{
+    terminates by REQ_TABLE_MAX_ENTRIES - entry_index {
     transition entry_index < visited.entry_count && entry_index < REQ_TABLE_MAX_ENTRIES {
         false -> {},
         true -> {
@@ -1565,8 +1537,7 @@ machine sym_slice_target_slots(
     needed_entries: u64,
     max_slots: u64
 ) -> u64
-    ensures result <= max_slots
-{
+    ensures result <= max_slots {
     match max_slots < 32u64 || needed_entries > max_slots / 2u64 {
         true -> 0u64,
         false -> grow(32u64, needed_entries, max_slots)
@@ -1579,8 +1550,7 @@ machine sym_slice_target_slots(
     ) -> u64
         requires cap > 0u64 && cap <= limit
         ensures result <= limit
-        terminates by limit - cap
-    {
+        terminates by limit - cap {
         transition cap / 2u64 >= needed {
             true -> cap,
             false -> {
@@ -1605,8 +1575,7 @@ machine symbol_key_hash_slot_mask(
     active_slots: u64
 ) -> u64
     requires active_slots > 0u64
-    ensures result < active_slots
-{
+    ensures result < active_slots {
     let low_mix: u64 = (symbol_key.arena_index as u64) * 2654435761u64;
     let high_mix: u64 = (symbol_key.generation as u64) * 2246822519u64;
     let mixed: u64 = (low_mix ^ (low_mix >> 16u64)) ^ (high_mix ^ (high_mix >> 13u64));
@@ -1623,8 +1592,7 @@ machine zero_u32_slots(
     idx: u64
 )
     requires count <= slots.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -1642,8 +1610,7 @@ machine req_slice_linear_find(
 ) -> u64
     requires entry_count <= entries.length && idx <= entry_count
     ensures result <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         false -> entry_count,
         true ->
@@ -1666,8 +1633,7 @@ machine req_slice_probe_find(
     requires entry_count <= entries.length && active_slots > 0u64 && active_slots <= slots.length
     requires slot_pos < active_slots && step <= active_slots
     ensures result <= entry_count
-    terminates by active_slots - step
-{
+    terminates by active_slots - step {
     transition step < active_slots {
         false -> entry_count,
         true -> {
@@ -1699,8 +1665,7 @@ machine req_slice_find_entry(
     requirement_key: SymbolKey
 ) -> u64
     requires state.entry_count <= entries.length
-    ensures result <= state.entry_count
-{
+    ensures result <= state.entry_count {
     match state.use_slots && state.active_slots > 0u64 && state.active_slots <= slots.length && sym_slice_is_pow2_ge_32(state.active_slots) {
         false -> req_slice_linear_find(entries, state.entry_count, requirement_key, 0u64),
         true ->
@@ -1725,8 +1690,7 @@ machine req_slice_place_slot(
 ) -> bool
     requires entry_index < 4294967295u64 && active_slots > 0u64 && active_slots <= slots.length
     requires slot_pos < active_slots && step <= active_slots
-    terminates by active_slots - step
-{
+    terminates by active_slots - step {
     transition step < active_slots {
         false -> false,
         true ->
@@ -1756,8 +1720,7 @@ machine req_slice_rebuild_slots(
     requires entry_count <= entries.length && entry_count < 4294967295u64
     requires active_slots > 0u64 && active_slots <= slots.length && (active_slots & (active_slots - 1u64)) == 0u64
     requires idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         false -> true,
         true -> {
@@ -1900,8 +1863,7 @@ machine visited_slice_linear_contains(
     idx: u64
 ) -> bool
     requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         false -> false,
         true ->
@@ -1923,8 +1885,7 @@ machine visited_slice_probe_contains(
 ) -> bool
     requires entry_count <= entries.length && active_slots > 0u64 && active_slots <= slots.length
     requires slot_pos < active_slots && step <= active_slots
-    terminates by active_slots - step
-{
+    terminates by active_slots - step {
     transition step < active_slots {
         false -> false,
         true -> {
@@ -1984,8 +1945,7 @@ machine visited_slice_rebuild_slots(
     requires entry_count <= entries.length && entry_count < 4294967295u64
     requires active_slots > 0u64 && active_slots <= slots.length && (active_slots & (active_slots - 1u64)) == 0u64
     requires idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         false -> true,
         true -> {

@@ -20,8 +20,7 @@ public trait InterpreterMemoryReferencesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -32,8 +31,7 @@ machine assert_true(
 
 public machine test_aggregate_view_translation_and_fragments()
     satisfies InterpreterMemoryReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let region: |av|::AggregateViewRegion = |av|::AggregateViewRegion {
         structural_type: 10u64,
         byte_offset: 8u64,
@@ -88,8 +86,7 @@ public machine test_aggregate_view_translation_and_fragments()
 
 public machine test_origin_backings_byte_index_and_region_window()
     satisfies InterpreterMemoryReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ob|::access_covers(|ob|::ACCESS_MUTABLE_BORROW, |ob|::ACCESS_SHARED_BORROW));
     assert_true(!|ob|::access_covers(|ob|::ACCESS_SHARED_BORROW, |ob|::ACCESS_MUTABLE_BORROW));
 
@@ -126,8 +123,7 @@ public machine test_origin_backings_byte_index_and_region_window()
 
 public machine test_reference_returns_prefix_range_and_budget()
     satisfies InterpreterMemoryReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k0: |rr|::ReferentKey = |rr|::ReferentKey {
         opaque_identity: 1u64,
         path_len: 1u64,
@@ -225,8 +221,7 @@ public machine test_reference_returns_prefix_range_and_budget()
 
 public machine test_wired_all_memory_references_entrypoints()
     satisfies InterpreterMemoryReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let view: |av|::AggregateViewRegion = |av|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 };
     assert_true(|mrefe|::mref_region_fits(view, 8u64, 16u64));
     assert_true(!|mrefe|::mref_region_fits(view, 8u64, 4u64));
@@ -258,8 +253,7 @@ machine populate_16_bit_fragments(
     requires fragment_index <= fragment_count
     requires fragment_count == 12u64
     requires fragments.length >= 12u64
-    terminates by fragment_count - fragment_index
-{
+    terminates by fragment_count - fragment_index {
     transition fragment_index < fragment_count {
         false -> {},
         true -> {
@@ -287,8 +281,7 @@ machine populate_16_referent_keys(
     requires key_count == 16u64
     requires keys.length >= 16u64
     requires source_lens.length >= 16u64
-    terminates by key_count - key_index
-{
+    terminates by key_count - key_index {
     transition key_index < key_count {
         false -> {},
         true -> {
@@ -308,8 +301,7 @@ machine populate_16_referent_keys(
 
 public machine test_memory_references_unbounded_slices()
     satisfies InterpreterMemoryReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Aggregate view fragment coverage across 12 contiguous 8-bit fragments (> legacy MAX_FRAGS = 8).
     mutable frags_12: [|av|::ScalarFragment; 12];
     populate_16_bit_fragments(@mutable frags_12[..], 0u64, 12u64);
@@ -431,8 +423,7 @@ machine populate_placed_transfer_fixture(
     claim_cursor: u64
 )
     requires completions.length >= 6u64 && live_claims.length >= 16u64 && completion_cursor <= 6u64 && claim_cursor <= 16u64
-    terminates by 22u64 - completion_cursor - claim_cursor
-{
+    terminates by 22u64 - completion_cursor - claim_cursor {
     transition completion_cursor < 6u64 {
         true -> {
             completions[completion_cursor] = |pt|::LoanCompletionRecord {
@@ -480,8 +471,7 @@ machine fill_capture_slice_fixtures_loop(
 )
     requires quals.length == 24u64 && matches.length == 24u64 && domains.length == 24u64
     requires frontier.length == 24u64 && claims.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx >= 24u64 {
         true -> {},
         false -> {
@@ -538,8 +528,7 @@ machine fill_path_12_loop(
     idx: u64
 )
     requires path.length == 12u64 && elem_flags.length == 12u64 && idx <= 12u64
-    terminates by 12u64 - idx
-{
+    terminates by 12u64 - idx {
     transition idx >= 12u64 {
         true -> {},
         false -> {
@@ -564,8 +553,7 @@ machine fill_placed_slice_fixtures_loop(
 )
     requires priv_entries.length == 16u64 && scalar_fields.length == 16u64
     requires slots.length == 24u64 && ram_fields.length == 24u64 && owners.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx >= 24u64 {
         true -> {},
         false -> {
@@ -628,8 +616,7 @@ machine fill_placed_slice_fixtures_loop(
 
 public machine test_capture_placed_and_projection_unbounded_slices_24()
     satisfies InterpreterMemoryReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. capture.omg: 24 qualifications/domains/frontier/claims + 12-segment paths (> 4/8 caps)
     mutable quals: [|cap|::PathQualificationRow; 24];
     mutable matches: [bool; 24];
@@ -934,8 +921,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
 
 public machine test_reference_backing_rows_csr_builder_lookup_and_retention_sweep()
     satisfies InterpreterMemoryReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `#21110` (`ReferenceBackingRows` CSR across > legacy MAX_REFERENTS = 8 rows).
     mutable spans: [|rr|::BackingRowSpan; 16] = zero_value::<[|rr|::BackingRowSpan; 16]>();
     mutable items: [|rr|::ReferenceBackingEntry; 32] = zero_value::<[|rr|::ReferenceBackingEntry; 32]>();
@@ -997,8 +983,7 @@ public machine test_reference_backing_rows_csr_builder_lookup_and_retention_swee
     ) -> |rr|::BackingRowsState
         requires idx <= 11u64
         terminates by 11u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 11u64 {
             false -> cur,
             true -> {

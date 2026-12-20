@@ -49,8 +49,7 @@ public machine new_backing(
     len: u64,
     initial: [u8; 16]
 ) -> BackingState
-    requires len <= MAX_BACKING_BYTES
-{
+    requires len <= MAX_BACKING_BYTES {
     BackingState {
         allocation_id: allocation_id,
         len: len,
@@ -82,8 +81,7 @@ machine set_byte16(
     pos: u64,
     val: u8
 ) -> [u8; 16]
-    requires pos < MAX_BACKING_BYTES
-{
+    requires pos < MAX_BACKING_BYTES {
     [
         pick_u8(pos == 0u64, val, buf[0u64]),
         pick_u8(pos == 1u64, val, buf[1u64]),
@@ -112,8 +110,7 @@ machine copy_out_loop(
     dst: [u8; 16]
 ) -> [u8; 16]
     requires offset <= MAX_BACKING_BYTES && len <= MAX_BACKING_BYTES && offset + len <= MAX_BACKING_BYTES && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx == len) {
         true -> dst,
         false -> {
@@ -132,8 +129,7 @@ machine copy_in_loop(
     idx: u64
 ) -> [u8; 16]
     requires offset <= MAX_BACKING_BYTES && len <= MAX_BACKING_BYTES && offset + len <= MAX_BACKING_BYTES && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx == len) {
         true -> dst,
         false -> {
@@ -256,8 +252,7 @@ machine copy_bytes_between_slices_loop(
     requires destination_offset <= destination_limit
     requires copy_length <= destination_limit - destination_offset
     requires byte_index <= copy_length
-    terminates by copy_length - byte_index
-{
+    terminates by copy_length - byte_index {
     transition (byte_index == copy_length) {
         true -> {},
         false -> {
@@ -287,8 +282,7 @@ machine zero_bytes_in_slice_loop(
     requires start_offset <= target_limit
     requires zero_length <= target_limit - start_offset
     requires byte_index <= zero_length
-    terminates by zero_length - byte_index
-{
+    terminates by zero_length - byte_index {
     transition (byte_index == zero_length) {
         true -> {},
         false -> {

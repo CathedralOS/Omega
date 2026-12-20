@@ -81,8 +81,7 @@ public machine bound_function_body_is_valid(
         i: u64
     ) -> bool
         requires i <= items.length
-        terminates by items.length - i
-    {
+        terminates by items.length - i {
         transition i < items.length {
             true -> {
                 transition !|ent|::bound_fixed_activation_is_valid(items[i]) {

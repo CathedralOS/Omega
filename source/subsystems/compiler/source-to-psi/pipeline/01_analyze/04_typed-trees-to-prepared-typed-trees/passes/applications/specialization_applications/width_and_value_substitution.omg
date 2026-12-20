@@ -64,8 +64,7 @@ public machine collect_width_substitutions_single_pass(
         operand_index: u64
     ) -> u64
         requires operand_index <= width_operands.length
-        terminates by width_operands.length - operand_index
-    {
+        terminates by width_operands.length - operand_index {
         transition operand_index < width_operands.length {
             false -> width_operands.length,
             true -> {
@@ -89,8 +88,7 @@ public machine collect_width_substitutions_single_pass(
     ) -> WidthSubstitutionSummary
         requires row_index <= type_rows.length
         requires output_count <= output_matches.length, output_count <= 4294967295u64
-        terminates by type_rows.length - row_index
-    {
+        terminates by type_rows.length - row_index {
         transition row_index < type_rows.length {
             false -> WidthSubstitutionSummary { status: WIDTH_STATUS_OK, matched_count: output_count as u32 },
             true -> {
@@ -145,8 +143,7 @@ public machine classify_requirement_binder_eligibility(
         binder_index: u64
     ) -> bool
         requires binder_index <= binder_kinds.length
-        terminates by binder_kinds.length - binder_index
-    {
+        terminates by binder_kinds.length - binder_index {
         transition binder_index >= binder_kinds.length {
             true -> true,
             false -> {

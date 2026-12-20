@@ -12,8 +12,7 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_eq_i64(
     actual: i64,
     expected: i64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -40,8 +38,7 @@ machine assert_eq_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -79,8 +76,7 @@ machine blank_type_node(
 // 1. Short-circuiting binder-mention detection and constructor head disjointness.
 public machine test_binder_mentions_and_constructor_heads()
     satisfies TypeEquationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
     // 0: Closed u8 (closed_identity = 10)
@@ -253,8 +249,7 @@ public machine test_binder_mentions_and_constructor_heads()
 // 2. FixedArray + Reference structural matching recovers type & length binders and rejects access/lifetime conflicts.
 public machine test_match_fixed_array_and_reference_structure()
     satisfies TypeEquationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
     // 0: Closed u32 (closed_identity = 32)
@@ -477,8 +472,7 @@ public machine test_match_fixed_array_and_reference_structure()
 // 3. Domain & Generic application matching unifies carrier-qualified and constrained spellings and checks const envelopes.
 public machine test_match_domain_and_generic_applications()
     satisfies TypeEquationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
     // 0: Closed u64 (closed_identity = 64)
@@ -754,8 +748,7 @@ public machine test_match_domain_and_generic_applications()
 // 4. Structural reconstruction produces concrete [T; N] when solved and returns Pending when unbound.
 public machine test_construct_type_structure_pending_and_solved()
     satisfies TypeEquationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
     // 0: Closed u8 (closed_identity = 8)
@@ -940,8 +933,7 @@ public machine test_construct_type_structure_pending_and_solved()
 // 5. Equation fact classification and iterative DFS binder cycle detection.
 public machine test_equation_classification_and_cycle_detection()
     satisfies TypeEquationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let structural: |sc|::ClassifiedFact = |sc|::classify_equality_fact(|sc|::FACT_OP_EQUAL, |sc|::SIDE_TYPE_BINDER, 0u32, |sc|::SIDE_TYPE_STRUCTURE, 5u32);
     assert_eq_u32(structural.kind, |sc|::EQ_KIND_STRUCTURAL);
     assert_eq_u32(structural.binder_index, 0u32);
@@ -983,8 +975,7 @@ public machine test_equation_classification_and_cycle_detection()
 // 6. Multi-round fixed-point solver recovers omitted binders from Backing and reconstructs Out on round 2.
 public machine test_fixed_point_multi_round_equation_solve()
     satisfies TypeEquationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
     // Params: 0 = Backing (supplied), 1 = Element (omitted), 2 = Count (omitted), 3 = Out (omitted)
@@ -1177,8 +1168,7 @@ public machine test_fixed_point_multi_round_equation_solve()
 // 7. Disjunctive OR constructor-head refutation eliminates Slice branch and recovers from Array branch.
 public machine test_disjunctive_constructor_refutation_solve()
     satisfies TypeEquationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: u32 = |tsm|::TE_ABSENT;
     let base: |tsm|::TypeNode = blank_type_node();
     // 0: Closed u16 (closed_identity = 16)
@@ -1389,8 +1379,7 @@ public machine test_disjunctive_constructor_refutation_solve()
 // 8. Name materialization plan skips base/domain clones on inspect/match and integer heads.
 public machine test_application_name_materialization_plan()
     satisfies TypeEquationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let match_nominal: |ap|::NameMaterializationPlan = |ap|::classify_application_name_need(|ap|::APP_MODE_MATCH, |ap|::APP_KIND_NOMINAL_GENERIC);
     assert_eq_bool(match_nominal.clone_base_name, false);
     assert_eq_bool(match_nominal.clone_declared_domain_name, false);
@@ -1419,8 +1408,7 @@ public machine test_application_name_materialization_plan()
 // 9. Parameter compaction enforces arity/kinds upfront and carrier check validates const binders.
 public machine test_application_parameter_compaction_and_const_carriers()
     satisfies TypeEquationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw_ok: [u32; 3] = [
         |ap|::RAW_PARAM_TYPE,
         |ap|::RAW_PARAM_CONST,
@@ -1495,8 +1483,7 @@ public machine test_application_parameter_compaction_and_const_carriers()
 
 public machine test_wired_all_type_equations_entrypoints()
     satisfies TypeEquationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plan: |ap|::NameMaterializationPlan = |entry|::type_equations_classify_application_name_need(|ap|::APP_MODE_CONSTRUCT, |ap|::APP_KIND_NOMINAL_GENERIC);
     assert_eq_u32(
         match plan.clone_base_name {

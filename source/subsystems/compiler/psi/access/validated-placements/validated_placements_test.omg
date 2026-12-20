@@ -15,8 +15,7 @@ public trait PsiValidatedPlacementsTests {
 public data PsiValidatedPlacementsTestFn = machine() crashes? Trap;
 
 public machine run_psi_validated_placements_test<const Test: PsiValidatedPlacementsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -24,8 +23,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition condition {
         true -> {},
         _ -> {
@@ -36,8 +34,7 @@ machine require_true(
 
 machine zero_commitment(
 ) -> [u8; 32]
-    reaches none
-{
+    reaches none {
     mutable commitment_bytes: [u8; 32];
     fill_zero(@mutable commitment_bytes[..], 0u64);
     commitment_bytes
@@ -48,8 +45,7 @@ machine zero_commitment(
     )
         requires byte_index <= 32u64, buffer.length == 32u64
         reaches none
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 buffer[byte_index] = 0u8;
@@ -64,8 +60,7 @@ machine make_key(
     fp: u64,
     slot: u32
 ) -> |af|::AccessFieldKey
-    reaches none
-{
+    reaches none {
     |af|::AccessFieldKey {
         layout_report_fingerprint: fp,
         layout_commitment: zero_commitment(),
@@ -80,8 +75,7 @@ machine make_perms(
     swap: bool,
     atomic_mask: u16
 ) -> |af|::AccessPermissionsSpec
-    reaches none
-{
+    reaches none {
     |af|::AccessPermissionsSpec {
         read: read,
         write: write,
@@ -97,8 +91,7 @@ machine make_stable_region(
     stable: u8,
     reach: u64
 ) -> |res|::ResourceRegionSpec
-    reaches none
-{
+    reaches none {
     |res|::ResourceRegionSpec {
         offset: offset,
         length: length,
@@ -121,8 +114,7 @@ machine make_stable_region(
 // `region_projection_checks_the_last_layout_bit`.
 public machine test_bit_positions_and_region_projection_edge()
     satisfies PsiValidatedPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let last_byte: u64 = |af|::MAX_LAYOUT_BYTE_FOR_BITS;
 
     // 1-bit fragment at (last_byte, lsb=7) lands exactly on bit u64::MAX.
@@ -164,8 +156,7 @@ public machine test_bit_positions_and_region_projection_edge()
 // and external swap region refusal from `plan_policy.rs` and `tests.rs`.
 public machine test_policy_and_unit_overlap_rules()
     satisfies PsiValidatedPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // External swap on a region must be refused.
     let ext_swap_region: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
         kind: |af|::FIELD_ACCESS_REGION,
@@ -320,8 +311,7 @@ public machine test_policy_and_unit_overlap_rules()
 // Verifies stack canonical encoding of all 5 FieldAccess kinds and deterministic fingerprints.
 public machine test_canonical_encoding_and_fingerprints()
     satisfies PsiValidatedPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inac: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
         kind: |af|::FIELD_ACCESS_INACCESSIBLE,
         transfer_width_bits: 0u16,
@@ -391,8 +381,7 @@ public machine test_canonical_encoding_and_fingerprints()
 // Verifies BaseCongruence accumulation, conflicts, and effective supply selection.
 public machine test_base_congruence_and_effective_supply()
     satisfies PsiValidatedPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let c0: |res|::BaseCongruence = |res|::base_congruence_unconstrained();
     // Offset 2 with alignment 4 requires base mod 4 == 2.
     let c1: |res|::CongruenceResult = |res|::require_base_congruence(c0, 2u64, 4u64);
@@ -457,8 +446,7 @@ public machine test_base_congruence_and_effective_supply()
 // O(log R) stable supply checks, and O(log R) profile restriction.
 public machine test_resource_profile_coalescing_and_restrict()
     satisfies PsiValidatedPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable raw: [|res|::ResourceRegionSpec; 3];
     raw[0] = make_stable_region(0u64, 8u64, |res|::STABLE_READ_WRITE, 3u64);
     raw[1] = make_stable_region(8u64, 8u64, |res|::STABLE_READ_WRITE, 3u64);
@@ -493,8 +481,7 @@ public machine test_resource_profile_coalescing_and_restrict()
 // Verifies run relocation window sizing, stable read/write supply, and cell congruence.
 public machine test_run_relocation_validation()
     satisfies PsiValidatedPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable src_regs: [|res|::ResourceRegionSpec; 1];
     src_regs[0] = make_stable_region(0u64, 24u64, |res|::STABLE_READ, 1u64);
     mutable dst_regs: [|res|::ResourceRegionSpec; 1];
@@ -519,8 +506,7 @@ public machine test_run_relocation_validation()
 // `validated_placements.rs::validate_placement` positive/negative twins.
 public machine test_access_plan_normalization_and_placement_admission()
     satisfies PsiValidatedPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fields: [|pl|::GovernedFieldRef; 3] = [
         |pl|::GovernedFieldRef { handle: 10u32, erased: false },
         |pl|::GovernedFieldRef { handle: 20u32, erased: true },
@@ -777,8 +763,7 @@ public machine test_access_plan_normalization_and_placement_admission()
 
 public machine test_wired_validated_placements_entrypoints()
     satisfies PsiValidatedPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|vp|::vp_is_power_of_two_u64(16u64) && !|vp|::vp_is_power_of_two_u64(3u64));
     let empty_plan: |pl|::AccessPlanSummary = zero_value::<|pl|::AccessPlanSummary>();
     require_true(!|vp|::vp_access_plan_has_operation_rules(empty_plan));

@@ -27,8 +27,7 @@ machine strictly_increasing_step(
     index: u64
 ) -> bool
     requires index <= bound
-    terminates by bound - index
-{
+    terminates by bound - index {
     match index >= bound || index >= keys.length {
         true -> true,
         false ->
@@ -79,8 +78,7 @@ machine binary_search_u64_step(
     needle: u64
 ) -> bool
     requires lo <= sorted.length && span <= sorted.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -112,8 +110,7 @@ machine slice_contains_u64(
     needle: u64
 ) -> bool
     requires len <= values.length && index <= len
-    terminates by len - index
-{
+    terminates by len - index {
     transition index < len {
         false -> false,
         true ->
@@ -137,8 +134,7 @@ machine match_resume_step(
     requires accepted_bound <= accepted_pkgs.length
     requires index <= accepted_bound
     requires matched_len <= out_matched.length
-    terminates by accepted_bound - index
-{
+    terminates by accepted_bound - index {
     transition index >= accepted_bound || matched_len == requested_bound {
         true -> matched_len,
         false -> {
@@ -232,8 +228,7 @@ machine binary_search_u64_index(
 ) -> u64
     requires lo <= sorted.length && span <= sorted.length - lo
     ensures result <= sorted.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> sorted.length,
         false -> {
@@ -264,8 +259,7 @@ machine clear_bools(
     idx: u64
 )
     requires bound <= flags.length && idx <= bound
-    terminates by bound - idx
-{
+    terminates by bound - idx {
     transition idx < bound {
         false -> {},
         true -> {
@@ -290,8 +284,7 @@ machine match_resume_indexed_step(
     requires accepted_bound <= accepted_pkgs.length
     requires index <= accepted_bound
     requires matched_len <= out_matched.length
-    terminates by accepted_bound - index
-{
+    terminates by accepted_bound - index {
     transition index >= accepted_bound || matched_len == requested_bound {
         true -> matched_len,
         false -> {

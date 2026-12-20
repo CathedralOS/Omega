@@ -61,8 +61,7 @@ public machine mk_slice_push(
     phase: @mutable [KnowledgeRow],
     row: KnowledgeRow
 ) -> KnowledgePushSliceResult
-    ensures result.state.phase_len <= phase.length || result.id == 0u64
-{
+    ensures result.state.phase_len <= phase.length || result.id == 0u64 {
     let b: u64 = state.body_len;
     let p: u64 = state.phase_len;
     match b <= body_cap && p < phase.length && p < 18446744073709551615u64 {
@@ -94,8 +93,7 @@ machine copy_phase_to_body_slice(
     n: u64
 )
     requires i <= n && n <= body.length && n <= phase.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             body[i] = phase[i];
@@ -112,8 +110,7 @@ public machine mk_slice_share_body(
     body: @mutable [KnowledgeRow],
     phase: @[KnowledgeRow]
 ) -> KnowledgeShareSliceResult
-    ensures result.state.body_len <= body.length || !result.ok
-{
+    ensures result.state.body_len <= body.length || !result.ok {
     let p: u64 = state.phase_len;
     transition state.has_shared_body || p > phase.length || p > body.length {
         true -> KnowledgeShareSliceResult { ok: false, state: state },
@@ -190,8 +187,7 @@ public machine mk_slice_set(
 public machine mk_init(
     mk: @mutable MachineKnowledge
 )
-    ensures !mk.has_shared_body && mk.body_len == 0u64 && mk.phase_len == 0u64
-{
+    ensures !mk.has_shared_body && mk.body_len == 0u64 && mk.phase_len == 0u64 {
     mk.has_shared_body = false;
     mk.body_len = 0u64;
     mk.phase_len = 0u64;
@@ -200,8 +196,7 @@ public machine mk_init(
 public machine mk_len(
     mk: @MachineKnowledge
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let b: u64 = match mk.body_len <= MK_MAX_ROWS {
         true -> mk.body_len,
         _ -> MK_MAX_ROWS

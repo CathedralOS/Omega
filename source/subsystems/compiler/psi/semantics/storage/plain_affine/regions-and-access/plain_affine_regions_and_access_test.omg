@@ -12,8 +12,7 @@ public trait PlainAffineRegionsAndAccessTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine test_region_tree_availability_partitions_and_meet()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r0: |reg|::RegionFlat = |reg|::region_new(true);
     assert_true(|reg|::region_available_root(r0));
 
@@ -80,8 +78,7 @@ public machine test_region_tree_availability_partitions_and_meet()
 
 public machine test_argument_transfer_and_erased_retirement()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Whole owned transfer ends the root home.
     let t_whole: |acc|::TransferCheckOutcome = |acc|::check_argument_transfer(true, true, true, true, false, true, false, true);
     assert_true(t_whole.ok && t_whole.vacates_whole_home);
@@ -105,8 +102,7 @@ public machine test_argument_transfer_and_erased_retirement()
 
 public machine test_placed_stable_accessor_checks()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Non-exclusive lender refuses as code 2.
     let p_lender: |acc|::PlacedCheckResult = |acc|::check_placed_accessor(1u64, true, false, true, false, true, true, true, false, 1u64, true);
     assert_true((!p_lender.ok) && p_lender.code == 2u64);
@@ -130,8 +126,7 @@ public machine test_placed_stable_accessor_checks()
 
 public machine test_resident_claims_use_roster_slots()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sparse: u64 = 18446744073709551615u64;
     mutable roster: [|rc|::ClaimSlot; 66] = zero_value::<[|rc|::ClaimSlot; 66]>();
     initialize_dense(@mutable roster[..64u64], 0u64);
@@ -173,8 +168,7 @@ public machine test_resident_claims_use_roster_slots()
         index: u64
     )
         requires index <= roster.length
-        terminates by roster.length - index
-    {
+        terminates by roster.length - index {
         transition index < roster.length {
             false -> {},
             true -> {
@@ -187,8 +181,7 @@ public machine test_resident_claims_use_roster_slots()
 
 public machine test_resident_contents_sorted_claims_meet_and_expose()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable contents: |rc|::ResidentContents;
     |rc|::rc_reset(@mutable contents);
 
@@ -304,8 +297,7 @@ public machine test_resident_contents_sorted_claims_meet_and_expose()
 
 public machine test_decomposition_residences_backing_and_stable_accessors()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Decomposition: plain -> sorted qualified fields -> whole-root escalation.
     mutable decomposition: |residence_decomposition|::DecompositionState;
     |residence_decomposition|::decomposition_reset(@mutable decomposition);
@@ -570,8 +562,7 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
 
 public machine test_flat_sorted_residences_pinned_lookup()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entry_block2: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 2u64, operation_ordinal: 0u32 };
     let entry_block5: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 5u64, operation_ordinal: 0u32 };
 
@@ -608,8 +599,7 @@ public machine test_flat_sorted_residences_pinned_lookup()
 
 public machine test_inline_borrowed_component_cleanup_requires_declared_carrier()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_view_cap2: |residence_decomposition|::ByteCarrierDesc = |residence_decomposition|::ByteCarrierDesc {
         kind: |residence_decomposition|::BYTE_CARRIER_BOUNDED_VIEW,
         capacity: 2u64,
@@ -736,8 +726,7 @@ public machine test_inline_borrowed_component_cleanup_requires_declared_carrier(
 
 public machine test_wired_regions_and_access_entrypoints()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|raae|::raa_classify_unavailable_at(false, false, false, true) == 0u64);
     let r_avail: |reg|::RegionFlat = |raae|::raa_region_new(true);
     let r_unavail: |reg|::RegionFlat = |raae|::raa_region_new(false);
@@ -750,8 +739,7 @@ public machine test_wired_regions_and_access_entrypoints()
 
 public machine test_unbounded_residence_and_decomposition_csr_slices()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Decomposition CSR beyond MAX_QUALIFIED_FIELDS = 16 and MAX_PATH_SEGMENTS = 8:
     //    20 unique 12-segment paths inserted in reverse order (240 segments total).
     mutable decomp_kind: u8 = |residence_decomposition|::DECOMPOSITION_PLAIN;
@@ -937,8 +925,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
         remaining: u64
     )
         requires remaining <= 20u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -970,8 +957,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
     )
         crashes? Trap
         requires remaining <= 24u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -991,8 +977,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
         idx: u64
     )
         requires residences.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx
-    {
+        terminates by 20u64 - idx {
         match idx == 20u64 {
             true -> {},
             false -> {
@@ -1016,8 +1001,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
     )
         crashes? Trap
         requires remaining <= 20u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -1044,8 +1028,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
     )
         crashes? Trap
         requires remaining <= 11u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -1066,8 +1049,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
 
 public machine test_region_tree_and_meet_unbounded_slices()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable mine_h: |reg|::RegionHeader = |reg|::region_header_new(true);
     mutable mine_children: [|reg|::ChildSlot; 40] = zero_value::<[|reg|::ChildSlot; 40]>();
     assert_true(|reg|::region_available_root_header(mine_h));
@@ -1145,8 +1127,7 @@ public machine test_region_tree_and_meet_unbounded_slices()
     )
         crashes? Trap
         requires base_seg <= 1000000u64 && count <= 1000u64
-        terminates by count
-    {
+        terminates by count {
         match count == 0u64 {
             true -> {},
             false -> {
@@ -1160,8 +1141,7 @@ public machine test_region_tree_and_meet_unbounded_slices()
 
 public machine test_resident_contents_unbounded_slices()
     satisfies PlainAffineRegionsAndAccessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|rc|::ResidentEntry; 24] = zero_value::<[|rc|::ResidentEntry; 24]>();
     mutable len: u64 = 0u64;
     let claims: [u64; 2] = [10u64, 20u64];
@@ -1247,8 +1227,7 @@ public machine test_resident_contents_unbounded_slices()
     )
         crashes? Trap
         requires remaining <= 24u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {

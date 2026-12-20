@@ -127,8 +127,7 @@ machine zero_u64_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx >= buf.length {
         true -> {},
         false -> {
@@ -144,8 +143,7 @@ machine zero_bool_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx >= buf.length {
         true -> {},
         false -> {
@@ -180,8 +178,7 @@ machine count_defs_uses_loop(
     pinned: @mutable [bool]
 )
     requires len <= insts.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> {},
         false -> {
@@ -233,8 +230,7 @@ machine add_extra_uses_loop(
     uses: @mutable [u64]
 )
     requires idx <= extra_uses.length
-    terminates by extra_uses.length - idx
-{
+    terminates by extra_uses.length - idx {
     match idx >= extra_uses.length {
         true -> {},
         false -> {
@@ -259,8 +255,7 @@ machine try_fuse_operand(
     last_barrier: u64,
     deleted: @mutable [bool]
 ) -> bool
-    requires k < insts.length && k < deleted.length
-{
+    requires k < insts.length && k < deleted.length {
     match sh_reg < defs.length && sh_reg < uses.length && sh_reg < pinned.length && sh_reg < eligible_shift_pos.length {
         false -> false,
         true ->
@@ -336,8 +331,7 @@ machine fuse_block_loop(
     fused_count: u64
 ) -> u64
     requires len <= insts.length && len <= deleted.length && k <= len
-    terminates by len - k
-{
+    terminates by len - k {
     match k >= len {
         true -> fused_count,
         false -> {
@@ -422,8 +416,7 @@ machine build_settlement_prefix_loop(
     prefix: @mutable [u64]
 )
     requires len <= deleted.length && len < prefix.length && idx <= len && kept <= idx
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> {
             prefix[idx] = kept;
@@ -447,8 +440,7 @@ machine compact_insts_loop(
     write_idx: u64
 ) -> u64
     requires len <= insts.length && len <= deleted.length && read_idx <= len && write_idx <= read_idx
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx >= len {
         true -> write_idx,
         false ->
@@ -469,8 +461,7 @@ machine block_has_shift_before_alu_loop(
     seen_shift: bool
 ) -> bool
     requires len <= insts.length && instruction_index <= len
-    terminates by len - instruction_index
-{
+    terminates by len - instruction_index {
     transition instruction_index < len {
         true -> {
             let row: SelectedInstRow = insts[instruction_index];
@@ -495,8 +486,7 @@ public machine block_has_shift_before_alu(
     insts: @[SelectedInstRow],
     len: u64
 ) -> bool
-    requires len <= insts.length
-{
+    requires len <= insts.length {
     match len < 2u64 {
         true -> false,
         false -> block_has_shift_before_alu_loop(insts, len, 0u64, false)
@@ -511,8 +501,7 @@ machine seed_vreg_metadata_loop(
     pinned: @mutable [bool]
 )
     requires idx <= vregs.length
-    terminates by vregs.length - idx
-{
+    terminates by vregs.length - idx {
     match idx >= vregs.length {
         true -> {},
         false -> {
@@ -567,8 +556,7 @@ public machine fuse_shifted_alu_block_with_vregs(
     deleted: @mutable [bool],
     settlement_prefix: @mutable [u64]
 ) -> FusionSummary
-    requires len <= insts.length && len <= deleted.length && len < settlement_prefix.length
-{
+    requires len <= insts.length && len <= deleted.length && len < settlement_prefix.length {
     match !has_multiply_add_i64 || !block_has_shift_before_alu(insts, len) {
         true -> {
             zero_bool_loop(deleted, false, 0u64);
@@ -606,8 +594,7 @@ public machine fuse_shifted_alu_block(
     deleted: @mutable [bool],
     settlement_prefix: @mutable [u64]
 ) -> FusionSummary
-    requires len <= insts.length && len <= deleted.length && len < settlement_prefix.length
-{
+    requires len <= insts.length && len <= deleted.length && len < settlement_prefix.length {
     let empty_vregs: [VregMeta; 0] = [];
     fuse_shifted_alu_block_with_vregs(
         has_multiply_add_i64,

@@ -63,8 +63,7 @@ machine any_arm_out_of_range_loop(
     pos: u64
 ) -> bool
     requires pos <= arms.length
-    terminates by arms.length - pos
-{
+    terminates by arms.length - pos {
     match pos >= arms.length {
         true -> false,
         false ->
@@ -84,8 +83,7 @@ machine find_unique_arm_loop(
 ) -> u64
     requires pos <= arms.length
     requires found_count <= 2u64
-    terminates by arms.length - pos
-{
+    terminates by arms.length - pos {
     match pos >= arms.length {
         true ->
             match found_count == 1u64 {
@@ -117,8 +115,7 @@ machine plan_split_cases_loop(
 ) -> SplitPlanOutcome
     requires case_pos <= case_arities.length
     requires zero_reused <= case_pos
-    terminates by case_arities.length - case_pos
-{
+    terminates by case_arities.length - case_pos {
     match case_pos >= case_arities.length {
         true ->
             SplitPlanOutcome {

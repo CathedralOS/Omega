@@ -308,8 +308,7 @@ machine validate_immutable_seq_step(
     idx: u64
 ) -> u32
     requires idx <= elements.length
-    terminates by elements.length - idx
-{
+    terminates by elements.length - idx {
     match idx == elements.length {
         true -> EVC_OK,
         false -> {

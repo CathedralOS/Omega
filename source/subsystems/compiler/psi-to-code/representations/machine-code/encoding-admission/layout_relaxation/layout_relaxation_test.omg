@@ -8,16 +8,14 @@ public trait LayoutRelaxationTests {
 public data LayoutRelaxationTestFn = machine() crashes? Trap;
 
 public machine run_layout_relaxation_test<const Test: LayoutRelaxationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -46,8 +44,7 @@ machine none_branch(
 
 public machine test_shortened_conditional_and_envelope()
     satisfies LayoutRelaxationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let before_hdr: |lr|::LayoutHeader = |lr|::LayoutHeader {
         selected: 1u64,
         machine: 2u64,
@@ -275,8 +272,7 @@ public machine test_shortened_conditional_and_envelope()
 
 public machine test_fallthrough_elision_and_usage()
     satisfies LayoutRelaxationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let before_hdr: |lr|::LayoutHeader = |lr|::LayoutHeader {
         selected: 1u64,
         machine: 2u64,
@@ -452,8 +448,7 @@ public machine test_fallthrough_elision_and_usage()
 
 public machine test_layout_relaxation_unsorted_duplicates_oob_and_family_fail_closed()
     satisfies LayoutRelaxationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Duplicate block IDs fail blocks_sorted_by_id.
     let dup_blocks: [|lr|::BlockLayout; 2] = [
         |lr|::BlockLayout {

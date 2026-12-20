@@ -1405,8 +1405,7 @@ public machine print(
         out_buffer: @mutable |printer_emit|::OutBuf,
         fuel: u64
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         let stack_pointer: u64 = $frame_stack_pointer;
         transition stack_pointer > 0 && stack_pointer <= frames.length && !out_buffer.overflow {
             true -> {
@@ -1470,8 +1469,7 @@ public machine print(
         output_bytes: @mutable [u8],
         out_buffer: @mutable |printer_emit|::OutBuf
     )
-        requires frame_index < frames.length
-    {
+        requires frame_index < frames.length {
         let frame: PrintFrame = frames[frame_index];
         $frame_stack_pointer = frame_index;
         transition {
@@ -1653,7 +1651,8 @@ public machine print(
         let block_end: u64 = frame.b;
         let block_kind: u8 = frame.subkind;
         let indent: u64 = frame.indent;
-        let first_item: bool = frame.flags != 0;
+        let first_item: bool = (frame.flags & 1u8) != 0;
+        let prev_was_machine: bool = (frame.flags & 2u8) != 0;
         transition {
             item_position >= block_end -> {},
             block_kind == BLOCK_ASM_BODY ->
@@ -1672,6 +1671,11 @@ public machine print(
                     out_buffer
                 ),
             _ -> {
+                let machine_keyword_plus_one: u64 = |scan_mod|::detect_machine_decl(source_bytes, tokens, item_position, block_end);
+                match !first_item && (prev_was_machine || machine_keyword_plus_one > 0) {
+                    true -> |printer_emit|::ensure_blank_line(rules, output_bytes, out_buffer),
+                    _ -> {}
+                };
                 |printer_emit|::emit_leading_comments_and_blank(
                     source_bytes,
                     tokens,
@@ -1684,7 +1688,6 @@ public machine print(
                     out_buffer
                 );
                 let token_kind: u8 = |scan_mod|::tok_kind(tokens, item_position);
-                let machine_keyword_plus_one: u64 = |scan_mod|::detect_machine_decl(source_bytes, tokens, item_position, block_end);
                 let asm_span: [u8; 3] = "asm";
                 let is_asm: bool = |scan_mod|::is_ident(source_bytes, tokens, item_position, @asm_span[..]) && |scan_mod|::find_top_level(
                     tokens,
@@ -1695,13 +1698,17 @@ public machine print(
                 ) > 0;
                 // Reserve continuation slot BEFORE pushing child frames!
                 let cont_sp: u64 = $frame_stack_pointer;
+                let next_flags: u8 = match machine_keyword_plus_one > 0 {
+                    true -> 2u8,
+                    false -> 0u8
+                };
                 push_frame(
                     frames,
                     frame_stack_pointer,
                     out_buffer,
                     PrintFrame {
                         kind: FRM_BLOCK_ITEMS,
-                        flags: 0,
+                        flags: next_flags,
                         subkind: block_kind,
                         a: item_position + 1,
                         b: block_end,

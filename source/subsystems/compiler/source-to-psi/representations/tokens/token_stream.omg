@@ -45,8 +45,7 @@ public machine stream_eq(
         count: u64
     ) -> bool
         requires count <= |compact|::COMPACT_MAX_TOKENS
-        terminates by count
-    {
+        terminates by count {
         transition {
             left.starts[count] != right.starts[count] -> false,
             count == 0u64 -> true,
@@ -62,8 +61,7 @@ public machine stream_eq(
         start: u64
     ) -> bool
         requires index <= left.decoded_len && left.decoded_len <= |compact|::COMPACT_MAX_LITERALS
-        terminates by left.decoded_len - index
-    {
+        terminates by left.decoded_len - index {
         transition {
             index == left.decoded_len -> start == left.decoded_byte_len,
             _ -> {

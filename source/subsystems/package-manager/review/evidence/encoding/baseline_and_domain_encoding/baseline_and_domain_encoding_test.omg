@@ -8,8 +8,7 @@ public trait BaselineAndDomainEncodingTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_restricted_build_request_and_terminal_authority()
     satisfies BaselineAndDomainEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify zero-allocation IPv4 stack formatter across 1-, 2-, and 3-digit octets.
     let ip: |enc|::Ipv4StackBuf = |enc|::format_ipv4_stack([127u8, 0u8, 10u8, 254u8]);
     assert_true(ip.len == 12u64);
@@ -130,8 +128,7 @@ public machine test_restricted_build_request_and_terminal_authority()
 
 public machine test_semantic_dependency_and_domain_issuance_streaming()
     satisfies BaselineAndDomainEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Carried-type semantic dependency encodes tag 2 + 8-byte nominal + 32-byte digest + 1-byte exposure = 42 bytes.
     mutable digest: [u8; 32];
     digest[0u64] = 0xabu8;
@@ -243,8 +240,7 @@ public machine test_semantic_dependency_and_domain_issuance_streaming()
 
 public machine test_rollback_and_sticky_overflow_status()
     satisfies BaselineAndDomainEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Overflow during wire_push_u64_le restores buf.len instead of leaving partial bytes.
     mutable small_buf: |enc|::WireBuf = |enc|::wire_buf_new(5u64);
     |enc|::wire_push_u8(@mutable small_buf, 0x11u8);
@@ -303,8 +299,7 @@ machine fill_grants_12(
     idx: u64
 )
     requires grants.length == 12u64 && idx <= 12u64
-    terminates by 12u64 - idx
-{
+    terminates by 12u64 - idx {
     transition idx < 12u64 {
         false -> {},
         true -> {
@@ -325,8 +320,7 @@ machine fill_domain_atoms_20_csr(
     idx: u64
 )
     requires atoms.length == 20u64 && routes.length == 120u64 && idx <= 20u64
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     transition idx < 20u64 {
         false -> {},
         true -> {
@@ -354,8 +348,7 @@ machine fill_domain_uses_120(
     idx: u64
 )
     requires uses.length == 120u64 && idx <= 120u64
-    terminates by 120u64 - idx
-{
+    terminates by 120u64 - idx {
     transition idx < 120u64 {
         false -> {},
         true -> {
@@ -371,8 +364,7 @@ machine fill_domain_uses_120(
 
 public machine test_unbounded_baseline_and_domain_slice_encoding()
     satisfies BaselineAndDomainEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. RestrictedBuildRequest with 12 read grants and 12 write grants (> fixed 4 cap).
     mutable grants12: [|enc|::RestrictedBuildGrant; 12];
     fill_grants_12(@mutable grants12[..], 0u64);
@@ -477,8 +469,7 @@ public machine test_unbounded_baseline_and_domain_slice_encoding()
 
 public machine test_required_outputs_csr_encode_and_direct_flat_decode()
     satisfies BaselineAndDomainEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Build a 5-item PackagePolicyRequiredOutputs CSR pool including an empty entry.
     mutable pool_bytes: [u8; 128];
     mutable pool_ends: [u64; 8];

@@ -910,8 +910,7 @@ machine load_mem_le_tail(
     scale: u64
 )
     requires byte_index <= width && width <= 7u8
-    terminates by width - byte_index
-{
+    terminates by width - byte_index {
     transition byte_index < width {
         false -> {},
         true -> {
@@ -969,8 +968,7 @@ machine store_mem_le_bytes(
     remaining: u8
 )
     requires remaining >= 1u8 && remaining <= 7u8
-    terminates by remaining
-{
+    terminates by remaining {
     |tape|::pair(t, out, |tape|::STOREB, 5, 6);
     transition remaining > 1u8 {
         false -> {},
@@ -1040,8 +1038,7 @@ machine store_mem_fallback(
     op: @|bound|::BoundInstructionEntry,
     width: u8
 ) -> bool
-    requires width >= 1u8 && width <= 8u8
-{
+    requires width >= 1u8 && width <= 8u8 {
     transition !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) || !|frame|::read_home(
             t,
             out,
@@ -1141,8 +1138,7 @@ machine ror_64_imm(
     out: @mutable [u8],
     amount: u8
 )
-    requires amount < 64u8
-{
+    requires amount < 64u8 {
     match amount == 0u8 {
         true -> {},
         false -> {
@@ -2550,8 +2546,7 @@ machine emit_zero_words_unrolled_step(
     words: u64
 )
     requires word_index <= words
-    terminates by words - word_index
-{
+    terminates by words - word_index {
     match word_index < words {
         false -> {},
         true -> {
@@ -2613,8 +2608,7 @@ machine emit_copy_words_unrolled_step(
     full_words: u64
 )
     requires word_index <= full_words
-    terminates by full_words - word_index
-{
+    terminates by full_words - word_index {
     match word_index < full_words {
         false -> {},
         true -> {
@@ -2639,8 +2633,7 @@ machine emit_copy_tail_bytes_step(
     tail_bytes: u64
 )
     requires byte_index <= tail_bytes
-    terminates by tail_bytes - byte_index
-{
+    terminates by tail_bytes - byte_index {
     match byte_index < tail_bytes {
         false -> {},
         true -> {
@@ -2879,8 +2872,7 @@ machine pack_le_u64_loop(
     acc: u64
 ) -> u64
     requires lane <= 8u64
-    terminates by 8u64 - lane
-{
+    terminates by 8u64 - lane {
     transition lane == 8u64 {
         true -> acc,
         false -> {
@@ -2911,8 +2903,7 @@ machine emit_store_literal_chunks_loop(
     cursor: u64
 )
     requires cursor <= literal_bytes.length
-    terminates by literal_bytes.length - cursor
-{
+    terminates by literal_bytes.length - cursor {
     transition cursor == literal_bytes.length {
         true -> {},
         false -> {
@@ -3245,8 +3236,7 @@ machine emit_load_packed_bytes_step(
     byte_size: u8
 )
     requires lane <= byte_size && byte_size <= 8u8
-    terminates by byte_size - lane
-{
+    terminates by byte_size - lane {
     transition lane == byte_size {
         true -> {},
         false -> {
@@ -3326,8 +3316,7 @@ machine emit_store_packed_bytes_step(
     byte_size: u8
 )
     requires lane <= byte_size && byte_size <= 8u8
-    terminates by byte_size - lane
-{
+    terminates by byte_size - lane {
     transition lane == byte_size {
         true -> {},
         false -> {
@@ -3395,8 +3384,7 @@ machine validate_sum_case_arms_loop(
     cursor: u64
 ) -> bool
     requires cursor <= arms.length
-    terminates by arms.length - cursor
-{
+    terminates by arms.length - cursor {
     transition cursor == arms.length {
         true -> true,
         false -> {
@@ -3416,8 +3404,7 @@ machine emit_sum_case_arms_loop(
     cursor: u64
 )
     requires cursor <= arms.length
-    terminates by arms.length - cursor
-{
+    terminates by arms.length - cursor {
     transition cursor == arms.length {
         true -> {},
         false -> {
@@ -3502,8 +3489,7 @@ machine validate_path_steps_loop(
     pending_static: u64
 ) -> bool
     requires cursor <= steps.length
-    terminates by steps.length - cursor
-{
+    terminates by steps.length - cursor {
     transition cursor == steps.length {
         true -> true,
         false -> {
@@ -3551,8 +3537,7 @@ machine emit_projected_path_loop(
     pending_static: u64
 )
     requires cursor <= steps.length
-    terminates by steps.length - cursor
-{
+    terminates by steps.length - cursor {
     transition cursor == steps.length {
         true -> {
             emit_flush_static_offset(t, out, 11u8, pending_static);
@@ -3766,8 +3751,7 @@ data BindingValidationSummary [copy] {
 machine word_aligned_bytes(
     byte_size: u64
 ) -> u64
-    requires byte_size <= 18446744073709551608u64
-{
+    requires byte_size <= 18446744073709551608u64 {
     let words: u64 = (byte_size + 7u64) / 8u64;
     words * 8u64
 }
@@ -3782,8 +3766,7 @@ machine validate_structural_bindings_loop(
     requires cursor <= bindings.length
     requires owned_count <= 2u64
     requires staging_regs <= 256u64
-    terminates by bindings.length - cursor
-{
+    terminates by bindings.length - cursor {
     transition cursor == bindings.length {
         true -> BindingValidationSummary {
                 ok: true,
@@ -3886,8 +3869,7 @@ machine emit_stage_borrowed_bindings_loop(
     next_staging: u64
 ) -> bool
     requires cursor <= bindings.length
-    terminates by bindings.length - cursor
-{
+    terminates by bindings.length - cursor {
     transition cursor == bindings.length {
         true -> true,
         false -> {
@@ -3940,8 +3922,7 @@ machine emit_single_owned_binding_loop(
     cursor: u64
 ) -> bool
     requires cursor <= bindings.length
-    terminates by bindings.length - cursor
-{
+    terminates by bindings.length - cursor {
     transition cursor == bindings.length {
         true -> true,
         false -> {
@@ -3972,8 +3953,7 @@ machine emit_owned_scratch_pass_loop(
     requires cursor <= bindings.length
     requires scratch_ptr_reg < 32u8
     requires scratch_cursor <= scratch_capacity
-    terminates by bindings.length - cursor
-{
+    terminates by bindings.length - cursor {
     transition cursor == bindings.length {
         true -> true,
         false -> {
@@ -4032,8 +4012,7 @@ machine emit_commit_borrowed_bindings_loop(
     next_staging: u64
 ) -> bool
     requires cursor <= bindings.length
-    terminates by bindings.length - cursor
-{
+    terminates by bindings.length - cursor {
     transition cursor == bindings.length {
         true -> true,
         false -> {
@@ -4669,8 +4648,7 @@ machine activation_claim_field_offsets_valid(
 ) -> bool
     requires count <= field_offsets.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> true,
         false -> {
@@ -4693,8 +4671,7 @@ machine emit_activation_claim_fields_loop(
 ) -> bool
     requires count <= field_offsets.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> true,
         false -> {
@@ -8201,8 +8178,7 @@ machine validate_case_indices_loop(
     cursor: u64
 ) -> bool
     requires cursor <= indices.length
-    terminates by indices.length - cursor
-{
+    terminates by indices.length - cursor {
     transition cursor == indices.length {
         true -> true,
         false -> {
@@ -8221,8 +8197,7 @@ machine validate_case_pointer_slots_loop(
     leaf_index: u64
 ) -> bool
     requires cursor <= pointer_slots.length && leaf_index <= index_count
-    terminates by pointer_slots.length - cursor
-{
+    terminates by pointer_slots.length - cursor {
     transition cursor == pointer_slots.length {
         true -> true,
         false -> {
@@ -8243,8 +8218,7 @@ machine emit_scale_case_indices_range(
     end: u64
 )
     requires cursor <= end && end <= indices.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor == end {
         true -> {},
         false -> {
@@ -8278,8 +8252,7 @@ machine emit_case_pointer_slots_loop(
 ) -> u64
     requires cursor <= pointer_slots.length && leaf_index <= indices.length
     ensures result <= indices.length
-    terminates by pointer_slots.length - cursor
-{
+    terminates by pointer_slots.length - cursor {
     transition cursor == pointer_slots.length {
         true -> leaf_index,
         false -> {

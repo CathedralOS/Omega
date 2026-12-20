@@ -559,8 +559,7 @@ machine field_pair_overlaps_step(
 ) -> bool
     requires overlap_count <= field_overlaps.length
     requires pair_index <= overlap_count
-    terminates by overlap_count - pair_index
-{
+    terminates by overlap_count - pair_index {
     match pair_index < overlap_count {
         false -> false,
         true -> {
@@ -592,8 +591,7 @@ machine backing_paths_overlap_step(
     requires segment_offset <= left_length
     requires segment_offset <= right_length
     requires field_overlap_count <= field_overlaps.length
-    terminates by left_length - segment_offset
-{
+    terminates by left_length - segment_offset {
     match segment_offset < left_length && segment_offset < right_length {
         false -> true,
         true -> {
@@ -632,8 +630,7 @@ public machine backing_regions_overlap(
     field_overlaps: @[FieldOverlapPair],
     field_overlap_count: u64
 ) -> bool
-    requires field_overlap_count <= field_overlaps.length
-{
+    requires field_overlap_count <= field_overlaps.length {
     match left_backing.root_place == right_backing.root_place {
         false -> false,
         true ->
@@ -687,8 +684,7 @@ machine binary_search_image_origin(
 ) -> bool
     requires lower_bound <= upper_bound
     requires upper_bound <= origins.length
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     match lower_bound < upper_bound {
         false -> false,
         true -> {
@@ -726,8 +722,7 @@ machine image_origins_subset_step(
     requires child_offset <= child_count
     requires parent_start <= parent_end
     requires parent_end <= origins.length
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     match child_offset < child_count {
         false -> true,
         true -> {
@@ -752,8 +747,7 @@ machine backing_prefix_contains_step(
     requires child_start <= segments.length
     requires parent_length <= segments.length - child_start
     requires segment_offset <= parent_length
-    terminates by parent_length - segment_offset
-{
+    terminates by parent_length - segment_offset {
     match segment_offset < parent_length {
         false -> true,
         true -> {
@@ -867,8 +861,7 @@ public machine formed_can_govern_same_use(
     field_overlaps: @[FieldOverlapPair],
     field_overlap_count: u64
 ) -> bool
-    requires field_overlap_count <= field_overlaps.length
-{
+    requires field_overlap_count <= field_overlaps.length {
     let both_storage: bool = region_has_backing(child_region.kind) && region_has_backing(parent_region.kind);
     let storage_disjoint: bool = both_storage && !backing_regions_overlap(
         child_region.backing,
@@ -900,8 +893,7 @@ public machine competing_backing(
     field_overlaps: @[FieldOverlapPair],
     field_overlap_count: u64
 ) -> u64
-    requires field_overlap_count <= field_overlaps.length
-{
+    requires field_overlap_count <= field_overlaps.length {
     let same_address: bool = left_backing.has_native_operand && right_backing.has_native_operand && left_backing.native_operand == right_backing.native_operand;
     let left_exclusive: bool = |conflicts_mod|::access_is_exclusive(left_access);
     let right_exclusive: bool = |conflicts_mod|::access_is_exclusive(right_access);
@@ -932,8 +924,7 @@ public machine competing_storage_or_provider(
     field_overlaps: @[FieldOverlapPair],
     field_overlap_count: u64
 ) -> u64
-    requires field_overlap_count <= field_overlaps.length
-{
+    requires field_overlap_count <= field_overlaps.length {
     match region_has_backing(other_region.kind) {
         true -> competing_backing(backing_access, backing, other_access, other_region.backing, segments, field_overlaps, field_overlap_count),
         false -> |conflicts_mod|::CONFLICT_NONE
@@ -965,8 +956,7 @@ machine competing_non_composite_borrows(
     field_overlaps: @[FieldOverlapPair],
     field_overlap_count: u64
 ) -> u64
-    requires field_overlap_count <= field_overlaps.length
-{
+    requires field_overlap_count <= field_overlaps.length {
     let left_exclusive: bool = |conflicts_mod|::access_is_exclusive(left_access);
     let right_exclusive: bool = |conflicts_mod|::access_is_exclusive(right_access);
     let left_immutable_or_shared_provider: bool = left_region.kind == |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES || (left_region.kind == |conflicts_mod|::REGION_PROVIDER
@@ -1014,8 +1004,7 @@ public machine competing_borrows(
     field_overlaps: @[FieldOverlapPair],
     field_overlap_count: u64
 ) -> u64
-    requires field_overlap_count <= field_overlaps.length
-{
+    requires field_overlap_count <= field_overlaps.length {
     let left_provider_view: LoanRegionFullSpec = provider_half_of_region(left_region);
     let right_provider_view: LoanRegionFullSpec = provider_half_of_region(right_region);
     let provider_conflict: u64 = competing_non_composite_borrows(
@@ -1063,8 +1052,7 @@ machine find_structural_type_index_step(
 ) -> u64
     requires type_count <= type_nodes.length
     requires type_index <= type_count
-    terminates by type_count - type_index
-{
+    terminates by type_count - type_index {
     match type_index < type_count {
         false -> |conflicts_mod|::ABSENT_U64,
         true -> {
@@ -1095,8 +1083,7 @@ machine push_type_children_step(
     requires child_offset <= child_count
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     match child_offset < child_count {
         false -> TypePushResult { ok: true, len: worklist_length },
         true ->
@@ -1119,8 +1106,7 @@ machine push_node_children_if_valid(
     worklist_length: u64
 ) -> TypePushResult
     requires worklist_length <= worklist.length
-    ensures result.len <= worklist.length
-{
+    ensures result.len <= worklist.length {
     match child_start <= type_children.length {
         false -> TypePushResult { ok: false, len: worklist_length },
         true ->
@@ -1141,8 +1127,7 @@ machine borrowed_storage_worklist_step(
 ) -> bool
     requires type_count <= type_nodes.length
     requires worklist_length <= worklist.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match worklist_length == 0u64 {
         true -> false,
         false ->
@@ -1194,8 +1179,7 @@ public machine structural_type_has_borrowed_storage_into(
     target_type: u64,
     worklist: @mutable [u64]
 ) -> bool
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     match worklist.length == 0u64 {
         true -> true,
         false -> {
@@ -1215,8 +1199,7 @@ public machine structural_type_has_borrowed_storage(
     type_children: @[StructuralTypeChild],
     target_type: u64
 ) -> bool
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     mutable worklist: [u64; 64];
     structural_type_has_borrowed_storage_into(type_nodes, type_count, type_children, target_type, @mutable worklist[..])
 }
@@ -1231,8 +1214,7 @@ machine find_child_field_type_step(
     requires child_start <= type_children.length
     requires child_count <= type_children.length - child_start
     requires child_offset <= child_count
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     match child_offset < child_count {
         false -> |conflicts_mod|::ABSENT_U64,
         true -> {
@@ -1259,8 +1241,7 @@ machine canonical_path_tip_step(
     requires field_start <= write_fields.length
     requires field_count <= write_fields.length - field_start
     requires field_offset <= field_count
-    terminates by field_count - field_offset
-{
+    terminates by field_count - field_offset {
     match field_offset < field_count {
         false -> current_type,
         true -> {
@@ -1315,8 +1296,7 @@ public machine canonical_structural_path_tip_is_sum(
     field_start: u64,
     field_count: u64
 ) -> bool
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     match field_start <= write_fields.length {
         false -> false,
         true ->
@@ -1350,8 +1330,7 @@ machine find_graph_machine_index_step(
 ) -> u64
     requires machine_count <= machines.length
     requires machine_index <= machine_count
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     match machine_index < machine_count {
         false -> |conflicts_mod|::ABSENT_U64,
         true -> {
@@ -1380,8 +1359,7 @@ machine published_writes_include_sum_step(
     requires write_count <= published_writes.length - write_start
     requires write_offset <= write_count
     requires type_count <= type_nodes.length
-    terminates by write_count - write_offset
-{
+    terminates by write_count - write_offset {
     match write_offset < write_count {
         false -> false,
         true -> {
@@ -1420,8 +1398,7 @@ machine check_published_write_formal_is_sum(
     type_count: u64,
     type_children: @[StructuralTypeChild]
 ) -> bool
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     match callee_machine.param_start <= machine_params.length {
         false -> false,
         true ->
@@ -1460,8 +1437,7 @@ public machine callee_publishes_sum_write(
     type_children: @[StructuralTypeChild]
 ) -> bool
     requires machine_count <= machines.length
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     let callee_index: u64 = find_graph_machine_index_step(machines, machine_count, 0u64, callee_machine_identifier);
     match callee_index < machine_count {
         false -> false,
@@ -1508,8 +1484,7 @@ machine machine_params_have_borrowed_storage_step(
     requires param_count <= machine_params.length - param_start
     requires param_offset <= param_count
     requires type_count <= type_nodes.length
-    terminates by param_count - param_offset
-{
+    terminates by param_count - param_offset {
     match param_offset < param_count {
         false -> false,
         true -> {
@@ -1550,8 +1525,7 @@ machine place_types_have_borrowed_storage_step(
     requires place_count <= place_types.length - place_start
     requires place_offset <= place_count
     requires type_count <= type_nodes.length
-    terminates by place_count - place_offset
-{
+    terminates by place_count - place_offset {
     match place_offset < place_count {
         false -> false,
         true -> {
@@ -1578,8 +1552,7 @@ machine block_params_demand_graph_step(
     requires param_count <= block_params.length - param_start
     requires param_offset <= param_count
     requires type_count <= type_nodes.length
-    terminates by param_count - param_offset
-{
+    terminates by param_count - param_offset {
     match param_offset < param_count {
         false -> false,
         true -> {
@@ -1625,8 +1598,7 @@ machine block_ops_demand_graph_step(
     requires op_offset <= op_count
     requires machine_count <= machines.length
     requires type_count <= type_nodes.length
-    terminates by op_count - op_offset
-{
+    terminates by op_count - op_offset {
     match op_offset < op_count {
         false -> false,
         true -> {
@@ -1679,8 +1651,7 @@ machine check_single_block_demands_graph(
     type_children: @[StructuralTypeChild]
 ) -> bool
     requires machine_count <= machines.length
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     let params_demand: bool = match block_spec.param_start <= block_params.length {
         false -> false,
         true -> check_block_params_range_demand(block_params, block_spec.param_start, block_spec.param_count, type_nodes, type_count, type_children)
@@ -1717,8 +1688,7 @@ machine check_block_params_range_demand(
     type_children: @[StructuralTypeChild]
 ) -> bool
     requires param_start <= block_params.length
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     match param_count <= block_params.length - param_start {
         false -> false,
         true -> block_params_demand_graph_step(block_params, param_start, param_count, 0u64, type_nodes, type_count, type_children)
@@ -1740,8 +1710,7 @@ machine check_block_ops_range_demand(
 ) -> bool
     requires op_start <= operations.length
     requires machine_count <= machines.length
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     match op_count <= operations.length - op_start {
         false -> false,
         true ->
@@ -1785,8 +1754,7 @@ machine blocks_demand_graph_step(
     requires block_offset <= block_count
     requires machine_count <= machines.length
     requires type_count <= type_nodes.length
-    terminates by block_count - block_offset
-{
+    terminates by block_count - block_offset {
     match block_offset < block_count {
         false -> false,
         true -> {
@@ -1835,8 +1803,7 @@ machine check_machine_params_range_demand(
     type_count: u64,
     type_children: @[StructuralTypeChild]
 ) -> bool
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     match param_start <= machine_params.length {
         false -> false,
         true ->
@@ -1855,8 +1822,7 @@ machine check_place_types_range_demand(
     type_count: u64,
     type_children: @[StructuralTypeChild]
 ) -> bool
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     match place_start <= place_types.length {
         false -> false,
         true ->
@@ -1883,8 +1849,7 @@ machine check_blocks_range_demand(
     type_children: @[StructuralTypeChild]
 ) -> bool
     requires machine_count <= machines.length
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     match block_start <= blocks.length {
         false -> false,
         true ->
@@ -1928,8 +1893,7 @@ public machine machine_demands_reference_graph(
     type_children: @[StructuralTypeChild]
 ) -> bool
     requires machine_count <= machines.length
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     let result_demands: bool = lowered_machine.has_structural_result && structural_type_has_borrowed_storage(
         type_nodes,
         type_count,
@@ -2006,8 +1970,7 @@ machine find_operation_at_position_step(
 ) -> u64
     requires operation_count <= operations.length
     requires operation_index <= operation_count
-    terminates by operation_count - operation_index
-{
+    terminates by operation_count - operation_index {
     match operation_index < operation_count {
         false -> |conflicts_mod|::ABSENT_U64,
         true -> {
@@ -2026,8 +1989,7 @@ public machine graph_refusal(
     operations: @[GraphOperationSpec],
     operation_count: u64
 ) -> RefusalRecord
-    requires operation_count <= operations.length
-{
+    requires operation_count <= operations.length {
     let reason: u64 = descriptor_graph_refusal_reason(error_spec);
     let resolved_op_id: u64 = match error_spec.error_kind == GRAPH_ERR_INCOMPLETE_MACHINE && error_spec.has_position {
         true -> find_operation_at_position_step(operations, operation_count, 0u64, error_spec.position_block, error_spec.position_index),
@@ -2063,8 +2025,7 @@ machine count_scoped_schemas_step(
     requires schema_count <= schemas.length
     requires schema_index <= schema_count
     requires matched_count <= schema_index
-    terminates by schema_count - schema_index
-{
+    terminates by schema_count - schema_index {
     match schema_index < schema_count {
         false -> matched_count,
         true -> {
@@ -2087,8 +2048,7 @@ machine resolve_graph_outcome(
     operations: @[GraphOperationSpec],
     operation_count: u64
 ) -> ReferenceGraphResult
-    requires operation_count <= operations.length
-{
+    requires operation_count <= operations.length {
     match computed_error.error_kind == GRAPH_ERR_NONE {
         true ->
             ReferenceGraphResult {
@@ -2146,8 +2106,7 @@ public machine reference_graph_with_generic_calls(
     requires operation_count <= operations.length
     requires type_count <= type_nodes.length
     requires nominal_call_count <= nominal_calls.length
-    requires schema_count <= schemas.length
-{
+    requires schema_count <= schemas.length {
     let machine_index: u64 = find_graph_machine_index_step(machines, machine_count, 0u64, target_machine);
     match machine_index < machine_count {
         false ->
@@ -2229,8 +2188,7 @@ public machine reference_graph(
 ) -> ReferenceGraphResult
     requires machine_count <= machines.length
     requires operation_count <= operations.length
-    requires type_count <= type_nodes.length
-{
+    requires type_count <= type_nodes.length {
     let empty_analyses: CachedModuleAnalyses = CachedModuleAnalyses {
         present: false,
         module_identifier: 0u64,
@@ -2334,8 +2292,7 @@ machine query_index_oracle_step(
 ) -> bool
     requires oracle_count <= oracle_entries.length
     requires entry_index <= oracle_count
-    terminates by oracle_count - entry_index
-{
+    terminates by oracle_count - entry_index {
     match entry_index < oracle_count {
         false -> false,
         true -> {
@@ -2369,8 +2326,7 @@ public machine query_index_oracle(
     left_selector: IndexSelectorSpec,
     right_selector: IndexSelectorSpec
 ) -> bool
-    requires oracle_count <= oracle_entries.length
-{
+    requires oracle_count <= oracle_entries.length {
     query_index_oracle_step(oracle_entries, oracle_count, 0u64, point_block, point_position, relation, left_selector, right_selector)
 }
 
@@ -2386,8 +2342,7 @@ machine first_differing_segment_step(
     requires right_start <= segments.length
     requires shared_length <= segments.length - right_start
     requires segment_offset <= shared_length
-    terminates by shared_length - segment_offset
-{
+    terminates by shared_length - segment_offset {
     match segment_offset < shared_length {
         false -> |conflicts_mod|::ABSENT_U64,
         true -> {
@@ -2410,8 +2365,7 @@ machine prefix_all_inline_stable_step(
     requires path_start <= segments.length
     requires prefix_length <= segments.length - path_start
     requires segment_offset <= prefix_length
-    terminates by prefix_length - segment_offset
-{
+    terminates by prefix_length - segment_offset {
     match segment_offset < prefix_length {
         false -> true,
         true -> {
@@ -2433,8 +2387,7 @@ machine suffix_all_fields_step(
     requires path_start <= segments.length
     requires path_length <= segments.length - path_start
     requires segment_offset <= path_length
-    terminates by path_length - segment_offset
-{
+    terminates by path_length - segment_offset {
     match segment_offset < path_length {
         false -> true,
         true -> {
@@ -2486,8 +2439,7 @@ machine resolve_competing_indices_at_diff(
     requires right_backing.path_start <= segments.length
     requires right_backing.path_length <= segments.length - right_backing.path_start
     requires diff_offset < left_backing.path_length
-    requires diff_offset < right_backing.path_length
-{
+    requires diff_offset < right_backing.path_length {
     let left_start: u64 = left_backing.path_start;
     match diff_offset <= segments.length - left_start {
         false -> no_competing_indices(),
@@ -2566,8 +2518,7 @@ public machine selected_cells_are_disjoint(
     oracle_entries: @[IndexProofEntry],
     oracle_count: u64
 ) -> bool
-    requires oracle_count <= oracle_entries.length
-{
+    requires oracle_count <= oracle_entries.length {
     let competing: CompetingIndicesResult = backing_competing_indices(left_backing, right_backing, segments);
     match competing.found {
         true ->
@@ -2606,8 +2557,7 @@ machine path_contains_referent_step(
     requires path_start <= segments.length
     requires path_length <= segments.length - path_start
     requires segment_offset <= path_length
-    terminates by path_length - segment_offset
-{
+    terminates by path_length - segment_offset {
     match segment_offset < path_length {
         false -> false,
         true -> {
@@ -2658,8 +2608,7 @@ public machine proved_distinct_elements(
     oracle_entries: @[IndexProofEntry],
     oracle_count: u64
 ) -> bool
-    requires oracle_count <= oracle_entries.length
-{
+    requires oracle_count <= oracle_entries.length {
     match left_region.kind == |conflicts_mod|::REGION_STORAGE && right_region.kind == |conflicts_mod|::REGION_STORAGE {
         false -> false,
         true ->
@@ -2743,8 +2692,7 @@ machine is_address_header_step(
 ) -> bool
     requires header_count <= address_headers.length
     requires header_index <= header_count
-    terminates by header_count - header_index
-{
+    terminates by header_count - header_index {
     match header_index < header_count {
         false -> false,
         true -> {
@@ -2771,8 +2719,7 @@ machine lookup_address_liveness_step(
 ) -> u64
     requires liveness_count <= liveness_rows.length
     requires row_index <= liveness_count
-    terminates by liveness_count - row_index
-{
+    terminates by liveness_count - row_index {
     match row_index < liveness_count {
         false -> LIVENESS_MISSING,
         true -> {
@@ -2804,8 +2751,7 @@ machine prune_loan_holders_step(
     requires holder_offset <= holder_count
     requires header_count <= address_headers.length
     requires liveness_count <= liveness_rows.length
-    terminates by holder_count - holder_offset
-{
+    terminates by holder_count - holder_offset {
     match holder_offset < holder_count {
         false -> true,
         true -> {
@@ -2877,8 +2823,7 @@ machine prune_single_loan_holders_if_in_bounds(
     liveness_count: u64
 ) -> bool
     requires header_count <= address_headers.length
-    requires liveness_count <= liveness_rows.length
-{
+    requires liveness_count <= liveness_rows.length {
     let holders_length: u64 = holders.length;
     match holder_start <= holders_length {
         false -> true,
@@ -2905,8 +2850,7 @@ machine prune_loans_address_headers_step(
     requires loan_index <= formed_count
     requires header_count <= address_headers.length
     requires liveness_count <= liveness_rows.length
-    terminates by formed_count - loan_index
-{
+    terminates by formed_count - loan_index {
     match loan_index < formed_count {
         false ->
             LoanVerificationSummary {
@@ -2975,8 +2919,7 @@ public machine prune_borrowed_address_headers(
 ) -> LoanVerificationSummary
     requires formed_count <= formed_loans.length
     requires header_count <= address_headers.length
-    requires liveness_count <= liveness_rows.length
-{
+    requires liveness_count <= liveness_rows.length {
     prune_loans_address_headers_step(
         machine_identifier,
         formed_loans,
@@ -3001,8 +2944,7 @@ machine loan_has_live_holder_at_step(
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
-    terminates by holder_count - holder_offset
-{
+    terminates by holder_count - holder_offset {
     match holder_offset < holder_count {
         false -> false,
         true -> {
@@ -3027,8 +2969,7 @@ machine any_loan_live_at_terminator_step(
 ) -> bool
     requires formed_count <= formed_loans.length
     requires loan_index <= formed_count
-    terminates by formed_count - loan_index
-{
+    terminates by formed_count - loan_index {
     match loan_index < formed_count {
         false -> false,
         true -> {
@@ -3052,8 +2993,7 @@ machine check_loan_holder_range_live_at(
     target_block: u64,
     target_position: u64
 ) -> bool
-    requires holder_start <= holders.length
-{
+    requires holder_start <= holders.length {
     match holder_count <= holders.length - holder_start {
         false -> false,
         true -> loan_has_live_holder_at_step(holders, holder_start, holder_count, 0u64, target_block, target_position)
@@ -3068,8 +3008,7 @@ public machine block_cleanup_needs_flow(
     formed_count: u64,
     holders: @[|sources_formation_mod|::LifetimeHolderEntry]
 ) -> bool
-    requires formed_count <= formed_loans.length
-{
+    requires formed_count <= formed_loans.length {
     match block_spec.has_invoke_owned_cleanup {
         false -> false,
         true -> any_loan_live_at_terminator_step(formed_loans, formed_count, 0u64, holders, block_spec.block_identifier, block_spec.op_count)
@@ -3155,8 +3094,7 @@ machine holding_bucket_contains_step(
 ) -> bool
     requires end_index <= holding_indices.length
     requires current_index <= end_index
-    terminates by end_index - current_index
-{
+    terminates by end_index - current_index {
     match current_index < end_index {
         false -> false,
         true ->
@@ -3177,8 +3115,7 @@ machine holding_at_contains(
     target_loan_index: u64
 ) -> bool
     requires holding_bucket_count <= holding_positions.length
-    requires holding_bucket_count <= holding_ranges.length
-{
+    requires holding_bucket_count <= holding_ranges.length {
     let bucket: |sources_formation_mod|::PositionBucketRange = |sources_formation_mod|::lookup_position_bucket(
         holding_positions,
         holding_ranges,
@@ -3279,8 +3216,7 @@ machine scan_concurrent_earlier_step(
     requires holding_bucket_count <= holding_ranges.length
     requires dfs_stack.length >= 1u64
     requires oracle_count <= oracle_entries.length
-    terminates by candidate_count - candidate_offset
-{
+    terminates by candidate_count - candidate_offset {
     match candidate_offset < candidate_count {
         false -> no_earlier_conflict(),
         true -> {
@@ -3612,8 +3548,7 @@ machine verify_loans_loop_step(
     requires invocation_count <= by_invocation.length
     requires dfs_stack.length >= 1u64
     requires oracle_count <= oracle_entries.length
-    terminates by formed_count - loan_index
-{
+    terminates by formed_count - loan_index {
     match loan_index < formed_count {
         false ->
             LoanVerificationSummary {
@@ -3907,8 +3842,7 @@ machine run_earlier_scan_for_loan(
     requires formed_bucket_count <= formed_ranges.length
     requires invocation_count <= by_invocation.length
     requires dfs_stack.length >= 1u64
-    requires oracle_count <= oracle_entries.length
-{
+    requires oracle_count <= oracle_entries.length {
     let collected: |sources_formation_mod|::ConcurrentEarlierResult = |sources_formation_mod|::collect_concurrent_earlier_loans(
         loan_index,
         current_loan,
@@ -4022,8 +3956,7 @@ public machine verify_loans_with_index_proof(
     requires formed_bucket_count <= formed_ranges.length
     requires invocation_count <= by_invocation.length
     requires dfs_stack.length >= 1u64
-    requires oracle_count <= oracle_entries.length
-{
+    requires oracle_count <= oracle_entries.length {
     verify_loans_loop_step(
         machine_identifier,
         formed_loans,
@@ -4114,8 +4047,7 @@ public machine verify_loans(
     requires formed_bucket_count <= formed_positions.length
     requires formed_bucket_count <= formed_ranges.length
     requires invocation_count <= by_invocation.length
-    requires dfs_stack.length >= 1u64
-{
+    requires dfs_stack.length >= 1u64 {
     let empty_oracle: [IndexProofEntry; 1] = [IndexProofEntry { point_block: 0u64, point_position: 0u64, relation: INDEX_REL_DISTINCT, left_kind: SELECTOR_FIXED, left_value: 0u64, right_kind: SELECTOR_FIXED, right_value: 0u64, proved: false }];
     verify_loans_with_index_proof(
         machine_identifier,

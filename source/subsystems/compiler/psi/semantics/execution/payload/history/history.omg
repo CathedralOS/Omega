@@ -45,8 +45,7 @@ machine publish_slots_loop(
 )
     requires count <= slots.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> {},
         false -> {
@@ -75,8 +74,7 @@ public machine state_publish_requirements(
     slots: @mutable [ContractSlot]
 ) -> HistoryState
     requires state.slot_count <= slots.length
-    ensures result.slot_count <= slots.length
-{
+    ensures result.slot_count <= slots.length {
     // Empty ambient requirements fast path: skip scanning contracts.
     transition (state.scalar_req_mask == 0u64) {
         true -> HistoryState {
@@ -104,8 +102,7 @@ machine find_slot_loop(
     requires count <= slots.length
     requires idx <= count
     ensures result <= slots.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> slots.length,
         false -> {
@@ -124,8 +121,7 @@ public machine state_materialize_contract(
     place_id: u64,
     extra_pred_mask: u64
 ) -> ContractSlot
-    requires state.slot_count <= slots.length
-{
+    requires state.slot_count <= slots.length {
     let idx: u64 = find_slot_loop(slots, state.slot_count, place_id, 0u64);
     transition (idx >= state.slot_count) {
         true -> empty_slot(),
@@ -158,8 +154,7 @@ machine meet_slots_loop(
     requires dst_count <= dst_slots.length
     requires arr_count <= arr_slots.length
     requires idx <= dst_count
-    terminates by dst_count - idx
-{
+    terminates by dst_count - idx {
     transition (idx == dst_count) {
         true -> changed,
         false -> {
@@ -242,8 +237,7 @@ public machine state_meet(
     arr_slots: @[ContractSlot]
 ) -> MeetResult
     requires dst_state.slot_count <= dst_slots.length
-    requires arr_state.slot_count <= arr_slots.length
-{
+    requires arr_state.slot_count <= arr_slots.length {
     let common_shared: u64 = dst_state.shared_req_mask & arr_state.shared_req_mask;
     let common_scalar: u64 = dst_state.scalar_req_mask & arr_state.scalar_req_mask;
     let scalar_changed: bool = common_scalar != dst_state.scalar_req_mask;

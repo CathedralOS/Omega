@@ -50,8 +50,7 @@ machine collect_receiver_chain_rev_loop(
     written: u64,
     remaining_budget: u32
 ) -> ReceiverChainResult
-    terminates by remaining_budget
-{
+    terminates by remaining_budget {
     match remaining_budget == 0u32 {
         true -> ReceiverChainResult { valid: false, len: 0u64 },
         false -> {
@@ -99,8 +98,7 @@ machine reverse_segments_loop(
     right: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || left >= right || right >= segments.length {
         true -> 0u64,
         false -> {

@@ -80,8 +80,7 @@ machine authorizes_boundary_step(
 ) -> bool
     requires route_index <= end
     requires end <= routes.length
-    terminates by end - route_index
-{
+    terminates by end - route_index {
     transition route_index == end {
         true -> false,
         false -> {
@@ -188,8 +187,7 @@ machine selected_suffix_step(
     requires selected_length <= segments.length - declared_start
     requires selected_start <= segments.length
     requires selected_length <= segments.length - selected_start
-    terminates by selected_length - segment_offset
-{
+    terminates by selected_length - segment_offset {
     transition segment_offset == selected_length {
         true -> true,
         false -> {
@@ -247,8 +245,7 @@ machine has_blocking_ancestor_step(
 ) -> bool
     requires projected_index <= projected_count
     requires projected_count <= projected.length
-    terminates by projected_count - projected_index
-{
+    terminates by projected_count - projected_index {
     transition projected_index == projected_count {
         true -> false,
         false -> {
@@ -276,8 +273,7 @@ public machine is_selection_restorable(
     path_start: u64,
     path_length: u64
 ) -> bool
-    requires projected_len <= projected.length
-{
+    requires projected_len <= projected.length {
     transition path_length == 0u64 {
         true -> true,
         false -> whole_len == 0u64 && !has_blocking_ancestor_step(projected, 0u64, projected_len, segments, path_start, path_length)

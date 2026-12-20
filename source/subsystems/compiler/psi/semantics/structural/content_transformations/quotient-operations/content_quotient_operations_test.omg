@@ -10,8 +10,7 @@ public trait ContentQuotientOperationsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -60,8 +59,7 @@ machine mk_op(
 
 public machine test_whole_and_scalar_origins_through_cfg_and_copies()
     satisfies ContentQuotientOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable params: [|origins|::StructuralParam; 1];
     params[0u64] = |origins|::StructuralParam {
         place: 1u64,
@@ -161,8 +159,7 @@ public machine test_whole_and_scalar_origins_through_cfg_and_copies()
 
 public machine test_quotient_copy_adaptation_licenses()
     satisfies ContentQuotientOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable params: [|origins|::StructuralParam; 2];
     params[0u64] = |origins|::StructuralParam {
         place: 1u64,
@@ -332,8 +329,7 @@ public machine test_quotient_copy_adaptation_licenses()
 
 public machine test_validate_quotient_operation_and_catalog()
     satisfies ContentQuotientOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pub_params: [|origins|::StructuralParam; 2];
     pub_params[0u64] = |origins|::StructuralParam {
         place: 1u64,
@@ -524,8 +520,7 @@ public machine test_validate_quotient_operation_and_catalog()
 
 public machine test_quotient_operations_entrypoints_wiring()
     satisfies ContentQuotientOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_set: |origins|::ActiveSet = |ep|::quotient_empty_active_set();
     assert_true(!|ep|::quotient_active_contains(empty_set, 1u64));
 
@@ -545,8 +540,7 @@ machine populate_deep_copy_chain_step(
     requires step_cursor <= chain_depth
     requires chain_depth <= 24u64
     requires ops.length >= 26u64
-    terminates by chain_depth - step_cursor
-{
+    terminates by chain_depth - step_cursor {
     transition (step_cursor == chain_depth) {
         true -> {},
         false -> {
@@ -584,8 +578,7 @@ machine populate_deep_scalar_forward_chain_step(
     requires chain_depth <= 24u64
     requires vbparams.length >= 24u64
     requires edges.length >= 24u64
-    terminates by chain_depth - step_cursor
-{
+    terminates by chain_depth - step_cursor {
     transition (step_cursor == chain_depth) {
         true -> {},
         false -> {
@@ -609,8 +602,7 @@ machine populate_deep_scalar_forward_chain_step(
 
 public machine test_quotient_origins_unbounded_scratch_past_caps()
     satisfies ContentQuotientOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let params: [|origins|::StructuralParam; 0] = [];
     let sbparams: [|origins|::BlockStructuralParam; 0] = [];
 

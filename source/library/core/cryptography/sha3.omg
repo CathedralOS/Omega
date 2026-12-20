@@ -26,8 +26,7 @@ machine rotl64(
     shift: u64
 ) -> u64
     requires shift >= 1u64 && shift <= 63u64
-    reaches none
-{
+    reaches none {
     (value <<% shift) | (value >>(64u64 - shift))
 }
 
@@ -35,8 +34,7 @@ machine round_constant(
     round_index: u64
 ) -> u64
     requires round_index < 24u64
-    reaches none
-{
+    reaches none {
     match round_index {
         0u64 -> 0x0000000000000001u64,
         1u64 -> 0x0000000000008082u64,
@@ -69,8 +67,7 @@ machine keccak_round(
     lanes: @mutable [u64; 25],
     constant: u64
 )
-    reaches none
-{
+    reaches none {
     // Theta
     let col0: u64 = lanes[0] ^ lanes[5] ^ lanes[10] ^ lanes[15] ^ lanes[20];
     let col1: u64 = lanes[1] ^ lanes[6] ^ lanes[11] ^ lanes[16] ^ lanes[21];
@@ -151,8 +148,7 @@ machine keccak_round(
 public machine keccak_f1600(
     lanes: @mutable [u64; 25]
 )
-    reaches none
-{
+    reaches none {
     loop_rounds(lanes, 0u64)
 
     machine loop_rounds(
@@ -161,8 +157,7 @@ public machine keccak_f1600(
     )
         requires round_index <= 24u64
         reaches none
-        terminates by round_index -> |nat|::Nat::IncreasingTo(24u64)
-    {
+        terminates by round_index -> |nat|::Nat::IncreasingTo(24u64) {
         transition round_index < 24u64 {
             true -> step_round(lanes, round_index),
             _ -> done()
@@ -175,23 +170,20 @@ public machine keccak_f1600(
     )
         requires round_index < 24u64
         reaches none
-        terminates by round_index -> |nat|::Nat::IncreasingTo(24u64)
-    {
+        terminates by round_index -> |nat|::Nat::IncreasingTo(24u64) {
         keccak_round(lanes, round_constant(round_index));
         loop_rounds(lanes, round_index + 1u64)
     }
 
     machine done()
-        reaches none
-    {
+        reaches none {
     }
 }
 
 machine zero_lanes(
     lanes: @mutable [u64; 25]
 )
-    reaches none
-{
+    reaches none {
     clear_loop(lanes, 0u64)
 
     machine clear_loop(
@@ -200,8 +192,7 @@ machine zero_lanes(
     )
         requires lane_index <= 25u64
         reaches none
-        terminates by lane_index -> |nat|::Nat::IncreasingTo(25u64)
-    {
+        terminates by lane_index -> |nat|::Nat::IncreasingTo(25u64) {
         transition lane_index < 25u64 {
             true -> step_clear(lanes, lane_index),
             _ -> done()
@@ -214,15 +205,13 @@ machine zero_lanes(
     )
         requires lane_index < 25u64
         reaches none
-        terminates by lane_index -> |nat|::Nat::IncreasingTo(25u64)
-    {
+        terminates by lane_index -> |nat|::Nat::IncreasingTo(25u64) {
         lanes[lane_index] = 0u64;
         clear_loop(lanes, lane_index + 1u64)
     }
 
     machine done()
-        reaches none
-    {
+        reaches none {
     }
 }
 
@@ -232,8 +221,7 @@ machine init_sponge(
 ) -> Sponge
     requires rate > 0u64 && rate <= 200u64
     ensures result.rate == rate && result.position == 0u64 && !result.squeezing
-    reaches none
-{
+    reaches none {
     mutable sponge: Sponge;
     zero_lanes(@mutable sponge.lanes);
     sponge.rate = rate;
@@ -246,32 +234,28 @@ machine init_sponge(
 public machine init_shake128(
 ) -> Sponge
     ensures result.rate == 168u64 && result.position == 0u64 && !result.squeezing
-    reaches none
-{
+    reaches none {
     init_sponge(SHAKE128_RATE, DOMAIN_SHAKE)
 }
 
 public machine init_shake256(
 ) -> Sponge
     ensures result.rate == 136u64 && result.position == 0u64 && !result.squeezing
-    reaches none
-{
+    reaches none {
     init_sponge(SHAKE256_RATE, DOMAIN_SHAKE)
 }
 
 public machine init_sha3_256(
 ) -> Sponge
     ensures result.rate == 136u64 && result.position == 0u64 && !result.squeezing
-    reaches none
-{
+    reaches none {
     init_sponge(SHA3_256_RATE, DOMAIN_SHA3)
 }
 
 public machine init_sha3_512(
 ) -> Sponge
     ensures result.rate == 72u64 && result.position == 0u64 && !result.squeezing
-    reaches none
-{
+    reaches none {
     init_sponge(SHA3_512_RATE, DOMAIN_SHA3)
 }
 
@@ -281,8 +265,7 @@ machine xor_byte_at(
     byte_value: u8
 )
     requires byte_offset < 200u64
-    reaches none
-{
+    reaches none {
     let lane_index: u64 = byte_offset / 8u64;
     let bit_shift: u64 = (byte_offset % 8u64) * 8u64;
     lanes[lane_index] = lanes[lane_index] ^ ((byte_value as u64) <<% bit_shift);
@@ -293,8 +276,7 @@ machine read_byte_at(
     byte_offset: u64
 ) -> u8
     requires byte_offset < 200u64
-    reaches none
-{
+    reaches none {
     let lane_index: u64 = byte_offset / 8u64;
     let bit_shift: u64 = (byte_offset % 8u64) * 8u64;
     ((lanes[lane_index] >> bit_shift) & 0xffu64) as u8
@@ -306,8 +288,7 @@ public machine absorb_byte(
 )
     requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
     ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
-    reaches none
-{
+    reaches none {
     xor_byte_at(@mutable sponge.lanes, sponge.position, byte_value);
     let next_position: u64 = sponge.position + 1u64;
     match next_position == sponge.rate {
@@ -327,8 +308,7 @@ public machine absorb(
 )
     requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
     ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
-    reaches none
-{
+    reaches none {
     absorb_loop(sponge, input, 0u64)
 
     machine absorb_loop(
@@ -339,8 +319,7 @@ public machine absorb(
         requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing && byte_index <= input.length
         ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
         reaches none
-        terminates by input.length - byte_index
-    {
+        terminates by input.length - byte_index {
         transition byte_index < input.length {
             true -> absorb_step(sponge, input, byte_index),
             _ -> {}
@@ -355,8 +334,7 @@ public machine absorb(
         requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing && byte_index < input.length
         ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
         reaches none
-        terminates by input.length - byte_index
-    {
+        terminates by input.length - byte_index {
         absorb_byte(sponge, input[byte_index]);
         absorb_loop(sponge, input, byte_index + 1u64)
     }
@@ -367,8 +345,7 @@ public machine finalize(
 )
     requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
     ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position == 0u64 && sponge.squeezing
-    reaches none
-{
+    reaches none {
     xor_byte_at(@mutable sponge.lanes, sponge.position, sponge.domain_separator);
     xor_byte_at(@mutable sponge.lanes, sponge.rate - 1u64, 0x80u8);
     keccak_f1600(@mutable sponge.lanes);
@@ -381,8 +358,7 @@ public machine squeeze_byte(
 ) -> u8
     requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
     ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
-    reaches none
-{
+    reaches none {
     match sponge.position == sponge.rate {
         true -> {
             keccak_f1600(@mutable sponge.lanes);
@@ -404,8 +380,7 @@ public machine squeeze(
 )
     requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
     ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
-    reaches none
-{
+    reaches none {
     squeeze_loop(sponge, output, 0u64)
 
     machine squeeze_loop(
@@ -416,8 +391,7 @@ public machine squeeze(
         requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing && byte_index <= output.length
         ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
         reaches none
-        terminates by output.length - byte_index
-    {
+        terminates by output.length - byte_index {
         transition byte_index < output.length {
             true -> squeeze_step(sponge, output, byte_index),
             _ -> {}
@@ -432,8 +406,7 @@ public machine squeeze(
         requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing && byte_index < output.length
         ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
         reaches none
-        terminates by output.length - byte_index
-    {
+        terminates by output.length - byte_index {
         output[byte_index] = squeeze_byte(sponge);
         squeeze_loop(sponge, output, byte_index + 1u64)
     }
@@ -443,8 +416,7 @@ public machine sha3_256(
     input: @[u8],
     output: @mutable [u8; 32]
 )
-    reaches none
-{
+    reaches none {
     mutable sponge: Sponge = init_sha3_256();
     absorb(@mutable sponge, input);
     finalize(@mutable sponge);
@@ -455,8 +427,7 @@ public machine sha3_512(
     input: @[u8],
     output: @mutable [u8; 64]
 )
-    reaches none
-{
+    reaches none {
     mutable sponge: Sponge = init_sha3_512();
     absorb(@mutable sponge, input);
     finalize(@mutable sponge);
@@ -467,8 +438,7 @@ public machine shake128(
     input: @[u8],
     output: @mutable [u8]
 )
-    reaches none
-{
+    reaches none {
     mutable sponge: Sponge = init_shake128();
     absorb(@mutable sponge, input);
     finalize(@mutable sponge);
@@ -479,8 +449,7 @@ public machine shake256(
     input: @[u8],
     output: @mutable [u8]
 )
-    reaches none
-{
+    reaches none {
     mutable sponge: Sponge = init_shake256();
     absorb(@mutable sponge, input);
     finalize(@mutable sponge);

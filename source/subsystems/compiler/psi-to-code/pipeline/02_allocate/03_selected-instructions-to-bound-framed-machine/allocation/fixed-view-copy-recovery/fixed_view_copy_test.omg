@@ -8,16 +8,14 @@ public trait FixedViewCopyRecoveryTests {
 public data FixedViewCopyRecoveryTestFn = machine() crashes? Trap;
 
 public machine run_fixed_view_copy_recovery_test<const Test: FixedViewCopyRecoveryTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -28,8 +26,7 @@ machine require_ok(
 
 public machine test_derive_boundaries_source_start_incoming_and_incompatible()
     satisfies FixedViewCopyRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fragment 0 (block 1): SourceRangeStartV1 (seg 0, domain 10, view 1) -> closing home for block 1.
     // Fragment 1 (block 2): IncomingSourceEdgeV1 from block 1 (seg 1, domain 10, view 1), followed by
     //   IncompatibleFixedUseDomainBoundaryV1 (seg 2, domain 11, view 2, intra-block from prev).
@@ -147,8 +144,7 @@ public machine test_derive_boundaries_source_start_incoming_and_incompatible()
 
 public machine test_copy_emissions_shared_exit_vs_individual_fallback()
     satisfies FixedViewCopyRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Group A (vreg 1, seg 0, view 1->2): 2 members sharing exit (block 1, term 50) => 1 shared emission.
     // Group B (vreg 2, seg 0, view 3->4): 2 members with mismatched exits (block 1 vs block 2) => 2 individual emissions.
     let boundaries: [|fvc|::AuthenticatedBoundary; 4] = [
@@ -227,8 +223,7 @@ public machine test_copy_emissions_shared_exit_vs_individual_fallback()
 
 public machine test_destination_uniqueness_accepts_distinct_and_rejects_duplicate()
     satisfies FixedViewCopyRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b1: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
         virtual_register: 1u32,
         source_segment: 0u32,
@@ -266,8 +261,7 @@ public machine test_destination_uniqueness_accepts_distinct_and_rejects_duplicat
 
 public machine test_flat_sorted_runs_and_single_boundary_fast_path()
     satisfies FixedViewCopyRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b_group_a_0: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
         virtual_register: 1u32,
         source_segment: 0u32,
@@ -338,8 +332,7 @@ public machine test_flat_sorted_runs_and_single_boundary_fast_path()
 
 public machine test_unsorted_interleaved_copy_emissions_and_canonical_destinations()
     satisfies FixedViewCopyRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Interleaved unsorted groups: Group C (vreg 9, shared exit), Group A (vreg 1, mismatched exits),
     // Group B (vreg 5, single), Group C (vreg 9, shared exit), Group A (vreg 1, mismatched exits).
     // Must preserve first-appearance order: [Group C (1 shared, count 2), Group A (2 individual), Group B (1 individual)].
@@ -452,8 +445,7 @@ machine fill_closing_homes_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -472,8 +464,7 @@ machine verify_closing_homes_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -487,8 +478,7 @@ machine verify_closing_homes_loop(
 
 public machine test_block_closing_home_table_rehash_and_clear()
     satisfies FixedViewCopyRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable homes: |fvc|::BlockClosingHomeTable = |fvc|::block_closing_home_table_empty();
     fill_closing_homes_loop(@mutable homes, 0u64, 30u64);
     require_ok(homes.use_slots && homes.entry_count == 30u64);
@@ -506,8 +496,7 @@ machine fill_slots_nonzero_loop(
     idx: u64
 )
     requires idx <= |fvc|::CLOSING_HOME_SLOT_COUNT
-    terminates by |fvc|::CLOSING_HOME_SLOT_COUNT - idx
-{
+    terminates by |fvc|::CLOSING_HOME_SLOT_COUNT - idx {
     transition idx < |fvc|::CLOSING_HOME_SLOT_COUNT {
         true -> {
             table.slots[idx] = 60u16;
@@ -519,8 +508,7 @@ machine fill_slots_nonzero_loop(
 
 public machine test_fail_closed_sorted_indices_and_closing_home_table_bounds()
     satisfies FixedViewCopyRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Out-of-bounds index in ordered_indices fails closed returning 0u64 instead of emitting partial copies.
     let one_boundary: [|fvc|::AuthenticatedBoundary; 1] = [|fvc|::AuthenticatedBoundary { virtual_register: 1u32, source_segment: 0u32, source_domain: 10u32, from_view: 1u16, dest_segment: 2u32, dest_domain: 11u32, block_id: 3u32, to_view: 2u16, has_incoming: false, connector_source: 0u32, connector_terminator: 0u32, site_instruction: 10u32, site_operand: 0u16 }];
     let bad_indices: [u64; 2] = [0u64, 99u64];
@@ -694,8 +682,7 @@ public machine test_fail_closed_sorted_indices_and_closing_home_table_bounds()
 
 public machine test_unbounded_canonical_destinations_and_closing_home_slice()
     satisfies FixedViewCopyRecoveryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 120 unsorted boundaries (> 64 legacy stack cap) checked in O(N log N) via caller scratch.
     mutable boundaries: [|fvc|::AuthenticatedBoundary; 120];
     init_120_unsorted_boundaries(@mutable boundaries[..], 0u64);
@@ -746,8 +733,7 @@ public machine test_unbounded_canonical_destinations_and_closing_home_slice()
         idx: u64
     )
         requires out.length == 120u64 && idx <= 120u64
-        terminates by 120u64 - idx
-    {
+        terminates by 120u64 - idx {
         transition idx == 120u64 {
             true -> {},
             false -> {
@@ -780,8 +766,7 @@ public machine test_unbounded_canonical_destinations_and_closing_home_slice()
     )
         requires idx <= 16u64
         crashes? Trap
-        terminates by 16u64 - idx
-    {
+        terminates by 16u64 - idx {
         transition idx == 16u64 {
             true -> {},
             false -> {
@@ -799,8 +784,7 @@ public machine test_unbounded_canonical_destinations_and_closing_home_slice()
     )
         requires idx >= 16u64 && idx <= 100u64
         crashes? Trap
-        terminates by 100u64 - idx
-    {
+        terminates by 100u64 - idx {
         transition idx == 100u64 {
             true -> {},
             false -> {

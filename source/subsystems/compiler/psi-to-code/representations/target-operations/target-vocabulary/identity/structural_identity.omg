@@ -413,8 +413,7 @@ machine encode_fragments_loop(
 )
     requires idx <= end
     requires end <= frags.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> {},
         _ -> {
@@ -487,8 +486,7 @@ machine encode_structural_fields_loop(
 ) -> bool
     requires idx <= end
     requires end <= fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -531,8 +529,7 @@ machine encode_fields_storage_loop(
 ) -> bool
     requires idx <= end
     requires end <= fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -785,8 +782,7 @@ public machine encode_result_establishments(
         idx: u64
     )
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx >= rows.length {
             true -> {},
             _ -> {
@@ -853,8 +849,7 @@ machine encode_sum_fields_range(
 )
     requires idx <= end
     requires end <= fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> {},
         _ -> {
@@ -875,8 +870,7 @@ machine encode_sum_cases_range(
 ) -> bool
     requires idx <= end
     requires end <= cases.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -903,8 +897,7 @@ machine encode_u64_slice_range(
 )
     requires idx <= end
     requires end <= values.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> {},
         _ -> {
@@ -955,8 +948,7 @@ machine encode_case_tags_if_present(
     len: u64
 )
     requires start <= case_tags.length
-    requires len <= case_tags.length - start
-{
+    requires len <= case_tags.length - start {
     transition discriminant == SUM_DISC_TAGGED_WITH_VALUES {
         true -> {
             |idc|::encode_len(enc, len);
@@ -986,8 +978,7 @@ public machine encode_runtime_indices(
         idx: u64
     )
         requires idx <= indices.length
-        terminates by indices.length - idx
-    {
+        terminates by indices.length - idx {
         transition idx >= indices.length {
             true -> {},
             _ -> {
@@ -1040,8 +1031,7 @@ public machine encode_access_call_bindings(
         idx: u64
     )
         requires idx <= bindings.length
-        terminates by bindings.length - idx
-    {
+        terminates by bindings.length - idx {
         transition idx >= bindings.length {
             true -> {},
             _ -> {

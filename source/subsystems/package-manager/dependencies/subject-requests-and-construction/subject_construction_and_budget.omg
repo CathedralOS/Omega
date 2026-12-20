@@ -98,8 +98,7 @@ machine sift_down_pkgs_slice(
     end: u64
 )
     requires root < end && end <= pkgs.length
-    terminates by end - root
-{
+    terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -135,8 +134,7 @@ machine build_pkgs_heap_slice(
     pos: u64
 )
     requires n <= ABSOLUTE_PACKAGE_LIMIT && n <= pkgs.length && pos <= n
-    terminates by pos
-{
+    terminates by pos {
     transition pos > 0u64 {
         true -> {
             sift_down_pkgs_slice(pkgs, pos - 1u64, n);
@@ -151,8 +149,7 @@ machine drain_pkgs_heap_slice(
     end: u64
 )
     requires end <= ABSOLUTE_PACKAGE_LIMIT && end <= pkgs.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -172,8 +169,7 @@ machine sift_down_deps_slice(
     end: u64
 )
     requires root < end && end <= deps.length
-    terminates by end - root
-{
+    terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -209,8 +205,7 @@ machine build_deps_heap_slice(
     pos: u64
 )
     requires n <= ABSOLUTE_DEP_REQUEST_LIMIT && n <= deps.length && pos <= n
-    terminates by pos
-{
+    terminates by pos {
     transition pos > 0u64 {
         true -> {
             sift_down_deps_slice(deps, pos - 1u64, n);
@@ -225,8 +220,7 @@ machine drain_deps_heap_slice(
     end: u64
 )
     requires end <= ABSOLUTE_DEP_REQUEST_LIMIT && end <= deps.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -249,8 +243,7 @@ machine project_custody_slice_loop(
     hash_acc: u64
 ) -> u64
     requires count <= pkgs.length && count <= navs_out.length && count <= projs_out.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let cur: ResolvedPackageEntry = pkgs[idx];
@@ -287,8 +280,7 @@ machine check_deps_slice_loop(
     hash_acc: u64
 ) -> u64
     requires count <= deps.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let cur: ResolvedDepRequestEntry = deps[idx];
@@ -348,8 +340,7 @@ machine maybe_sort_packages_slice(
     pkgs: @mutable [ResolvedPackageEntry],
     pkg_count: u64
 ) -> u64
-    requires pkg_count <= ABSOLUTE_PACKAGE_LIMIT && pkg_count <= pkgs.length
-{
+    requires pkg_count <= ABSOLUTE_PACKAGE_LIMIT && pkg_count <= pkgs.length {
     transition pkg_count > 1u64 {
         true -> {
             build_pkgs_heap_slice(pkgs, pkg_count, pkg_count / 2u64);
@@ -364,8 +355,7 @@ machine maybe_sort_deps_slice(
     deps: @mutable [ResolvedDepRequestEntry],
     dep_count: u64
 ) -> u64
-    requires dep_count <= ABSOLUTE_DEP_REQUEST_LIMIT && dep_count <= deps.length
-{
+    requires dep_count <= ABSOLUTE_DEP_REQUEST_LIMIT && dep_count <= deps.length {
     transition dep_count > 1u64 {
         true -> {
             build_deps_heap_slice(deps, dep_count, dep_count / 2u64);
@@ -408,8 +398,7 @@ machine all_pkg_navs_valid_slice(
     idx: u64
 ) -> bool
     requires count <= pkgs.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true -> {
@@ -428,8 +417,7 @@ machine pkgs_strictly_ascending_slice_step(
     idx: u64
 ) -> bool
     requires count <= pkgs.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= 1u64 && idx < count {
         false -> true,
         true -> {
@@ -448,8 +436,7 @@ machine has_dup_pkg_inner_slice(
     count: u64
 ) -> bool
     requires count <= pkgs.length && j <= count
-    terminates by count - j
-{
+    terminates by count - j {
     transition j < count {
         false -> false,
         true -> {
@@ -467,8 +454,7 @@ machine has_dup_pkg_outer_slice(
     count: u64
 ) -> bool
     requires count <= pkgs.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> false,
         true -> {
@@ -484,8 +470,7 @@ machine has_dup_pkg_slice(
     pkgs: @[ResolvedPackageEntry],
     count: u64
 ) -> bool
-    requires count <= pkgs.length
-{
+    requires count <= pkgs.length {
     transition count <= 1u64 {
         true -> false,
         false -> {
@@ -503,8 +488,7 @@ machine all_dep_purposes_valid_slice(
     idx: u64
 ) -> bool
     requires count <= deps.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true -> {
@@ -522,8 +506,7 @@ machine deps_strictly_ascending_slice_step(
     idx: u64
 ) -> bool
     requires count <= deps.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= 1u64 && idx < count {
         false -> true,
         true -> {
@@ -542,8 +525,7 @@ machine has_dup_dep_inner_slice(
     count: u64
 ) -> bool
     requires count <= deps.length && j <= count
-    terminates by count - j
-{
+    terminates by count - j {
     transition j < count {
         false -> false,
         true -> {
@@ -561,8 +543,7 @@ machine has_dup_dep_outer_slice(
     count: u64
 ) -> bool
     requires count <= deps.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> false,
         true -> {
@@ -578,8 +559,7 @@ machine has_dup_dep_slice(
     deps: @[ResolvedDepRequestEntry],
     count: u64
 ) -> bool
-    requires count <= deps.length
-{
+    requires count <= deps.length {
     transition count <= 1u64 {
         true -> false,
         false -> {

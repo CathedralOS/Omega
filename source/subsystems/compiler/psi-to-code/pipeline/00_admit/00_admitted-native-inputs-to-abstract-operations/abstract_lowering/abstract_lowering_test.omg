@@ -11,16 +11,14 @@ public trait AdmitAbstractLoweringTests {
 public data AdmitAbstractLoweringTestFn = machine() crashes? Trap;
 
 public machine run_admit_abstract_lowering_test<const Test: AdmitAbstractLoweringTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -31,8 +29,7 @@ machine require_ok(
 
 public machine test_access_view_establishment_matching_duplicates_and_missing()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|ea|::AccessViewInputRow; 2] = [
         |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false },
         |ea|::AccessViewInputRow { machine_id: 1u32, position: 1u32, is_exclusive: true }
@@ -69,8 +66,7 @@ public machine test_access_view_establishment_matching_duplicates_and_missing()
 
 public machine test_access_view_establishment_prefix_overlap_aliasing_rules()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let both_shared: [|ea|::AccessViewInputRow; 2] = [
         |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false },
         |ea|::AccessViewInputRow { machine_id: 1u32, position: 1u32, is_exclusive: false }
@@ -125,8 +121,7 @@ public machine test_access_view_establishment_prefix_overlap_aliasing_rules()
 
 public machine test_atomic_reaching_writes_and_residency_edge_collapse()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dup_single: [|ea|::ReachingFact; 2] = [
         |ea|::ReachingFact { kind: |ea|::REACHING_ATOMIC, op_id: 55u32 },
         |ea|::ReachingFact { kind: |ea|::REACHING_ATOMIC, op_id: 55u32 }
@@ -167,8 +162,7 @@ public machine test_atomic_reaching_writes_and_residency_edge_collapse()
 
 public machine test_access_view_establishment_empty_and_capacity()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_rows: [|ea|::AccessViewInputRow; 0] = [];
     let empty_ests: [|ea|::AccessViewEstRow; 0] = [];
     require_ok(|ea|::validate_access_view_establishments(@empty_rows[..], @empty_ests[..]) == |ea|::EST_OK);
@@ -180,8 +174,7 @@ public machine test_access_view_establishment_empty_and_capacity()
 
 public machine test_wired_abstract_lowering_subpackages()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. folded-entry-and-settlements
     require_ok(|le|::al_body_binding_lt(1u64, 2u64, 1u64, 5u64));
     require_ok(!|le|::al_body_binding_lt(2u64, 1u64, 1u64, 9u64));
@@ -201,8 +194,7 @@ public machine test_wired_abstract_lowering_subpackages()
 
 public machine test_atomic_access_event_admission_and_residency_edge_split()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |ea|::AtomicAccessAdmitCheck = |ea|::AtomicAccessAdmitCheck {
         has_root_type: true,
         has_leaf_scalar: true,
@@ -275,8 +267,7 @@ public machine test_atomic_access_event_admission_and_residency_edge_split()
 
 public machine test_atomic_latest_write_interference_classification()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero: |ea|::LatestWriteCheck = |ea|::LatestWriteCheck {
         op_id: 10u32,
         op_class: |ea|::OP_CLASS_ATOMIC_ACCESS,
@@ -370,8 +361,7 @@ machine empty_loop_op(
 
 public machine test_loop_fusion_recognition_and_dependence_flags()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 3-bit memory dependence summary rules (RAW, WAR, WAW).
     let w_iv: u8 = |lf|::loop1_access_flag_bits(|lf|::INDEX_KIND_IV, |lf|::ACCESS_KIND_WRITE);
     let r_non_iv: u8 = |lf|::loop1_access_flag_bits(|lf|::INDEX_KIND_OTHER, |lf|::ACCESS_KIND_READ);
@@ -480,8 +470,7 @@ public machine test_loop_fusion_recognition_and_dependence_flags()
 
 public machine test_loop_fusion_legality_forwarding_and_bridge_guards()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let l1: |lf|::CountedLoopSummary = |lf|::CountedLoopSummary {
         recognized: true,
         preheader: 0u64,
@@ -692,8 +681,7 @@ public machine test_loop_fusion_legality_forwarding_and_bridge_guards()
 
 public machine test_tail_chain_reachability_noop_and_single_loop_recognition()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Reachability BFS + address-taken (direct + conservative SelectMachine).
     let nodes: [|lftc|::MachineGraphNode; 3] = [
         |lftc|::MachineGraphNode {
@@ -886,8 +874,7 @@ public machine test_tail_chain_reachability_noop_and_single_loop_recognition()
 
 public machine test_tail_chain_fusion_legality_dce_and_forwarding()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let l1: |lftc|::SingleLoopMachineSummary = |lftc|::SingleLoopMachineSummary {
         recognized: true,
         body_block: 3u64,
@@ -1113,8 +1100,7 @@ public machine test_tail_chain_fusion_legality_dce_and_forwarding()
 
 public machine test_wired_abstract_lowering_direct_modules_entrypoints()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. establishment_and_atomics via facade: prefix overlap positive + disjoint negative.
     require_ok(|le|::al_paths_prefix_overlap(1u8, 3u32, 0u32, 2u8, 3u32, 7u32));
     require_ok(!|le|::al_paths_prefix_overlap(2u8, 3u32, 5u32, 2u8, 3u32, 7u32));
@@ -1153,8 +1139,7 @@ machine init_24_establishments_loop(
     idx: u64
 )
     requires entries.length == 24u64 && ests.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> {},
         true -> {
@@ -1178,8 +1163,7 @@ machine init_280_machine_chain_loop(
     idx: u64
 )
     requires nodes.length == 280u64 && callees.length == 279u64 && idx <= 280u64
-    terminates by 280u64 - idx
-{
+    terminates by 280u64 - idx {
     transition idx < 280u64 {
         false -> {},
         true -> {
@@ -1214,8 +1198,7 @@ machine init_70_h1_dep_ops_loop(
     idx: u64
 )
     requires ops.length == 70u64 && idx <= 70u64
-    terminates by 70u64 - idx
-{
+    terminates by 70u64 - idx {
     transition idx < 70u64 {
         false -> {},
         true -> {
@@ -1237,8 +1220,7 @@ machine init_140_dead_pure_ops_loop(
     idx: u64
 )
     requires ops.length == 140u64 && idx <= 140u64
-    terminates by 140u64 - idx
-{
+    terminates by 140u64 - idx {
     transition idx < 140u64 {
         false -> {},
         true -> {
@@ -1257,8 +1239,7 @@ machine init_140_dead_pure_ops_loop(
 
 public machine test_unbounded_abstract_lowering_slices()
     satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. establishment_and_atomics: 24 (> legacy 16) access-view establishments.
     mutable est_entries: [|ea|::AccessViewInputRow; 24];
     mutable est_rows: [|ea|::AccessViewEstRow; 24];

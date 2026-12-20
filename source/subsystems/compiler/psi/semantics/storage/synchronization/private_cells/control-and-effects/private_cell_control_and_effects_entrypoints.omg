@@ -84,16 +84,14 @@ public machine frontier_queue(
     coord: u64,
     payload_mask: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |fst|::frontier_queue(fr, coord, payload_mask)
 }
 
 public machine frontier_pop_first(
     fr: @mutable |fst|::DescendingFrontier
 ) -> |fst|::FrontierPop
-    reaches none
-{
+    reaches none {
     |fst|::frontier_pop_first(fr)
 }
 
@@ -101,8 +99,7 @@ public machine stable_words_record(
     sw: @mutable |fst|::FlatStableWords,
     key: |fst|::StableWordKey
 ) -> u64
-    reaches none
-{
+    reaches none {
     |fst|::stable_words_record(sw, key)
 }
 
@@ -110,8 +107,7 @@ public machine incoming_add_edge(
     tbl: @mutable |fst|::FlatIncomingTable,
     block_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fst|::incoming_add_edge(tbl, block_id)
 }
 
@@ -119,8 +115,7 @@ public machine incoming_release_edge(
     tbl: @mutable |fst|::FlatIncomingTable,
     block_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fst|::incoming_release_edge(tbl, block_id)
 }
 
@@ -132,8 +127,7 @@ public machine frontier_queue_slices(
     coord: u64,
     payload_mask: u64
 ) -> |fst|::FrontierQueueSliceResult
-    reaches none
-{
+    reaches none {
     |fst|::frontier_queue_slices(pending, pending_len, visited, visited_len, coord, payload_mask)
 }
 
@@ -143,8 +137,7 @@ public machine frontier_pop_first_slices(
     visited: @mutable [u64],
     visited_len: u64
 ) -> |fst|::FrontierPopSliceResult
-    reaches none
-{
+    reaches none {
     |fst|::frontier_pop_first_slices(pending, pending_len, visited, visited_len)
 }
 
@@ -154,8 +147,7 @@ public machine stable_words_record_slices(
     len: u64,
     key: |fst|::StableWordKey
 ) -> |fst|::StableWordsRecordResult
-    reaches none
-{
+    reaches none {
     |fst|::stable_words_record_slices(keys, counts, len, key)
 }
 
@@ -164,8 +156,7 @@ public machine incoming_add_edge_slices(
     len: u64,
     block_id: u64
 ) -> |fst|::IncomingEdgeUpdateResult
-    reaches none
-{
+    reaches none {
     |fst|::incoming_add_edge_slices(rows, len, block_id)
 }
 
@@ -174,8 +165,7 @@ public machine incoming_release_edge_slices(
     len: u64,
     block_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fst|::incoming_release_edge_slices(rows, len, block_id)
 }
 
@@ -201,8 +191,7 @@ public machine append_call_budget_step(
     requires running_size <= 1000000u64
     requires raw_path_size <= 1000000u64
     requires compacted_path_size <= 1000000u64
-    requires limit <= 1000000u64
-{
+    requires limit <= 1000000u64 {
     |neca|::append_call_budget_step(running_size, raw_path_size, compacted_path_size, limit)
 }
 

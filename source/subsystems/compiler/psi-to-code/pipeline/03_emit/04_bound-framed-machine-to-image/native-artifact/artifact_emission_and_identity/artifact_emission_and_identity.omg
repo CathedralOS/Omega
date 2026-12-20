@@ -75,8 +75,7 @@ machine bsearch_u64_loop(
 ) -> BSearchResult
     requires lo <= arr.length
     requires span <= arr.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> BSearchResult { found: false, idx: 0u64 },
         _ -> {
@@ -107,8 +106,7 @@ machine zero_u8_prefix_loop(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -126,8 +124,7 @@ machine count_ops_single_pass_loop(
 ) -> u8
     requires sorted_targets.length <= counts.length
     requires op_remaining <= module_ops.length
-    terminates by op_remaining
-{
+    terminates by op_remaining {
     match op_remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
@@ -155,8 +152,7 @@ machine all_counts_one_loop(
     remaining: u64
 ) -> bool
     requires remaining <= counts.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> true,
         _ -> {
@@ -174,8 +170,7 @@ machine u64_arr_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     transition idx < arr.length {
         false -> true,
         true ->
@@ -296,8 +291,7 @@ machine closed_row_conflicts_loop(
     selected_id: u64
 ) -> bool
     requires remaining <= closed_rows.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         _ -> {
@@ -316,8 +310,7 @@ machine closed_rows_valid_loop(
     idx: u64
 ) -> bool
     requires idx <= closed_rows.length
-    terminates by closed_rows.length - idx
-{
+    terminates by closed_rows.length - idx {
     transition idx < closed_rows.length {
         false -> true,
         true -> {
@@ -346,8 +339,7 @@ machine validate_ext_reqs_loop(
     closed_rows: @[ClosedRequirementRow]
 ) -> u8
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> ERR_OK,
         true -> {
@@ -361,17 +353,7 @@ machine validate_ext_reqs_loop(
                     r.selected_id
                 )) {
                 true -> ERR_EXTERNAL_COORD_INVALID,
-                _ ->
-                    validate_ext_reqs_loop(
-                        rows,
-                        idx + 1u64,
-                        true,
-                        r.requirement_id,
-                        plan_report_id,
-                        plan_digest,
-                        sorted_req_ids,
-                        closed_rows
-                    )
+                _ -> validate_ext_reqs_loop(rows, idx + 1u64, true, r.requirement_id, plan_report_id, plan_digest, sorted_req_ids, closed_rows)
             }
         }
     }
@@ -466,8 +448,7 @@ machine scan_fma_loop(
     remaining: u64
 ) -> u8
     requires remaining <= machines.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {

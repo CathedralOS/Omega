@@ -110,8 +110,7 @@ machine cleanup_dup_before_loop(
     j: u64
 ) -> bool
     requires start <= actions.length && len <= actions.length - start && i < len && j <= i
-    terminates by i - j
-{
+    terminates by i - j {
     transition j < i {
         true -> {
             let a: CleanupActionSpec = actions[start + j];
@@ -132,8 +131,7 @@ machine check_no_dup_cleanups_loop(
     i: u64
 ) -> bool
     requires start <= actions.length && len <= actions.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let dup: bool = cleanup_dup_before_loop(actions, start, len, i, 0u64);
@@ -154,8 +152,7 @@ machine cleanup_action_in_slice_loop(
     i: u64
 ) -> bool
     requires start <= actions.length && len <= actions.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let a: CleanupActionSpec = actions[start + i];
@@ -180,8 +177,7 @@ machine all_cleanups_present_loop(
 ) -> bool
     requires l_start <= lhs.length && l_len <= lhs.length - l_start && i <= l_len
     requires r_start <= rhs.length && r_len <= rhs.length - r_start
-    terminates by l_len - i
-{
+    terminates by l_len - i {
     transition i < l_len {
         true -> {
             let found: bool = cleanup_action_in_slice_loop(lhs[l_start + i], rhs, r_start, r_len, 0u64);
@@ -200,8 +196,7 @@ machine fn_dup_machine_before_loop(
     j: u64
 ) -> bool
     requires i < fns.length && j <= i
-    terminates by i - j
-{
+    terminates by i - j {
     transition j < i {
         true -> {
             transition fns[j].machine_id == fns[i].machine_id {
@@ -219,8 +214,7 @@ machine find_source_cleanup_machine_loop(
     i: u64
 ) -> u64
     requires i <= machines.length
-    terminates by machines.length - i
-{
+    terminates by machines.length - i {
     transition i < machines.length {
         true -> {
             transition machines[i].machine_id == machine_id {
@@ -240,8 +234,7 @@ machine validate_cleanup_source_loop(
     fi: u64
 ) -> u8
     requires fi <= plan_fns.length
-    terminates by plan_fns.length - fi
-{
+    terminates by plan_fns.length - fi {
     transition fi < plan_fns.length {
         true -> {
             let dup_m: bool = fn_dup_machine_before_loop(plan_fns, fi, 0u64);
@@ -320,8 +313,7 @@ machine source_dup_machine_before_loop(
     j: u64
 ) -> bool
     requires i < machines.length && j <= i
-    terminates by i - j
-{
+    terminates by i - j {
     transition j < i {
         true -> {
             transition machines[j].machine_id == machines[i].machine_id {
@@ -338,8 +330,7 @@ machine check_no_dup_source_machines_loop(
     i: u64
 ) -> bool
     requires i <= machines.length
-    terminates by machines.length - i
-{
+    terminates by machines.length - i {
     transition i < machines.length {
         true -> {
             transition source_dup_machine_before_loop(machines, i, 0u64) {

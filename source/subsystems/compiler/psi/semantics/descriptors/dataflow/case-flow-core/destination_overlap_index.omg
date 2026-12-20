@@ -58,8 +58,7 @@ public data Loc4 [copy] {
 public machine loc_empty(
     root: u64
 ) -> Loc4
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     let z: PathSeg = seg_field(0u64);
     Loc4 { root: root, len: 0u64, segs: [z, z, z, z] }
 }
@@ -68,8 +67,7 @@ public machine loc_1(
     root: u64,
     s0: PathSeg
 ) -> Loc4
-    ensures result.len == 1u64
-{
+    ensures result.len == 1u64 {
     let z: PathSeg = seg_field(0u64);
     Loc4 { root: root, len: 1u64, segs: [s0, z, z, z] }
 }
@@ -79,8 +77,7 @@ public machine loc_2(
     s0: PathSeg,
     s1: PathSeg
 ) -> Loc4
-    ensures result.len == 2u64
-{
+    ensures result.len == 2u64 {
     let z: PathSeg = seg_field(0u64);
     Loc4 { root: root, len: 2u64, segs: [s0, s1, z, z] }
 }
@@ -148,8 +145,7 @@ machine loc_eq_slice_loop(
     requires len <= a_segs.length
     requires len <= b_segs.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         false -> true,
         true -> {
@@ -170,8 +166,7 @@ public machine loc_equal_slices(
     b_len: u64
 ) -> bool
     requires a_len <= a_segs.length
-    requires b_len <= b_segs.length
-{
+    requires b_len <= b_segs.length {
     transition (a_root == b_root && a_len == b_len) {
         false -> false,
         true -> loc_eq_slice_loop(a_segs, b_segs, a_len, 0u64)
@@ -183,8 +178,7 @@ public machine loc_equal(
     b: Loc4
 ) -> bool
     requires a.len <= 4u64
-    requires b.len <= 4u64
-{
+    requires b.len <= 4u64 {
     loc_equal_slices(a.root, @a.segs[..], a.len, b.root, @b.segs[..], b.len)
 }
 
@@ -197,8 +191,7 @@ machine loc_overlaps_slice_loop(
     requires limit <= a_segs.length
     requires limit <= b_segs.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition (idx < limit) {
         false -> true,
         true -> {
@@ -219,8 +212,7 @@ public machine loc_overlaps_slices(
     b_len: u64
 ) -> bool
     requires a_len <= a_segs.length
-    requires b_len <= b_segs.length
-{
+    requires b_len <= b_segs.length {
     transition (a_root == b_root) {
         false -> false,
         true -> {
@@ -237,8 +229,7 @@ public machine loc_overlaps(
     b: Loc4
 ) -> bool
     requires a.len <= 4u64
-    requires b.len <= 4u64
-{
+    requires b.len <= 4u64 {
     loc_overlaps_slices(a.root, @a.segs[..], a.len, b.root, @b.segs[..], b.len)
 }
 
@@ -272,8 +263,7 @@ machine derivation_has_conflict_csr_scan(
     requires len <= pairs.length
     requires target_idx < len
     requires other_idx <= len
-    terminates by len - other_idx
-{
+    terminates by len - other_idx {
     transition (other_idx < len) {
         false -> false,
         true -> {
@@ -315,8 +305,7 @@ public machine derivation_is_disjoint_csr(
     index: u64
 ) -> bool
     requires len <= pairs.length
-    requires index < len
-{
+    requires index < len {
     !derivation_has_conflict_csr_scan(pairs, len, segs, index, 0u64)
 }
 
@@ -329,8 +318,7 @@ machine derivation_has_conflict_slice_scan(
     requires len <= pairs.length
     requires target_idx < len
     requires other_idx <= len
-    terminates by len - other_idx
-{
+    terminates by len - other_idx {
     transition (other_idx < len) {
         false -> false,
         true -> {
@@ -357,8 +345,7 @@ public machine derivation_is_disjoint_slice(
     index: u64
 ) -> bool
     requires len <= pairs.length
-    requires index < len
-{
+    requires index < len {
     !derivation_has_conflict_slice_scan(pairs, len, index, 0u64)
 }
 
@@ -368,7 +355,6 @@ public machine derivation_is_disjoint(
     index: u64
 ) -> bool
     requires len <= 8u64
-    requires index < len
-{
+    requires index < len {
     derivation_is_disjoint_slice(@pairs[..], len, index)
 }

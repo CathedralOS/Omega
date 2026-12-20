@@ -78,8 +78,7 @@ machine lower_bound_identity(
 ) -> u64
     requires lo <= MAX_REFERENTS
     requires span <= MAX_REFERENTS
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> lo,
         false -> {
@@ -104,8 +103,7 @@ machine min_u64(
     b: u64
 ) -> u64
     ensures result <= a
-    ensures result <= b
-{
+    ensures result <= b {
     transition (a < b) {
         true -> a,
         false -> b
@@ -146,8 +144,7 @@ machine scan_referents_loop(
     requires pos <= MAX_REFERENTS
     requires len <= MAX_REFERENTS
     requires scanned <= MAX_REFERENTS
-    terminates by MAX_REFERENTS - pos
-{
+    terminates by MAX_REFERENTS - pos {
     transition (pos >= len || pos >= MAX_REFERENTS) {
         true -> {
             transition (require_exact_referent && !found_match) {
@@ -201,8 +198,7 @@ machine lower_bound_identity_slice(
     requires high_index <= rows.length
     requires low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition (low_index == high_index) {
         true -> low_index,
         false -> {
@@ -239,8 +235,7 @@ machine scan_referents_slice_loop(
 ) -> LeafCopyCheckResult
     requires row_count <= rows.length
     requires row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition (row_index >= row_count) {
         true -> {
             transition (require_exact_referent && !found_match) {
@@ -356,8 +351,7 @@ public machine validate_leaf_copy_subtree_transplant(
     ) -> LeafCopyCheckResult
         requires count <= rows.length
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition (idx >= count) {
             true -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: scanned },
             false -> {

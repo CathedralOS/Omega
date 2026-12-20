@@ -534,8 +534,7 @@ public machine arch_x86_encode_avx2_zero_or_copy_256(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |x86_selected_form|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |x86_isa_entry|::x86_encode_avx2_zero_or_copy_256(is_zero, source_ymm, destination_ymm, output)
 }
 
@@ -544,8 +543,7 @@ public machine arch_x86_encode_cpu_feature_probe(
     destination: u8,
     output: @mutable [u8]
 ) -> |x86_selected_form|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |x86_isa_entry|::x86_encode_cpu_feature_probe(feature, destination, output)
 }
 
@@ -553,8 +551,7 @@ public machine arch_x86_encode_saturating_f32x4_to_i32x4(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |x86_selected_form|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |x86_isa_entry|::x86_encode_saturating_f32x4_to_i32x4(destination_xmm, output)
 }
 
@@ -572,8 +569,7 @@ public machine arch_aarch64_encode_el1_cpu_feature(
     destination: u8,
     output: @mutable [u8]
 ) -> |aarch64_immediate_offset|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |aarch64_isa_entry|::aarch64_encode_el1_cpu_feature(feature, destination, output)
 }
 
@@ -581,8 +577,7 @@ public machine arch_aarch64_encode_save_fpcr_to_sp_displacement(
     byte_offset: u32,
     out: @mutable [u8]
 ) -> |aarch64_immediate_offset|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     |aarch64_isa_entry|::aarch64_encode_save_fpcr_to_sp_displacement(byte_offset, out)
 }
 
@@ -592,7 +587,6 @@ public machine arch_aarch64_encode_table_lookup_raw_u8x16_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |aarch64_immediate_offset|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |aarch64_isa_entry|::aarch64_encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output)
 }

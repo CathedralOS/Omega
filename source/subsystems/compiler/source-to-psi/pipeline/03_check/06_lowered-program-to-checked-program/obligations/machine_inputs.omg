@@ -66,8 +66,7 @@ machine init_inputs_loop(
 ) -> u64
     requires machine_count <= out_inputs.length
     requires pos <= machine_count
-    terminates by machine_count - pos
-{
+    terminates by machine_count - pos {
     match pos >= machine_count {
         true -> visits,
         false -> {
@@ -82,16 +81,13 @@ machine bind_one_authored_source(
     machine_count: u64,
     out_inputs: @mutable [MachineInputRow]
 )
-    requires machine_count <= out_inputs.length
-{
+    requires machine_count <= out_inputs.length {
     match src.machine_id >= 1u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let slot: u64 = src.machine_id - 1u64;
             match slot < machine_count {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let cur: MachineInputRow = out_inputs[slot];
                     out_inputs[slot] = MachineInputRow {
@@ -118,8 +114,7 @@ machine bind_authored_sources_loop(
     requires authored_count <= authored.length
     requires machine_count <= out_inputs.length
     requires pos <= authored_count
-    terminates by authored_count - pos
-{
+    terminates by authored_count - pos {
     match pos >= authored_count {
         true -> visits,
         false -> {
@@ -134,16 +129,13 @@ machine mark_one_requirement(
     machine_count: u64,
     out_inputs: @mutable [MachineInputRow]
 )
-    requires machine_count <= out_inputs.length
-{
+    requires machine_count <= out_inputs.length {
     match mid >= 1u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let slot: u64 = mid - 1u64;
             match slot < machine_count {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let cur: MachineInputRow = out_inputs[slot];
                     out_inputs[slot] = MachineInputRow {
@@ -170,8 +162,7 @@ machine mark_requirements_loop(
     requires req_count <= requirements.length
     requires machine_count <= out_inputs.length
     requires pos <= req_count
-    terminates by req_count - pos
-{
+    terminates by req_count - pos {
     match pos >= req_count {
         true -> visits,
         false -> {
@@ -187,21 +178,17 @@ machine bind_one_carried(
     machine_count: u64,
     out_inputs: @mutable [MachineInputRow]
 )
-    requires machine_count <= out_inputs.length
-{
+    requires machine_count <= out_inputs.length {
     match offer.specialization_machine_id >= 1u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let slot: u64 = offer.specialization_machine_id - 1u64;
             match slot < machine_count {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let cur: MachineInputRow = out_inputs[slot];
                     match cur.has_carried == 0u8 {
-                        false -> {
-                        },
+                        false -> {},
                         true -> {
                             out_inputs[slot] = MachineInputRow {
                                 branch_start: cur.branch_start,
@@ -229,8 +216,7 @@ machine bind_first_carried_loop(
     requires carried_count <= carried.length
     requires machine_count <= out_inputs.length
     requires pos <= carried_count
-    terminates by carried_count - pos
-{
+    terminates by carried_count - pos {
     match pos >= carried_count {
         true -> visits,
         false -> {
@@ -253,8 +239,7 @@ public machine prepare_machine_inputs(
     requires machine_count <= out_inputs.length
     requires authored_count <= authored.length
     requires req_count <= requirements.length
-    requires carried_count <= carried.length
-{
+    requires carried_count <= carried.length {
     let v1: u64 = init_inputs_loop(out_inputs, machine_count, 0u64, 0u64);
     let v2: u64 = bind_authored_sources_loop(authored, authored_count, machine_count, 0u64, v1, out_inputs);
     let v3: u64 = mark_requirements_loop(requirements, req_count, machine_count, 0u64, v2, out_inputs);
@@ -267,8 +252,7 @@ public machine lookup_machine_input(
     machine_count: u64,
     machine_id: u64
 ) -> InputLookup
-    requires machine_count <= inputs.length
-{
+    requires machine_count <= inputs.length {
     match machine_id >= 1u64 {
         false -> InputLookup { found: 0u8, row: empty_input_row() },
         true -> {

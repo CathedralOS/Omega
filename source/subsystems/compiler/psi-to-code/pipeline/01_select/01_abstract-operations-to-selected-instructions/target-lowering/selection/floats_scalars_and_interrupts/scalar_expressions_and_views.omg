@@ -1011,8 +1011,7 @@ machine path_has_referent_loop(
     requires start <= segs.length
     requires len <= segs.length - start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false ->
@@ -1086,8 +1085,7 @@ machine paths_match_loop(
     requires len <= segs.length - a_start
     requires len <= segs.length - b_start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> true,
         false -> {
@@ -1126,8 +1124,7 @@ machine observes_count_loop(
     segs: @[PathSegment]
 ) -> bool
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx >= ops.length {
         true -> false,
         false -> {
@@ -1168,8 +1165,7 @@ machine find_measured_length_loop(
     segs: @[PathSegment]
 ) -> bool
     requires idx <= lengths.length
-    terminates by lengths.length - idx
-{
+    terminates by lengths.length - idx {
     match idx >= lengths.length {
         true -> false,
         false -> {
@@ -1315,8 +1311,7 @@ machine all_leaf_offsets_match_loop(
     idx: u64
 ) -> bool
     requires idx <= leaves.length
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     match idx >= leaves.length {
         true -> true,
         false -> {
@@ -1356,8 +1351,7 @@ machine checked_mul_u64_loop(
     b: u64,
     acc: u64
 ) -> u64
-    terminates by b
-{
+    terminates by b {
     match b == 0u64 {
         true -> acc,
         false -> {

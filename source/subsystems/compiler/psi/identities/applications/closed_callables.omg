@@ -36,8 +36,7 @@ machine formals(
     index: u64
 )
     requires index <= parameters.length
-    terminates by parameters.length - index
-{
+    terminates by parameters.length - index {
     transition {
         index == parameters.length || !writer.ok -> {},
         _ -> {

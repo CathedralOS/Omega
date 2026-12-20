@@ -8,8 +8,7 @@ public trait LoanChoicesTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_returned_family_validation()
     satisfies LoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Complete 3-alternative family (out of order ordinals 2, 0, 1) -> valid.
     let valid_family: [|lc|::ReturnedCandidate; 3] = [
         |lc|::ReturnedCandidate {
@@ -114,8 +111,7 @@ public machine test_returned_family_validation()
 
 public machine test_joined_loan_authority_and_cycle_grounding()
     satisfies LoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Case 1: Diamond join of Loan(1) from pos 1 and Incoming(2) from pos 2 into pos 3.
     let diamond_facts: [|lc|::LifetimeFact; 4] = [
         |lc|::LifetimeFact {
@@ -355,8 +351,7 @@ public machine test_joined_loan_authority_and_cycle_grounding()
 
 public machine test_unbounded_loan_choices_slices()
     satisfies LoanChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Returned-reference family with 72 alternatives (> 64-bit mask ceiling) in reverse order.
     mutable cands72: [|lc|::ReturnedCandidate; 72];
     fill_cands72(@mutable cands72[..], 0u64);
@@ -505,8 +500,7 @@ public machine test_unbounded_loan_choices_slices()
         idx: u64
     )
         requires cands.length == 72u64 && idx <= 72u64
-        terminates by 72u64 - idx
-    {
+        terminates by 72u64 - idx {
         transition idx < 72u64 {
             true -> {
                 cands[idx] = |lc|::ReturnedCandidate {
@@ -531,8 +525,7 @@ public machine test_unbounded_loan_choices_slices()
         idx: u64
     )
         requires kinds.length == 40u64 && from.length == 40u64 && to.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         transition idx < 40u64 {
             true -> {
                 kinds[idx] = match idx == 0u64 {
@@ -559,8 +552,7 @@ public machine test_unbounded_loan_choices_slices()
         facts: @mutable [|lc|::LifetimeFact],
         edges: @mutable [|lc|::TransportEdge]
     )
-        requires facts.length == 46u64 && edges.length == 44u64
-    {
+        requires facts.length == 46u64 && edges.length == 44u64 {
         // Pos 1 (loc 1): authorized loan; Pos 2 (loc 2): authorized incoming.
         facts[0u64] = |lc|::LifetimeFact {
             pos: 1u32,
@@ -586,8 +578,7 @@ public machine test_unbounded_loan_choices_slices()
             step: u64
         )
             requires facts.length == 46u64 && edges.length == 44u64 && step <= 22u64
-            terminates by 22u64 - step
-        {
+            terminates by 22u64 - step {
             transition step < 22u64 {
                 true -> {
                     let pos: u32 = (step + 3u64) as u32;

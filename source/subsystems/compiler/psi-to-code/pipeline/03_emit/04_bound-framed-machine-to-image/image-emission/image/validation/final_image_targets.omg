@@ -274,8 +274,7 @@ machine find_function_by_machine_loop(
     idx: u64
 ) -> IndexLookup
     requires idx <= functions.length
-    terminates by functions.length - idx
-{
+    terminates by functions.length - idx {
     transition idx < functions.length {
         false -> IndexLookup { found: false, index: 0u64 },
         true ->
@@ -295,8 +294,7 @@ machine descriptors_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= descriptors.length
-    terminates by descriptors.length - idx
-{
+    terminates by descriptors.length - idx {
     transition idx < descriptors.length {
         false -> true,
         true -> {
@@ -320,8 +318,7 @@ machine bsearch_descriptor(
     hi: u64
 ) -> IndexLookup
     requires lo <= hi && hi <= descriptors.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> IndexLookup { found: false, index: 0u64 },
         true -> {
@@ -351,8 +348,7 @@ machine linear_descriptor(
     idx: u64
 ) -> IndexLookup
     requires idx <= descriptors.length
-    terminates by descriptors.length - idx
-{
+    terminates by descriptors.length - idx {
     transition idx < descriptors.length {
         false -> IndexLookup { found: false, index: 0u64 },
         true ->
@@ -400,8 +396,7 @@ machine validate_code_desc_addresses_loop(
     idx: u64
 ) -> u8
     requires idx <= addresses.length
-    terminates by addresses.length - idx
-{
+    terminates by addresses.length - idx {
     transition idx < addresses.length {
         false -> FIT_OK,
         true -> {
@@ -472,8 +467,7 @@ machine validate_code_desc_cells_loop(
     count: u64
 ) -> u8
     requires start <= cells.length && count <= cells.length - start && slot <= count
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition slot < count {
         false -> FIT_OK,
         true -> {
@@ -586,8 +580,7 @@ machine validate_code_descs_loop(
     idx: u64
 ) -> u8
     requires idx <= descriptors.length
-    terminates by descriptors.length - idx
-{
+    terminates by descriptors.length - idx {
     transition idx < descriptors.length {
         false -> FIT_OK,
         true -> {
@@ -639,8 +632,7 @@ machine layouts_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= layouts.length
-    terminates by layouts.length - idx
-{
+    terminates by layouts.length - idx {
     transition idx < layouts.length {
         false -> true,
         true -> {
@@ -664,8 +656,7 @@ machine bsearch_layout(
     hi: u64
 ) -> IndexLookup
     requires lo <= hi && hi <= layouts.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> IndexLookup { found: false, index: 0u64 },
         true -> {
@@ -695,8 +686,7 @@ machine linear_layout(
     idx: u64
 ) -> IndexLookup
     requires idx <= layouts.length
-    terminates by layouts.length - idx
-{
+    terminates by layouts.length - idx {
     transition idx < layouts.length {
         false -> IndexLookup { found: false, index: 0u64 },
         true ->
@@ -777,8 +767,7 @@ machine validate_layout_descriptors_loop(
     idx: u64
 ) -> u8
     requires idx <= layouts.length
-    terminates by layouts.length - idx
-{
+    terminates by layouts.length - idx {
     transition idx < layouts.length {
         false -> FIT_OK,
         true -> {
@@ -813,8 +802,7 @@ machine validate_layout_addresses_loop(
     idx: u64
 ) -> u8
     requires idx <= addresses.length
-    terminates by addresses.length - idx
-{
+    terminates by addresses.length - idx {
     transition idx < addresses.length {
         false -> FIT_OK,
         true -> {
@@ -922,8 +910,7 @@ machine emit_linked_regions_loop(
     requires src_start <= region_lengths.length && count <= region_lengths.length - src_start
     requires dst_start <= out_regions.length && count <= out_regions.length - dst_start
     requires slot <= count
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition slot < count {
         false -> FIT_OK,
         true -> {
@@ -957,8 +944,7 @@ machine emit_linked_layouts_loop(
     region_cursor: u64
 ) -> InspectLayoutsResult
     requires idx <= layouts.length && idx <= out_layouts.length && region_cursor <= out_regions.length
-    terminates by layouts.length - idx
-{
+    terminates by layouts.length - idx {
     transition idx < layouts.length {
         false -> InspectLayoutsResult {
                 status: FIT_OK,
@@ -1142,8 +1128,7 @@ machine validate_byte_literal_addrs_loop(
     idx: u64
 ) -> u8
     requires idx <= addresses.length
-    terminates by addresses.length - idx
-{
+    terminates by addresses.length - idx {
     transition idx < addresses.length {
         false -> FIT_OK,
         true -> {
@@ -1225,8 +1210,7 @@ machine count_callback_relocs_loop(
     match1: u64
 ) -> CallbackRelocMatchCounts
     requires idx <= relocations.length
-    terminates by relocations.length - idx
-{
+    terminates by relocations.length - idx {
     transition idx < relocations.length {
         false -> CallbackRelocMatchCounts { total_private: total_private, match0: match0, match1: match1 },
         true -> {
@@ -1448,8 +1432,7 @@ machine validate_call_callbacks_loop(
     final_text: @[u8]
 ) -> u8
     requires start <= callbacks.length && count <= callbacks.length - start && slot <= count
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition slot < count {
         false -> FIT_OK,
         true -> {
@@ -1497,8 +1480,7 @@ machine validate_callback_calls_loop(
     idx: u64
 ) -> u8
     requires idx <= calls.length
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     transition idx < calls.length {
         false -> FIT_OK,
         true -> {
@@ -1580,8 +1562,7 @@ machine zero_seen_loop(
     idx: u64
 )
     requires idx <= seen.length
-    terminates by seen.length - idx
-{
+    terminates by seen.length - idx {
     transition idx < seen.length {
         false -> {},
         true -> {
@@ -1599,8 +1580,7 @@ machine count_referenced_imports_loop(
     count: u64
 ) -> u64
     requires idx <= relocations.length && seen.length >= symbol_kinds.length
-    terminates by relocations.length - idx
-{
+    terminates by relocations.length - idx {
     transition idx < relocations.length {
         false -> count,
         true -> {

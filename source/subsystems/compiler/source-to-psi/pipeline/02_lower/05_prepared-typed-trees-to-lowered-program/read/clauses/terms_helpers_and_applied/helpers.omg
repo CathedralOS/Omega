@@ -6,34 +6,42 @@ public machine hlp_ok(
 ) -> u64 {
     0u64
 }
+
 public machine hlp_not_untyped_array(
 ) -> u64 {
     1u64
 }
+
 public machine hlp_err_not_fixed_int(
 ) -> u64 {
     2u64
 }
+
 public machine hlp_err_index_not_closed(
 ) -> u64 {
     3u64
 }
+
 public machine hlp_err_index_oob(
 ) -> u64 {
     4u64
 }
+
 public machine hlp_err_unformed_element(
 ) -> u64 {
     5u64
 }
+
 public machine hlp_err_unproved_precondition(
 ) -> u64 {
     6u64
 }
+
 public machine hlp_err_crash_guard_open(
 ) -> u64 {
     7u64
 }
+
 public machine hlp_err_capacity(
 ) -> u64 {
     8u64
@@ -43,14 +51,17 @@ public machine term_scalar(
 ) -> u64 {
     1u64
 }
+
 public machine term_place(
 ) -> u64 {
     2u64
 }
+
 public machine term_constructed(
 ) -> u64 {
     3u64
 }
+
 public machine term_unformed(
 ) -> u64 {
     4u64
@@ -261,8 +272,7 @@ machine formation_stack_loop(
     status: @mutable u64,
     steps_left: u64
 ) -> bool
-    terminates by steps_left
-{
+    terminates by steps_left {
     let cur_top: u64 = $top;
     match cur_top == 0u64 {
         true -> true,
@@ -371,8 +381,7 @@ machine all_crash_guards_false_loop(
 ) -> bool
     requires count <= guards.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> true,
         false ->

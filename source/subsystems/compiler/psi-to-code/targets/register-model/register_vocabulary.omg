@@ -56,8 +56,7 @@ public machine slice_range(
     start: u64,
     len: u64
 ) -> SliceRange
-    requires len <= 18446744073709551615u64 - start
-{
+    requires len <= 18446744073709551615u64 - start {
     SliceRange { start: start, end: start + len }
 }
 
@@ -65,8 +64,7 @@ public machine range_valid(
     r: SliceRange,
     pool_len: u64
 ) -> bool
-    ensures !result || (r.start <= r.end && r.end <= pool_len)
-{
+    ensures !result || (r.start <= r.end && r.end <= pool_len) {
     transition r.start <= r.end {
         true -> {
             transition r.end <= pool_len {
@@ -90,8 +88,7 @@ public machine bytes_cmp(
         byte_index: u64
     ) -> i8
         requires byte_index <= a.length && byte_index <= b.length
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length && byte_index < b.length {
             true -> {
                 let ab: u8 = a[byte_index];
@@ -139,8 +136,7 @@ public machine u16_slice_is_strictly_sorted(
         element_index: u64
     ) -> bool
         requires vals.length >= 2u64 && element_index <= vals.length - 1u64
-        terminates by vals.length - element_index
-    {
+        terminates by vals.length - element_index {
         transition element_index < vals.length - 1u64 {
             true -> {
                 transition vals[element_index] < vals[element_index + 1u64] {
@@ -166,8 +162,7 @@ public machine u16_slice_contains_sorted(
         high_index: u64
     ) -> bool
         requires low_index <= high_index && high_index <= vals.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -210,8 +205,7 @@ public machine u16_slice_contains_linear(
         element_index: u64
     ) -> bool
         requires element_index <= vals.length
-        terminates by vals.length - element_index
-    {
+        terminates by vals.length - element_index {
         transition element_index < vals.length {
             true -> {
                 transition vals[element_index] == target {
@@ -239,8 +233,7 @@ public machine u16_slices_eq(
         element_index: u64
     ) -> bool
         requires a.length == b.length && element_index <= a.length
-        terminates by a.length - element_index
-    {
+        terminates by a.length - element_index {
         transition element_index < a.length {
             true -> {
                 transition a[element_index] == b[element_index] {
@@ -263,8 +256,7 @@ public machine sort_dedup_u16(
     len: u64
 ) -> u64
     requires len <= vals.length
-    ensures result <= len
-{
+    ensures result <= len {
     transition len <= 1u64 {
         true -> len,
         _ ->
@@ -296,8 +288,7 @@ public machine sort_dedup_u16(
         element_index: u64
     ) -> bool
         requires len <= vals.length && element_index >= 1u64 && element_index <= len
-        terminates by len - element_index
-    {
+        terminates by len - element_index {
         transition element_index < len {
             true ->
                 match vals[element_index - 1u64] < vals[element_index] {
@@ -314,8 +305,7 @@ public machine sort_dedup_u16(
         element_index: u64
     ) -> bool
         requires len <= vals.length && element_index >= 1u64 && element_index <= len
-        terminates by len - element_index
-    {
+        terminates by len - element_index {
         transition element_index < len {
             true ->
                 match vals[element_index - 1u64] <= vals[element_index] {
@@ -332,8 +322,7 @@ public machine sort_dedup_u16(
         element_index: u64
     )
         requires len <= vals.length && element_index >= 1u64 && element_index <= len
-        terminates by len - element_index
-    {
+        terminates by len - element_index {
         transition element_index < len {
             true -> {
                 let key: u16 = vals[element_index];
@@ -355,8 +344,7 @@ public machine sort_dedup_u16(
         shift_index: u64
     )
         requires shift_index < vals.length
-        terminates by shift_index
-    {
+        terminates by shift_index {
         transition shift_index > 0u64 {
             true -> {
                 let prev: u16 = vals[shift_index - 1u64];
@@ -382,8 +370,7 @@ public machine sort_dedup_u16(
         heap_len: u64
     )
         requires heap_len <= vals.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -419,8 +406,7 @@ public machine sort_dedup_u16(
         remaining: u64
     )
         requires count <= vals.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
@@ -436,8 +422,7 @@ public machine sort_dedup_u16(
         end: u64
     )
         requires end <= vals.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -459,8 +444,7 @@ public machine sort_dedup_u16(
     ) -> u64
         requires len <= vals.length && len >= 1u64 && read_index <= len && write_index >= 1u64 && write_index <= read_index
         ensures result <= len
-        terminates by len - read_index
-    {
+        terminates by len - read_index {
         transition read_index < len {
             true -> {
                 let current_value: u16 = vals[read_index];
@@ -513,8 +497,7 @@ public machine view_footprints_overlap(
         unit_index: u64
     ) -> bool
         requires unit_index <= src.length
-        terminates by src.length - unit_index
-    {
+        terminates by src.length - unit_index {
         transition unit_index < src.length {
             true -> {
                 let unit_id: u16 = src[unit_index];

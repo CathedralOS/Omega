@@ -77,8 +77,7 @@ machine accepts_target(
         machine_id: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             remaining > program.crash_routes.length || program.crash_routes[remaining - 1].machine_id as u64 == machine_id -> false,
@@ -94,8 +93,7 @@ public machine collect(
     slot: u64
 ) -> bool
     requires slot <= program.insts.length
-    terminates by program.insts.length - slot
-{
+    terminates by program.insts.length - slot {
     transition {
         slot == program.inst_count as u64 -> true,
         slot >= program.insts.length -> false,
@@ -153,8 +151,7 @@ machine bind_arguments(
     index: u64
 ) -> bool
     requires index <= call.imm_u64, slot < program.insts.length
-    terminates by call.imm_u64 - index
-{
+    terminates by call.imm_u64 - index {
     let formal: u64 = (callee.param_start as u64) +| index;
     let argument: u64 = (call.arg_b as u64) +| index;
     transition {
@@ -328,8 +325,7 @@ public machine resolve_call(
     slot: u64,
     checked: bool
 ) -> u32
-    requires slot < program.insts.length
-{
+    requires slot < program.insts.length {
     let operand: u64 = program.insts[slot].arg_a as u64;
     let stored: u32 = |ir|::stored_callee(program, start, slot);
     transition {

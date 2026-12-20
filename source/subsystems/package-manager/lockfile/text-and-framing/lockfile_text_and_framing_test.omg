@@ -12,8 +12,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     transition (cond) {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_hex_0aff00(
     buf: @[u8; 256],
     h0: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (h0 <= 250u64) {
         true -> {
             assert_true(buf[h0] == 48u8 && buf[h0 + 1u64] == 97u8); // "0a"
@@ -42,8 +40,7 @@ machine assert_hex_0aff00(
 
 public machine test_framed_writer_doubling_and_reader_roundtrip()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build "sec 3\nabc\n" via FramedWriter (10 bytes total) with section_terminator=true.
     mutable w: |tf|::FramedWriter = |tf|::writer_new(64u64, true);
     let hdr: [u8; 32] = [
@@ -207,8 +204,7 @@ public machine test_framed_writer_doubling_and_reader_roundtrip()
 
 public machine test_framed_writer_direct_rows_and_sections()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lbl_kind: [u8; 32] = [
         107u8,
         105u8,
@@ -488,8 +484,7 @@ public machine test_framed_writer_direct_rows_and_sections()
 
 public machine test_acceptance_row_schema_and_ordering()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r0: |lab|::AcceptanceStreamRow = |lab|::AcceptanceStreamRow {
         kind: 0u64,
         key_id: 0u64,
@@ -598,8 +593,7 @@ public machine test_acceptance_row_schema_and_ordering()
 
 public machine test_lock_budget_and_cached_occurrence_writer()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable b: |lab|::LockTextBudget = |lab|::LockTextBudget {
         remaining_owned_bytes: 1000u64,
         remaining_packages: 10u64,
@@ -686,8 +680,7 @@ public machine test_lock_budget_and_cached_occurrence_writer()
 
 public machine test_atomic_budgets_and_fail_closed_reader_edges()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Failed budget charges do not partially debit remaining_owned_bytes or packages.
     mutable b: |lab|::LockTextBudget = |lab|::LockTextBudget {
         remaining_owned_bytes: 500u64,
@@ -845,8 +838,7 @@ machine slices_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true ->
@@ -869,8 +861,7 @@ machine slices_equal(
 
 public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive 1: Empty acceptance record round-trip matching Rust `acceptance.rs:101`.
     mutable rows_in: [|aw|::CanonicalAcceptanceRow; 3] = zero_value::<[|aw|::CanonicalAcceptanceRow; 3]>();
     mutable wire_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
@@ -978,8 +969,7 @@ public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
 
 public machine test_unified_text_and_framing_entrypoints()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // acceptance_wire: row kind name round-trip + fail-closed unknown row kind name.
     let name: @[u8] = |entry|::row_kind_name(|aw|::ROW_KIND_CALLABLE);
     assert_true(|entry|::parse_row_kind_name(name) == |aw|::ROW_KIND_CALLABLE);
@@ -1009,8 +999,7 @@ machine fill_stream_rows_40_loop(
     idx: u64
 )
     requires count <= 100u64 && count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -1031,8 +1020,7 @@ machine fill_pkg_and_occ_ids_loop(
     pkg_idx: u64
 )
     requires pkgs.length >= 40u64 && occs.length >= 60u64 && pkg_idx <= 40u64
-    terminates by 40u64 - pkg_idx
-{
+    terminates by 40u64 - pkg_idx {
     transition (pkg_idx >= 40u64) {
         true -> {},
         false -> {
@@ -1057,8 +1045,7 @@ machine fill_pkg_and_occ_ids_loop(
 
 public machine test_acceptance_stream_and_occurrence_match_in_slice_40_items()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 strictly ordered acceptance rows (> legacy 16-item cap)
     mutable rows: [|lab|::AcceptanceStreamRow; 40];
     fill_stream_rows_40_loop(@mutable rows[..], 40u64, 0u64);
@@ -1109,8 +1096,7 @@ machine fill_ascii_pattern_loop(
     base: u8
 )
     requires idx <= buf.length && base <= 100u8
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition (idx >= buf.length) {
         true -> {},
         false -> {
@@ -1123,8 +1109,7 @@ machine fill_ascii_pattern_loop(
 
 public machine test_unbounded_slice_framed_writer_and_reader_512()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Frame >256 bytes (legacy fixed cap) into a 512-byte caller buffer:
     // - field "kind canonical\n" (15 bytes)
     // - count "count 42\n" (9 bytes)

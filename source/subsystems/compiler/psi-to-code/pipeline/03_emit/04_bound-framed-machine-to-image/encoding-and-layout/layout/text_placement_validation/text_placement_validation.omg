@@ -121,8 +121,7 @@ machine match_nop_chunk_loop(
     step: u64
 ) -> bool
     requires base <= pos && pos <= end && end <= bytes.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos < end) {
         false -> true,
         true ->
@@ -138,8 +137,7 @@ machine matches_nop_loop(
     pos: u64
 ) -> bool
     requires pos <= bytes.length
-    terminates by bytes.length - pos
-{
+    terminates by bytes.length - pos {
     transition (pos < bytes.length) {
         false -> true,
         true -> {
@@ -172,8 +170,7 @@ machine write_nop_chunk_loop(
     step: u64
 )
     requires base <= pos && pos <= end && end <= out.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos < end) {
         false -> {},
         true -> {
@@ -189,8 +186,7 @@ machine write_nop_loop(
     end: u64
 )
     requires pos <= end && end <= out.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos < end) {
         false -> {},
         true -> {
@@ -234,8 +230,7 @@ machine patches_is_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= patches.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> true,
         true ->
@@ -254,8 +249,7 @@ public machine patches_is_sorted(
     patches: @[PatchSpan],
     count: u64
 ) -> bool
-    requires count <= patches.length
-{
+    requires count <= patches.length {
     match count <= 1u64 {
         true -> true,
         false -> patches_is_sorted_loop(patches, count, 1u64)
@@ -268,8 +262,7 @@ machine sift_down_patches(
     heap_count: u64
 )
     requires heap_count <= patches.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -305,8 +298,7 @@ machine build_patches_heap(
     patch_count: u64
 )
     requires patch_count <= patches.length && remaining_roots <= patch_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -322,8 +314,7 @@ machine drain_patches_heap(
     heap_count: u64
 )
     requires heap_count <= patches.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -341,8 +332,7 @@ machine sort_patches_heapsort(
     patches: @mutable [PatchSpan],
     patch_count: u64
 )
-    requires patch_count <= patches.length
-{
+    requires patch_count <= patches.length {
     match patch_count <= 1u64 {
         true -> {},
         false -> {
@@ -359,8 +349,7 @@ machine eq_byte_range(
     hi: u64
 ) -> bool
     requires a.length == b.length && lo <= hi && hi <= a.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (lo < hi) {
         false -> true,
         true ->
@@ -380,8 +369,7 @@ machine walk_unchanged_loop(
     cursor: u64
 ) -> u8
     requires src.length == cand.length && count <= patches.length && idx <= count && cursor <= src.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false ->
             match eq_byte_range(src, cand, cursor, src.length) {
@@ -412,8 +400,7 @@ public machine validate_unchanged_bytes(
     patches: @mutable [PatchSpan],
     patch_count: u64
 ) -> u8
-    requires patch_count <= patches.length
-{
+    requires patch_count <= patches.length {
     match source.length != candidate.length {
         true -> TPV_ERR_ARTIFACT_MISMATCH,
         false ->
@@ -441,8 +428,7 @@ machine find_trampoline_edge(
 ) -> u64
     requires idx <= trampolines.length
     ensures result <= trampolines.length
-    terminates by trampolines.length - idx
-{
+    terminates by trampolines.length - idx {
     transition (idx < trampolines.length) {
         false -> trampolines.length,
         true ->
@@ -460,8 +446,7 @@ machine chase_trampoline_loop(
     hops: u64
 ) -> u32
     requires hops <= trampolines.length
-    terminates by trampolines.length - hops
-{
+    terminates by trampolines.length - hops {
     let found: u64 = find_trampoline_edge(trampolines, cur, 0u64);
     transition (found < trampolines.length) {
         false -> cur,
@@ -505,8 +490,7 @@ public machine trampoline_sources_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false -> true,
             true -> {
@@ -531,8 +515,7 @@ public machine resolve_internal_call_target_soa(
     callee: u32,
     is_sorted: bool
 ) -> u32
-    requires from_machines.length == to_machines.length
-{
+    requires from_machines.length == to_machines.length {
     match from_machines.length == 0u64 {
         true -> callee,
         false -> chase_soa(from_machines, to_machines, callee, callee, 0u64, is_sorted)
@@ -546,8 +529,7 @@ public machine resolve_internal_call_target_soa(
     ) -> u64
         requires lo <= ids.length && len <= ids.length - lo
         ensures result <= ids.length
-        terminates by len
-    {
+        terminates by len {
         match len == 0u64 {
             true -> lo,
             false -> {
@@ -573,8 +555,7 @@ public machine resolve_internal_call_target_soa(
     ) -> u64
         requires idx <= ids.length
         ensures result <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false -> ids.length,
             true ->
@@ -590,8 +571,7 @@ public machine resolve_internal_call_target_soa(
         target: u32,
         sorted: bool
     ) -> u64
-        ensures result <= ids.length
-    {
+        ensures result <= ids.length {
         match sorted {
             true -> {
                 let pos: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
@@ -617,8 +597,7 @@ public machine resolve_internal_call_target_soa(
         sorted: bool
     ) -> u32
         requires froms.length == tos.length && hops <= froms.length
-        terminates by froms.length - hops
-    {
+        terminates by froms.length - hops {
         let found: u64 = find_edge_soa(froms, cur, sorted);
         transition found < froms.length {
             false -> cur,

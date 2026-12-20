@@ -165,8 +165,7 @@ machine check_lower_hex_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= hex_buf.length
-    terminates by hex_buf.length - idx
-{
+    terminates by hex_buf.length - idx {
     transition (idx < hex_buf.length) {
         true -> {
             transition (is_lower_hex_byte(hex_buf[idx])) {
@@ -185,8 +184,7 @@ machine decode_hex_pairs_slice_loop(
     pair_count: u64
 ) -> bool
     requires pair_count <= out_buf.length && pair_count <= 4611686018427387903u64 && pair_idx <= pair_count
-    terminates by pair_count - pair_idx
-{
+    terminates by pair_count - pair_idx {
     transition (pair_idx < pair_count) {
         true -> {
             let hex_pos: u64 = pair_idx * 2u64;
@@ -302,8 +300,7 @@ machine check_permissions_slice_loop(
     budget: @mutable CompBudget
 ) -> u64
     requires offset <= perms.length && count <= perms.length - offset && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         true -> {
             let slot: u64 = offset + idx;
@@ -353,8 +350,7 @@ machine check_bindings_slice_loop(
     budget: @mutable CompBudget
 ) -> u64
     requires count <= bindings.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         true -> {
             let b: SemanticBindingRow = bindings[idx];
@@ -625,7 +621,6 @@ public machine recover_lock_targets_and_aggregate_limits(
     occurrences: @[|lr|::LockOccurrenceInput],
     limits: |lr|::LockRecoveryLimits
 ) -> |lr|::LockRecoveryOutcome
-    requires target_count <= targets.length
-{
+    requires target_count <= targets.length {
     |lr|::recover_lock_targets_and_aggregate_limits(targets, target_count, occurrences, limits)
 }

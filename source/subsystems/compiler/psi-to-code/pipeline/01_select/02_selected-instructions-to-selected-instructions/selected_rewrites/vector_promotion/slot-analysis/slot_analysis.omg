@@ -41,8 +41,7 @@ public data PtrOriginEntry [copy] {
 public machine bit_u64(
     idx: u64
 ) -> u64
-    requires idx < 64u64
-{
+    requires idx < 64u64 {
     1u64 << idx
 }
 
@@ -52,8 +51,7 @@ public machine collect_multi_def_mask(
     def_vregs: @[u64],
     count: u64
 ) -> u64
-    requires count <= def_vregs.length
-{
+    requires count <= def_vregs.length {
     scan(def_vregs, count, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -64,8 +62,7 @@ public machine collect_multi_def_mask(
         multi: u64
     ) -> u64
         requires count <= def_vregs.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let v: u64 = def_vregs[i];
@@ -111,8 +108,7 @@ public machine collect_multi_def_flags_with_origins(
 )
     requires num_vregs <= def_counts.length
     requires num_vregs <= block_param_seen.length
-    requires num_vregs <= is_multi_def.length
-{
+    requires num_vregs <= is_multi_def.length {
     init_loop(num_vregs, 0u64, def_counts, block_param_seen, is_multi_def);
     scan_meta(vreg_meta, 0u64, num_vregs, def_counts, block_param_seen, is_multi_def);
     scan_edge_params(edge_param_vregs, 0u64, num_vregs, def_counts, block_param_seen, is_multi_def);
@@ -126,8 +122,7 @@ public machine collect_multi_def_flags_with_origins(
         multi: @mutable [bool]
     )
         requires n <= counts.length && n <= seen.length && n <= multi.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> {},
             true -> {
@@ -145,8 +140,7 @@ public machine collect_multi_def_flags_with_origins(
         counts: @mutable [u32],
         multi: @mutable [bool]
     )
-        requires n <= counts.length && n <= multi.length
-    {
+        requires n <= counts.length && n <= multi.length {
         match v < n {
             false -> {},
             true -> {
@@ -175,8 +169,7 @@ public machine collect_multi_def_flags_with_origins(
         multi: @mutable [bool]
     )
         requires idx <= meta.length && n <= counts.length && n <= seen.length && n <= multi.length
-        terminates by meta.length - idx
-    {
+        terminates by meta.length - idx {
         transition idx < meta.length {
             false -> {},
             true -> {
@@ -217,8 +210,7 @@ public machine collect_multi_def_flags_with_origins(
         multi: @mutable [bool]
     )
         requires idx <= params.length && n <= counts.length && n <= seen.length && n <= multi.length
-        terminates by params.length - idx
-    {
+        terminates by params.length - idx {
         transition idx < params.length {
             false -> {},
             true -> {
@@ -243,8 +235,7 @@ public machine collect_multi_def_flags_with_origins(
         multi: @mutable [bool]
     )
         requires idx <= defs.length && n <= counts.length && n <= multi.length
-        terminates by defs.length - idx
-    {
+        terminates by defs.length - idx {
         transition idx < defs.length {
             false -> {},
             true -> {
@@ -262,8 +253,7 @@ public machine collect_multi_def_mask_with_origins(
     inst_def_vregs: @[u64],
     num_vregs: u64
 ) -> u64
-    requires num_vregs <= 64u64
-{
+    requires num_vregs <= 64u64 {
     mutable counts: [u32; 64];
     mutable seen: [bool; 64];
     mutable multi: [bool; 64];
@@ -277,8 +267,7 @@ public machine collect_multi_def_mask_with_origins(
         acc: u64
     ) -> u64
         requires n <= 64u64 && n <= flags.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> acc,
             true -> {
@@ -311,8 +300,7 @@ public machine is_local_ptr_use_non_escaping(
     extra_off_or_codec: u64,
     width_or_len: u64
 ) -> bool
-    requires ptr_off <= 1048576u64 && slot_size <= 1048576u64 && extra_off_or_codec <= 1048576u64 && width_or_len <= 1048576u64
-{
+    requires ptr_off <= 1048576u64 && slot_size <= 1048576u64 && extra_off_or_codec <= 1048576u64 && width_or_len <= 1048576u64 {
     match use_kind {
         1u32 -> op_pos == 0u64,
         2u32 -> op_pos == 0u64 && width_or_len > 0u64 && ptr_off + width_or_len <= slot_size,
@@ -376,8 +364,7 @@ public machine propagate_local_ptrs_with_scratch(
         && num_slots <= 64u64
         && num_vregs <= is_multi_def.length
         && num_vregs <= origins.length
-        && num_vregs < 18446744073709551615u64
-{
+        && num_vregs < 18446744073709551615u64 {
     let csr_ok: bool = num_vregs <= worklist.length && num_vregs <= edge_counts.length && num_vregs < edge_offsets.length && num_vregs <= write_cursors.length
         && derive_count <= edge_dsts.length && derive_count <= edge_adds.length;
     match csr_ok {
@@ -419,8 +406,7 @@ public machine propagate_local_ptrs_with_scratch(
         idx: u64
     )
         requires count <= buf.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -438,8 +424,7 @@ public machine propagate_local_ptrs_with_scratch(
         escaped: u64
     ) -> u64
         requires vreg_count <= entries.length && idx <= vreg_count && slot_count <= 64u64
-        terminates by vreg_count - idx
-    {
+        terminates by vreg_count - idx {
         transition idx < vreg_count {
             false -> escaped,
             true -> {
@@ -459,8 +444,7 @@ public machine propagate_local_ptrs_with_scratch(
         num_slots: u64,
         escaped: u64
     ) -> u64
-        requires num_slots <= 64u64 && src_slot < num_slots
-    {
+        requires num_slots <= 64u64 && src_slot < num_slots {
         let with_src: u64 = escaped | bit_u64(src_slot);
         match existing_slot < num_slots {
             true -> with_src | bit_u64(existing_slot),
@@ -478,8 +462,7 @@ public machine propagate_local_ptrs_with_scratch(
     ) -> u64
         requires vreg_count <= entries.length && vreg_count <= worklist.length && vreg_index <= vreg_count && root_count <= vreg_count
         ensures result <= vreg_count
-        terminates by vreg_count - vreg_index
-    {
+        terminates by vreg_count - vreg_index {
         transition vreg_index < vreg_count {
             false -> root_count,
             true -> {
@@ -504,8 +487,7 @@ public machine propagate_local_ptrs_with_scratch(
         edge_counts: @mutable [u64]
     )
         requires count <= rows.length && inst_index <= count && vreg_count <= edge_counts.length
-        terminates by count - inst_index
-    {
+        terminates by count - inst_index {
         transition inst_index < count {
             false -> {},
             true -> {
@@ -538,8 +520,7 @@ public machine propagate_local_ptrs_with_scratch(
     )
         requires vreg_count <= edge_counts.length && vreg_count < edge_offsets.length && vreg_count <= write_cursors.length
         requires vreg_index <= vreg_count && running_offset <= edge_cap
-        terminates by vreg_count - vreg_index
-    {
+        terminates by vreg_count - vreg_index {
         transition vreg_index < vreg_count {
             false -> {
                 edge_offsets[vreg_index] = running_offset;
@@ -572,8 +553,7 @@ public machine propagate_local_ptrs_with_scratch(
             && vreg_count <= write_cursors.length
             && edge_cap <= edge_dsts.length
             && edge_cap <= edge_adds.length
-        terminates by count - inst_index
-    {
+        terminates by count - inst_index {
         transition inst_index < count {
             false -> {},
             true -> {
@@ -623,8 +603,7 @@ public machine propagate_local_ptrs_with_scratch(
             && num_vregs <= worklist.length
             && tail_index <= num_vregs
         ensures result.tail_index <= num_vregs
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped },
             true -> {
@@ -718,8 +697,7 @@ public machine propagate_local_ptrs_with_scratch(
             && num_vregs <= worklist.length
             && head_index <= num_vregs
             && tail_index <= num_vregs
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition head_index < tail_index && head_index < num_vregs {
             false -> escaped,
             true -> {
@@ -795,8 +773,7 @@ public machine propagate_local_ptrs_with_scratch(
             && num_slots <= 64u64
             && num_vregs <= is_multi_def.length
             && num_vregs <= origins.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let d: PtrDeriveInst = derives[i];
@@ -891,8 +868,7 @@ public machine propagate_local_ptrs_with_scratch(
         rem: u64
     ) -> u64
         requires n <= derives.length && num_slots <= slot_sizes.length && num_slots <= 64u64 && num_vregs <= is_multi_def.length && num_vregs <= origins.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let res: SweepStepResult = sweep(derives, n, slot_sizes, num_slots, is_multi_def, origins, num_vregs, 0u64, escaped, false);
@@ -919,8 +895,7 @@ public machine propagate_local_ptrs(
     num_vregs: u64,
     escaped_mask: u64
 ) -> u64
-    requires derive_count <= derives.length && num_slots <= slot_sizes.length && num_slots <= 64u64 && num_vregs <= origins.length && num_vregs <= 64u64
-{
+    requires derive_count <= derives.length && num_slots <= slot_sizes.length && num_slots <= 64u64 && num_vregs <= origins.length && num_vregs <= 64u64 {
     mutable is_multi_def: [bool; 64];
     unpack_multi_def(multi_def_mask, num_vregs, @mutable is_multi_def[..], 0u64);
     mutable worklist: [u64; 64];
@@ -953,8 +928,7 @@ public machine propagate_local_ptrs(
         idx: u64
     )
         requires count <= 64u64 && count <= flags.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -1019,8 +993,7 @@ machine flat_set_is_strictly_sorted(
     entries: @[u64],
     len: u64
 ) -> bool
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     match len <= 1u64 {
         true -> true,
         false -> check(entries, len, 1u64)
@@ -1032,8 +1005,7 @@ machine flat_set_is_strictly_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= len && len <= entries.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->
@@ -1051,8 +1023,7 @@ public machine flat_set_contains(
     len: u64,
     key: u64
 ) -> bool
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     match flat_set_is_strictly_sorted(entries, len) {
         false -> false,
         true -> search(entries, 0u64, len, key)
@@ -1065,8 +1036,7 @@ public machine flat_set_contains(
         key: u64
     ) -> bool
         requires lo <= entries.length && span <= entries.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> false,
             _ -> {
@@ -1099,8 +1069,7 @@ public machine flat_set_insert(
     key: u64
 ) -> u64
     requires len <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match flat_set_is_strictly_sorted(@entries[..], len) {
         false -> len,
         true -> {
@@ -1138,8 +1107,7 @@ public machine flat_set_insert(
         idx: u64
     ) -> u64
         requires idx <= len && len <= entries.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> idx,
             _ ->
@@ -1156,8 +1124,7 @@ public machine flat_set_insert(
         cursor: u64
     )
         requires pos <= cursor && cursor < entries.length
-        terminates by cursor - pos
-    {
+        terminates by cursor - pos {
         transition cursor > pos {
             false -> {},
             _ -> {

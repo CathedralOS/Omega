@@ -64,8 +64,7 @@ machine zero_u64_slice(
     limit: u64
 )
     requires idx <= limit && limit <= buf.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> {},
         false -> {
@@ -81,8 +80,7 @@ machine zero_bool_slice(
     limit: u64
 )
     requires idx <= limit && limit <= buf.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> {},
         false -> {
@@ -99,8 +97,7 @@ machine fill_retry_region_from_mask(
     limit: u64
 )
     requires idx <= limit && limit <= dst.length && limit <= 16u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> {},
         false -> {
@@ -144,8 +141,7 @@ machine any_atomic_load_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition (idx < blocks.length) {
         false -> false,
         true -> {
@@ -183,8 +179,7 @@ machine record_internal_edge_slice(
     requires block_count <= indeg.length
     requires block_count <= reachable.length
     requires block_count <= worklist.length
-    ensures result.tail >= st.tail && result.tail <= block_count
-{
+    ensures result.tail >= st.tail && result.tail <= block_count {
     transition (!st.ok || target >= block_count) {
         true -> EdgeSliceUpdate { ok: false, tail: st.tail },
         false -> {
@@ -240,8 +235,7 @@ machine build_indegrees_slice_loop(
     requires
     blocks.length <= worklist.length
     terminates by
-    blocks.length - head
-{
+    blocks.length - head {
     transition (head >= tail) {
         true -> CountSliceState { ok: true, reachable_count: tail },
         false -> {
@@ -339,8 +333,7 @@ machine release_succ_edge_slice(
     requires ks.tail <= block_count
     requires block_count <= indeg.length
     requires block_count <= worklist.length
-    ensures result.tail >= ks.tail && result.tail <= block_count
-{
+    ensures result.tail >= ks.tail && result.tail <= block_count {
     transition (!ks.ok || target >= block_count) {
         true -> KahnSliceStep {
                 ok: false,
@@ -430,8 +423,7 @@ machine kahn_topo_slice_loop(
     requires
     blocks.length <= worklist.length
     terminates by
-    blocks.length - head
-{
+    blocks.length - head {
     transition (!ks.ok) {
         true -> DagCheckResult {
                 ok: false,

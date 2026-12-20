@@ -61,8 +61,7 @@ machine gpr_from_code(
 machine decode_port_prefix(
     bytes: @[u8]
 ) -> OptU16
-    requires bytes.length >= 13u64
-{
+    requires bytes.length >= 13u64 {
     let ok: bool = bytes[0u64] == 73u8 && bytes[1u64] == 186u8 && bytes[4u64] == 0u8 && bytes[5u64] == 0u8 && bytes[6u64] == 0u8 && bytes[7u64] == 0u8
         && bytes[8u64] == 0u8 && bytes[9u64] == 0u8 && bytes[10u64] == 68u8 && bytes[11u64] == 137u8 && bytes[12u64] == 210u8;
     let port: u16 = |cb|::u16_from_le_bytes(bytes[2u64], bytes[3u64]);
@@ -101,8 +100,7 @@ machine mxcsr_stack_slot(
     bytes: @[u8],
     register_field: u8
 ) -> OptU32
-    requires register_field <= 7u8
-{
+    requires register_field <= 7u8 {
     transition bytes.length < 4u64 {
         true -> OptU32 { some: false, value: 0u32 },
         _ -> {

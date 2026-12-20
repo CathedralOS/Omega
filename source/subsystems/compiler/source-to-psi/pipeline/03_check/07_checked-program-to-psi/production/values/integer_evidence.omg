@@ -103,8 +103,7 @@ public machine fact(
         end: u64
     ) -> |scalar|::ScalarOperation
         requires end <= operations.length
-        terminates by end
-    {
+        terminates by end {
         transition {
             end == 0 -> |scalar|::ScalarOperation { .. },
             operations[end - 1].result.id == value -> operations[end - 1],

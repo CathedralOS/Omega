@@ -167,8 +167,7 @@ public machine validate_boundary_calling_signature(
     ) -> u32
         requires bp.length == ap.length
         requires idx <= bp.length
-        terminates by bp.length - idx
-    {
+        terminates by bp.length - idx {
         match idx >= bp.length {
             true -> ERR_OK,
             false -> {
@@ -229,8 +228,7 @@ public machine validate_abi_storage_and_operands(
         idx: u64
     ) -> u32
         requires idx <= params.length
-        terminates by params.length - idx
-    {
+        terminates by params.length - idx {
         match idx >= params.length {
             true -> ERR_OK,
             false -> {
@@ -264,8 +262,7 @@ public machine validate_abi_storage_and_operands(
         idx: u64
     ) -> u32
         requires idx <= formals.length
-        terminates by formals.length - idx
-    {
+        terminates by formals.length - idx {
         match idx >= formals.length {
             true -> ERR_OK,
             false -> {
@@ -287,8 +284,7 @@ public machine validate_abi_storage_and_operands(
     ) -> bool
         requires fi <= formals.length
         requires oi <= operands.length
-        terminates by formals.length - fi
-    {
+        terminates by formals.length - fi {
         match fi >= formals.length {
             true -> oi == operands.length,
             false -> {
@@ -330,8 +326,7 @@ public machine validate_callback_binder_bijection(
         machine_ord: u64
     ) -> u32
         requires fi <= formals.length
-        terminates by formals.length - fi
-    {
+        terminates by formals.length - fi {
         match fi >= formals.length {
             true -> ERR_OK,
             false -> {
@@ -364,8 +359,7 @@ public machine validate_callback_binder_bijection(
         wrong_ord: bool
     ) -> u32
         requires idx <= binders.length
-        terminates by binders.length - idx
-    {
+        terminates by binders.length - idx {
         match idx >= binders.length {
             true ->
                 match matches != 1u64 {
@@ -400,8 +394,7 @@ public machine validate_callback_binder_bijection(
         bi: u64
     ) -> u32
         requires bi <= binders.length
-        terminates by binders.length - bi
-    {
+        terminates by binders.length - bi {
         match bi >= binders.length {
             true -> ERR_OK,
             false ->
@@ -419,8 +412,7 @@ public machine validate_callback_binder_bijection(
         acc: u64
     ) -> u64
         requires idx <= formals.length
-        terminates by formals.length - idx
-    {
+        terminates by formals.length - idx {
         match idx >= formals.length {
             true -> acc,
             false -> {
@@ -496,8 +488,7 @@ public machine validate_telescope(
     ) -> bool
         requires idx >= 1u64
         requires idx <= params.length
-        terminates by params.length - idx
-    {
+        terminates by params.length - idx {
         match idx >= params.length {
             true -> true,
             false ->
@@ -514,8 +505,7 @@ public machine validate_telescope(
     ) -> bool
         requires idx >= 1u64
         requires idx <= binders.length
-        terminates by binders.length - idx
-    {
+        terminates by binders.length - idx {
         match idx >= binders.length {
             true -> true,
             false ->
@@ -531,8 +521,7 @@ public machine validate_telescope(
         idx: u64
     ) -> u32
         requires idx <= binders.length
-        terminates by binders.length - idx
-    {
+        terminates by binders.length - idx {
         match idx >= binders.length {
             true -> ERR_OK,
             false -> {
@@ -557,8 +546,7 @@ public machine validate_telescope(
     ) -> bool
         requires limit <= binders.length
         requires idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx >= limit {
             true -> false,
             false ->
@@ -575,8 +563,7 @@ public machine validate_telescope(
         idx: u64
     ) -> u32
         requires idx <= cbs.length
-        terminates by cbs.length - idx
-    {
+        terminates by cbs.length - idx {
         match idx >= cbs.length {
             true -> ERR_OK,
             false -> {
@@ -596,8 +583,7 @@ public machine validate_telescope(
         idx: u64
     ) -> bool
         requires idx <= binders.length
-        terminates by binders.length - idx
-    {
+        terminates by binders.length - idx {
         match idx >= binders.length {
             true -> false,
             false ->
@@ -613,8 +599,7 @@ public machine validate_telescope(
         idx: u64
     ) -> u32
         requires idx <= params.length
-        terminates by params.length - idx
-    {
+        terminates by params.length - idx {
         match idx >= params.length {
             true -> ERR_OK,
             false -> {
@@ -635,8 +620,7 @@ public machine validate_telescope(
     ) -> bool
         requires limit <= params.length
         requires idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx >= limit {
             true -> false,
             false ->
@@ -654,8 +638,7 @@ public machine validate_telescope(
     )
         requires params.length <= dst.length
         requires idx <= params.length
-        terminates by params.length - idx
-    {
+        terminates by params.length - idx {
         match idx >= params.length {
             true -> {},
             false -> {
@@ -676,8 +659,7 @@ public machine validate_telescope(
     )
         requires idx <= cbs.length
         requires dst_idx <= dst.length
-        terminates by cbs.length - idx
-    {
+        terminates by cbs.length - idx {
         match idx >= cbs.length || dst_idx >= dst.length {
             true -> {},
             false -> {
@@ -696,8 +678,7 @@ public machine validate_telescope(
         idx: u64
     ) -> bool
         requires len <= buf.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->
@@ -714,8 +695,7 @@ public machine validate_telescope(
         root: u64
     )
         requires heap_len <= buf.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -751,8 +731,7 @@ public machine validate_telescope(
         remaining: u64
     )
         requires len <= buf.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -768,8 +747,7 @@ public machine validate_telescope(
         heap_len: u64
     )
         requires heap_len <= buf.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             false -> {},
             true -> {
@@ -787,8 +765,7 @@ public machine validate_telescope(
         buf: @mutable [NativePosEntry],
         len: u64
     )
-        requires len <= buf.length
-    {
+        requires len <= buf.length {
         transition len > 1u64 && !is_sorted_by_ordinal(@buf[..], len, 1u64) {
             false -> {},
             true -> {
@@ -804,8 +781,7 @@ public machine validate_telescope(
         idx: u64
     ) -> bool
         requires len <= buf.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->
@@ -822,8 +798,7 @@ public machine validate_telescope(
         idx: u64
     ) -> bool
         requires len <= buf.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->
@@ -840,8 +815,7 @@ public machine validate_telescope(
         root: u64
     )
         requires heap_len <= buf.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -877,8 +851,7 @@ public machine validate_telescope(
         remaining: u64
     )
         requires len <= buf.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -894,8 +867,7 @@ public machine validate_telescope(
         heap_len: u64
     )
         requires heap_len <= buf.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             false -> {},
             true -> {
@@ -913,8 +885,7 @@ public machine validate_telescope(
         buf: @mutable [NativePosEntry],
         len: u64
     )
-        requires len <= buf.length
-    {
+        requires len <= buf.length {
         transition len > 1u64 && !is_sorted_by_identity(@buf[..], len, 1u64) {
             false -> {},
             true -> {
@@ -930,8 +901,7 @@ public machine validate_telescope(
         idx: u64
     ) -> bool
         requires len <= buf.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->

@@ -10,8 +10,7 @@ public trait DescriptorDataflowStatesSummariesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_pending_ranks_bitset_with_high_water()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |pre|::RankWord = |pre|::RankWord { pending: 0u64, normal_exits: 0u64 };
     mutable words: [|pre|::RankWord; 5] = [empty, empty, empty, empty, empty];
     let initial: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(@mutable words[..0u64], 0u64);
@@ -69,8 +67,7 @@ public machine test_pending_ranks_bitset_with_high_water()
     ) -> u64
         requires words.length == 5u64 && active <= words.length && rank < 320u64
         ensures result <= words.length
-        crashes? Trap
-    {
+        crashes? Trap {
         let popped: |pre|::PopRankResult = |pre|::pending_ranks_pop_last(words, active);
         assert_true(popped.rank_handle == rank + 1u64 && popped.is_normal_exit == normal_exit);
         popped.active_words
@@ -79,8 +76,7 @@ public machine test_pending_ranks_bitset_with_high_water()
 
 public machine test_edge_cleanup_and_passthrough_classification()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|pre|::edge_is_passthrough(0u64, 0u64, 0u64));
     assert_true(!|pre|::edge_is_passthrough(1u64, 0u64, 0u64));
     assert_true(!|pre|::edge_is_passthrough(0u64, 0u64, 1u64));
@@ -123,8 +119,7 @@ public machine test_edge_cleanup_and_passthrough_classification()
 
 public machine test_summary_adoption()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let leaf: |ss|::SummaryHeight = |ss|::SummaryHeight::Computed { height: 0u64 };
     let parent: |ss|::SummaryHeight = |ss|::SummaryHeight::Computed { height: 1u64 };
     let absent: |ss|::SnapshotState = |ss|::SnapshotState::Absent;
@@ -146,8 +141,7 @@ public machine test_summary_adoption()
 
 public machine test_boolean_argument_masks()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable formals: [u64; 130];
     fill_formals(@mutable formals[..], 0u64);
     let empty: |ss|::BooleanWord = |ss|::BooleanWord { known: 0u64, true_values: 0u64 };
@@ -180,8 +174,7 @@ public machine test_boolean_argument_masks()
         index: u64
     )
         requires index <= formals.length && formals.length == 130u64
-        terminates by formals.length - index
-    {
+        terminates by formals.length - index {
         transition index < formals.length {
             true -> {
                 formals[index] = 10u64 + 3u64 * index;
@@ -194,8 +187,7 @@ public machine test_boolean_argument_masks()
 
 public machine test_result_specialization()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let declared: [|ss|::ResultSlotMask; 6] = [
         slot(1u64, 3u64),
         slot(2u64, 4u64),
@@ -232,8 +224,7 @@ machine slot(
 
 public machine test_unknown_result_slots()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|ss|::ResultSlotMask; 130];
     mutable paths: [u64; 130];
     mutable words: [u64; 3] = [0u64, 0u64, 0u64];
@@ -260,8 +251,7 @@ public machine test_unknown_result_slots()
         position: u64
     )
         requires slots.length == 130u64 && position <= 130u64
-        terminates by 130u64 - position
-    {
+        terminates by 130u64 - position {
         transition position < 130u64 {
             true -> {
                 slots[position] = slot(130u64 - position, position + 1u64);
@@ -274,8 +264,7 @@ public machine test_unknown_result_slots()
 
 public machine test_selected_target_origins()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let body: [|ss|::ResultSlotMask; 4] = [
         slot(1u64, 2u64),
         slot(3u64, 2u64),
@@ -297,8 +286,7 @@ public machine test_selected_target_origins()
 
 public machine test_exported_result_origins()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable origins: [u64; 6] = [91u64, 12u64, 0u64, 0u64, 0u64, 92u64];
     mutable result_slot: |ss|::ExportedResultSlot = |ss|::ExportedResultSlot { path_id: 5u64, expected_type: 3u64, origin_count: 1u64 };
     let direct: |ss|::ResultOrigin = |ss|::ResultOrigin::Direct { handle: 17u64 };
@@ -320,8 +308,7 @@ public machine test_exported_result_origins()
 
 public machine test_export_rules()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ss|::exported_argument_access_allowed(1u64, false));
     assert_true(|ss|::exported_argument_access_allowed(0u64, true));
     assert_true(!|ss|::exported_argument_access_allowed(0u64, false));
@@ -329,8 +316,7 @@ public machine test_export_rules()
 
 public machine test_rank_table_dense_block_offsets_and_sparse_fallback()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense blocks: block 1 has dense ordinals 0, 1, 2; block 2 is empty;
     // block 3 has gapped ordinals 0, 5, 9 (tests both direct probe and single-block bsearch).
     let dense_rows: [|pre|::FlowPositionKey; 6] = [
@@ -385,8 +371,7 @@ public machine test_rank_table_dense_block_offsets_and_sparse_fallback()
 
 public machine test_wired_all_states_summaries_entrypoints()
     satisfies DescriptorDataflowStatesSummariesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // pending_ranks_and_edges through facade
     mutable rwords: [|pre|::RankWord; 2];
     |ep|::mark_normal_exit(@mutable rwords[..], 5u64);

@@ -17,8 +17,7 @@ public trait SparseBitSetTests {
 public data SparseBitSetTestFn = machine(bufs: @mutable SparseBitSetTestBufs) crashes? Trap;
 
 public machine with_sparse_bitset_bufs<const Test: SparseBitSetTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SparseBitSetTestBufs;
     Test(@mutable bufs);
 }
@@ -26,17 +25,17 @@ public machine with_sparse_bitset_bufs<const Test: SparseBitSetTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -45,8 +44,7 @@ public machine test_bitset_builder_sparse_lookup_rank_and_spans(
     bufs: @mutable SparseBitSetTestBufs
 )
     satisfies SparseBitSetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty set queries
     |sb|::sparse_bitset_init(@mutable bufs.set);
     require_true(!|sb|::sparse_bitset_test(@bufs.set, 0u32));
@@ -126,8 +124,7 @@ machine set_builder_dense_range(
 )
     requires idx <= count && count <= 100000u32
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         true -> {
             // Set bit 0 and bit 7 in each word `idx` (word = id >> 6).
@@ -149,8 +146,7 @@ machine set_builder_overflow_reverse(
 )
     requires base_word <= 100000u32 && rem <= 100000u32
     terminates by rem
-    crashes? Trap
-{
+    crashes? Trap {
     transition rem > 0u32 {
         true -> {
             // Insert in reverse order to exercise binary search + shift-right past 128 words.
@@ -169,8 +165,7 @@ public machine test_sparse_bitset_and_builder_slices_beyond_legacy_caps(
     bufs: @mutable SparseBitSetTestBufs
 )
     satisfies SparseBitSetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bhdr: |sb|::BitSetBuilderHeader = |sb|::BitSetBuilderHeader { dense_len: 0u64, overflow_len: 0u64 };
     mutable dense: [u64; 96];
     mutable overflow: [|sb|::SparseWord; 160];

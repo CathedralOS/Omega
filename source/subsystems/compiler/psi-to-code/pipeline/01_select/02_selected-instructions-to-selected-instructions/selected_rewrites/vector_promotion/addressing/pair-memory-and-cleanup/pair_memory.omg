@@ -182,8 +182,7 @@ machine check_window_safe(
         is_load: bool
     ) -> bool
         requires k <= i2 && i2 <= insts.length && i2 <= removed.length
-        terminates by i2 - k
-    {
+        terminates by i2 - k {
         transition k < i2 {
             false -> true,
             true ->
@@ -233,8 +232,7 @@ machine find_pair_partner(
     stride: u32,
     max_off: u32
 ) -> MatchResult
-    requires i1 < insts.length
-{
+    requires i1 < insts.length {
     let remaining: u64 = insts.length - i1;
     let limit: u64 = match remaining > 17u64 {
         true -> i1 + 17u64,
@@ -255,8 +253,7 @@ machine find_pair_partner(
         is_load: bool
     ) -> MatchResult
         requires i2 <= limit
-        terminates by limit - i2
-    {
+        terminates by limit - i2 {
         let none: MatchResult = MatchResult {
             found: false,
             i2: 0u64,
@@ -347,8 +344,7 @@ public machine pair_adjacent_block_instructions(
         paired_count: u64
     ) -> PairOutcome
         requires i1 <= insts.length && paired_count <= i1
-        terminates by insts.length - i1
-    {
+        terminates by insts.length - i1 {
         transition i1 < insts.length && i1 < removed.length {
             false -> PairOutcome { paired_count: paired_count, changed: paired_count > 0u64 },
             true ->
@@ -479,8 +475,7 @@ public machine apply_mem_remaps(
         updated: u64
     ) -> u64
         requires idx <= access_insts.length && updated <= idx
-        terminates by access_insts.length - idx
-    {
+        terminates by access_insts.length - idx {
         transition idx < access_insts.length && idx < access_is_write.length {
             false -> updated,
             true -> {

@@ -23,8 +23,7 @@ public trait MachineCallsTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -32,8 +31,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -46,8 +44,7 @@ public machine call_contexts_and_direct_calls_test(
     bufs: @mutable TestBufs
 )
     satisfies MachineCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let generated: |cc|::CallAcknowledgement = |cc|::call_acknowledgement_generated();
     require_true(generated.origin == |cc|::ORIGIN_COMPILER_GENERATED);
     require_true(generated.suspend_modality == |cc|::MODALITY_MAY);
@@ -118,8 +115,7 @@ public machine cleanup_and_module_invocations_test(
     bufs: @mutable TestBufs
 )
     satisfies MachineCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cleanup: |inv|::CleanupActionSummary = |inv|::CleanupActionSummary {
         kind: |inv|::CLEANUP_INVOKE_OWNED,
         cleanup_machine: 18446744073709551615u64,
@@ -188,8 +184,7 @@ public machine no_normal_invocation_after_operations_test(
     bufs: @mutable TestBufs
 )
     satisfies MachineCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let high: u64 = 4294967297u64;
     bufs.ops[0] = |dc|::CallOperationSummary { kind: |dc|::OP_CALL_UNIT, op_id: high, callee: high, .. };
     bufs.ops[1] = |dc|::CallOperationSummary { kind: |dc|::OP_OTHER, .. };
@@ -254,8 +249,7 @@ public machine boundary_and_external_reach_test(
     bufs: @mutable TestBufs
 )
     satisfies MachineCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let high: u64 = 4294967297u64;
     let operation: |dc|::CallOperationSummary = |dc|::CallOperationSummary {
         op_id: high,
@@ -311,8 +305,7 @@ public machine test_wired_machine_calls_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies MachineCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let direct_owner: |cc|::InvocationOwner = |cc|::InvocationOwner { id: 1u64, action_ordinal: 0u32, kind: |cc|::OWNER_OPERATION };
     let cleanup_owner: |cc|::InvocationOwner = |cc|::InvocationOwner { id: 1u64, action_ordinal: 0u32, kind: |cc|::OWNER_CLEANUP };
     require_true(|ep|::calls_invocation_owner_is_direct(direct_owner));

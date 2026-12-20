@@ -107,8 +107,7 @@ machine admits_roster_loop(
     requires op_end <= operands.length
     requires op_index >= start
     requires op_index <= op_end
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> {
             let total: u64 = op_end - start;
@@ -200,8 +199,7 @@ machine find_call_inst(
     inst_index: u64
 ) -> u64
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> insts.length,
         _ -> {
@@ -220,8 +218,7 @@ machine find_vreg_idx(
     vreg_index: u64
 ) -> u64
     requires vreg_index <= vregs.length
-    terminates by vregs.length - vreg_index
-{
+    terminates by vregs.length - vreg_index {
     transition vreg_index >= vregs.length {
         true -> vregs.length,
         _ -> {
@@ -241,8 +238,7 @@ machine inst_defines_vreg(
 ) -> bool
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> false,
         _ -> {
@@ -265,8 +261,7 @@ machine has_def_between(
     inst_index: u64
 ) -> bool
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> false,
         _ -> {
@@ -326,8 +321,7 @@ machine scan_consumer_dest_views(
 ) -> SingleViewAcc
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> SingleViewAcc {
                 ok: acc.ok && seen_use,
@@ -362,8 +356,7 @@ machine scan_source_views_all(
     acc: SingleViewAcc
 ) -> SingleViewAcc
     requires op_index <= operands.length
-    terminates by operands.length - op_index
-{
+    terminates by operands.length - op_index {
     transition !acc.ok || op_index >= operands.length {
         true -> acc,
         _ -> {
@@ -382,8 +375,7 @@ machine collect_def_fixed_unit_mask(
 ) -> u64
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> mask,
         _ -> {
@@ -416,8 +408,7 @@ machine dest_pinned_overlaps_mask(
 ) -> bool
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> false,
         _ -> {
@@ -440,8 +431,7 @@ machine inst_mentions_vreg(
 ) -> bool
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> false,
         _ -> {
@@ -462,8 +452,7 @@ machine mentioned_after_call_insts(
     inst_index: u64
 ) -> bool
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> false,
         _ -> {
@@ -494,8 +483,7 @@ machine successor_mentions_vreg(
     vreg: u32,
     binding_index: u64
 ) -> bool
-    requires binding_index <= bindings.length
-{
+    requires binding_index <= bindings.length {
     |cr|::successor_mentions(bindings[binding_index..bindings.length], vreg)
 }
 
@@ -720,8 +708,7 @@ machine rewrite_call_operands_loop(
 ) -> u8
     requires op_end <= operands.length
     requires op_index <= op_end
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> CALL_FOLD_OK,
         _ -> {

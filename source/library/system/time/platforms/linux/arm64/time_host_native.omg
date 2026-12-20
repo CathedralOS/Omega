@@ -28,8 +28,7 @@ public LinuxArm64ClockGettime satisfies |linux_time|::LinuxClockGettime {
         clock_id: u32,
         instant: @mutable |linux_time|::LinuxTimeHostInstant
     ) -> i64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         LinuxArm64TimeRead::clock_gettime(clock_id, instant)
     }
 }

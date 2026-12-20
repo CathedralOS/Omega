@@ -48,8 +48,7 @@ machine check_dense_step(
     start: u64
 ) -> bool
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     transition idx == ids.length {
         true -> true,
         false -> {
@@ -96,8 +95,7 @@ machine lower_bound_step(
 ) -> u64
     requires lo <= ids.length
     ensures result <= ids.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -135,8 +133,7 @@ machine upper_bound_step(
 ) -> u64
     requires lo <= ids.length
     ensures result <= ids.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -214,8 +211,7 @@ machine scan_place_needs_step(
     needs_literal: bool
 ) -> PlaceNeeds
     requires idx <= kinds.length
-    terminates by kinds.length - idx
-{
+    terminates by kinds.length - idx {
     transition idx == kinds.length {
         true -> PlaceNeeds {
                 needs_blocks: needs_blocks,

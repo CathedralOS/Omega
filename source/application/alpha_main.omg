@@ -7,7 +7,6 @@ machine entry_start()
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates?
-{
+    terminates? {
     blocks? |alpha_entry|::run();
 }

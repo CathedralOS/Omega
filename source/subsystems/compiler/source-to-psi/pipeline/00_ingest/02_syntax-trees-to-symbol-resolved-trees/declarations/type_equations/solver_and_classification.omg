@@ -186,8 +186,7 @@ public machine defined_through_cycle(
         idx: u64
     ) -> u64
         requires idx <= visited.length
-        terminates by visited.length - idx
-    {
+        terminates by visited.length - idx {
         match idx == visited.length {
             true -> idx,
             false -> {
@@ -208,8 +207,7 @@ public machine defined_through_cycle(
     ) -> PushNeighborsResult
         requires edge_idx <= edges.length && stack_len <= stack.length
         ensures result.next_len <= stack.length
-        terminates by edges.length - edge_idx
-    {
+        terminates by edges.length - edge_idx {
         match edge_idx == edges.length {
             true -> PushNeighborsResult { hit_cycle: false, next_len: stack_len },
             false -> {
@@ -253,8 +251,7 @@ public machine defined_through_cycle(
         budget: u64
     ) -> bool
         requires stack_len <= stack.length
-        terminates by budget
-    {
+        terminates by budget {
         match stack_len == 0u64 {
             true -> false,
             false ->
@@ -321,8 +318,7 @@ machine apply_structural_equation(
     step_budget: u64
 ) -> |tsm|::ConstructResult
     requires params.length <= bindings.length && out_len <= out_types.length
-    ensures result.next_arena_len <= out_types.length
-{
+    ensures result.next_arena_len <= out_types.length {
     let b_idx: u64 = eq.binder_index as u64;
     match b_idx >= params.length {
         true -> |tsm|::ConstructResult {
@@ -435,8 +431,7 @@ machine apply_top_equation(
     step_budget: u64
 ) -> |tsm|::ConstructResult
     requires eq_idx < equations.length && params.length <= bindings.length && out_len <= out_types.length
-    ensures result.next_arena_len <= out_types.length
-{
+    ensures result.next_arena_len <= out_types.length {
     let eq: TypeEquationRow = equations[eq_idx];
     match eq.kind {
         1u32 ->
@@ -574,8 +569,7 @@ public machine solve_type_equations(
     max_rounds: u64,
     step_budget: u64
 ) -> SolveReport
-    requires top_count <= equations.length && top_count <= settled.length && params.length <= bindings.length
-{
+    requires top_count <= equations.length && top_count <= settled.length && params.length <= bindings.length {
     let _c: u64 = init_settled(settled, top_count, 0u64);
     run_rounds(
         top_count,
@@ -606,8 +600,7 @@ public machine solve_type_equations(
         idx: u64
     ) -> u64
         requires idx <= top_count && top_count <= settled.length
-        terminates by top_count - idx
-    {
+        terminates by top_count - idx {
         match idx == top_count {
             true -> idx,
             false -> {
@@ -623,8 +616,7 @@ public machine solve_type_equations(
         idx: u64
     ) -> u64
         requires idx <= param_count && param_count <= bindings.length
-        terminates by param_count - idx
-    {
+        terminates by param_count - idx {
         match idx == param_count {
             true -> param_count,
             false ->
@@ -641,8 +633,7 @@ public machine solve_type_equations(
         idx: u64
     ) -> u64
         requires idx <= top_count && top_count <= settled.length
-        terminates by top_count - idx
-    {
+        terminates by top_count - idx {
         match idx == top_count {
             true -> top_count,
             false ->
@@ -678,8 +669,7 @@ public machine solve_type_equations(
             && params.length <= bindings.length
             && out_len <= out_types.length
         ensures result.next_out_len <= out_types.length
-        terminates by top_count - idx
-    {
+        terminates by top_count - idx {
         match idx == top_count {
             true -> RoundResult {
                     status: SOLVE_OK,
@@ -812,8 +802,7 @@ public machine solve_type_equations(
         step_budget: u64
     ) -> SolveReport
         requires top_count <= equations.length && top_count <= settled.length && params.length <= bindings.length && out_len <= out_types.length
-        terminates by rounds_left
-    {
+        terminates by rounds_left {
         match rounds_left == 0u64 {
             true -> finish_solve(top_count, dep_edges, params, bindings, settled, cycle_visited, cycle_stack, rounds_done, step_budget),
             false -> {
@@ -889,8 +878,7 @@ public machine solve_type_equations(
         rounds_done: u64,
         step_budget: u64
     ) -> SolveReport
-        requires top_count <= settled.length && params.length <= bindings.length
-    {
+        requires top_count <= settled.length && params.length <= bindings.length {
         let unbound: u64 = find_unbound_binder(bindings, params.length, 0u64);
         match unbound < params.length {
             true -> {

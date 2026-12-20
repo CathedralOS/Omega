@@ -8,16 +8,14 @@ public trait AdmitProviderRowsAndReviewTests {
 public data AdmitProviderRowsAndReviewTestFn = machine() crashes? Trap;
 
 public machine run_admit_provider_rows_and_review_test<const Test: AdmitProviderRowsAndReviewTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_direct_compiler_primitive_projection()
     satisfies AdmitProviderRowsAndReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boundaries: [|provider_rows_and_review|::DirectBoundaryRecord; 3] = [
         |provider_rows_and_review|::DirectBoundaryRecord {
             boundary_identifier: 10u64,
@@ -210,8 +207,7 @@ public machine test_direct_compiler_primitive_projection()
 
 public machine test_package_numeric_review_resolution()
     satisfies AdmitProviderRowsAndReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boundaries: [|provider_rows_and_review|::DirectBoundaryRecord; 2] = [
         |provider_rows_and_review|::DirectBoundaryRecord {
             boundary_identifier: 1u64,
@@ -255,8 +251,7 @@ public machine test_package_numeric_review_resolution()
 
 public machine test_provider_execution_input_validation()
     satisfies AdmitProviderRowsAndReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reached_requirements: [|provider_rows_and_review|::ReachedRequirementRecord; 2] = [
         |provider_rows_and_review|::ReachedRequirementRecord {
             boundary_identifier: 101u64,
@@ -380,8 +375,7 @@ public machine test_provider_execution_input_validation()
 
 public machine test_provider_selection_trust_and_review_native_bindings()
     satisfies AdmitProviderRowsAndReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Provider demand trust: host producer trust & exact manifest identity agreement.
     let trust_ok: |provider_rows_and_review|::ProviderDemandTrustCheck = |provider_rows_and_review|::ProviderDemandTrustCheck {
         demand_kind: |provider_rows_and_review|::DEMAND_KIND_TARGET,

@@ -128,8 +128,7 @@ public machine ou_reconstruct_function_seed_with_scratch(
 ) -> |ou_sc|::SeedFunctionSummary
     ensures result.declared_place_count <= declared_places_out.length
     ensures result.entry_claim_count <= entry_claims_out.length
-    ensures result.node_count <= effect_links_out.length
-{
+    ensures result.node_count <= effect_links_out.length {
     |ou_sc|::reconstruct_function_seed_with_scratch(
         machine_id,
         function_parameter_count,

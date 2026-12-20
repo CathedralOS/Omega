@@ -1298,8 +1298,7 @@ public machine mm_loadu_si128(
     source: @[u8],
     offset: u64
 ) -> M128i
-    requires source.length >= 16u64 && offset <= source.length - 16u64
-{
+    requires source.length >= 16u64 && offset <= source.length - 16u64 {
     let slice_array: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
     M128i { bytes: $slice_array }
 }
@@ -1309,8 +1308,7 @@ public machine mm_storeu_si128(
     offset: u64,
     value: @M128i
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64
-{
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
     let slice_array: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     $slice_array = value.bytes;
 }
@@ -1319,8 +1317,7 @@ public machine mm_loadu_ps(
     source: @[f32],
     offset: u64
 ) -> M128
-    requires source.length >= 4u64 && offset <= source.length - 4u64
-{
+    requires source.length >= 4u64 && offset <= source.length - 4u64 {
     let slice_array: @[f32; 4] = @source[offset..(offset + 4u64)] as @[f32; 4];
     M128 { lanes: $slice_array }
 }
@@ -1330,8 +1327,7 @@ public machine mm_storeu_ps(
     offset: u64,
     value: @M128
 )
-    requires destination.length >= 4u64 && offset <= destination.length - 4u64
-{
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
     let slice_array: @mutable [f32; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [f32; 4];
     $slice_array = value.lanes;
 }
@@ -1340,8 +1336,7 @@ public machine mm_loadu_pd(
     source: @[f64],
     offset: u64
 ) -> M128d
-    requires source.length >= 2u64 && offset <= source.length - 2u64
-{
+    requires source.length >= 2u64 && offset <= source.length - 2u64 {
     let slice_array: @[f64; 2] = @source[offset..(offset + 2u64)] as @[f64; 2];
     M128d { lanes: $slice_array }
 }
@@ -1351,8 +1346,7 @@ public machine mm_storeu_pd(
     offset: u64,
     value: @M128d
 )
-    requires destination.length >= 2u64 && offset <= destination.length - 2u64
-{
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64 {
     let slice_array: @mutable [f64; 2] = @mutable destination[offset..(offset + 2u64)] as @mutable [f64; 2];
     $slice_array = value.lanes;
 }
@@ -1374,8 +1368,7 @@ public machine mm256_loadu_si256(
     source: @[u8],
     offset: u64
 ) -> M256i
-    requires source.length >= 32u64 && offset <= source.length - 32u64
-{
+    requires source.length >= 32u64 && offset <= source.length - 32u64 {
     let slice_array: @[u8; 32] = @source[offset..(offset + 32u64)] as @[u8; 32];
     M256i { bytes: $slice_array }
 }
@@ -1385,8 +1378,7 @@ public machine mm256_storeu_si256(
     offset: u64,
     value: @M256i
 )
-    requires destination.length >= 32u64 && offset <= destination.length - 32u64
-{
+    requires destination.length >= 32u64 && offset <= destination.length - 32u64 {
     let slice_array: @mutable [u8; 32] = @mutable destination[offset..(offset + 32u64)] as @mutable [u8; 32];
     $slice_array = value.bytes;
 }
@@ -1395,8 +1387,7 @@ public machine mm256_loadu_ps(
     source: @[f32],
     offset: u64
 ) -> M256
-    requires source.length >= 8u64 && offset <= source.length - 8u64
-{
+    requires source.length >= 8u64 && offset <= source.length - 8u64 {
     let slice_array: @[f32; 8] = @source[offset..(offset + 8u64)] as @[f32; 8];
     M256 { lanes: $slice_array }
 }
@@ -1406,8 +1397,7 @@ public machine mm256_storeu_ps(
     offset: u64,
     value: @M256
 )
-    requires destination.length >= 8u64 && offset <= destination.length - 8u64
-{
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
     let slice_array: @mutable [f32; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [f32; 8];
     $slice_array = value.lanes;
 }
@@ -1416,8 +1406,7 @@ public machine mm256_loadu_pd(
     source: @[f64],
     offset: u64
 ) -> M256d
-    requires source.length >= 4u64 && offset <= source.length - 4u64
-{
+    requires source.length >= 4u64 && offset <= source.length - 4u64 {
     let slice_array: @[f64; 4] = @source[offset..(offset + 4u64)] as @[f64; 4];
     M256d { lanes: $slice_array }
 }
@@ -1427,8 +1416,7 @@ public machine mm256_storeu_pd(
     offset: u64,
     value: @M256d
 )
-    requires destination.length >= 4u64 && offset <= destination.length - 4u64
-{
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
     let slice_array: @mutable [f64; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [f64; 4];
     $slice_array = value.lanes;
 }
@@ -1437,8 +1425,7 @@ public machine mm512_loadu_si512(
     source: @[u8],
     offset: u64
 ) -> M512i
-    requires source.length >= 64u64 && offset <= source.length - 64u64
-{
+    requires source.length >= 64u64 && offset <= source.length - 64u64 {
     let slice_array: @[u8; 64] = @source[offset..(offset + 64u64)] as @[u8; 64];
     M512i { bytes: $slice_array }
 }
@@ -1448,8 +1435,7 @@ public machine mm512_storeu_si512(
     offset: u64,
     value: @M512i
 )
-    requires destination.length >= 64u64 && offset <= destination.length - 64u64
-{
+    requires destination.length >= 64u64 && offset <= destination.length - 64u64 {
     let slice_array: @mutable [u8; 64] = @mutable destination[offset..(offset + 64u64)] as @mutable [u8; 64];
     $slice_array = value.bytes;
 }
@@ -1458,8 +1444,7 @@ public machine mm512_loadu_ps(
     source: @[f32],
     offset: u64
 ) -> M512
-    requires source.length >= 16u64 && offset <= source.length - 16u64
-{
+    requires source.length >= 16u64 && offset <= source.length - 16u64 {
     let slice_array: @[f32; 16] = @source[offset..(offset + 16u64)] as @[f32; 16];
     M512 { lanes: $slice_array }
 }
@@ -1469,8 +1454,7 @@ public machine mm512_storeu_ps(
     offset: u64,
     value: @M512
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64
-{
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
     let slice_array: @mutable [f32; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [f32; 16];
     $slice_array = value.lanes;
 }

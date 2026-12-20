@@ -93,8 +93,7 @@ machine init_constant_track(
         vreg_index: u64
     )
         requires vreg_index <= MAX_REWRITE_VREGS
-        terminates by MAX_REWRITE_VREGS - vreg_index
-    {
+        terminates by MAX_REWRITE_VREGS - vreg_index {
         transition vreg_index < MAX_REWRITE_VREGS {
             true -> {
                 table.clean_bits[vreg_index] = 64u8;
@@ -133,8 +132,7 @@ machine find_mem_match(
         entry_limit: u64
     ) -> MemLookupResult
         requires entry_index <= entry_limit && entry_limit <= MAX_MEM_TRACK_ENTRIES
-        terminates by entry_limit - entry_index
-    {
+        terminates by entry_limit - entry_index {
         transition entry_index < entry_limit {
             false -> MemLookupResult { found: false, val_vreg: 0u64, from_store: false },
             true -> {
@@ -170,8 +168,7 @@ machine invalidate_mem_for_vreg(
         entry_limit: u64
     )
         requires entry_index <= entry_limit && entry_limit <= MAX_MEM_TRACK_ENTRIES
-        terminates by entry_limit - entry_index
-    {
+        terminates by entry_limit - entry_index {
         transition entry_index < entry_limit {
             false -> {},
             true -> {
@@ -217,8 +214,7 @@ machine invalidate_imm_defs_for_vreg(
         dirty_limit: u64
     )
         requires dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
-        terminates by dirty_limit - dirty_cursor
-    {
+        terminates by dirty_limit - dirty_cursor {
         transition dirty_cursor < dirty_limit {
             false -> {},
             true -> {
@@ -1219,8 +1215,7 @@ machine find_lvn_match(
         entry_limit: u64
     ) -> LvnLookupResult
         requires entry_index <= entry_limit && entry_limit <= MAX_REWRITE_VREGS
-        terminates by entry_limit - entry_index
-    {
+        terminates by entry_limit - entry_index {
         transition entry_index >= entry_limit {
             true -> LvnLookupResult { found: false, dst_vreg: 0u64 },
             false -> {
@@ -1253,8 +1248,7 @@ machine invalidate_lvn_for_vreg(
         entry_limit: u64
     )
         requires entry_index <= entry_limit && entry_limit <= MAX_REWRITE_VREGS
-        terminates by entry_limit - entry_index
-    {
+        terminates by entry_limit - entry_index {
         transition entry_index >= entry_limit {
             true -> {},
             false -> {
@@ -1313,8 +1307,7 @@ machine invalidate_copy_aliases_of(
         dirty_limit: u64
     )
         requires dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
-        terminates by dirty_limit - dirty_cursor
-    {
+        terminates by dirty_limit - dirty_cursor {
         transition dirty_cursor < dirty_limit {
             false -> {},
             true -> {
@@ -1374,8 +1367,7 @@ machine power_of_two_shift(
         bit_index: u8
     ) -> u8
         requires bit_index <= 64u8
-        terminates by 64u8 - bit_index
-    {
+        terminates by 64u8 - bit_index {
         transition bit_index < 64u8 {
             false -> 255u8,
             true ->
@@ -1564,8 +1556,7 @@ machine eval_scalar_bit_op(
         remaining: u64,
         acc: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || (word & SIGN_BIT_U64) != 0u64 {
             true -> acc,
             false -> count_clz(word <<% 1u64, remaining - 1u64, acc +% 1u64)
@@ -1577,8 +1568,7 @@ machine eval_scalar_bit_op(
         remaining: u64,
         acc: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || (word & 1u64) != 0u64 {
             true -> acc,
             false -> count_ctz(word >> 1u64, remaining - 1u64, acc +% 1u64)
@@ -1920,8 +1910,7 @@ machine clear_constant_track(
         dirty_limit: u64
     )
         requires dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
-        terminates by dirty_limit - dirty_cursor
-    {
+        terminates by dirty_limit - dirty_cursor {
         transition dirty_cursor < dirty_limit {
             true -> {
                 let vreg_index: u64 = table.dirty_vregs[dirty_cursor];
@@ -2120,8 +2109,7 @@ machine cancel_double_not_cmp_rr_at(
     constants: @ConstantTrackTable,
     folded_in_step0: bool
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
     let lhs_vreg: u64 = cand.source_left_vreg;
     let rhs_vreg: u64 = cand.source_right_vreg;
@@ -2212,8 +2200,7 @@ machine fuse_aarch64_shifted_alu_arm(
     requires shift_tag >= 1u8
     requires shift_tag <= 4u8
     requires alu_aux >= 1u8
-    requires alu_aux <= 5u8
-{
+    requires alu_aux <= 5u8 {
     let inner_vreg: u64 = constants.imm_def_src[shifted_vreg];
     let shift_amt: u8 = constants.imm_def_shift[shifted_vreg] & 63u8;
     let ext_opt: u8 = match (alu_aux == 1u8 || alu_aux == 2u8) && shift_tag == 1u8 && shift_amt <= 4u8 {
@@ -2245,8 +2232,7 @@ machine fuse_aarch64_extended_add_sub_at(
     cursor: u64,
     constants: @ConstantTrackTable
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
     let is_add: bool = cand.opcode == |selected_ir|::SEL_OP_ADD_RR;
     let is_sub: bool = cand.opcode == |selected_ir|::SEL_OP_SUB_RR;
@@ -2343,8 +2329,7 @@ machine fuse_aarch64_cmp_rr_at(
     cursor: u64,
     constants: @ConstantTrackTable
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
     let rhs_vreg: u64 = cand.source_right_vreg;
     match cand.opcode == |selected_ir|::SEL_OP_CMP_RR && cand.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && rhs_vreg < MAX_REWRITE_VREGS
@@ -2454,8 +2439,7 @@ machine fuse_aarch64_test_rr_at(
     cursor: u64,
     constants: @ConstantTrackTable
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
     match cand.opcode == |selected_ir|::SEL_OP_TEST_RR && cand.auxiliary_kind == |selected_ir|::SEL_TEST_RR_PLAIN {
         false -> {},
@@ -2526,8 +2510,7 @@ machine fuse_aarch64_csel_at(
     cursor: u64,
     constants: @ConstantTrackTable
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let csel_lhs: u64 = program.instructions[cursor].source_left_vreg;
     let csel_rhs: u64 = program.instructions[cursor].source_right_vreg;
     let rhs_const_var: u8 = classify_csel_const_variant(csel_rhs, constants);
@@ -2573,8 +2556,7 @@ machine rewrite_call_arguments(
     i: u64
 )
     requires i <= arguments.length
-    terminates by arguments.length - i
-{
+    terminates by arguments.length - i {
     transition i < arguments.length {
         true -> {
             let original: u64 = arguments[i];
@@ -2591,8 +2573,7 @@ machine rewrite_store_mem_inst(
     cursor: u64,
     constants: @mutable ConstantTrackTable
 ) -> u32
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let mem_width: u8 = program.instructions[cursor].memory_width_bytes;
     let scale: u32 = match mem_width >= 1u8 {
         true -> mem_width as u32,
@@ -2706,8 +2687,7 @@ machine rewrite_block_instructions_loop(
     constants: @mutable ConstantTrackTable
 ) -> u32
     requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by block_end - cursor
-{
+    terminates by block_end - cursor {
     transition cursor < block_end {
         false -> |selected_ir|::REWRITE_OK,
         true -> {
@@ -4116,8 +4096,7 @@ machine compact_block_nops(
     block_end: u64
 ) -> u64
     requires write_cursor <= read_cursor && read_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by block_end - read_cursor
-{
+    terminates by block_end - read_cursor {
     transition read_cursor < block_end {
         false -> write_cursor,
         true ->
@@ -4141,8 +4120,7 @@ machine drop_trailing_compare_if_present(
     block_cursor: u64,
     start_pos: u64
 )
-    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let cur_len: u64 = program.blocks[block_cursor].instructions_len;
     transition cur_len > 0u64 && cur_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
         false -> {},
@@ -4225,8 +4203,7 @@ machine prev_flag_writer_is_cmp(
     remaining_len: u64
 ) -> bool
     requires start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && remaining_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos
-    terminates by remaining_len
-{
+    terminates by remaining_len {
     transition remaining_len == 0u64 {
         true -> false,
         false -> {
@@ -4246,8 +4223,7 @@ machine try_fuse_trailing_cmp_mat_bool_branch(
     block_cursor: u64,
     start_pos: u64
 ) -> bool
-    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
     let cur_len: u64 = program.blocks[block_cursor].instructions_len;
     let eligible_term: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64 || term.branch_condition_kind == 3u64);
@@ -4290,8 +4266,7 @@ machine rewrite_blocks_loop(
     constants: @mutable ConstantTrackTable
 ) -> u32
     requires block_cursor <= block_limit && block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by block_limit - block_cursor
-{
+    terminates by block_limit - block_cursor {
     transition block_cursor < block_limit {
         false -> |selected_ir|::REWRITE_OK,
         true -> {
@@ -4474,8 +4449,7 @@ machine clear_vreg_uses(
         slot_index: u64
     )
         requires slot_index <= MAX_REWRITE_VREGS
-        terminates by MAX_REWRITE_VREGS - slot_index
-    {
+        terminates by MAX_REWRITE_VREGS - slot_index {
         transition slot_index < MAX_REWRITE_VREGS {
             false -> {},
             true -> {
@@ -4527,8 +4501,7 @@ machine mark_call_arguments(
     i: u64
 )
     requires i <= arguments.length
-    terminates by arguments.length - i
-{
+    terminates by arguments.length - i {
     transition i < arguments.length {
         true -> {
             let argument: u64 = arguments[i];
@@ -4553,8 +4526,7 @@ machine mark_block_instructions_uses(
     uses: @mutable VregUseTable
 )
     requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by block_end - cursor
-{
+    terminates by block_end - cursor {
     transition cursor < block_end {
         false -> {},
         true -> {
@@ -4598,8 +4570,7 @@ machine mark_range_vreg_uses(
     uses: @mutable VregUseTable
 )
     requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by block_end - block_cursor
-{
+    terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         false -> {},
         true -> {
@@ -4642,8 +4613,7 @@ machine sweep_block_dead_pure_ops(
     changed_so_far: bool
 ) -> bool
     requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by block_end - cursor
-{
+    terminates by block_end - cursor {
     transition cursor < block_end {
         false -> changed_so_far,
         true -> {
@@ -4670,8 +4640,7 @@ machine sweep_range_dead_pure_ops(
     changed_so_far: bool
 ) -> bool
     requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by block_end - block_cursor
-{
+    terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         false -> changed_so_far,
         true -> {
@@ -4709,8 +4678,7 @@ machine run_dce_passes_on_range(
     uses: @mutable VregUseTable
 )
     requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by remaining_passes
-{
+    terminates by remaining_passes {
     transition remaining_passes > 0u64 {
         false -> {},
         true -> {
@@ -4736,8 +4704,7 @@ machine call_reads(
     i: u64
 ) -> bool
     requires i <= arguments.length
-    terminates by arguments.length - i
-{
+    terminates by arguments.length - i {
     transition {
         i >= arguments.length -> false,
         arguments[i] == wanted -> true,
@@ -4752,8 +4719,7 @@ machine block_insts_read_vreg(
     target_vreg: u64
 ) -> bool
     requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by block_end - cursor
-{
+    terminates by block_end - cursor {
     transition cursor < block_end {
         false -> false,
         true -> {
@@ -4783,8 +4749,7 @@ machine range_has_other_vreg_use(
     target_vreg: u64
 ) -> bool
     requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by block_end - block_cursor
-{
+    terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         false -> false,
         true -> {
@@ -4931,8 +4896,7 @@ machine fold_trailing_eq_cmp_branch_in_block(
     block_cursor: u64,
     block_end: u64
 )
-    requires range_start <= block_cursor && block_cursor < block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires range_start <= block_cursor && block_cursor < block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
     let eq_term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
     let eq_block: |selected_ir|::SelectedBlockEntry = program.blocks[block_cursor];
     let eq_start: u64 = eq_block.instructions_start;
@@ -4984,8 +4948,7 @@ machine fuse_trailing_and_branches_in_range(
     block_end: u64
 )
     requires range_start <= block_cursor && block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by block_end - block_cursor
-{
+    terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         false -> {},
         true -> {
@@ -5045,8 +5008,7 @@ machine dce_functions_loop(
     uses: @mutable VregUseTable
 )
     requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by func_limit - func_cursor
-{
+    terminates by func_limit - func_cursor {
     transition func_cursor < func_limit {
         false -> {},
         true -> {
@@ -5100,8 +5062,7 @@ machine find_block_slot_by_id(
     block_end: u64,
     wanted_id: u64
 ) -> u64
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
     // Admitted IDs are one-based program slots. Recheck the row because
     // standalone rewrites may receive sparse or reordered blocks.
     transition wanted_id > block_start && wanted_id > 0 && wanted_id <= block_end && wanted_id <= program.blocks.length && program.blocks[wanted_id - 1].block_id == wanted_id {
@@ -5116,8 +5077,7 @@ machine find_block_slot_by_id(
         target_id: u64
     ) -> u64
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by limit - cursor
-    {
+        terminates by limit - cursor {
         transition cursor < limit {
             false -> |selected_ir|::MAX_SELECTED_BLOCKS,
             true ->
@@ -5144,8 +5104,7 @@ machine collect_successors(
     cursor: u64
 ) -> bool
     requires start <= cursor && cursor <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor < end {
         false -> true,
         true -> {
@@ -5178,8 +5137,7 @@ machine collect_successors(
         id: u64,
         offset: u64
     ) -> bool
-        requires start <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    {
+        requires start <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS {
         let slot: u64 = find_block_slot_by_id(program, start, end, id);
         transition slot >= start && slot < end && offset < graph.targets.length {
             false -> false,
@@ -5190,14 +5148,14 @@ machine collect_successors(
         }
     }
 }
+
 machine prune_unreachable_blocks_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_start: u64,
     block_end: u64,
     entry_block_id: u64
 ) -> bool
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
     let count: u64 = block_end - block_start;
     let entry: u64 = find_block_slot_by_id(program, block_start, block_end, entry_block_id);
     mutable graph: Successors;
@@ -5235,8 +5193,7 @@ machine prune_unreachable_blocks_in_range(
             && cursor <= range_end
             && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
             && reachable.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by range_end - cursor
-    {
+        terminates by range_end - cursor {
         transition cursor < range_end {
             false -> {},
             true -> {
@@ -5272,8 +5229,7 @@ machine prune_unreachable_blocks_all(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_limit: u64
 ) -> bool
-    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
     let func_count: u64 = program.function_count;
     let has_function_spans: bool = func_count > 0u64 && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && program.functions[0u64].blocks_len > 0u64;
     transition has_function_spans && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS {
@@ -5296,8 +5252,7 @@ machine prune_unreachable_blocks_all(
         limit: u64
     ) -> bool
         requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by func_limit - func_cursor
-    {
+        terminates by func_limit - func_cursor {
         transition func_cursor < func_limit {
             false -> true,
             true -> {
@@ -5325,8 +5280,7 @@ machine resolve_jump_target_in_range(
     remaining_hops: u64
 ) -> u64
     requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by remaining_hops
-{
+    terminates by remaining_hops {
     transition remaining_hops == 0u64 {
         true -> target_block_id,
         false -> {
@@ -5352,8 +5306,7 @@ machine thread_empty_jump_trampolines_in_range(
     block_start: u64,
     block_end: u64
 )
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
     thread_loop(program, block_start, block_start, block_end);
 
     machine thread_loop(
@@ -5363,8 +5316,7 @@ machine thread_empty_jump_trampolines_in_range(
         range_end: u64
     )
         requires range_start <= block_cursor && block_cursor <= range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by range_end - block_cursor
-    {
+        terminates by range_end - block_cursor {
         transition block_cursor < range_end {
             false -> {},
             true -> {
@@ -5436,8 +5388,7 @@ machine thread_empty_jump_trampolines_all(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_limit: u64
 )
-    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
     let func_count: u64 = program.function_count;
     let has_function_spans: bool = func_count > 0u64 && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && program.functions[0u64].blocks_len > 0u64;
     transition has_function_spans && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS {
@@ -5452,8 +5403,7 @@ machine thread_empty_jump_trampolines_all(
         limit: u64
     )
         requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by func_limit - func_cursor
-    {
+        terminates by func_limit - func_cursor {
         transition func_cursor < func_limit {
             false -> {},
             true -> {
@@ -5477,8 +5427,7 @@ machine max_vreg_in_block_range(
     block_start: u64,
     block_end: u64
 ) -> u64
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
     scan_blocks(program, block_start, block_end, 0u64)
 
     machine max_u64(
@@ -5498,8 +5447,7 @@ machine max_vreg_in_block_range(
         acc: u64
     ) -> u64
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        terminates by limit - cursor
-    {
+        terminates by limit - cursor {
         transition cursor < limit {
             false -> acc,
             true -> {
@@ -5520,8 +5468,7 @@ machine max_vreg_in_block_range(
         acc: u64
     ) -> u64
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by limit - cursor
-    {
+        terminates by limit - cursor {
         transition cursor < limit {
             false -> acc,
             true -> {
@@ -5545,8 +5492,7 @@ machine insert_instruction_at_block_end(
     insert_pos: u64,
     new_inst: |selected_ir|::SelectedInstructionEntry
 ) -> bool
-    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS {
     let total_insts: u64 = program.instruction_count;
     let total_blocks: u64 = program.block_count;
     transition total_insts < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && insert_pos <= total_insts && total_blocks <= |selected_ir|::MAX_SELECTED_BLOCKS {
@@ -5567,8 +5513,7 @@ machine insert_instruction_at_block_end(
         stop_pos: u64
     )
         requires stop_pos <= dst_idx && dst_idx < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        terminates by dst_idx - stop_pos
-    {
+        terminates by dst_idx - stop_pos {
         transition dst_idx > stop_pos {
             false -> {},
             true -> {
@@ -5586,8 +5531,7 @@ machine insert_instruction_at_block_end(
         pos: u64
     )
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by limit - cursor
-    {
+        terminates by limit - cursor {
         transition cursor < limit {
             false -> {},
             true -> {
@@ -5706,8 +5650,7 @@ machine try_if_convert_arm64_unary_return_diamond(
 )
     requires range_start <= block_cursor && block_cursor < range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
     requires taken_slot < |selected_ir|::MAX_SELECTED_BLOCKS
-    requires fall_slot < |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires fall_slot < |selected_ir|::MAX_SELECTED_BLOCKS {
     let term: |selected_ir|::SelectedTerminatorEntry = target.terminators[block_cursor];
     let taken_blk: |selected_ir|::SelectedBlockEntry = target.blocks[taken_slot];
     let fall_blk: |selected_ir|::SelectedBlockEntry = target.blocks[fall_slot];
@@ -5834,8 +5777,7 @@ machine if_convert_return_branches_in_range(
     block_start: u64,
     block_end: u64
 )
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
     convert_loop(program, block_start, block_start, block_end);
 
     machine try_if_convert_block(
@@ -5844,8 +5786,7 @@ machine if_convert_return_branches_in_range(
         block_cursor: u64,
         range_end: u64
     )
-        requires range_start <= block_cursor && block_cursor < range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    {
+        requires range_start <= block_cursor && block_cursor < range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
         let term: |selected_ir|::SelectedTerminatorEntry = target.terminators[block_cursor];
         let is_fused_cmp: bool = term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && term.branch_condition_kind >= 2u64 && term.branch_condition_kind <= 11u64;
         let is_cond_branch: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64 || term.branch_condition_kind == 3u64);
@@ -6108,8 +6049,7 @@ machine if_convert_return_branches_in_range(
         range_end: u64
     )
         requires range_start <= block_cursor && block_cursor <= range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by range_end - block_cursor
-    {
+        terminates by range_end - block_cursor {
         transition block_cursor < range_end {
             false -> {},
             true -> {
@@ -6124,8 +6064,7 @@ machine if_convert_return_branches_all(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_limit: u64
 )
-    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-{
+    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
     let func_count: u64 = program.function_count;
     let has_function_spans: bool = func_count > 0u64 && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && program.functions[0u64].blocks_len > 0u64;
     transition has_function_spans && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS {
@@ -6140,8 +6079,7 @@ machine if_convert_return_branches_all(
         limit: u64
     )
         requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by func_limit - func_cursor
-    {
+        terminates by func_limit - func_cursor {
         transition func_cursor < func_limit {
             false -> {},
             true -> {
@@ -6202,8 +6140,7 @@ machine finish_rewrite(
         writers: u64
     ) -> u64
         requires writers <= index && index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length {
             false -> writers,
             true -> {

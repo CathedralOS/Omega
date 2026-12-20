@@ -351,8 +351,7 @@ public machine stage07_choose_provider_supply(
     supplies: @[|s7_ps_res|::ProviderSupplyEntry],
     supply_count: u64
 ) -> |s7_ps_res|::SupplyChoiceOutcome
-    requires supply_count <= supplies.length
-{
+    requires supply_count <= supplies.length {
     |s7_ps_entry|::choose_supply(supplies, supply_count)
 }
 

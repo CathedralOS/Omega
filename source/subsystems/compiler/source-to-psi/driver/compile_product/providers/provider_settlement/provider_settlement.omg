@@ -56,8 +56,7 @@ machine valid_selections(
 ) -> bool
     reaches none
     requires index <= selections.length
-    terminates by selections.length - index
-{
+    terminates by selections.length - index {
     transition index < selections.length {
         false -> true,
         true -> {
@@ -82,8 +81,7 @@ machine selection_applies_to_target(
     selection: ProviderSelectionDescriptor,
     target_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     selection.target_id == 0 || selection.target_id == target_id
 }
 
@@ -94,8 +92,7 @@ machine selection_covers_slot(
     slot_id: u64,
     requirements: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match selection.subject_kind == SUBJECT_OPERATOR_FAMILY {
         false -> selection.primary_slot_id == slot_id,
         true -> has_member(selection.members, slot_id, requirements)
@@ -107,8 +104,7 @@ machine has_member(
     requirement: u64,
     requirements: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match members.start < members.end && members.end <= requirements.length {
         true -> contains (requirements[members.start..members.end], requirement, 0),
         false -> false
@@ -120,8 +116,7 @@ machine has_member(
         index: u64
     ) -> bool
         requires index <= slots.length
-        terminates by slots.length - index
-    {
+        terminates by slots.length - index {
         transition index < slots.length {
             false -> false,
             true ->
@@ -144,8 +139,7 @@ machine slot_is_outranked(
     native: @[NativeSupplySlot],
     defaults: @[ProviderSelectionDescriptor]
 ) -> bool
-    reaches none
-{
+    reaches none {
     covered(target_id, slot_id, requirements, build, build.length, 0) || supplied(target_id, slot_id, native, 0) || covered(
         target_id,
         slot_id,
@@ -164,8 +158,7 @@ machine slot_is_outranked(
         index: u64
     ) -> bool
         requires index <= selections.length
-        terminates by selections.length - index
-    {
+        terminates by selections.length - index {
         transition index < selections.length {
             false -> false,
             true -> {
@@ -185,8 +178,7 @@ machine slot_is_outranked(
         index: u64
     ) -> bool
         requires index <= native.length
-        terminates by native.length - index
-    {
+        terminates by native.length - index {
         transition index < native.length {
             false -> false,
             true ->
@@ -215,8 +207,7 @@ public machine predict_target_default_layouts(
 ) -> PredictedDefaultLayoutSet
     reaches none
     requires target_id > 0
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     match defaults.length <= selected.length {
         false -> PredictedDefaultLayoutSet { .. },
         true ->
@@ -273,8 +264,7 @@ public machine predict_target_default_layouts(
         remaining: u64
     )
         requires remaining <= selected.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             false -> {},
             true -> {
@@ -299,8 +289,7 @@ public machine predict_target_default_layouts(
     ) -> PredictedDefaultLayoutSet
         requires index <= reached.length, defaults.length <= selected.length, chosen.count <= output.length
         ensures result.count <= output.length
-        terminates by reached.length - index
-    {
+        terminates by reached.length - index {
         transition index < reached.length && chosen.status in PredictionStatus::Complete {
             false -> chosen,
             true -> {
@@ -335,8 +324,7 @@ public machine predict_target_default_layouts(
         output: @mutable [ChosenDefaultLayoutRow]
     ) -> PredictedDefaultLayoutSet
         requires defaults.length <= selected.length, chosen.count <= output.length
-        ensures result.count <= output.length
-    {
+        ensures result.count <= output.length {
         match body.start <= body.end && body.end <= requirements.length {
             true ->
                 visit_requirements(
@@ -370,8 +358,7 @@ public machine predict_target_default_layouts(
     ) -> PredictedDefaultLayoutSet
         requires index <= build.length, defaults.length <= selected.length, chosen.count <= output.length
         ensures result.count <= output.length
-        terminates by build.length - index
-    {
+        terminates by build.length - index {
         transition index < build.length && chosen.status in PredictionStatus::Complete {
             false -> chosen,
             true -> {
@@ -399,8 +386,7 @@ public machine predict_target_default_layouts(
     ) -> PredictedDefaultLayoutSet
         requires index <= output.length, defaults.length <= selected.length, chosen.count <= output.length
         ensures result.count <= output.length
-        terminates by output.length - index
-    {
+        terminates by output.length - index {
         transition index < chosen.count && chosen.status in PredictionStatus::Complete {
             false -> chosen,
             true -> {
@@ -442,8 +428,7 @@ public machine predict_target_default_layouts(
     ) -> PredictedDefaultLayoutSet
         requires index <= defaults.length, defaults.length <= selected.length, chosen.count <= output.length
         ensures result.count <= output.length
-        terminates by defaults.length - index
-    {
+        terminates by defaults.length - index {
         transition index < defaults.length && requirement != 0 {
             false -> chosen,
             true -> {
@@ -501,8 +486,7 @@ public machine layout_row_less(
     left: ChosenDefaultLayoutRow,
     right: ChosenDefaultLayoutRow
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.target_order_rank != right.target_order_rank {
         true -> left.target_order_rank < right.target_order_rank,
         false -> left.declaration_order_rank < right.declaration_order_rank
@@ -514,8 +498,7 @@ public machine sort_chosen_default_layouts(
     count: u64
 )
     reaches none
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -531,8 +514,7 @@ public machine sort_chosen_default_layouts(
     )
         reaches none
         requires root_index < heap_size, heap_size <= rows.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -569,8 +551,7 @@ public machine sort_chosen_default_layouts(
     )
         reaches none
         requires cursor <= heap_count, heap_count <= rows.length
-        terminates by cursor
-    {
+        terminates by cursor {
         transition cursor > 0u64 {
             true -> {
                 let next_root: u64 = cursor - 1u64;
@@ -587,8 +568,7 @@ public machine sort_chosen_default_layouts(
     )
         reaches none
         requires remaining <= rows.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 1u64 {
             true -> {
                 let last_index: u64 = remaining - 1u64;
@@ -612,8 +592,7 @@ public machine confirm_lowered_prediction(
     unprepared_count: u64,
     new_supply_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !has_closure {
         true ->
             match was_predicted {
@@ -648,8 +627,7 @@ public machine confirm_lowered_prediction(
     ) -> bool
         reaches none
         requires scan_index <= haystack.length
-        terminates by haystack.length - scan_index
-    {
+        terminates by haystack.length - scan_index {
         match scan_index == haystack.length {
             true -> false,
             false -> {
@@ -669,8 +647,7 @@ public machine confirm_lowered_prediction(
     ) -> bool
         reaches none
         requires prepared_index <= prepared_layouts.length
-        terminates by prepared_layouts.length - prepared_index
-    {
+        terminates by prepared_layouts.length - prepared_index {
         match prepared_index == prepared_layouts.length {
             true -> true,
             false ->

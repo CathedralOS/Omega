@@ -84,8 +84,7 @@ machine copy_bytes(
     i: u64
 )
     requires i <= src.length && base <= dst.length && src.length <= dst.length - base
-    terminates by src.length - i
-{
+    terminates by src.length - i {
     transition i < src.length {
         true -> {
             dst[base + i] = src[i];
@@ -145,8 +144,7 @@ public machine loaded_sources_find_by_id(
         target: u32
     ) -> u64
         requires i <= n && n <= SOURCE_FILES_MAX_ITEMS
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match s.items[i].source_id == target {
@@ -182,8 +180,7 @@ public machine loaded_sources_text_matches(
         i: u64
     ) -> bool
         requires i <= expected.length && base <= buf.length && expected.length <= buf.length - base
-        terminates by expected.length - i
-    {
+        terminates by expected.length - i {
         transition i < expected.length {
             true ->
                 match buf[base + i] == expected[i] {

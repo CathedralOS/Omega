@@ -6,8 +6,8 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 const PARSE: &str = "usage: omega source parse [--] <file>";
-const FORMAT: &str = "usage: omega source format [--check] [--] <path>...";
-const SOURCE: &str = "usage: omega source parse [--] <file>\n       omega source format [--check] [--] <path>...\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>";
+const FORMAT: &str = "usage: omega source format [--check] (--stdin | [--] <path>...)";
+const SOURCE: &str = "usage: omega source parse [--] <file>\n       omega source format [--check] (--stdin | [--] <path>...)\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>";
 const REWRITE: &str = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\nRegistered rules:\n  redundant-call-markers - remove redundant suspends/blocks call-site acknowledgements\n  redundant-terminates - remove unnecessary terminates? clauses on private terminating machines\n  redundant-effect-clauses - remove unnecessary crashes?/blocks?/suspends? clauses on private machines\n  redundant-invokes - remove unnecessary invokes clauses on private machines";
 
 pub(super) fn parse(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
@@ -263,6 +263,7 @@ fn format_files(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
         exit: 2,
     };
     let mut check = false;
+    let mut stdin = false;
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut saw_double_dash = false;
 
@@ -278,7 +279,7 @@ fn format_files(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                     continue;
                 }
                 Some("--help" | "-h") => {
-                    if check || !paths.is_empty() || arguments.next_argument().is_some() {
+                    if check || stdin || !paths.is_empty() || arguments.next_argument().is_some() {
                         return Err(usage());
                     }
                     return Ok(Invocation::Help(FORMAT));
@@ -290,6 +291,13 @@ fn format_files(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                     check = true;
                     continue;
                 }
+                Some("--stdin") => {
+                    if stdin {
+                        return Err(usage());
+                    }
+                    stdin = true;
+                    continue;
+                }
                 Some(text) if text.starts_with('-') => return Err(usage()),
                 None if arg.as_encoded_bytes().starts_with(b"-") => return Err(usage()),
                 _ => {}
@@ -298,8 +306,16 @@ fn format_files(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
         paths.push(arg.into());
     }
 
-    if paths.is_empty() {
+    if stdin {
+        if !paths.is_empty() {
+            return Err(usage());
+        }
+    } else if paths.is_empty() {
         return Err(usage());
     }
-    Ok(Invocation::FormatSource { paths, check })
+    Ok(Invocation::FormatSource {
+        paths,
+        check,
+        stdin,
+    })
 }

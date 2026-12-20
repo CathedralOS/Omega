@@ -191,8 +191,7 @@ public machine check_worker_protocols_slice(
         i: u64
     ) -> bool
         requires i <= events.length
-        terminates by events.length - i
-    {
+        terminates by events.length - i {
         match i < events.length {
             false -> true,
             true ->
@@ -209,8 +208,7 @@ public machine check_worker_protocols_slice(
         idx: u64
     )
         requires count <= dst.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 dst[idx] = 0u8;
@@ -226,8 +224,7 @@ public machine check_worker_protocols_slice(
         idx: u64
     )
         requires count <= dst.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 dst[idx] = false;
@@ -243,8 +240,7 @@ public machine check_worker_protocols_slice(
         idx: u64
     )
         requires count <= dst.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 dst[idx] = 0u64;
@@ -264,8 +260,7 @@ public machine check_worker_protocols_slice(
         requires signal_count <= signals.length
         requires index <= signal_count
         ensures result <= signal_count
-        terminates by signal_count - index
-    {
+        terminates by signal_count - index {
         transition index < signal_count {
             false -> 0u64,
             true ->
@@ -285,8 +280,7 @@ public machine check_worker_protocols_slice(
         requires lock_count <= locks.length
         requires index <= lock_count
         ensures result <= lock_count
-        terminates by lock_count - index
-    {
+        terminates by lock_count - index {
         transition index < lock_count {
             false -> 0u64,
             true ->
@@ -308,8 +302,7 @@ public machine check_worker_protocols_slice(
         requires event_index <= events.length
         requires signal_count <= signals.length
         requires lock_count <= locks.length
-        terminates by events.length - event_index
-    {
+        terminates by events.length - event_index {
         transition event_index < events.length {
             false -> CollectResult { ok: true, signal_count: signal_count, lock_count: lock_count },
             true -> {
@@ -383,8 +376,7 @@ public machine check_worker_protocols_slice(
     ) -> u64
         requires index <= initial_stores.length
         ensures result <= initial_stores.length
-        terminates by initial_stores.length - index
-    {
+        terminates by initial_stores.length - index {
         transition index < initial_stores.length {
             false -> 0u64,
             true ->
@@ -404,8 +396,7 @@ public machine check_worker_protocols_slice(
         initialized: bool
     ) -> bool
         requires event_index <= events.length
-        terminates by events.length - event_index
-    {
+        terminates by events.length - event_index {
         transition event_index < events.length {
             false -> false,
             true -> {
@@ -434,8 +425,7 @@ public machine check_worker_protocols_slice(
         w: u64
     ) -> bool
         requires w <= worker_count
-        terminates by worker_count - w
-    {
+        terminates by worker_count - w {
         transition w < worker_count {
             false -> false,
             true ->
@@ -453,8 +443,7 @@ public machine check_worker_protocols_slice(
         ei: u64
     ) -> bool
         requires ei <= events.length
-        terminates by events.length - ei
-    {
+        terminates by events.length - ei {
         transition ei < events.length {
             false -> false,
             true -> {
@@ -479,8 +468,7 @@ public machine check_worker_protocols_slice(
     ) -> u8
         requires lock_count <= locks.length
         requires lock_index <= lock_count
-        terminates by lock_count - lock_index
-    {
+        terminates by lock_count - lock_index {
         transition lock_index < lock_count {
             false -> PROTO_OK,
             true -> {
@@ -516,8 +504,7 @@ public machine check_worker_protocols_slice(
         requires signal_count <= signals.length
         requires signal_count <= signal_flags.length
         requires signal_index <= signal_count
-        terminates by signal_count - signal_index
-    {
+        terminates by signal_count - signal_index {
         transition signal_index < signal_count {
             false -> {},
             true -> {
@@ -547,8 +534,7 @@ public machine check_worker_protocols_slice(
         requires signal_count <= signals.length
         requires signal_count <= signal_flags.length
         requires ei <= events.length
-        terminates by events.length - ei
-    {
+        terminates by events.length - ei {
         transition ei < events.length {
             false -> {},
             true -> {
@@ -568,8 +554,7 @@ public machine check_worker_protocols_slice(
         requires signal_count <= signals.length
         requires signal_count <= signal_flags.length
         requires signal_index <= signal_count
-        terminates by signal_count - signal_index
-    {
+        terminates by signal_count - signal_index {
         transition signal_index < signal_count {
             false -> {},
             true -> {
@@ -601,8 +586,7 @@ public machine check_worker_protocols_slice(
         signal_index: u64
     )
         requires signal_count <= signal_flags.length && signal_index <= signal_count
-        terminates by signal_count - signal_index
-    {
+        terminates by signal_count - signal_index {
         transition signal_index < signal_count {
             false -> {},
             true -> {
@@ -624,8 +608,7 @@ public machine check_worker_protocols_slice(
         lock_index: u64
     )
         requires lock_count <= lock_owner.length && lock_count <= blocked_locks.length && lock_index <= lock_count
-        terminates by lock_count - lock_index
-    {
+        terminates by lock_count - lock_index {
         transition lock_index < lock_count {
             false -> {},
             true -> {
@@ -648,8 +631,7 @@ public machine check_worker_protocols_slice(
         requires signal_count <= signals.length
         requires signal_count <= signal_flags.length
         requires signal_index <= signal_count
-        terminates by signal_count - signal_index
-    {
+        terminates by signal_count - signal_index {
         transition signal_index < signal_count {
             false -> {},
             true -> {
@@ -678,8 +660,7 @@ public machine check_worker_protocols_slice(
         requires lock_count <= locks.length
         requires lock_count <= lock_owner.length
         requires lock_index <= lock_count
-        terminates by lock_count - lock_index
-    {
+        terminates by lock_count - lock_index {
         transition lock_index < lock_count {
             false -> {},
             true -> {
@@ -712,8 +693,7 @@ public machine check_worker_protocols_slice(
         requires signal_count <= signals.length
         requires signal_count <= signal_flags.length
         requires lock_count <= locks.length
-        requires lock_count <= lock_owner.length
-    {
+        requires lock_count <= lock_owner.length {
         match worker == parked_worker {
             true -> {
                 let cur: u64 = cursors[worker];
@@ -752,8 +732,7 @@ public machine check_worker_protocols_slice(
             requires lock_count <= locks.length
             requires lock_count <= lock_owner.length
             requires ei <= events.length
-            terminates by events.length - ei
-        {
+            terminates by events.length - ei {
             transition ei < events.length {
                 false -> {
                     cursors[worker] = ei;
@@ -836,8 +815,7 @@ public machine check_worker_protocols_slice(
         requires lock_count <= locks.length
         requires lock_count <= lock_owner.length
         requires w <= worker_count
-        terminates by worker_count - w
-    {
+        terminates by worker_count - w {
         transition w < worker_count {
             false -> progressed,
             true -> {
@@ -882,8 +860,7 @@ public machine check_worker_protocols_slice(
     ) -> bool
         requires worker_count <= cursors.length
         requires w <= worker_count
-        terminates by worker_count - w
-    {
+        terminates by worker_count - w {
         transition w < worker_count {
             false -> true,
             true -> {
@@ -921,8 +898,7 @@ public machine check_worker_protocols_slice(
         requires signal_count <= signal_flags.length
         requires lock_count <= locks.length
         requires lock_count <= lock_owner.length
-        requires lock_count <= blocked_locks.length
-    {
+        requires lock_count <= blocked_locks.length {
         clear_u64_slice(cursors, worker_count, 0u64);
         reset_active_signals(signal_flags, signal_count, 0u64);
         init_lock_owners(lock_owner, lock_count, use_blocked, blocked_locks, 0u64);
@@ -956,8 +932,7 @@ public machine check_worker_protocols_slice(
             requires w <= worker_count
             requires acc <= MAX_SIM_REMAINING
             ensures result <= MAX_SIM_REMAINING
-            terminates by worker_count - w
-        {
+            terminates by worker_count - w {
             transition w < worker_count {
                 false -> acc,
                 true -> {
@@ -1002,8 +977,7 @@ public machine check_worker_protocols_slice(
             requires lock_count <= locks.length
             requires lock_count <= lock_owner.length
             requires rem_events <= MAX_SIM_REMAINING
-            terminates by rem_events
-        {
+            terminates by rem_events {
             let progressed: bool = advance_round(
                 worker_count,
                 events,
@@ -1057,8 +1031,7 @@ public machine check_worker_protocols_slice(
         requires lock_count <= locks.length
         requires lock_count <= held_locks.length
         requires lock_index <= lock_count
-        terminates by lock_count - lock_index
-    {
+        terminates by lock_count - lock_index {
         transition lock_index < lock_count {
             false -> held_count,
             true -> {
@@ -1105,8 +1078,7 @@ public machine check_worker_protocols_slice(
         requires lock_count <= held_locks.length
         requires event_index <= events.length
         requires held_count <= lock_count
-        terminates by events.length - event_index
-    {
+        terminates by events.length - event_index {
         transition event_index < events.length {
             false -> true,
             true -> {
@@ -1268,8 +1240,7 @@ public machine check_worker_protocols_slice(
         requires lock_count <= lock_owner.length
         requires lock_count <= held_locks.length
         requires w <= worker_count
-        terminates by worker_count - w
-    {
+        terminates by worker_count - w {
         transition w < worker_count {
             false -> true,
             true -> {

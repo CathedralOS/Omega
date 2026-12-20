@@ -9,8 +9,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine make_symbol(
     arena_index: u64,
     generation: u64
 ) -> |choices_mod|::ChoiceSymbolKey
-    reaches none
-{
+    reaches none {
     |choices_mod|::ChoiceSymbolKey { arena_index: arena_index, generation: generation }
 }
 
@@ -33,8 +31,7 @@ machine make_slot(
     has_application: bool,
     application_id: u64
 ) -> |choices_mod|::SlotKey
-    reaches none
-{
+    reaches none {
     |choices_mod|::SlotKey {
         symbol: make_symbol(arena_index, 1u64),
         has_application: has_application,
@@ -47,8 +44,7 @@ machine make_provider(
     has_application: bool,
     application_id: u64
 ) -> |choices_mod|::ProviderKey
-    reaches none
-{
+    reaches none {
     |choices_mod|::ProviderKey {
         symbol: make_symbol(arena_index, 1u64),
         has_application: has_application,
@@ -58,8 +54,7 @@ machine make_provider(
 
 public machine test_operand_application_and_export_validation()
     satisfies CompilerDriverProviderChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_applied: |choices_mod|::OperandApplicationCheck = |choices_mod|::OperandApplicationCheck {
         is_applied: true,
         has_valid_application_handle: true,
@@ -131,8 +126,7 @@ public machine test_operand_application_and_export_validation()
 
 public machine test_slot_matching_and_candidate_receiver_conflict_detection()
     satisfies CompilerDriverProviderChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let available: [|choices_mod|::SlotKey; 3] = [
         make_slot(1u64, true, 100u64),
         make_slot(1u64, true, 200u64),
@@ -221,8 +215,7 @@ machine insert_targets_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -241,8 +234,7 @@ machine recheck_targets_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -255,8 +247,7 @@ machine recheck_targets_loop(
 
 public machine test_seen_target_set_rehash_and_dedup()
     satisfies CompilerDriverProviderChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable seen: |choices_mod|::SeenTargetSet = |choices_mod|::seen_target_set_empty();
     insert_targets_loop(@mutable seen, 0u64, 30u64);
     require_true(seen.use_slots && seen.entry_count == 30u64);
@@ -267,8 +258,7 @@ public machine test_seen_target_set_rehash_and_dedup()
 
 public machine test_select_unique_candidate_for_target_csr_above_four_receivers()
     satisfies CompilerDriverProviderChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let available: [|choices_mod|::SlotKey; 4] = [
         make_slot(1u64, true, 100u64),
         make_slot(1u64, true, 200u64),
@@ -398,8 +388,7 @@ machine insert_scratch_targets_loop(
     requires step <= limit && limit <= 1000u64
     ensures result.entry_count <= entries.length
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     match step == limit {
         true -> |choices_mod|::SeenTargetInsertOutcome {
                 status: |choices_mod|::SEEN_TARGET_INSERTED,
@@ -440,8 +429,7 @@ machine recheck_scratch_targets_loop(
     requires entry_count <= entries.length
     requires step <= limit && limit <= 1000u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -461,8 +449,7 @@ machine recheck_scratch_targets_loop(
 
 public machine test_seen_target_set_insert_with_scratch_above_64_and_fail_closed()
     satisfies CompilerDriverProviderChoicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [u64; 100];
     mutable slots: [u32; 256];
     let after_80: |choices_mod|::SeenTargetInsertOutcome = insert_scratch_targets_loop(@mutable entries[..], @mutable slots[..], 0u64, false, 0u64, 80u64);

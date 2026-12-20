@@ -8,8 +8,7 @@ public trait BoundedBoundsCorrelatedRemTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_correlated_add_sub_and_mul_routes()
     satisfies BoundedBoundsCorrelatedRemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|rem|::correlated_add_sub_route(true, true, true, true, true, 3i64, 7i64, false) == |rem|::ADD_SUB_CLOSED_STRICT_ORDER);
     assert_true(|rem|::correlated_add_sub_route(false, true, false, true, true, 5i64, 5i64, false) == |rem|::ADD_SUB_CLOSED_REFLEXIVE);
     assert_true(|rem|::correlated_add_sub_route(true, true, true, true, true, 9i64, 4i64, false) == |rem|::ADD_SUB_CLOSED_CONTRADICTION);
@@ -38,8 +36,7 @@ public machine test_correlated_add_sub_and_mul_routes()
 
 public machine test_dividend_and_direct_remainder_subcases()
     satisfies BoundedBoundsCorrelatedRemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|rem|::quotient_at_most_dividend_route(true, false, false, 0i64) == |rem|::DIVIDEND_QUOT_LE);
     assert_true(|rem|::quotient_at_most_dividend_route(true, false, false, -1i64) == |rem|::DIVIDEND_REJECTED);
     assert_true(|rem|::quotient_at_most_dividend_route(true, true, false, -5i64) == |rem|::DIVIDEND_QUOT_LT);
@@ -64,8 +61,7 @@ public machine test_dividend_and_direct_remainder_subcases()
 
 public machine test_naf_weight_and_binary_applied_fast_paths()
     satisfies BoundedBoundsCorrelatedRemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|rem|::bit_length_u64(0u64) == 0u64);
     assert_true(|rem|::bit_length_u64(1u64) == 1u64);
     assert_true(|rem|::bit_length_u64(2147483647u64) == 31u64);
@@ -94,8 +90,7 @@ machine verify_rem_bitops_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     transition bit < 64u64 {
         false -> {},
         true -> {
@@ -113,8 +108,7 @@ machine verify_rem_bitops_loop(
 
 public machine test_correlated_rem_binary_search_bit_length_and_trailing_ones()
     satisfies BoundedBoundsCorrelatedRemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|rem|::bit_length_u64(0u64) == 0u64);
     assert_true(|rem|::bit_length_u64(18446744073709551615u64) == 64u64);
     assert_true(|rem|::trailing_ones_u64(0u64) == 0u64);

@@ -20,8 +20,7 @@ public machine select_file(
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition {
         length == 0 || length > path.length -> 0,
         !(blocks? metadata(@path[..length]) in PathKind::Directory) -> length,
@@ -68,8 +67,7 @@ machine metadata(
 ) -> PathKind
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         false -> PathKind::Other,
         true -> blocks? query(path)
@@ -81,8 +79,7 @@ machine metadata(
         requires |bytes|::no_nul(path)
         reaches |auth|::FilesystemMetadataQuery
         blocks?
-        terminates?
-    {
+        terminates? {
         transition blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
             |fs|::MetadataResult::Ok { meta } ->
                 match {
@@ -100,8 +97,7 @@ public machine list(
     source: @[u8],
     roots: @|parser|::ParsedRootItems
 ) -> bool
-    reaches |process|::StandardError + |process|::StandardOutput
-{
+    reaches |process|::StandardError + |process|::StandardOutput {
     mutable names: [|discovery|::Name; |parser|::ROOT_ITEM_CAPACITY];
     transition |profiles|::inspect(|profiles|::Command::List, path, source, roots, @mutable names[..]) {
         |profiles|::Catalog::Refused -> false,
@@ -120,8 +116,7 @@ machine emit(
 ) -> bool
     reaches |process|::StandardOutput
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> true,
         index >= names.length -> false,

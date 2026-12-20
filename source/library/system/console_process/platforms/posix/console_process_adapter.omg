@@ -14,8 +14,7 @@ machine clamp_u64(
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= v && result <= hi
-{
+    ensures result <= v && result <= hi {
     transition v <= hi {
         true -> v,
         false -> hi
@@ -25,8 +24,7 @@ machine clamp_u64(
 machine stream_mode_code(
     m: |cp|::StreamMode
 ) -> i32
-    reaches none
-{
+    reaches none {
     transition m {
         |cp|::StreamMode::Inherit -> 0,
         |cp|::StreamMode::Null -> 1,
@@ -37,8 +35,7 @@ machine stream_mode_code(
 machine fd_to_reader(
     fd: i32
 ) -> |cp|::PipeReader
-    reaches none
-{
+    reaches none {
     transition fd >= 0 {
         true -> |cp|::PipeReader { handle: (fd as u64) + 1 },
         false -> |cp|::PipeReader { handle: 0 }
@@ -48,8 +45,7 @@ machine fd_to_reader(
 machine fd_to_writer(
     fd: i32
 ) -> |cp|::PipeWriter
-    reaches none
-{
+    reaches none {
     transition fd >= 0 {
         true -> |cp|::PipeWriter { handle: (fd as u64) + 1 },
         false -> |cp|::PipeWriter { handle: 0 }
@@ -59,8 +55,7 @@ machine fd_to_writer(
 machine decode_pid(
     c: @|cp|::ChildProcess
 ) -> i32
-    reaches none
-{
+    reaches none {
     transition c.handle >= 1 && c.handle <= 2147483647 {
         true -> c.handle as i32,
         false -> -1
@@ -70,8 +65,7 @@ machine decode_pid(
 machine decode_pipe_fd(
     raw_handle: u64
 ) -> i32
-    reaches none
-{
+    reaches none {
     transition raw_handle >= 1 && raw_handle <= 2147483648 {
         true -> (raw_handle - 1) as i32,
         false -> -1
@@ -81,8 +75,7 @@ machine decode_pipe_fd(
 machine errno_from_i64(
     n: i64
 ) -> |cp|::ProcessErrorKind
-    reaches none
-{
+    reaches none {
     transition n >= -4095 && n < 0 {
         true -> |raw_cp|::PosixConsoleProcessTarget::error_kind(n as i32),
         false -> |cp|::ProcessErrorKind::Other
@@ -92,8 +85,7 @@ machine errno_from_i64(
 machine decode_wait_status(
     wstatus: i32
 ) -> |cp|::ExitStatus
-    reaches none
-{
+    reaches none {
     let sig: i32 = wstatus & 127;
     transition sig == 0 {
         true -> {
@@ -107,16 +99,15 @@ machine decode_wait_status(
 machine all_slices_no_nul(
     items: @[@[u8]]
 ) -> bool
-    reaches none
-{
+    reaches none {
     walk(items, items.length)
+
     machine walk(
         items: @[@[u8]],
         remaining: u64
     ) -> bool
         requires remaining <= items.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             true ->
                 match |cp|::has_no_nul(items[remaining - 1]) {
@@ -136,8 +127,7 @@ machine spawn_checked(
     stdio: |cp|::StdioConfig
 ) -> |cp|::SpawnOutcome
     blocks?
-    reaches |authority|::ProgramLaunch
-{
+    reaches |authority|::ProgramLaunch {
     let valid: bool = executable.length > 0 && |cp|::has_no_nul(executable) && |cp|::has_no_nul(working_directory) && arguments.length <= |cp|::CONSOLE_MAX_ARGS
         && environment.length <= |cp|::CONSOLE_MAX_ENV && all_slices_no_nul(arguments) && all_slices_no_nul(environment);
     transition valid {
@@ -153,8 +143,7 @@ machine spawn_checked(
         stdio: |cp|::StdioConfig
     ) -> |cp|::SpawnOutcome
         blocks?
-        reaches |authority|::ProgramLaunch
-    {
+        reaches |authority|::ProgramLaunch {
         let raw: |raw_cp|::PosixSpawnRaw = blocks? |raw_cp|::PosixConsoleProcessHost::spawn_raw(
             executable,
             arguments,
@@ -192,8 +181,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         stdio: |cp|::StdioConfig
     ) -> |cp|::SpawnOutcome
         blocks?
-        reaches |authority|::ProgramLaunch
-    {
+        reaches |authority|::ProgramLaunch {
         let empty: [@[u8]; 0] = [];
         blocks? spawn_checked(executable, @empty[..], working_directory, @empty[..], stdio)
     }
@@ -206,16 +194,14 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         stdio: |cp|::StdioConfig
     ) -> |cp|::SpawnOutcome
         blocks?
-        reaches |authority|::ProgramLaunch
-    {
+        reaches |authority|::ProgramLaunch {
         blocks? spawn_checked(executable, arguments, working_directory, environment, stdio)
     }
 
     machine try_wait(
         child: |cp|::ChildProcess
     ) -> |cp|::WaitPollOutcome
-        reaches none
-    {
+        reaches none {
         let pid: i32 = decode_pid(@child);
         transition pid > 0 {
             true -> poll_pid(child, pid),
@@ -226,8 +212,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
             child: |cp|::ChildProcess,
             pid: i32
         ) -> |cp|::WaitPollOutcome
-            reaches none
-        {
+            reaches none {
             let w: |raw_cp|::PosixWaitRaw = |raw_cp|::PosixConsoleProcessHost::wait_nonblocking_raw(pid);
             transition {
                 w.rc == 0 -> |cp|::WaitPollOutcome::Running { child: child },
@@ -241,8 +226,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         child: |cp|::ChildProcess
     ) -> |cp|::WaitOutcome
         blocks?
-        reaches none
-    {
+        reaches none {
         let pid: i32 = decode_pid(@child);
         transition pid > 0 {
             true -> blocks? wait_pid(pid),
@@ -253,8 +237,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
             pid: i32
         ) -> |cp|::WaitOutcome
             blocks?
-            reaches none
-        {
+            reaches none {
             let w: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
             transition w.rc > 0 {
                 true -> |cp|::WaitOutcome::Ok { status: decode_wait_status(w.wstatus) },
@@ -267,8 +250,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         child: |cp|::ChildProcess
     ) -> |cp|::WaitOutcome
         blocks?
-        reaches none
-    {
+        reaches none {
         let pid: i32 = decode_pid(@child);
         transition pid > 0 {
             true -> blocks? kill_and_reap(pid),
@@ -279,8 +261,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
             pid: i32
         ) -> |cp|::WaitOutcome
             blocks?
-            reaches none
-        {
+            reaches none {
             // Send SIGKILL (9) to the child's process group, then reap to avoid zombies.
             _ = |raw_cp|::PosixConsoleProcessHost::kill_group_raw(pid, 9);
             let w: |raw_cp|::PosixWaitRaw = blocks? |raw_cp|::PosixConsoleProcessHost::wait_blocking_raw(pid);
@@ -296,8 +277,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         bytes: @[u8]
     ) -> |cp|::PipeTransferOutcome
         blocks?
-        reaches none
-    {
+        reaches none {
         let fd: i32 = decode_pipe_fd(pipe.handle);
         transition fd >= 0 {
             true -> blocks? do_write(fd, bytes),
@@ -309,8 +289,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
             bytes: @[u8]
         ) -> |cp|::PipeTransferOutcome
             blocks?
-            reaches none
-        {
+            reaches none {
             let n: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_write_raw(fd, bytes);
             transition n >= 0 {
                 true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
@@ -325,8 +304,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         count: u64
     ) -> |cp|::PipeTransferOutcome
         blocks?
-        reaches none
-    {
+        reaches none {
         let fd: i32 = decode_pipe_fd(pipe.handle);
         transition fd >= 0 {
             true -> blocks? do_read(fd, buffer, clamp_u64(count, buffer.length)),
@@ -340,8 +318,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         ) -> |cp|::PipeTransferOutcome
             requires want <= buffer.length
             blocks?
-            reaches none
-        {
+            reaches none {
             let n: i64 = blocks? |raw_cp|::PosixConsoleProcessHost::pipe_read_raw(fd, @mutable buffer[0..want], want);
             transition n >= 0 {
                 true -> |cp|::PipeTransferOutcome::Ok { count: n as u64 },
@@ -353,16 +330,14 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
     machine close_writer(
         pipe: |cp|::PipeWriter
     ) -> |cp|::ProcessUnitOutcome
-        reaches none
-    {
+        reaches none {
         close_pipe_handle(pipe.handle)
     }
 
     machine close_reader(
         pipe: |cp|::PipeReader
     ) -> |cp|::ProcessUnitOutcome
-        reaches none
-    {
+        reaches none {
         close_pipe_handle(pipe.handle)
     }
 }
@@ -370,8 +345,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
 machine close_pipe_handle(
     raw_handle: u64
 ) -> |cp|::ProcessUnitOutcome
-    reaches none
-{
+    reaches none {
     transition raw_handle == 0 {
         true -> |cp|::ProcessUnitOutcome::Ok,
         false -> do_close(decode_pipe_fd(raw_handle))
@@ -380,8 +354,7 @@ machine close_pipe_handle(
     machine do_close(
         fd: i32
     ) -> |cp|::ProcessUnitOutcome
-        reaches none
-    {
+        reaches none {
         transition fd >= 0 {
             true -> {
                 let rc: i32 = |raw_cp|::PosixConsoleProcessHost::pipe_close_raw(fd);
@@ -400,8 +373,7 @@ public ConsolePipeProbePosixProvider satisfies |cp|::PipeProbe {
         pipe: @|cp|::PipeReader
     ) -> |cp|::PipeTransferOutcome
         blocks?
-        reaches none
-    {
+        reaches none {
         let fd: i32 = decode_pipe_fd(pipe.handle);
         transition fd < 0 {
             true -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed },

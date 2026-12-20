@@ -57,8 +57,7 @@ machine any_zero_arity(
         remaining: u64
     ) -> bool
         requires remaining <= axes.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -96,8 +95,7 @@ machine fill_unassigned(
     )
         requires bound <= assignment.length
         requires remaining <= bound
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -138,8 +136,7 @@ machine eval_arm(
     ) -> u8
         requires end_b <= constraints.length
         requires remaining <= end_b
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false ->
                 match decided {
@@ -192,8 +189,7 @@ machine eval_all_arms(
         any_pending: bool
     ) -> u8
         requires remaining <= arm_ranges.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false ->
                 match any_pending {
@@ -226,8 +222,7 @@ machine backtrack_prefix(
 ) -> u64
     requires depth <= axes.length
     requires axes.length <= assignment.length
-    ensures result <= axes.length
-{
+    ensures result <= axes.length {
     walk(axes, assignment, depth, unassigned)
 
     machine walk(
@@ -239,8 +234,7 @@ machine backtrack_prefix(
         requires depth <= axes.length
         requires axes.length <= assignment.length
         ensures result <= axes.length
-        terminates by depth
-    {
+        terminates by depth {
         transition depth > 0u64 {
             false -> 0u64,
             true -> {
@@ -303,8 +297,7 @@ public machine first_uncovered_assignment(
     ) -> MatrixResult
         requires axes.length <= assignment.length
         requires depth <= axes.length
-        terminates by budget
-    {
+        terminates by budget {
         transition budget > 0u64 {
             false -> MatrixResult { status: 2u8, work_used: work_used },
             true -> {
@@ -368,8 +361,7 @@ public machine eval_clauses_for_case(
         requires nodes.length <= vals.length
         requires root < nodes.length
         requires remaining <= nodes.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> vals[root],
             true -> {

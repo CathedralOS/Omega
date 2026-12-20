@@ -112,8 +112,7 @@ public data PublicationCallRow [copy] {
 machine bit_for_machine(
     machine_index: u64
 ) -> u64
-    requires machine_index < 64u64
-{
+    requires machine_index < 64u64 {
     1u64 << machine_index
 }
 
@@ -121,8 +120,7 @@ machine mask_has_machine(
     mask: u64,
     machine_index: u64
 ) -> bool
-    requires machine_index < 64u64
-{
+    requires machine_index < 64u64 {
     (mask & (1u64 << machine_index)) != 0u64
 }
 
@@ -134,8 +132,7 @@ machine backward_escape_step_loop(
     cursor: u64
 ) -> u64
     requires machine_count <= 64u64 && edge_count <= call_edges.length && cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor < edge_count {
         false -> escaping_mask,
         _ -> {
@@ -161,8 +158,7 @@ machine backward_escape_fixpoint_loop(
     remaining_rounds: u64
 ) -> u64
     requires machine_count <= 64u64 && edge_count <= call_edges.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         false -> escaping_mask,
         _ -> {
@@ -183,8 +179,7 @@ machine forward_returned_borrow_step_loop(
     cursor: u64
 ) -> u64
     requires machine_count <= 64u64 && edge_count <= call_edges.length && cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor < edge_count {
         false -> returned_borrow_mask,
         _ -> {
@@ -208,8 +203,7 @@ machine forward_returned_borrow_fixpoint_loop(
     remaining_rounds: u64
 ) -> u64
     requires machine_count <= 64u64 && edge_count <= call_edges.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         false -> returned_borrow_mask,
         _ -> {
@@ -229,8 +223,7 @@ public machine analyze_shared_borrow_escapes(
     call_edges: @[MachineCallEdge],
     edge_count: u64
 ) -> EscapeAnalysisResult
-    requires edge_count <= call_edges.length
-{
+    requires edge_count <= call_edges.length {
     match machine_count == 0u64 {
         true -> EscapeAnalysisResult { escaping_mask: 0u64, returned_borrow_mask: 0u64 },
         _ ->
@@ -416,8 +409,7 @@ machine encode_u128_little_endian(
     high_word: u64,
     byte_width: u64
 ) -> EncodedScalar
-    requires byte_width >= 1u64 && byte_width <= 16u64
-{
+    requires byte_width >= 1u64 && byte_width <= 16u64 {
     let byte0: u8 = (low_word & 255u64) as u8;
     let byte1: u8 = match byte_width >= 2u64 {
         true -> ((low_word >> 8u64) & 255u64) as u8,
@@ -631,8 +623,7 @@ machine place_in_aliases_loop(
     cursor: u64
 ) -> bool
     requires alias_count <= alias_places.length && cursor <= alias_count
-    terminates by alias_count - cursor
-{
+    terminates by alias_count - cursor {
     transition cursor < alias_count {
         false -> false,
         _ ->
@@ -662,8 +653,7 @@ machine scan_place_events_once_loop(
 ) -> AliasStepResult
     requires event_count <= events.length && alias_count <= alias_places.length && cursor <= event_count
     ensures result.alias_count <= alias_places.length
-    terminates by event_count - cursor
-{
+    terminates by event_count - cursor {
     transition cursor < event_count {
         false -> AliasStepResult { still_read_only: true, alias_count: alias_count },
         _ -> {
@@ -1043,8 +1033,7 @@ machine alias_fixpoint_loop(
     remaining_rounds: u64
 ) -> bool
     requires event_count <= events.length && alias_count <= alias_places.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         false -> false,
         _ -> {
@@ -1097,8 +1086,7 @@ public machine place_is_read_only_for_pool(
     returned_borrow_mask: u64,
     alias_places: @mutable [u32]
 ) -> bool
-    requires event_count <= events.length
-{
+    requires event_count <= events.length {
     match is_arrival_parameter || alias_places.length == 0u64 || event_count == 18446744073709551615u64 {
         true -> false,
         _ -> {
@@ -1128,8 +1116,7 @@ machine find_published_site_loop(
 ) -> u64
     requires site_count <= sites.length && cursor <= site_count
     ensures result <= site_count
-    terminates by site_count - cursor
-{
+    terminates by site_count - cursor {
     transition cursor < site_count {
         false -> site_count,
         _ -> {
@@ -1148,8 +1135,7 @@ machine has_duplicate_site_keys_loop(
     cursor: u64
 ) -> bool
     requires site_count <= sites.length && cursor <= site_count
-    terminates by site_count - cursor
-{
+    terminates by site_count - cursor {
     transition cursor < site_count {
         false -> false,
         _ -> {
@@ -1172,8 +1158,7 @@ machine verify_sites_direction_loop(
 ) -> u8
     requires expected_site_count <= expected_sites.length && actual_site_count <= actual_sites.length
     requires cursor <= expected_site_count
-    terminates by expected_site_count - cursor
-{
+    terminates by expected_site_count - cursor {
     transition cursor < expected_site_count {
         false -> PUBLICATION_OK,
         _ -> {
@@ -1201,8 +1186,7 @@ machine find_published_literal_loop(
 ) -> u64
     requires literal_count <= literals.length && cursor <= literal_count
     ensures result <= literal_count
-    terminates by literal_count - cursor
-{
+    terminates by literal_count - cursor {
     transition cursor < literal_count {
         false -> literal_count,
         _ ->
@@ -1219,8 +1203,7 @@ machine has_duplicate_literal_keys_loop(
     cursor: u64
 ) -> bool
     requires literal_count <= literals.length && cursor <= literal_count
-    terminates by literal_count - cursor
-{
+    terminates by literal_count - cursor {
     transition cursor < literal_count {
         false -> false,
         _ -> {
@@ -1242,8 +1225,7 @@ machine verify_literals_direction_loop(
 ) -> u8
     requires expected_literal_count <= expected_literals.length && actual_literal_count <= actual_literals.length
     requires cursor <= expected_literal_count
-    terminates by expected_literal_count - cursor
-{
+    terminates by expected_literal_count - cursor {
     transition cursor < expected_literal_count {
         false -> PUBLICATION_OK,
         _ -> {
@@ -1273,8 +1255,7 @@ machine find_published_call_loop(
 ) -> u64
     requires call_count <= calls.length && cursor <= call_count
     ensures result <= call_count
-    terminates by call_count - cursor
-{
+    terminates by call_count - cursor {
     transition cursor < call_count {
         false -> call_count,
         _ ->
@@ -1291,8 +1272,7 @@ machine has_duplicate_call_keys_loop(
     cursor: u64
 ) -> bool
     requires call_count <= calls.length && cursor <= call_count
-    terminates by call_count - cursor
-{
+    terminates by call_count - cursor {
     transition cursor < call_count {
         false -> false,
         _ -> {
@@ -1314,8 +1294,7 @@ machine verify_calls_direction_loop(
 ) -> u8
     requires expected_call_count <= expected_calls.length && actual_call_count <= actual_calls.length
     requires cursor <= expected_call_count
-    terminates by expected_call_count - cursor
-{
+    terminates by expected_call_count - cursor {
     transition cursor < expected_call_count {
         false -> PUBLICATION_OK,
         _ -> {
@@ -1355,8 +1334,7 @@ public machine verify_publication_tables(
 ) -> u8
     requires source_site_count <= source_sites.length && published_site_count <= published_sites.length
     requires source_literal_count <= source_literals.length && published_literal_count <= published_literals.length
-    requires source_call_count <= source_calls.length && published_call_count <= published_calls.length
-{
+    requires source_call_count <= source_calls.length && published_call_count <= published_calls.length {
     match source_site_count == published_site_count {
         false -> PUBLICATION_ERR_SITE_COUNT_MISMATCH,
         _ ->
@@ -1502,8 +1480,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
     requires is_alias.length >= place_count
     requires event_touched.length >= event_count
     requires touched_events.length >= event_count
-    requires bfs_queue.length >= place_count
-{
+    requires bfs_queue.length >= place_count {
     let root_index: u64 = root_place as u64;
     match is_arrival_parameter || place_count == 0u64 || root_index >= place_count {
         true -> false,
@@ -1578,8 +1555,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -1595,8 +1571,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -1627,8 +1602,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
     ) -> bool
         requires p_count <= 256u64 && e_count <= use_events.length && e_count <= 512u64 && cursor <= e_count
         requires ev_offsets.length >= p_count + 1u64 && al_offsets.length >= p_count + 1u64
-        terminates by e_count - cursor
-    {
+        terminates by e_count - cursor {
         transition cursor < e_count {
             false -> true,
             true -> {
@@ -1701,8 +1675,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         running_sum: u64
     ) -> bool
         requires p_count <= 256u64 && offsets.length >= p_count + 1u64 && place_index <= p_count && running_sum <= max_total
-        terminates by p_count - place_index
-    {
+        terminates by p_count - place_index {
         transition place_index < p_count {
             false -> {
                 offsets[p_count] = running_sum;
@@ -1734,8 +1707,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
     ) -> bool
         requires p_count <= 256u64 && e_count <= use_events.length && cursor <= e_count
         requires ev_cursors.length >= p_count + 1u64 && al_cursors.length >= p_count + 1u64
-        terminates by e_count - cursor
-    {
+        terminates by e_count - cursor {
         transition cursor < e_count {
             false -> true,
             true -> {
@@ -1804,8 +1776,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         offsets: @mutable [u64],
         p_count: u64
     )
-        requires p_count <= 256u64 && offsets.length >= p_count + 1u64
-    {
+        requires p_count <= 256u64 && offsets.length >= p_count + 1u64 {
         shift_back(offsets, p_count)
 
         machine shift_back(
@@ -1813,8 +1784,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor
-        {
+            terminates by cursor {
             transition cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
@@ -1838,8 +1808,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
     ) -> CsrScanStep
         requires e_count <= ev_touched.length && e_count <= touched_out.length
         requires end_pos <= ev_indices.length && pos <= end_pos && touched_len <= touched_out.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> CsrScanStep { ok: true, count: touched_len },
             true -> {
@@ -1877,8 +1846,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
     ) -> CsrScanStep
         requires p_count <= alias_flags.length && p_count <= queue.length
         requires end_pos <= al_targets.length && pos <= end_pos && tail <= queue.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> CsrScanStep { ok: true, count: tail },
             true -> {
@@ -1925,8 +1893,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         requires alias_flags.length >= p_count && queue.length >= p_count
         requires e_count <= ev_touched.length && e_count <= touched_out.length && touched_len <= touched_out.length
         requires head <= tail && tail <= queue.length
-        terminates by budget
-    {
+        terminates by budget {
         transition head >= tail {
             true -> CsrScanStep { ok: true, count: touched_len },
             false -> {
@@ -2007,8 +1974,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         ret_mask: u64,
         alias_flags: @[bool]
     ) -> bool
-        requires p_count <= alias_flags.length
-    {
+        requires p_count <= alias_flags.length {
         let src_idx: u64 = ev.place_identifier as u64;
         let dst_idx: u64 = ev.target_place as u64;
         let src_is_alias: bool = src_idx < p_count && alias_flags[src_idx];
@@ -2063,8 +2029,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
     ) -> bool
         requires p_count <= alias_flags.length && e_count <= use_events.length
         requires touched_count <= touched_list.length && cursor <= touched_count
-        terminates by touched_count - cursor
-    {
+        terminates by touched_count - cursor {
         transition cursor < touched_count {
             false -> true,
             true -> {
@@ -2117,8 +2082,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
     requires remaining_deps.length >= candidate_count
     requires ready_queue.length >= candidate_count
     requires resolved_flags.length >= candidate_count
-    ensures result <= candidate_count
-{
+    ensures result <= candidate_count {
     zero_u64_slice(waiter_offsets, candidate_count + 1u64, 0u64);
     zero_u64_slice(remaining_deps, candidate_count, 0u64);
     zero_bool_slice(resolved_flags, candidate_count, 0u64);
@@ -2165,8 +2129,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -2182,8 +2145,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -2203,8 +2165,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
     ) -> bool
         requires c_count <= 256u64 && e_count <= edges.length && cursor <= e_count
         requires offsets.length >= c_count + 1u64 && rem_deps.length >= c_count
-        terminates by e_count - cursor
-    {
+        terminates by e_count - cursor {
         transition cursor < e_count {
             false -> true,
             true -> {
@@ -2237,8 +2198,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
         running_sum: u64
     ) -> bool
         requires c_count <= 256u64 && offsets.length >= c_count + 1u64 && cand_index <= c_count && running_sum <= max_total
-        terminates by c_count - cand_index
-    {
+        terminates by c_count - cand_index {
         transition cand_index < c_count {
             false -> {
                 offsets[c_count] = running_sum;
@@ -2268,8 +2228,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
     ) -> bool
         requires c_count <= 256u64 && e_count <= edges.length && cursor <= e_count
         requires cursors.length >= c_count + 1u64
-        terminates by e_count - cursor
-    {
+        terminates by e_count - cursor {
         transition cursor < e_count {
             false -> true,
             true -> {
@@ -2296,8 +2255,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
         offsets: @mutable [u64],
         c_count: u64
     )
-        requires c_count <= 256u64 && offsets.length >= c_count + 1u64
-    {
+        requires c_count <= 256u64 && offsets.length >= c_count + 1u64 {
         shift_back(offsets, c_count)
 
         machine shift_back(
@@ -2305,8 +2263,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor
-        {
+            terminates by cursor {
             transition cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
@@ -2329,8 +2286,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
         requires c_count <= 256u64 && rem_deps.length >= c_count && queue.length >= c_count
         requires cand_index <= c_count && tail <= cand_index
         ensures result <= c_count
-        terminates by c_count - cand_index
-    {
+        terminates by c_count - cand_index {
         transition cand_index < c_count {
             false -> tail,
             true ->
@@ -2355,8 +2311,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
     ) -> CsrScanStep
         requires c_count <= rem_deps.length && c_count <= queue.length
         requires end_pos <= waiters.length && pos <= end_pos && tail <= queue.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> CsrScanStep { ok: true, count: tail },
             true -> {
@@ -2406,8 +2361,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
         requires c_count <= 256u64 && eligible.length >= c_count && offsets.length >= c_count + 1u64
         requires rem_deps.length >= c_count && queue.length >= c_count && resolved.length >= c_count
         requires head <= tail && tail <= queue.length && resolved_count <= c_count
-        terminates by budget
-    {
+        terminates by budget {
         transition head >= tail {
             true -> CsrScanStep { ok: true, count: resolved_count },
             false -> {
@@ -2489,8 +2443,7 @@ machine escape_fill_bool_loop(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -2525,8 +2478,7 @@ machine escape_validate_edges_loop(
     idx: u64
 ) -> bool
     requires edge_count <= call_edges.length && idx <= edge_count
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     transition idx < edge_count {
         false -> true,
         true -> {
@@ -2556,8 +2508,7 @@ machine escape_seed_worklist_loop(
         && idx <= machine_count
         && wl_tail <= idx
     ensures result <= machine_count
-    terminates by machine_count - idx
-{
+    terminates by machine_count - idx {
     transition idx < machine_count {
         false -> wl_tail,
         true -> {
@@ -2590,8 +2541,7 @@ machine escape_copy_seed_forward_loop(
         && idx <= machine_count
         && wl_tail <= idx
     ensures result <= machine_count
-    terminates by machine_count - idx
-{
+    terminates by machine_count - idx {
     transition idx < machine_count {
         false -> wl_tail,
         true -> {
@@ -2614,8 +2564,7 @@ machine escape_zero_u32_loop(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -2634,8 +2583,7 @@ machine escape_count_edges_loop(
     counts: @mutable [u32]
 ) -> bool
     requires edge_count <= call_edges.length && idx <= edge_count && machine_count <= counts.length
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     transition idx < edge_count {
         false -> true,
         true -> {
@@ -2680,8 +2628,7 @@ machine escape_prefix_sum_loop(
 ) -> EscapePrefixOutcome
     requires machine_count <= counts.length && machine_count < offsets.length && idx <= machine_count && running <= 4294967295u64
     ensures result.total <= 4294967295u64
-    terminates by machine_count - idx
-{
+    terminates by machine_count - idx {
     transition idx < machine_count {
         false -> {
             offsets[machine_count] = running as u32;
@@ -2709,8 +2656,7 @@ machine escape_fill_targets_loop(
     targets: @mutable [u32]
 ) -> bool
     requires edge_count <= call_edges.length && idx <= edge_count && machine_count <= cursors.length && machine_count <= 4294967294u64
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     transition idx < edge_count {
         false -> true,
         true -> {
@@ -2757,8 +2703,7 @@ machine escape_visit_neighbors_loop(
 ) -> u64
     requires idx <= end && end <= targets.length && machine_count <= marks.length && wl_tail <= worklist.length
     ensures result >= wl_tail && result <= worklist.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> wl_tail,
         true -> {
@@ -2790,8 +2735,7 @@ machine escape_bfs_loop(
     q_tail: u64
 )
     requires machine_count < offsets.length && machine_count <= marks.length && q_head <= q_tail && q_tail <= worklist.length
-    terminates by worklist.length - q_head
-{
+    terminates by worklist.length - q_head {
     transition q_head < q_tail {
         false -> {},
         true -> {
@@ -2830,8 +2774,7 @@ machine run_escape_csr_phase(
         && machine_count < offsets_scratch.length
         && machine_count <= worklist_scratch.length
         && machine_count <= 4294967294u64
-        && initial_tail <= worklist_scratch.length
-{
+        && initial_tail <= worklist_scratch.length {
     escape_zero_u32_loop(counts_scratch, machine_count, 0u64);
     transition escape_count_edges_loop(machine_count, call_edges, edge_count, is_forward, 0u64, counts_scratch) {
         false -> false,
@@ -2948,8 +2891,7 @@ machine kahn_u32_zero_slice(
     idx: u64
 )
     requires limit_count <= items.length && idx <= limit_count
-    terminates by limit_count - idx
-{
+    terminates by limit_count - idx {
     transition idx < limit_count {
         false -> {},
         true -> {
@@ -2968,8 +2910,7 @@ machine kahn_u32_prefix_sum(
 ) -> bool
     requires count < offsets.length && count <= 4294967294u64 && max_total <= 4294967294u64
     requires idx <= count && running_sum <= max_total
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {
             offsets[count] = running_sum as u32;
@@ -2994,8 +2935,7 @@ machine kahn_u32_restore_offsets(
     cursor: u64
 )
     requires cursor < offsets.length
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0u64 {
         false -> {
             offsets[0u64] = 0u32;
@@ -3018,8 +2958,7 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
     ready_queue: @mutable [u32],
     resolved_flags: @mutable [bool]
 ) -> u64
-    ensures result <= candidate_count
-{
+    ensures result <= candidate_count {
     transition candidate_count <= 4294967294u64 && dep_edge_count <= 4294967294u64 && dep_edge_count <= dep_edges.length && candidate_count <= candidate_eligible.length
             && candidate_count < waiter_offsets.length && dep_edge_count <= waiter_candidates.length && candidate_count <= remaining_deps.length
             && candidate_count <= ready_queue.length && candidate_count <= resolved_flags.length {
@@ -3078,8 +3017,7 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
     ) -> bool
         requires c_count <= 4294967294u64 && e_count <= 4294967294u64 && e_count <= edges.length && cursor <= e_count
         requires c_count < offsets.length && c_count <= rem_deps.length
-        terminates by e_count - cursor
-    {
+        terminates by e_count - cursor {
         transition cursor < e_count {
             false -> true,
             true -> {
@@ -3114,8 +3052,7 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
     ) -> bool
         requires c_count <= 4294967294u64 && e_count <= 4294967294u64 && e_count <= edges.length && cursor <= e_count
         requires c_count < cursors.length && e_count <= waiters.length
-        terminates by e_count - cursor
-    {
+        terminates by e_count - cursor {
         transition cursor < e_count {
             false -> true,
             true -> {
@@ -3148,8 +3085,7 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
         requires c_count <= 4294967294u64 && c_count <= rem_deps.length && c_count <= queue.length
         requires cand_index <= c_count && tail <= cand_index
         ensures result <= c_count
-        terminates by c_count - cand_index
-    {
+        terminates by c_count - cand_index {
         transition cand_index < c_count {
             false -> tail,
             true ->
@@ -3174,8 +3110,7 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
     ) -> CsrScanStep
         requires c_count <= 4294967294u64 && c_count <= rem_deps.length && c_count <= queue.length
         requires end_pos <= waiters.length && pos <= end_pos && tail <= queue.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> CsrScanStep { ok: true, count: tail },
             true -> {
@@ -3226,8 +3161,7 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
         requires c_count <= 4294967294u64 && c_count <= eligible.length && c_count < offsets.length
         requires c_count <= rem_deps.length && c_count <= queue.length && c_count <= resolved.length
         requires head <= tail && tail <= queue.length && resolved_count <= c_count
-        terminates by budget
-    {
+        terminates by budget {
         transition head >= tail {
             true -> CsrScanStep { ok: true, count: resolved_count },
             false -> {
@@ -3435,8 +3369,7 @@ public machine verify_read_only_alias_closure_csr(
         requires p_count <= 4294967294u64 && e_count <= 2147483647u64 && max_ev_deg <= 4294967294u64
         requires e_count <= use_events.length && cursor <= e_count
         requires p_count < ev_offsets.length && p_count < al_offsets.length
-        terminates by e_count - cursor
-    {
+        terminates by e_count - cursor {
         transition cursor < e_count {
             false -> true,
             true -> {
@@ -3516,8 +3449,7 @@ public machine verify_read_only_alias_closure_csr(
         requires e_count <= use_events.length && cursor <= e_count
         requires p_count < ev_cursors.length && p_count < al_cursors.length
         requires max_ev_deg <= ev_indices.length && e_count <= al_targets.length
-        terminates by e_count - cursor
-    {
+        terminates by e_count - cursor {
         transition cursor < e_count {
             false -> true,
             true -> {
@@ -3593,8 +3525,7 @@ public machine verify_read_only_alias_closure_csr(
     ) -> CsrScanStep
         requires e_count <= ev_touched.length && e_count <= touched_out.length
         requires end_pos <= ev_indices.length && pos <= end_pos && touched_len <= touched_out.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> CsrScanStep { ok: true, count: touched_len },
             true -> {
@@ -3633,8 +3564,7 @@ public machine verify_read_only_alias_closure_csr(
     ) -> CsrScanStep
         requires p_count <= alias_flags.length && p_count <= queue.length
         requires end_pos <= al_targets.length && pos <= end_pos && tail <= queue.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> CsrScanStep { ok: true, count: tail },
             true -> {
@@ -3682,8 +3612,7 @@ public machine verify_read_only_alias_closure_csr(
         requires p_count <= alias_flags.length && p_count <= queue.length
         requires e_count <= ev_touched.length && e_count <= touched_out.length
         requires head <= tail && tail <= queue.length && touched_len <= touched_out.length
-        terminates by budget
-    {
+        terminates by budget {
         transition head >= tail {
             true -> CsrScanStep { ok: true, count: touched_len },
             false -> {
@@ -3765,8 +3694,7 @@ public machine verify_read_only_alias_closure_csr(
         ret_machines: @[bool],
         alias_flags: @[bool]
     ) -> bool
-        requires p_count <= alias_flags.length && m_count <= esc_machines.length && m_count <= ret_machines.length
-    {
+        requires p_count <= alias_flags.length && m_count <= esc_machines.length && m_count <= ret_machines.length {
         let src_idx: u64 = ev.place_identifier as u64;
         let dst_idx: u64 = ev.target_place as u64;
         let src_is_alias: bool = src_idx < p_count && alias_flags[src_idx];
@@ -3823,8 +3751,7 @@ public machine verify_read_only_alias_closure_csr(
         requires p_count <= alias_flags.length && e_count <= use_events.length
         requires m_count <= esc_machines.length && m_count <= ret_machines.length
         requires touched_count <= touched_list.length && cursor <= touched_count
-        terminates by touched_count - cursor
-    {
+        terminates by touched_count - cursor {
         transition cursor < touched_count {
             false -> true,
             true -> {

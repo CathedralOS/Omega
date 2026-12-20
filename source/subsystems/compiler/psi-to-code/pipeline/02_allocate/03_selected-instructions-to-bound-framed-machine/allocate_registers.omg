@@ -365,8 +365,7 @@ public machine stage03_home_same_home_leader(
     vreg: u32
 ) -> u32
     requires reg_count <=
-    registers.length
-{
+    registers.length {
     |s3_ha_entry|::ha_same_home_leader(registers, reg_count, root_by_id, vreg)
 }
 
@@ -489,8 +488,7 @@ public machine stage03_recovery_find_shortage_witness(
     capacity: u64,
     out_members: @mutable [u64]
 ) -> u64
-    ensures result <= out_members.length
-{
+    ensures result <= out_members.length {
     |s3_rsr_fr|::find_shortage_witness(adjacency, peer_count, seeds, seed_count, capacity, out_members)
 }
 
@@ -527,8 +525,7 @@ public machine stage03_recovery_measure_block_traffic(
     totals: @mutable |s3_rsr_tr|::TrafficTotals,
     ws: @mutable |s3_rsr_tr|::TrafficDpWorkspace
 )
-    requires inst_count <= insts.length
-{
+    requires inst_count <= insts.length {
     |s3_rsr_tr|::measure_block_traffic(insts, inst_count, speculative, totals, ws);
 }
 
@@ -551,8 +548,7 @@ public machine stage03_recovery_collect_established_stores(
     definition_inst: u32,
     out_stores: @mutable [u32]
 ) -> Stage03EstablishedStoresResult
-    requires access_count <= accesses.length
-{
+    requires access_count <= accesses.length {
     match |s3_rsr_us|::collect_established_stores(accesses, access_count, definition_inst, out_stores) {
         res -> Stage03EstablishedStoresResult { ok: res.some, count: res.value }
     }
@@ -615,8 +611,7 @@ public machine stage03_call_derive_scalar_argument_span(
     requires call_operand_count <= call_operands.length
     requires vreg_count <= vregs.length
     requires outgoing_count <= outgoing_slots.length
-    requires block_len <= block_insts.length
-{
+    requires block_len <= block_insts.length {
     |s3_cp_fc|::derive_scalar_argument_span(
         arg,
         call_operands,
@@ -647,8 +642,7 @@ public machine stage03_call_find_unique_machine(
     count: u64,
     target_machine: u64
 ) -> |s3_cp_ic|::UniqueMachineHit
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     |s3_cp_ic|::find_unique_machine(rows, count, target_machine)
 }
 

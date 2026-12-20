@@ -43,8 +43,7 @@ machine trim_end_slice_loop(
 ) -> u64
     requires end <= buf.length
     ensures result <= end
-    terminates by end
-{
+    terminates by end {
     transition (end == 0u64) {
         true -> end,
         false -> {
@@ -65,8 +64,7 @@ machine trim_start_slice_loop(
     requires end <= buf.length
     requires pos <= end
     ensures result <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos >= end) {
         true -> pos,
         false -> {

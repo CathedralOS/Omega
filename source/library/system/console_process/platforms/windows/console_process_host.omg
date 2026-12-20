@@ -92,8 +92,7 @@ public boundary trait WindowsConsoleProcessHost {
 public machine windows_process_error_to_kind(
     code: u32
 ) -> |cp|::ProcessErrorKind
-    reaches none
-{
+    reaches none {
     transition code {
         2 -> |cp|::ProcessErrorKind::NotFound,
         3 -> |cp|::ProcessErrorKind::NotFound,

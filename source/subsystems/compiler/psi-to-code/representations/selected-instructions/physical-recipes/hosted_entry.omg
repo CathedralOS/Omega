@@ -116,8 +116,7 @@ machine count_failure_labels_loop(
     acc: u64
 ) -> u64
     requires i <= ops.length && acc <= i
-    terminates by ops.length - i
-{
+    terminates by ops.length - i {
     match i < ops.length {
         false -> acc,
         _ ->
@@ -140,8 +139,7 @@ machine count_calls_loop(
     acc: u64
 ) -> u64
     requires i <= ops.length && acc <= i
-    terminates by ops.length - i
-{
+    terminates by ops.length - i {
     match i < ops.length {
         false -> acc,
         _ ->

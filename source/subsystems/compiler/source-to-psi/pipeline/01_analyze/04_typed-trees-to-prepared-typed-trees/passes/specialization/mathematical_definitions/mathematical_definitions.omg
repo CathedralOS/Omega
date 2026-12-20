@@ -86,8 +86,7 @@ machine compare_actual_slices_loop(
     requires query_count <= actual_pool.length - left_start
     requires query_count <= query_actuals.length
     requires offset <= query_count
-    terminates by query_count - offset
-{
+    terminates by query_count - offset {
     match offset < query_count {
         false -> ORDER_EQUAL,
         true -> {
@@ -107,8 +106,7 @@ public machine compare_entry_with_query(
     query_actuals: @[SymbolKey],
     query_count: u64
 ) -> u64
-    requires query_count <= query_actuals.length
-{
+    requires query_count <= query_actuals.length {
     let template_cmp: u64 = compare_symbol_keys(entry.template, query_template);
     match template_cmp != ORDER_EQUAL {
         true -> template_cmp,
@@ -145,8 +143,7 @@ machine definition_key_partition_point_loop(
     requires remaining_span <= entry_count - low_index
     requires query_count <= query_actuals.length
     ensures result <= entry_count
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -212,8 +209,7 @@ public machine lookup_and_take_definition_formula(
     requires entry_count <= entries.length
     requires entry_count <= by_key.length
     requires query_count <= query_actuals.length
-    ensures result.key_slot <= entry_count
-{
+    ensures result.key_slot <= entry_count {
     let empty_key: SymbolKey = SymbolKey { arena_index: 0u64, generation: 0u64 };
     let key_slot: u64 = definition_key_partition_point_loop(
         entries,
@@ -290,8 +286,7 @@ machine shift_u64_right_loop(
 )
     requires cursor_index < values.length
     requires insert_slot <= cursor_index
-    terminates by cursor_index - insert_slot
-{
+    terminates by cursor_index - insert_slot {
     match cursor_index > insert_slot {
         false -> {},
         true -> {
@@ -308,8 +303,7 @@ machine shift_instance_rows_right_loop(
 )
     requires cursor_index < rows.length
     requires insert_slot <= cursor_index
-    terminates by cursor_index - insert_slot
-{
+    terminates by cursor_index - insert_slot {
     match cursor_index > insert_slot {
         false -> {},
         true -> {
@@ -328,8 +322,7 @@ machine instance_partition_point_loop(
     requires low_index <= by_instance.length
     requires remaining_span <= by_instance.length - low_index
     ensures result <= by_instance.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -367,8 +360,7 @@ machine copy_actuals_to_pool_loop(
     requires offset <= query_count
     requires pool_start <= actual_pool.length
     requires query_count <= actual_pool.length - pool_start
-    terminates by query_count - offset
-{
+    terminates by query_count - offset {
     match offset < query_count {
         false -> {},
         true -> {
@@ -398,8 +390,7 @@ public machine insert_generated_definition(
     requires query_count <= query_actuals.length
     requires pool_used <= actual_pool.length
     requires query_count <= actual_pool.length - pool_used
-    ensures result == entry_count + 1u64
-{
+    ensures result == entry_count + 1u64 {
     copy_actuals_to_pool_loop(query_actuals, query_count, 0u64, actual_pool, pool_used);
     entries[entry_count] = GeneratedDefinitionEntry {
         template: template,
@@ -430,8 +421,7 @@ public machine defer_generated_formula(
     formula: u64
 ) -> bool
     requires entry_count <= entries.length
-    requires entry_count <= by_instance.length
-{
+    requires entry_count <= by_instance.length {
     match entry_count == 0u64 {
         true -> false,
         false -> {
@@ -485,8 +475,7 @@ machine validate_binder_checks_loop(
 ) -> u64
     requires check_count <= checks.length
     requires check_index <= check_count
-    terminates by check_count - check_index
-{
+    terminates by check_count - check_index {
     match check_index < check_count {
         false -> 0u64,
         true -> {
@@ -512,8 +501,7 @@ public machine validate_binder_application(
     argument_count: u64,
     checks: @[BinderArgumentCheckRow]
 ) -> u64
-    requires argument_count <= checks.length
-{
+    requires argument_count <= checks.length {
     match expected_binder_count != argument_count {
         true -> 1u64,
         false -> validate_binder_checks_loop(checks, argument_count, 0u64)
@@ -533,8 +521,7 @@ machine append_bytes_slice_loop(
     requires offset <= source_length
     requires write_offset <= destination.length
     ensures result <= destination.length
-    terminates by source_length - offset
-{
+    terminates by source_length - offset {
     match offset < source_length {
         false -> write_offset,
         true ->
@@ -554,8 +541,7 @@ machine append_byte_single(
     value: u8
 ) -> u64
     requires write_offset <= destination.length
-    ensures result <= destination.length
-{
+    ensures result <= destination.length {
     match write_offset < destination.length {
         false -> write_offset,
         true -> {
@@ -572,8 +558,7 @@ machine collect_decimal_digits_loop(
 ) -> u64
     requires digit_count <= digits.length
     ensures result <= digits.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> digit_count,
         false ->
@@ -609,8 +594,7 @@ machine write_reversed_digits_loop(
     requires remaining_digits <= digits.length
     requires write_offset <= destination.length
     ensures result <= destination.length
-    terminates by remaining_digits
-{
+    terminates by remaining_digits {
     match remaining_digits == 0u64 {
         true -> write_offset,
         false ->
@@ -631,8 +615,7 @@ public machine append_decimal_u64(
     value: u64
 ) -> u64
     requires write_offset <= destination.length
-    ensures result <= destination.length
-{
+    ensures result <= destination.length {
     match value == 0u64 {
         true -> append_byte_single(destination, write_offset, 48u8),
         false -> {
@@ -655,8 +638,7 @@ machine append_arguments_loop(
     requires argument_index <= argument_count
     requires write_offset <= destination.length
     ensures result <= destination.length
-    terminates by argument_count - argument_index
-{
+    terminates by argument_count - argument_index {
     match argument_index < argument_count {
         false -> write_offset,
         true -> {
@@ -683,8 +665,7 @@ public machine format_specialized_definition_name(
     destination: @mutable [u8]
 ) -> u64
     requires argument_count <= argument_spans.length
-    ensures result <= destination.length
-{
+    ensures result <= destination.length {
     let after_base: u64 = match base_name.start_offset <= text_pool.length && base_name.byte_length <= text_pool.length - base_name.start_offset {
         false -> 0u64,
         true -> append_bytes_slice_loop(text_pool, base_name.start_offset, base_name.byte_length, 0u64, destination, 0u64)
@@ -734,8 +715,7 @@ public machine insert_instance_index_monotonic(
     instance: SymbolKey,
     entry_index: u64
 ) -> MonotonicInsertOutcome
-    requires entry_count < by_instance.length
-{
+    requires entry_count < by_instance.length {
     let append_tail: bool = match entry_count == 0u64 {
         true -> true,
         false -> compare_symbol_keys(by_instance[entry_count - 1u64].instance, instance) == ORDER_LESS
@@ -772,8 +752,7 @@ public machine plan_definition_selection_fast_path(
     requires entry_count <= entries.length
     requires entry_count <= by_key.length
     requires argument_count <= query_actuals.length
-    ensures result.key_slot <= entry_count
-{
+    ensures result.key_slot <= entry_count {
     let empty_key: SymbolKey = SymbolKey { arena_index: 0u64, generation: 0u64 };
     let err: u64 = validate_binder_application(binder_count, argument_count, checks);
     match err != 0u64 {
@@ -818,8 +797,7 @@ machine definition_key_hash_actuals_loop(
 ) -> u64
     requires actual_count <= actuals.length
     requires actual_index <= actual_count
-    terminates by actual_count - actual_index
-{
+    terminates by actual_count - actual_index {
     match actual_index >= actual_count {
         true -> current_hash ^ (current_hash >> 33u64) ^ (current_hash >> 16u64),
         false -> {
@@ -840,8 +818,7 @@ public machine definition_key_slot_hash(
     actuals: @[SymbolKey],
     actual_count: u64
 ) -> u64
-    requires actual_count <= actuals.length
-{
+    requires actual_count <= actuals.length {
     let tmpl_low: u64 = template.arena_index & 4294967295u64;
     let tmpl_gen: u64 = template.generation & 4294967295u64;
     let seed: u64 = (tmpl_low << 17u64) ^ (tmpl_low >> 7u64) ^ (tmpl_gen << 29u64) ^ actual_count;
@@ -867,8 +844,7 @@ machine probe_definition_lookup_open(
     requires table_len <= key_slots.length
     requires slot_index < table_len
     requires query_count <= query_actuals.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     let empty_key: SymbolKey = SymbolKey { arena_index: 0u64, generation: 0u64 };
     match remaining_probes == 0u64 {
         true -> DefinitionLookupOutcome {
@@ -957,8 +933,7 @@ public machine lookup_and_take_definition_open(
     requires table_len > 0u64
     requires table_len <= key_occupied.length
     requires table_len <= key_slots.length
-    requires query_count <= query_actuals.length
-{
+    requires query_count <= query_actuals.length {
     let start_slot: u64 = definition_key_slot_hash(query_template, query_actuals, query_count) % table_len;
     probe_definition_lookup_open(
         entries,
@@ -987,8 +962,7 @@ machine insert_definition_slot_open_loop(
     requires table_len <= key_occupied.length
     requires table_len <= key_slots.length
     requires slot_index < table_len
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> false,
         false ->
@@ -1022,8 +996,7 @@ public machine insert_definition_slot_open(
     requires table_len > 0u64
     requires table_len <= key_occupied.length
     requires table_len <= key_slots.length
-    requires actual_count <= actuals.length
-{
+    requires actual_count <= actuals.length {
     let start_slot: u64 = definition_key_slot_hash(template, actuals, actual_count) % table_len;
     insert_definition_slot_open_loop(key_occupied, key_slots, table_len, start_slot, entry_index, table_len)
 }
@@ -1049,8 +1022,7 @@ public machine insert_instance_slot_open(
 ) -> bool
     requires table_len > 0u64
     requires table_len <= instance_occupied.length
-    requires table_len <= instance_slots.length
-{
+    requires table_len <= instance_slots.length {
     let start_slot: u64 = instance_key_slot_hash(instance) % table_len;
     insert_definition_slot_open_loop(instance_occupied, instance_slots, table_len, start_slot, entry_index, table_len)
 }
@@ -1071,8 +1043,7 @@ machine probe_defer_formula_open_loop(
     requires table_len <= instance_occupied.length
     requires table_len <= instance_slots.length
     requires slot_index < table_len
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> false,
         false ->
@@ -1132,8 +1103,7 @@ public machine defer_generated_formula_open(
     requires entry_count <= entries.length
     requires table_len > 0u64
     requires table_len <= instance_occupied.length
-    requires table_len <= instance_slots.length
-{
+    requires table_len <= instance_slots.length {
     match entry_count > 0u64 && symbol_key_equals(entries[entry_count - 1u64].instance, instance) {
         true -> {
             let last_index: u64 = entry_count - 1u64;

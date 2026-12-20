@@ -15,8 +15,7 @@ public LinuxArm64Clock satisfies |clock|::Clock {
         milliseconds: u32
     )
         reaches |clock|::Clock
-        blocks?
-    {
+        blocks? {
         let request: LinuxArmClockSleepRequest = LinuxArmClockSleepRequest {
             seconds: |numeric|::widen_u32_to_i64(milliseconds / 1000),
             nanoseconds: |numeric|::widen_u32_to_i64(milliseconds % 1000) * 1000000

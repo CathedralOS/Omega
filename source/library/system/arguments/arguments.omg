@@ -21,8 +21,7 @@ public EmptyCommandLine satisfies CommandLine {
         out_line: @mutable [u8]
     ) -> u64
         ensures result <= out_line.length
-        reaches |process|::ProcessArguments
-    {
+        reaches |process|::ProcessArguments {
         0
     }
 }
@@ -71,16 +70,14 @@ public UnsupportedProcessEnvironment satisfies ProcessEnvironmentReader {
         name: @[u8],
         output: @mutable [u8]
     ) -> EnvironmentRead
-        reaches |process|::ProcessArguments
-    {
+        reaches |process|::ProcessArguments {
         EnvironmentRead::Unsupported
     }
 
     machine read_executable_path(
         output: @mutable [u8]
     ) -> EnvironmentRead
-        reaches |process|::ProcessArguments
-    {
+        reaches |process|::ProcessArguments {
         EnvironmentRead::Unsupported
     }
 }

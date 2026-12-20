@@ -131,8 +131,7 @@ machine scan_scope_children_loop(
 ) -> SymbolLookup
     requires rows.length <= 4294967295u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> answer,
         true -> {
@@ -160,8 +159,7 @@ machine lexical_walk_loop(
     remaining: u64
 ) -> SymbolLookup
     requires rows.length <= 4294967295u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> lookup_not_found(),
         false -> {
@@ -196,8 +194,7 @@ public machine lexical_declaration_lookup(
     name_id: u32,
     kind_mask: u32
 ) -> SymbolLookup
-    requires rows.length <= 4294967295u64
-{
+    requires rows.length <= 4294967295u64 {
     lexical_walk_loop(rows, scope, name_id, kind_mask, rows.length)
 }
 
@@ -221,8 +218,7 @@ machine merge_exact_and_leaf_loop(
     requires left <= exact_len
     requires right <= leaves_len
     requires written <= out.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> written,
         false ->
@@ -339,8 +335,7 @@ public machine merge_exact_and_leaf_rosters(
     requires exact_len <= exact.length
     requires leaves_len <= leaves.length
     requires exact_len <= 1000000u64
-    requires leaves_len <= 1000000u64
-{
+    requires leaves_len <= 1000000u64 {
     merge_exact_and_leaf_loop(exact, exact_len, leaves, leaves_len, out, 0u64, 0u64, 0u64, exact_len + leaves_len)
 }
 
@@ -356,8 +351,7 @@ machine find_same_source_loop(
 ) -> SymbolLookup
     requires len <= candidates.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> lookup_not_found(),
         true ->
@@ -375,8 +369,7 @@ machine find_same_instance_loop(
 ) -> SymbolLookup
     requires len <= candidates.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> lookup_not_found(),
         true ->
@@ -392,8 +385,7 @@ public machine select_ordinary_top_level(
     len: u64,
     reference_source: u32
 ) -> SymbolLookup
-    requires len <= candidates.length
-{
+    requires len <= candidates.length {
     match len == 0u64 {
         true -> lookup_not_found(),
         false -> {
@@ -423,8 +415,7 @@ machine has_same_package_loop(
 ) -> bool
     requires len <= candidates.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -444,8 +435,7 @@ machine compact_same_package_loop(
     requires len <= candidates.length
     requires read <= len
     requires write <= read
-    terminates by len - read
-{
+    terminates by len - read {
     match read < len {
         false -> write,
         true -> {
@@ -465,8 +455,7 @@ public machine narrow_signature_free_candidates(
     candidates: @mutable [TopLevelCandidateInfo],
     len: u64
 ) -> u64
-    requires len <= candidates.length
-{
+    requires len <= candidates.length {
     match has_same_package_loop(candidates, len, 0u64) {
         false -> len,
         true -> compact_same_package_loop(candidates, len, 0u64, 0u64)

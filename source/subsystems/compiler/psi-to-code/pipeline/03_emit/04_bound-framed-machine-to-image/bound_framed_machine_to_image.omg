@@ -110,8 +110,7 @@ public machine stage04_dedup_callbacks_count(
     input: @[u64],
     out: @mutable [u64]
 ) -> u64
-    requires out.length >= input.length
-{
+    requires out.length >= input.length {
     |img_emit_cb|::dedup_callbacks(input, out)
 }
 
@@ -372,8 +371,7 @@ public machine stage04_final_image_symbol_digest(
     name_pool: @[u8],
     out_digest: @mutable [u8]
 ) -> bool
-    requires out_digest.length >= 32u64
-{
+    requires out_digest.length >= 32u64 {
     |img_sym|::final_image_symbol_digest(enc, arch_tag, object_format_tag, pointer_size, pointer_alignment, entry_symbol, symbols, name_pool, out_digest)
 }
 
@@ -383,8 +381,7 @@ public machine stage04_copy_object_imports_dense(
     norm_by_slot: @mutable [u32],
     out_imports: @mutable [|img_thunks|::ImageImportRecord]
 ) -> |img_sym|::CopyCountResult
-    ensures result.count <= out_imports.length
-{
+    ensures result.count <= out_imports.length {
     |img_sym|::copy_object_imports_dense(symbols, normalized_imports, norm_by_slot, out_imports)
 }
 
@@ -393,8 +390,7 @@ public machine stage04_copy_object_relocations_validated(
     relocations: @[|img_sym|::ObjectRelocInput],
     out_relocs: @mutable [|img_sym|::ObjectRelocInput]
 ) -> |img_sym|::CopyCountResult
-    ensures result.count <= out_relocs.length
-{
+    ensures result.count <= out_relocs.length {
     |img_sym|::copy_object_relocations_validated(symbols, relocations, out_relocs)
 }
 
@@ -422,8 +418,7 @@ public machine stage04_state_footprint_evidence_digest(
     machine_state_bits: u32,
     out_digest: @mutable [u8]
 )
-    requires out_digest.length >= 32u64
-{
+    requires out_digest.length >= 32u64 {
     |img_exports|::state_footprint_evidence_digest(encoder, registers, machine_state_bits, out_digest);
 }
 
@@ -435,8 +430,7 @@ public machine stage04_state_effects_evidence_digest(
     out_digest: @mutable [u8]
 )
     requires footprint_digest.length == 32u64
-    requires out_digest.length >= 32u64
-{
+    requires out_digest.length >= 32u64 {
     |img_exports|::state_effects_evidence_digest(encoder, footprint_digest, registers_read, clobbered_state_bits, out_digest);
 }
 
@@ -952,8 +946,7 @@ public machine stage04_pe_assign_export_ordinals(
     named_order: @[u64],
     out_ordinals: @mutable [u16]
 ) -> |pe_sc|::OrdinalAssignResult
-    requires explicit_ordinals.length == out_ordinals.length
-{
+    requires explicit_ordinals.length == out_ordinals.length {
     |pe_sc|::assign_export_ordinals(explicit_ordinals, named_order, out_ordinals)
 }
 
@@ -1004,8 +997,7 @@ public machine stage04_pe_decode_arm64_codes(
     codes: @[u8],
     start: u64
 ) -> |pe_uwr|::Arm64DecodeResult
-    requires start <= codes.length
-{
+    requires start <= codes.length {
     |pe_uwr|::decode_arm64_codes(codes, start)
 }
 
@@ -1014,8 +1006,7 @@ public machine stage04_pe_emit_windows_internet_provider(
     host_bytes: @[u8],
     out: @mutable [u8]
 ) -> |pe_wp|::ProviderEmitResult
-    ensures result.bytes_written <= out.length
-{
+    ensures result.bytes_written <= out.length {
     |pe_wp|::emit_windows_internet_provider(make_bytes, host_bytes, out)
 }
 
@@ -1039,8 +1030,7 @@ public machine stage04_elf_format_origin_component_path(
     filename: @[u8],
     out: @mutable [u8]
 ) -> |cb|::WriteResult
-    ensures result.next_pos <= out.length
-{
+    ensures result.next_pos <= out.length {
     |elf_imp|::format_origin_component_path(filename, out)
 }
 
@@ -1083,8 +1073,7 @@ public machine stage04_elf_plan_version_needs(
 public machine stage04_macho_uleb128_encoded_len(
     value: u64
 ) -> u64
-    ensures result >= 1u64 && result <= 10u64
-{
+    ensures result >= 1u64 && result <= 10u64 {
     |macho_exp|::uleb128_encoded_len(value)
 }
 
@@ -1093,8 +1082,7 @@ public machine stage04_macho_read_canonical_uleb128(
     cursor: u64
 ) -> |macho_exp|::UlebReadResult
     requires cursor <= bytes.length
-    ensures result.next_cursor <= bytes.length
-{
+    ensures result.next_cursor <= bytes.length {
     |macho_exp|::read_canonical_uleb128(bytes, cursor)
 }
 
@@ -1112,8 +1100,7 @@ public machine stage04_macho_plan_dylib_roster(
     out_dylibs: @mutable [|macho_imp|::TextSpan]
 ) -> |macho_imp|::DylibPlanResult
     requires out_dylibs.length >= 15u64
-    ensures result.dylib_count <= 15u64
-{
+    ensures result.dylib_count <= 15u64 {
     |macho_imp|::plan_macho_dylib_roster(pool, libsystem_span, import_libraries, out_dylibs)
 }
 
@@ -1146,8 +1133,7 @@ public machine stage04_macho_write_uleb128(
     value: u64
 ) -> u64
     requires pos <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |macho_reb|::write_uleb128(out, pos, value)
 }
 
@@ -1158,8 +1144,7 @@ public machine stage04_macho_build_rebase_info(
     sites_out: @mutable [|macho_reb|::MachoRebaseSite],
     bytes_out: @mutable [u8]
 ) -> |macho_reb|::MachoRebaseResult
-    ensures result.site_count <= sites_out.length && result.byte_len <= bytes_out.length
-{
+    ensures result.site_count <= sites_out.length && result.byte_len <= bytes_out.length {
     |macho_reb|::build_macho_rebase_info(relocs, data_len, data_segment, sites_out, bytes_out)
 }
 
@@ -1202,8 +1187,7 @@ public machine stage04_encode_x86_integer_constant(
     output: @mutable [u8],
     offset: u64
 ) -> |frame_code|::EncodedScalarResult
-    requires offset <= output.length
-{
+    requires offset <= output.length {
     |frame_code|::encode_x86_integer_constant(model_identity, canonical_model_identity, view_id, immediate_value, output, offset)
 }
 
@@ -1215,8 +1199,7 @@ public machine stage04_encode_arm_integer_constant(
     output: @mutable [u8],
     offset: u64
 ) -> |frame_code|::EncodedScalarResult
-    requires offset <= output.length
-{
+    requires offset <= output.length {
     |frame_code|::encode_arm_integer_constant(model_identity, canonical_model_identity, view_id, immediate_value, output, offset)
 }
 

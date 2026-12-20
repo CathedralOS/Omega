@@ -18,8 +18,7 @@ machine check_scalar_formal(
     scalar_types: @[u8],
     scalar_idx: u64
 ) -> WriteFormalResult
-    requires scalar_idx < scalar_types.length
-{
+    requires scalar_idx < scalar_types.length {
     let st: u8 = scalar_types[scalar_idx];
     transition st == SCALAR_TYPE_INTEGER {
         true -> WriteFormalResult { valid: true, kind: PARAM_KIND_SCALAR, index: scalar_idx },
@@ -35,8 +34,7 @@ public machine resolve_write_formal(
     scalar_len: u64,
     ordinal: u64
 ) -> WriteFormalResult
-    requires scalar_len <= scalar_types.length
-{
+    requires scalar_len <= scalar_types.length {
     transition ordinal < structural_len {
         true -> WriteFormalResult { valid: true, kind: PARAM_KIND_STRUCTURAL, index: ordinal },
         false -> {
@@ -71,8 +69,7 @@ machine collect_runtime_formals_step(
     requires scalar_len <= total
     requires scalar_cur <= scalar_len
     requires struct_cur <= total
-    terminates by total - param_index
-{
+    terminates by total - param_index {
     transition param_index == total {
         true -> {
             scalar_cur == scalar_len && struct_cur == total
@@ -112,8 +109,7 @@ public machine compute_runtime_parameter_formals(
     structural_len: u64
 ) -> RuntimeFormalsResult
     requires order_len <= order.length
-    requires order_len <= 32u64
-{
+    requires order_len <= 32u64 {
     mutable formals: [u32; 32];
     transition scalar_len <= order_len {
         false -> RuntimeFormalsResult { ok: false, len: 0u64, formals: formals },

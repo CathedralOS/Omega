@@ -41,8 +41,7 @@ machine bytes_eq_slice(
         byte_index: u64
     ) -> bool
         requires left.length == right.length && byte_index <= left.length
-        terminates by left.length - byte_index
-    {
+        terminates by left.length - byte_index {
         transition byte_index < left.length {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -75,8 +74,7 @@ machine copy_bytes(
     )
         requires byte_index <= source_bytes.length
         requires dst_base <= output.length && source_bytes.length <= output.length - dst_base
-        terminates by source_bytes.length - byte_index
-    {
+        terminates by source_bytes.length - byte_index {
         transition byte_index < source_bytes.length {
             true -> {
                 output[dst_base + byte_index] = source_bytes[byte_index];
@@ -120,8 +118,7 @@ public machine coverage_form_from_resource(
     machine match_len_24(
         resource: @[u8]
     ) -> u8
-        requires resource.length == 24u64
-    {
+        requires resource.length == 24u64 {
         match resource[9u64] {
             109u8 -> {
                 let label: [u8; 24] = "coverage_machine_headers";
@@ -144,8 +141,7 @@ public machine coverage_form_from_resource(
     machine match_len_25(
         resource: @[u8]
     ) -> u8
-        requires resource.length == 25u64
-    {
+        requires resource.length == 25u64 {
         match resource[9u64] {
             101u8 ->
                 match resource[10u64] {

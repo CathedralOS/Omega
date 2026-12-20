@@ -24,8 +24,7 @@ public trait DivisionAndRemainderTests {
 public data DivRemTestFn = machine(buffers: @mutable DivRemTestBufs) crashes? Trap;
 
 public machine with_div_rem_bufs<const Test: DivRemTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: DivRemTestBufs;
     Test(@mutable buffers);
 }
@@ -34,8 +33,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -48,8 +46,7 @@ public machine test_div_ops_and_laws_emit_zero_assumptions_and_exact_arities(
     buffers: @mutable DivRemTestBufs
 )
     satisfies DivisionAndRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |dpa|::div_arena_init(@mutable buffers.arena);
     |dpa|::div_theory_reset(@mutable buffers.theory);
 
@@ -108,8 +105,7 @@ public machine test_executable_div_rem_identity_bounds_and_divisibility(
     buffers: @mutable DivRemTestBufs
 )
     satisfies DivisionAndRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |dpa|::div_arena_init(@mutable buffers.arena);
     // Exact Nat div/rem including divisor == 0 semantics matching `div.rs`.
     require_true(|dr|::eval_nat_div(17u64, 5u64) == 3u64);
@@ -175,8 +171,7 @@ public machine test_checked_prefix_delta_tampering_and_assumption_closure(
     buffers: @mutable DivRemTestBufs
 )
     satisfies DivisionAndRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build sealed reference prefix and matching working arena (mirrors `checked_integer_prefix_verifies_valid_extensions_and_rejects_tampering`).
     |dpa|::div_arena_init(@mutable buffers.reference_arena);
     |dpa|::div_theory_reset(@mutable buffers.reference_theory);
@@ -367,8 +362,7 @@ public machine test_division_and_remainder_entrypoints_wiring(
     buffers: @mutable DivRemTestBufs
 )
     satisfies DivisionAndRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entry|::eval_nat_div(23u64, 5u64) == 4u64);
     require_true(|entry|::eval_nat_rem(23u64, 5u64) == 3u64);
     require_true(|entry|::verify_int_quot_rem_identity(-23i64, 5i64));
@@ -380,8 +374,7 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
     buffers: @mutable DivRemTestBufs
 )
     satisfies DivisionAndRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |dpa|::div_arena_init(@mutable buffers.arena);
     let type0: u32 = |dpa|::term_sort_type(@mutable buffers.arena, 0u32);
     let two: u32 = |dpa|::div_push_term(
@@ -549,8 +542,7 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
         cur: u32,
         rem: u64
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> cur,
             false -> {
@@ -576,8 +568,7 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
         cur: u32,
         rem: u64
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> cur,
             false -> {

@@ -215,8 +215,7 @@ machine zero_slice_step(
     idx: u64
 )
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit && idx < buf.length {
         false -> {},
         true -> {
@@ -235,8 +234,7 @@ machine count_accesses_step(
     op_write_count: u64
 ) -> u64
     requires idx <= accesses.length
-    terminates by accesses.length - idx
-{
+    terminates by accesses.length - idx {
     match idx < accesses.length {
         false -> op_write_count,
         true -> {
@@ -272,8 +270,7 @@ machine prefix_sum_step(
     idx: u64
 )
     requires idx <= max_inst
-    terminates by max_inst - idx
-{
+    terminates by max_inst - idx {
     match idx < max_inst && idx + 1u64 < inst_offsets.length && idx < cursors.length {
         false -> {},
         true -> {
@@ -293,8 +290,7 @@ machine scatter_accesses_step(
     idx: u64
 )
     requires idx <= accesses.length
-    terminates by accesses.length - idx
-{
+    terminates by accesses.length - idx {
     match idx < accesses.length {
         false -> {},
         true -> {
@@ -325,8 +321,7 @@ machine all_accesses_fit_step(
     write_count: u64
 ) -> bool
     requires idx <= accesses.length
-    terminates by accesses.length - idx
-{
+    terminates by accesses.length - idx {
     match idx < accesses.length {
         false -> true,
         true -> {
@@ -400,8 +395,7 @@ machine find_inst_index_step(
     idx: u64
 ) -> u64
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     match idx < insts.length {
         false -> insts.length,
         true ->
@@ -444,8 +438,7 @@ machine has_tied_partner_step(
     offset: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset < len {
         false -> false,
         true -> {
@@ -473,8 +466,7 @@ machine find_op_write_step(
     acc: WriteSearchResult
 ) -> WriteSearchResult
     requires idx <= op_write_count
-    terminates by op_write_count - idx
-{
+    terminates by op_write_count - idx {
     match idx < op_write_count && idx < op_write_indices.length {
         false -> acc,
         true -> {
@@ -500,8 +492,7 @@ machine all_insts_in_blocks_step(
     idx: u64
 ) -> bool
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     match idx < insts.length {
         false -> true,
         true ->
@@ -518,8 +509,7 @@ machine all_succs_in_blocks_step(
     idx: u64
 ) -> bool
     requires idx <= succ_bindings.length
-    terminates by succ_bindings.length - idx
-{
+    terminates by succ_bindings.length - idx {
     match idx < succ_bindings.length {
         false -> true,
         true ->
@@ -545,8 +535,7 @@ machine check_frame_accesses_step(
     state: AccessCheckState
 ) -> AccessCheckState
     requires cursor <= end_cursor
-    terminates by end_cursor - cursor
-{
+    terminates by end_cursor - cursor {
     match state.ok && cursor < end_cursor {
         false -> state,
         true ->
@@ -666,8 +655,7 @@ machine scan_term_operands_step(
     state: BlockScanState
 ) -> BlockScanState
     requires offset <= t_len
-    terminates by t_len - offset
-{
+    terminates by t_len - offset {
     match state.ok && offset < t_len {
         false -> state,
         true -> {
@@ -736,8 +724,7 @@ machine scan_succ_bindings_step(
     state: SuccScanState
 ) -> SuccScanState
     requires idx <= succ_bindings.length
-    terminates by succ_bindings.length - idx
-{
+    terminates by succ_bindings.length - idx {
     match state.ok && idx < succ_bindings.length {
         false -> state,
         true -> {
@@ -884,8 +871,7 @@ machine scan_inst_operands_step(
     state: BlockScanState
 ) -> BlockScanState
     requires offset <= inst.operand_len
-    terminates by inst.operand_len - offset
-{
+    terminates by inst.operand_len - offset {
     match state.ok && offset < inst.operand_len {
         false -> state,
         true -> {
@@ -1075,8 +1061,7 @@ machine scan_block_insts_step(
     state: BlockScanState
 ) -> BlockScanState
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     match state.ok && idx < insts.length {
         false -> state,
         true -> {
@@ -1136,8 +1121,7 @@ machine scan_blocks_step(
     state: BlockScanState
 ) -> BlockScanState
     requires block_idx <= block_count
-    terminates by block_count - block_idx
-{
+    terminates by block_count - block_idx {
     match state.ok && block_idx < block_count {
         false -> state,
         true -> {
@@ -1276,8 +1260,7 @@ machine check_dominance_step(
     idx: u64
 ) -> bool
     requires idx <= use_block_count
-    terminates by use_block_count - idx
-{
+    terminates by use_block_count - idx {
     match idx < use_block_count {
         false -> true,
         true ->

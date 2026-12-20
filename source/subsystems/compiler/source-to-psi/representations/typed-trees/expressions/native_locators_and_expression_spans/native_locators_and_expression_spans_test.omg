@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_native_locator_shapes_and_width_validation()
     satisfies NativeLocatorsAndExpressionSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unified 3-width parameter validation for DllImport / ForeignBinding and ForeignExport
     let import_params: [|loc|::WidthParam; 3] = [
         |loc|::WidthParam { name_tag: 1u64, is_const_u64: true, symbol: 10u64 },
@@ -217,8 +215,7 @@ public machine test_native_locator_shapes_and_width_validation()
 
 public machine test_binding_snapshot_survives_in_place_replacement()
     satisfies NativeLocatorsAndExpressionSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bindings: [u64; 7] = [11, 21, 22, 23, 0, 0, 0];
     let source: |spans|::SpanSlice = |spans|::SpanSlice { start: 1, len: 3 };
     let snapshot: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable bindings[..], 4, source);
@@ -234,8 +231,7 @@ public machine test_binding_snapshot_survives_in_place_replacement()
 
 public machine test_expression_span_in_place_reuse_and_saved_subject()
     satisfies NativeLocatorsAndExpressionSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [u64; 16] = [
         0u64,
         0u64,
@@ -309,8 +305,7 @@ public machine test_expression_span_in_place_reuse_and_saved_subject()
 
 public machine test_wired_all_native_locators_and_expression_spans_entrypoints()
     satisfies NativeLocatorsAndExpressionSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // expression_span_storage.omg through facade
     let caps: [u64; 3] = [10u64, 20u64, 30u64];
     require_true(|ep|::find_capture_position_loop(@caps[..], 0u64, 3u64, 20u64) == 1u64);

@@ -20,8 +20,7 @@ public machine has_duplicate_binding(
     earlier: @[|values|::TableMatchField],
     name: |tokens|::TokenSpan
 ) -> bool
-    terminates by earlier.length
-{
+    terminates by earlier.length {
     transition earlier.length == 0 {
         true -> false,
         false -> {

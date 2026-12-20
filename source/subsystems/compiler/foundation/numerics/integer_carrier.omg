@@ -83,8 +83,7 @@ public machine positive_decimal_width(
         width: u64
     ) -> u64
         requires index <= digits.length
-        terminates by digits.length - index
-    {
+        terminates by digits.length - index {
         transition {
             index == digits.length -> width,
             digits[index] < 48u8 || digits[index] > 57u8 -> 0,
@@ -283,8 +282,7 @@ machine write_spelling(
     ) -> u64
         requires buf.length >= 1u64 && digit_count <= buf.length
         ensures result <= buf.length
-        terminates by buf.length - digit_count
-    {
+        terminates by buf.length - digit_count {
         transition v > 0u64 && digit_count < buf.length {
             true -> {
                 let d: u8 = (v % 10u64) as u8;
@@ -309,8 +307,7 @@ machine write_spelling(
         rem: u64
     ) -> |cb|::WriteResult
         requires rem <= buf.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let r: |cb|::WriteResult = |cb|::write_byte(out, pos, buf[rem - 1u64]);

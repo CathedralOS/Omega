@@ -235,8 +235,7 @@ machine scan_clause_facts_loop(
     requires fact_count <= token_index
     ensures result.next_index >= token_index
     ensures result.next_index <= tokens.length
-    terminates by tokens.length - token_index
-{
+    terminates by tokens.length - token_index {
     let token_count: u64 = tokens.length;
     transition token_index < token_count {
         false -> FactScanResult { fact_count: fact_count, next_index: token_index },
@@ -273,8 +272,7 @@ machine scan_reaches_members_loop(
     ensures result.next_index >= token_index
     ensures result.next_index <= tokens.length
     ensures result.added_members <= result.next_index
-    terminates by tokens.length - token_index
-{
+    terminates by tokens.length - token_index {
     let token_count: u64 = tokens.length;
     transition token_index < token_count {
         false -> ReachesScanResult {
@@ -330,8 +328,7 @@ machine contract_fact_start_index(
 ) -> u64
     requires after_keyword < token_count
     ensures result >= after_keyword
-    ensures result <= token_count
-{
+    ensures result <= token_count {
     match has_label {
         true -> after_keyword + 1u64,
         false -> after_keyword
@@ -359,8 +356,7 @@ machine parse_signature_clauses_loop(
     requires service_reach_count <= token_index
     requires invokes_count <= token_index
     requires contract_count <= token_index
-    terminates by tokens.length - token_index
-{
+    terminates by tokens.length - token_index {
     let token_count: u64 = tokens.length;
     transition token_index < token_count {
         false -> {
@@ -916,8 +912,7 @@ public machine parse_signature_clauses(
     tokens: @[ClauseToken],
     start_index: u64
 ) -> SignatureClausesSummary
-    requires start_index <= tokens.length
-{
+    requires start_index <= tokens.length {
     let token_count: u64 = tokens.length;
     transition start_index < token_count {
         false -> empty_signature_clauses(start_index),
@@ -963,8 +958,7 @@ machine skip_angle_arguments_loop(
     requires depth <= token_index
     ensures result.next_index >= token_index
     ensures result.next_index <= tokens.length
-    terminates by tokens.length - token_index
-{
+    terminates by tokens.length - token_index {
     let token_count: u64 = tokens.length;
     transition token_index < token_count {
         false -> AngleSkipResult { closed: false, next_index: token_index },
@@ -993,8 +987,7 @@ machine skip_qualified_path_tail_loop(
     requires token_index <= tokens.length
     ensures result >= token_index
     ensures result <= tokens.length
-    terminates by tokens.length - token_index
-{
+    terminates by tokens.length - token_index {
     let token_count: u64 = tokens.length;
     transition token_index < token_count {
         false -> token_index,
@@ -1021,8 +1014,7 @@ machine domain_argument_start_index(
 ) -> u64
     requires after_path <= tokens.length
     ensures result >= after_path
-    ensures result <= tokens.length
-{
+    ensures result <= tokens.length {
     let token_count: u64 = tokens.length;
     transition after_path < token_count {
         false -> after_path,
@@ -1047,8 +1039,7 @@ machine begins_domain_membership_loop(
     token_index: u64
 ) -> bool
     requires token_index <= tokens.length
-    terminates by tokens.length - token_index
-{
+    terminates by tokens.length - token_index {
     let token_count: u64 = tokens.length;
     transition token_index < token_count {
         false -> false,
@@ -1127,8 +1118,7 @@ public machine begins_domain_membership(
     tokens: @[ClauseToken],
     start_index: u64
 ) -> bool
-    requires start_index <= tokens.length
-{
+    requires start_index <= tokens.length {
     begins_domain_membership_loop(tokens, start_index)
 }
 
@@ -1137,8 +1127,7 @@ machine scan_membership_operators_loop(
     operator_index: u64
 ) -> u32
     requires operator_index <= operators.length
-    terminates by operators.length - operator_index
-{
+    terminates by operators.length - operator_index {
     let operator_count: u64 = operators.length;
     transition operator_index < operator_count {
         false -> MEMBERSHIP_PLAN_CONJUNCTION_FACTS,
@@ -1178,8 +1167,7 @@ machine parse_conformance_args_loop(
     requires token_index <= tokens.length
     requires lifetime_count <= token_index
     requires static_count <= token_index
-    terminates by tokens.length - token_index
-{
+    terminates by tokens.length - token_index {
     let token_count: u64 = tokens.length;
     transition token_index < token_count {
         false ->
@@ -1325,8 +1313,7 @@ public machine validate_satisfies_clause(
     tokens: @[ClauseToken],
     start_index: u64
 ) -> SatisfiesClauseSummary
-    requires start_index <= tokens.length
-{
+    requires start_index <= tokens.length {
     let token_count: u64 = tokens.length;
     transition start_index < token_count {
         false -> satisfies_error(SATISFIES_STATUS_ABSENT, start_index),

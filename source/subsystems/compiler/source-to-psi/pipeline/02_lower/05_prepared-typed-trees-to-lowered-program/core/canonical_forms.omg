@@ -66,8 +66,7 @@ machine insert_at(
     current: AssociatedClause
 )
     requires j < clauses.length
-    terminates by j
-{
+    terminates by j {
     transition j > 0u64 {
         true -> {
             let prev: AssociatedClause = clauses[j - 1u64];
@@ -93,8 +92,7 @@ machine clauses_sorted_loop(
     pos: u64
 ) -> bool
     requires count <= clauses.length && pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     transition pos < count {
         false -> true,
         true ->
@@ -117,8 +115,7 @@ machine compact_clauses_loop(
     write: u64
 ) -> CanonicalClausesResult
     requires count <= clauses.length && count >= 2u64 && read <= count && write >= 1u64 && write <= read
-    terminates by count - read
-{
+    terminates by count - read {
     transition read < count {
         true -> {
             let item: AssociatedClause = clauses[read];
@@ -147,8 +144,7 @@ public machine canonicalize_associated_clauses(
     count: u64,
     repeated: u8
 ) -> CanonicalClausesResult
-    requires count <= clauses.length
-{
+    requires count <= clauses.length {
     match count <= 1u64 {
         true -> CanonicalClausesResult { status: CANON_OK, out_len: count },
         false ->
@@ -165,8 +161,7 @@ public machine canonicalize_associated_clauses(
         i: u64
     ) -> CanonicalClausesResult
         requires count <= clauses.length && count >= 2u64 && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let current: AssociatedClause = clauses[i];
@@ -185,8 +180,7 @@ machine copy_clauses_range(
     end: u64
 )
     requires pos <= end && end <= src.length && end <= dst.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> {},
         true -> {
@@ -207,8 +201,7 @@ machine merge_clauses_run(
 )
     requires mid <= right && right <= src.length && right <= dst.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
-    terminates by right - out
-{
+    terminates by right - out {
     transition out < right {
         false -> {},
         true ->
@@ -252,8 +245,7 @@ machine merge_clauses_pass(
 )
     requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     let remaining_after_pos: u64 = len - pos;
     transition remaining_after_pos <= width {
         true -> copy_clauses_range(src, dst, pos, len),
@@ -292,8 +284,7 @@ machine mergesort_clauses_rounds(
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
-    terminates by len - width
-{
+    terminates by len - width {
     transition width >= len {
         true ->
             match in_b {
@@ -327,8 +318,7 @@ public machine canonicalize_associated_clauses_with_scratch(
     repeated: u8,
     scratch: @mutable [AssociatedClause]
 ) -> CanonicalClausesResult
-    requires count <= clauses.length
-{
+    requires count <= clauses.length {
     match count <= 1u64 {
         true -> CanonicalClausesResult { status: CANON_OK, out_len: count },
         false ->

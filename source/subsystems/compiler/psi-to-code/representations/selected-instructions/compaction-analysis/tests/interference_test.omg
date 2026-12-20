@@ -17,8 +17,7 @@ public trait InterferenceTests {
 public data InterferenceTestFn = machine(bufs: @mutable InterferenceTestBufs) crashes? Trap;
 
 public machine with_interference_bufs<const Test: InterferenceTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: InterferenceTestBufs;
     Test(@mutable bufs);
 }
@@ -26,17 +25,17 @@ public machine with_interference_bufs<const Test: InterferenceTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -45,8 +44,7 @@ public machine test_compressed_interference_runs_sort_and_search(
     bufs: @mutable InterferenceTestBufs
 )
     satisfies InterferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |intf|::intf_init(@mutable bufs.table);
     let h4a: [u32; 3] = [9u32, 1u32, 1u32];
     let h4b: [u32; 2] = [8u32, 2u32];
@@ -109,8 +107,7 @@ machine fill_unbounded_interference_runs(
     requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length && rem <= 256u64
     ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
     terminates by rem
-    crashes? Trap
-{
+    crashes? Trap {
     transition rem > 0u64 {
         false -> {},
         true -> {
@@ -132,8 +129,7 @@ public machine test_unbounded_interference_slices_past_caps(
     bufs: @mutable InterferenceTestBufs
 )
     satisfies InterferenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 160 runs (> legacy INTF_MAX_RUNS=128) x 5 raw edges (800 > INTF_MAX_EDGES=512), deduping to 640 unique edges.
     mutable lower_ids: [u32; 160];
     mutable run_ends: [u64; 160];

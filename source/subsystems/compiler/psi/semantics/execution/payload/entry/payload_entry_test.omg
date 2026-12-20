@@ -12,8 +12,7 @@ public trait PsiSemanticsPayloadEntryTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine order_derivation_and_endpoint_test()
     satisfies PsiSemanticsPayloadEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Discreteness: x <= 5 ==> x < 6; x < 5 ==> x <= 4.
     let p_le5: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
         kind: |ord|::REL_LE,
@@ -96,8 +94,7 @@ public machine order_derivation_and_endpoint_test()
 
 public machine entry_closure_walk_and_fast_path_test()
     satisfies PsiSemanticsPayloadEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 0: Scalar; Type 1: Record with 1 structural field (Type 0) + 1 erased field.
     let types: [|ent|::EntryTypeRow; 2] = [
         |ent|::EntryTypeRow {
@@ -201,8 +198,7 @@ public machine entry_closure_walk_and_fast_path_test()
 
 public machine entry_propositional_prover_test()
     satisfies PsiSemanticsPayloadEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nodes:
     // 0: Truth
     // 1: Atom(10)
@@ -261,8 +257,7 @@ public machine entry_propositional_prover_test()
 
 public machine test_wired_all_payload_entry_entrypoints()
     satisfies PsiSemanticsPayloadEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_work: |ent|::EntryWorkItem = |entrypoints|::payload_entry_empty_work_item();
     assert_true(empty_work.carrier == 0u64 && empty_work.depth == 0u64);
 

@@ -30,7 +30,6 @@ public machine aggregate_array_owned_argument_placement_with_scratch(
     locations: @[|ari|::PlacementLocation],
     sorted_scratch: @mutable [|ari|::PlacementLocation]
 ) -> bool
-    requires sorted_scratch.length >= locations.length
-{
+    requires sorted_scratch.length >= locations.length {
     |ari|::owned_argument_placement_with_scratch(shape, locations, sorted_scratch)
 }

@@ -82,8 +82,7 @@ machine index_calls(
     remaining: u64
 ) -> bool
     requires remaining <= calls.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         remaining > walk.next.length -> false,
@@ -111,8 +110,7 @@ machine visit(
     index: u64
 ) -> bool
     requires index <= walk.queue.length
-    terminates by walk.queue.length - index
-{
+    terminates by walk.queue.length - index {
     transition {
         index == walk.length -> true,
         index == walk.queue.length -> false,
@@ -140,8 +138,7 @@ machine visit(
         edge: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             edge == 0 -> true,
             remaining == 0 || edge > calls.length || edge > walk.next.length -> false,
@@ -175,8 +172,7 @@ machine crossings(
     index: u64
 ) -> Result
     requires index <= calls.length
-    terminates by calls.length - index
-{
+    terminates by calls.length - index {
     transition index == calls.length {
         true -> Result::Admitted,
         false -> {
@@ -264,8 +260,7 @@ machine bindings(
     index: u64
 ) -> Result
     requires index <= walk.queue.length
-    terminates by walk.queue.length - index
-{
+    terminates by walk.queue.length - index {
     transition {
         index == walk.length -> Result::Admitted,
         index == walk.queue.length || walk.queue[index] >= program.machines.length -> Result::Unresolved,
@@ -300,8 +295,7 @@ machine bindings(
         end: u64
     ) -> Result
         requires index <= end && end <= (program.blocks.length)
-        terminates by end - index
-    {
+        terminates by end - index {
         transition index == end {
             true -> Result::Admitted,
             false -> {
@@ -335,8 +329,7 @@ machine bindings(
         end: u64
     ) -> Result
         requires index <= end && end <= program.insts.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition index == end {
             true -> Result::Admitted,
             false -> {
@@ -393,8 +386,7 @@ machine bindings(
         index: u64
     ) -> bool
         requires index <= program.boundary_provider_selection_count
-        terminates by program.boundary_provider_selection_count - index
-    {
+        terminates by program.boundary_provider_selection_count - index {
         transition {
             index == program.boundary_provider_selection_count || index >= program.boundary_provider_selections.length -> false,
             program.boundary_provider_selections[index].requirement_member != member -> selected(program, member, index + 1),
@@ -428,8 +420,7 @@ machine check_edges(
     found: bool
 ) -> Result
     requires index <= closure.length
-    terminates by closure.length - index
-{
+    terminates by closure.length - index {
     transition {
         index == closure.length && found -> Result::Admitted,
         index == closure.length || index >= closure.edges.length -> Result::Unresolved,
@@ -461,8 +452,7 @@ machine services(
     index: u64
 ) -> Result
     requires index <= |ir|::MAX_SERVICE_REACH
-    terminates by |ir|::MAX_SERVICE_REACH - index
-{
+    terminates by |ir|::MAX_SERVICE_REACH - index {
     let slot: u64 = call.row;
     let position: u64 = slot *| |ir|::MAX_SERVICE_REACH +| index;
     transition {
@@ -501,8 +491,7 @@ machine resolved_ceilings(
     index: u64
 ) -> bool
     requires index <= closure.ceilings.count
-    terminates by closure.ceilings.count - index
-{
+    terminates by closure.ceilings.count - index {
     transition {
         index == closure.ceilings.count -> true,
         index >= closure.ceilings.services.length || !closure.ceilings.services[index].bound -> false,
@@ -527,8 +516,7 @@ machine permits(
     index: u64
 ) -> bool
     requires index <= closure.ceilings.count
-    terminates by closure.ceilings.count - index
-{
+    terminates by closure.ceilings.count - index {
     transition {
         index == closure.ceilings.count || index >= closure.ceilings.services.length -> false,
         _ -> {

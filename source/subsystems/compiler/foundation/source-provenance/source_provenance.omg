@@ -64,8 +64,7 @@ public machine package_key_is_valid(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match digest_bytes[byte_index] != 0u8 {
@@ -89,8 +88,7 @@ public machine package_key_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -115,8 +113,7 @@ public machine package_key_cmp(
         byte_index: u64
     ) -> i8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match left[byte_index] < right[byte_index] {
@@ -153,8 +150,7 @@ public machine canonical_component_valid(
         byte_index: u64
     ) -> bool
         requires byte_index <= component_bytes.length
-        terminates by component_bytes.length - byte_index
-    {
+        terminates by component_bytes.length - byte_index {
         transition byte_index < component_bytes.length {
             true -> {
                 let byte_val: u8 = component_bytes[byte_index];
@@ -222,8 +218,7 @@ public machine validate_consumed_unit(
         component_index: u64
     ) -> u8
         requires component_index <= lens.length
-        terminates by lens.length - component_index
-    {
+        terminates by lens.length - component_index {
         transition component_index < lens.length {
             true ->
                 match lens[component_index] == 0u64 {
@@ -262,8 +257,7 @@ public machine append_canonical_consumed_unit(
     content_digest: [u8; 32]
 ) -> ConsumedUnitEncodeResult
     requires start_pos <= out.length
-    requires comp_starts.length == comp_lens.length
-{
+    requires comp_starts.length == comp_lens.length {
     let valid: u8 = validate_consumed_unit(kind, has_package, has_namespace, namespace.length, comp_lens);
     match valid != UNIT_OK {
         true -> ConsumedUnitEncodeResult { status: valid, written: 0u64 },
@@ -363,8 +357,7 @@ public machine append_canonical_consumed_unit(
         component_index: u64
     ) -> |cb|::WriteResult
         requires component_index <= starts.length && starts.length == lens.length
-        terminates by starts.length - component_index
-    {
+        terminates by starts.length - component_index {
         transition component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
@@ -417,8 +410,7 @@ public machine canonical_consumed_unit_len(
         acc: u64
     ) -> u64
         requires component_index <= lens.length && acc <= 4194304u64
-        terminates by lens.length - component_index
-    {
+        terminates by lens.length - component_index {
         transition component_index < lens.length {
             true -> {
                 let comp_len: u64 = lens[component_index];
@@ -449,8 +441,7 @@ public machine hash_canonical_consumed_unit(
     byte_count: u64,
     content_digest: [u8; 32]
 ) -> u8
-    requires comp_starts.length == comp_lens.length
-{
+    requires comp_starts.length == comp_lens.length {
     let valid: u8 = validate_consumed_unit(kind, has_package, has_namespace, namespace.length, comp_lens);
     match valid != UNIT_OK {
         true -> valid,
@@ -508,8 +499,7 @@ public machine hash_canonical_consumed_unit(
         component_index: u64
     ) -> bool
         requires component_index <= starts.length && starts.length == lens.length
-        terminates by starts.length - component_index
-    {
+        terminates by starts.length - component_index {
         transition component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
@@ -531,8 +521,7 @@ public machine hash_canonical_consumed_unit(
         component_index: u64
     )
         requires component_index <= starts.length && starts.length == lens.length
-        terminates by starts.length - component_index
-    {
+        terminates by starts.length - component_index {
         transition component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
@@ -573,8 +562,7 @@ public machine toolchain_owned_identity_digest(
     comp_lens: @[u64],
     source: @[u8]
 ) -> DigestResult
-    requires comp_starts.length == comp_lens.length
-{
+    requires comp_starts.length == comp_lens.length {
     match !canonical_component_valid(namespace) || comp_lens.length == 0u64 {
         true -> DigestResult { ok: false, digest: zero_digest() },
         _ -> {
@@ -615,8 +603,7 @@ public machine toolchain_owned_identity_digest(
         acc: u64
     ) -> u64
         requires component_index <= starts.length && starts.length == lens.length && acc <= 1048576u64
-        terminates by starts.length - component_index
-    {
+        terminates by starts.length - component_index {
         transition component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
@@ -644,8 +631,7 @@ public machine toolchain_owned_identity_digest(
         component_index: u64
     )
         requires component_index <= starts.length && starts.length == lens.length
-        terminates by starts.length - component_index
-    {
+        terminates by starts.length - component_index {
         transition component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];

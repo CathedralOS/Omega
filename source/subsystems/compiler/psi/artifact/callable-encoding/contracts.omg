@@ -90,8 +90,7 @@ public machine encode_proof_formals(
         i: u64
     ) -> |md|::EncodeResult
         requires i <= formals.length
-        terminates by formals.length - i
-    {
+        terminates by formals.length - i {
         transition i < formals.length {
             true -> {
                 let sk: u8 = formals[i].source_kind;
@@ -186,8 +185,7 @@ public machine decode_proof_formals(
     ) -> DecodeProofFormalsResult
         requires count <= out_formals.length
         requires i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true ->
                 match off < bytes.length && 9u64 <= bytes.length - off && off <= 18446744073709551606u64 {
@@ -355,8 +353,7 @@ public machine decode_static_dispatch(
     )
         requires src.length == 32u64
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true -> {
                 out[i] = src[i];
@@ -364,6 +361,7 @@ public machine decode_static_dispatch(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }

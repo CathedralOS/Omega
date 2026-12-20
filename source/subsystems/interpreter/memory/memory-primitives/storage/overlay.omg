@@ -213,8 +213,7 @@ machine overlay_scalar_read_loop(
     accumulated_bits: u64
 ) -> OverlayReadOutcome
     requires bit_index <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_index
-{
+    terminates by MAX_OVERLAY_BITS - bit_index {
     let total_bits: u64 = field.bit_count as u64;
     match bit_index >= total_bits || bit_index >= MAX_OVERLAY_BITS {
         true -> OverlayReadOutcome { status: OVERLAY_OK, raw_bits: accumulated_bits },
@@ -254,8 +253,7 @@ machine overlay_scalar_write_loop(
     bit_index: u64
 ) -> u8
     requires bit_index <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_index
-{
+    terminates by MAX_OVERLAY_BITS - bit_index {
     let total_bits: u64 = field.bit_count as u64;
     match bit_index >= total_bits || bit_index >= MAX_OVERLAY_BITS {
         true -> OVERLAY_OK,
@@ -296,8 +294,7 @@ machine find_backing_slot_slice_loop(
     requires backing_count <= backings.length
     requires scan_index <= backing_count
     ensures result <= backing_count
-    terminates by backing_count - scan_index
-{
+    terminates by backing_count - scan_index {
     match scan_index == backing_count {
         true -> backing_count,
         false -> {
@@ -316,8 +313,7 @@ public machine overlay_find_backing_slice(
     backing_id: u64
 ) -> u64
     requires backing_count <= backings.length
-    ensures result <= backing_count
-{
+    ensures result <= backing_count {
     find_backing_slot_slice_loop(backings, backing_count, backing_id, 0u64)
 }
 
@@ -345,8 +341,7 @@ machine find_field_in_group_slice_loop(
     requires group_field_count <= group_fields.length
     requires scan_index <= group_field_count
     ensures result <= group_field_count
-    terminates by group_field_count - scan_index
-{
+    terminates by group_field_count - scan_index {
     match scan_index == group_field_count {
         true -> group_field_count,
         false ->
@@ -363,8 +358,7 @@ machine field_extent_loop(
     current_extent: u8
 ) -> u8
     requires bit_index <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_index
-{
+    terminates by MAX_OVERLAY_BITS - bit_index {
     let total_bits: u64 = field.bit_count as u64;
     match bit_index >= total_bits || bit_index >= MAX_OVERLAY_BITS {
         true -> current_extent,
@@ -393,8 +387,7 @@ machine group_extent_slice_loop(
 ) -> u8
     requires group_field_count <= group_fields.length
     requires field_index <= group_field_count
-    terminates by group_field_count - field_index
-{
+    terminates by group_field_count - field_index {
     match field_index == group_field_count {
         true -> current_extent,
         false -> {
@@ -433,8 +426,7 @@ machine inspect_resident_cells_slice_loop(
     requires cell_count <= cells.length
     requires group_field_count <= group_fields.length
     requires cell_index <= cell_count
-    terminates by cell_count - cell_index
-{
+    terminates by cell_count - cell_index {
     match cell_index == cell_count {
         true -> ResidentCheckOutcome {
                 status: OVERLAY_OK,
@@ -529,8 +521,7 @@ machine apply_initial_field_bits_loop(
     bit_index: u64
 ) -> u8
     requires bit_index <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_index
-{
+    terminates by MAX_OVERLAY_BITS - bit_index {
     let total_bits: u64 = field.bit_count as u64;
     match bit_index >= total_bits || bit_index >= MAX_OVERLAY_BITS {
         true -> OVERLAY_OK,
@@ -567,8 +558,7 @@ machine accumulate_group_bits_slice_loop(
     requires cell_count <= cells.length
     requires group_field_count <= group_fields.length
     requires cell_index <= cell_count
-    terminates by cell_count - cell_index
-{
+    terminates by cell_count - cell_index {
     match cell_index == cell_count {
         true -> OVERLAY_OK,
         false -> {
@@ -625,8 +615,7 @@ machine verify_inherited_bits_loop(
     bit_position: u64
 ) -> bool
     requires bit_position <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_position
-{
+    terminates by MAX_OVERLAY_BITS - bit_position {
     match bit_position >= (backing.bit_extent as u64) || bit_position >= MAX_OVERLAY_BITS {
         true -> true,
         false ->
@@ -643,8 +632,7 @@ machine commit_bits_into_backing_loop(
     bit_position: u64
 )
     requires bit_position <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_position
-{
+    terminates by MAX_OVERLAY_BITS - bit_position {
     match bit_position >= (backing.bit_extent as u64) || bit_position >= MAX_OVERLAY_BITS {
         true -> {},
         false -> {
@@ -673,8 +661,7 @@ machine bind_cells_to_backing_slice_loop(
     requires cell_count <= cells.length
     requires group_field_count <= group_fields.length
     requires cell_index <= cell_count
-    terminates by cell_count - cell_index
-{
+    terminates by cell_count - cell_index {
     match cell_index == cell_count {
         true -> {},
         false -> {
@@ -713,8 +700,7 @@ public machine bind_overlay_group_slices(
     requires backing_count <= backings.length
     requires cell_count <= cells.length
     requires group_field_count <= group_fields.length
-    ensures result.backing_count <= backings.length
-{
+    ensures result.backing_count <= backings.length {
     let bit_extent: u8 = group_extent_slice_loop(group_fields, group_field_count, 0u64, 0u8);
     match bit_extent == 0u8 || bit_extent > 64u8 {
         true ->
@@ -946,8 +932,7 @@ machine find_group_def_for_cell_slice_loop(
     requires group_def_count <= group_defs.length
     requires scan_index <= group_def_count
     ensures result <= group_def_count
-    terminates by group_def_count - scan_index
-{
+    terminates by group_def_count - scan_index {
     match scan_index == group_def_count {
         true -> group_def_count,
         false -> {
@@ -977,8 +962,7 @@ machine shift_keys_right_slice_loop(
 )
     requires insert_index <= cursor_index
     requires cursor_index < keys.length
-    terminates by cursor_index - insert_index
-{
+    terminates by cursor_index - insert_index {
     match cursor_index == insert_index {
         true -> {},
         false -> {
@@ -998,8 +982,7 @@ machine find_key_insert_slot_slice_loop(
     requires key_count <= keys.length
     requires scan_index <= key_count
     ensures result <= key_count
-    terminates by key_count - scan_index
-{
+    terminates by key_count - scan_index {
     match scan_index == key_count {
         true -> key_count,
         false -> {
@@ -1018,8 +1001,7 @@ machine insert_sorted_unique_group_key_slice(
     candidate: OverlayGroupKey
 ) -> KeyInsertOutcome
     requires key_count <= keys.length
-    ensures result.key_count <= keys.length
-{
+    ensures result.key_count <= keys.length {
     let insert_slot: u64 = find_key_insert_slot_slice_loop(@keys[..], key_count, candidate, 0u64);
     match insert_slot < key_count {
         true ->
@@ -1061,8 +1043,7 @@ machine collect_subtree_group_keys_slice_loop(
     requires key_count <= keys.length
     requires cell_index <= cell_count
     ensures result.key_count <= keys.length
-    terminates by cell_count - cell_index
-{
+    terminates by cell_count - cell_index {
     match cell_index == cell_count {
         true -> KeyInsertOutcome { status: OVERLAY_OK, key_count: key_count },
         false -> {
@@ -1115,8 +1096,7 @@ machine find_group_def_by_key_slice_loop(
     requires group_def_count <= group_defs.length
     requires scan_index <= group_def_count
     ensures result <= group_def_count
-    terminates by group_def_count - scan_index
-{
+    terminates by group_def_count - scan_index {
     match scan_index == group_def_count {
         true -> group_def_count,
         false -> {
@@ -1148,8 +1128,7 @@ machine bind_collected_groups_slice_loop(
     requires key_count <= keys.length
     requires key_index <= key_count
     ensures result.backing_count <= backings.length
-    terminates by key_count - key_index
-{
+    terminates by key_count - key_index {
     match key_index == key_count {
         true -> OverlaySubtreeBindOutcome {
                 status: OVERLAY_OK,
@@ -1236,8 +1215,7 @@ public machine bind_overlay_subtree_slices(
     requires backing_count <= backings.length
     requires cell_count <= cells.length
     requires group_def_count <= group_defs.length
-    ensures result.backing_count <= backings.length
-{
+    ensures result.backing_count <= backings.length {
     let collected: KeyInsertOutcome = collect_subtree_group_keys_slice_loop(
         @cells[..],
         cell_count,

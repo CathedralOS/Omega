@@ -70,8 +70,7 @@ public machine collect_unique_units(
     out_units: @mutable [u32]
 ) -> |cb|::OptU64
     requires def_count <= implicit_defs.length && clob_count <=
-    clobbers.length
-{
+    clobbers.length {
     let r1: |cb|::OptU64 = push_all(implicit_defs, 0u64, def_count, out_units, 0u64);
     match !r1.some {
         true -> r1,
@@ -87,8 +86,7 @@ public machine collect_unique_units(
     ) -> u64
         requires high_index <= buf.length && low_index <= high_index && remaining_span <= high_index - low_index
         ensures result <= high_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             _ -> {
@@ -113,8 +111,7 @@ public machine collect_unique_units(
         insert_index: u64
     )
         requires write_index < buf.length && insert_index <= write_index
-        terminates by write_index - insert_index
-    {
+        terminates by write_index - insert_index {
         transition write_index > insert_index {
             true -> {
                 buf[write_index] = buf[write_index - 1u64];
@@ -133,8 +130,7 @@ public machine collect_unique_units(
     ) -> |cb|::OptU64
         requires n <= src.length && i <= n && written <= out_units.length
         ensures result.value <= out_units.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let val: u32 = src[i];
@@ -279,8 +275,7 @@ public machine audit_dead_unit_with_scratch(
     queue: @mutable [u64]
 ) -> bool
     requires block_count <=
-    blocks.length && inst_count <= insts.length
-{
+    blocks.length && inst_count <= insts.length {
     match block_count == 0u64 || start_block >= block_count || block_count > visited_head.length || block_count > queue.length {
         true -> false,
         _ -> run_bounded(blocks, block_count, insts, inst_count, start_block, start_pos, visited_head, queue)
@@ -292,8 +287,7 @@ public machine audit_dead_unit_with_scratch(
         n: u64
     )
         requires n <= visited_head.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 visited_head[i] = false;
@@ -314,8 +308,7 @@ public machine audit_dead_unit_with_scratch(
         queue: @mutable [u64]
     ) -> bool
         requires block_count > 0u64 && block_count <=
-        blocks.length && block_count <= visited_head.length && block_count <= queue.length && inst_count <= insts.length && start_block < block_count
-    {
+        blocks.length && block_count <= visited_head.length && block_count <= queue.length && inst_count <= insts.length && start_block < block_count {
         // First scan the tail of `start_block` from `start_pos`.
         let b0: UnitAuditBlock = blocks[start_block];
         match start_pos > b0.inst_len {
@@ -350,8 +343,7 @@ public machine audit_dead_unit_with_scratch(
         pos: u64
     ) -> u8
         requires inst_count <= insts.length && pos <= inst_len
-        terminates by inst_len - pos
-    {
+        terminates by inst_len - pos {
         transition pos < inst_len {
             true ->
                 match pos <= 18446744073709551615u64 - inst_start {
@@ -387,8 +379,7 @@ public machine audit_dead_unit_with_scratch(
         q_len: u64
     ) -> AuditPushRes
         requires block_count <= visited_head.length && block_count <= queue.length && q_len <= queue.length
-        ensures result.q_len >= q_len && result.q_len <= queue.length
-    {
+        ensures result.q_len >= q_len && result.q_len <= queue.length {
         match target >= block_count || target >= visited_head.length {
             true -> AuditPushRes { ok: false, q_len: q_len },
             _ ->
@@ -415,8 +406,7 @@ public machine audit_dead_unit_with_scratch(
         q_len: u64
     ) -> AuditPushRes
         requires block_count <= visited_head.length && block_count <= queue.length && q_len <= queue.length
-        ensures result.q_len >= q_len && result.q_len <= queue.length
-    {
+        ensures result.q_len >= q_len && result.q_len <= queue.length {
         match blk.succ_count > 2u64 {
             true -> AuditPushRes { ok: false, q_len: q_len },
             _ -> {
@@ -454,8 +444,7 @@ public machine audit_dead_unit_with_scratch(
             && inst_count <= insts.length
             && q_head <= q_len
             && q_len <= queue.length
-        terminates by rem
-    {
+        terminates by rem {
         transition q_head < q_len {
             false -> true,
             true ->
@@ -501,8 +490,7 @@ public machine audit_dead_unit(
     start_pos: u64
 ) -> bool
     requires block_count <=
-    blocks.length && inst_count <= insts.length
-{
+    blocks.length && inst_count <= insts.length {
     mutable visited_head: [bool; 16];
     mutable queue: [u64; 16];
     audit_dead_unit_with_scratch(blocks, block_count, insts, inst_count, start_block, start_pos, @mutable visited_head[..], @mutable queue[..])

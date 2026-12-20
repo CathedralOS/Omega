@@ -74,8 +74,7 @@ machine scalar_rows(
     stack: @mutable |table|::TermTableStack,
     remaining: u32
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0 {
         true -> |table|::term_table_finish_single_root(stack),
         false -> {
@@ -176,8 +175,7 @@ machine decode_scalar_read_projections(
     dynamic_count: u64
 ) -> ReadProjectionsResult
     requires dynamic_count <= 4294967295u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> ReadProjectionsResult { status: |err|::CODEC_OK, dynamic_count: dynamic_count },
         false -> {
@@ -220,8 +218,7 @@ machine decode_wide_integer_words(
     remaining: u64,
     last_word: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true ->
             match last_word == 0u64 {
@@ -369,8 +366,7 @@ machine math_rows(
     stack: @mutable |table|::TermTableStack,
     remaining: u32
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0 {
         true -> |table|::term_table_finish_single_root(stack),
         false -> {

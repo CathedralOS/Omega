@@ -9,8 +9,7 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine assert_eq_u32(
 
 public machine test_packed_arrays_cases_and_claims()
     satisfies ValueFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let res_ok: |vf|::PackedOpResultSpec = |vf|::PackedOpResultSpec {
         has_structural_result: true,
         unrestricted_plain: true,
@@ -120,8 +118,7 @@ public machine test_packed_arrays_cases_and_claims()
 
 public machine test_records_locals_arrays_and_native_code_layout()
     satisfies ValueFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_claims: [|vf|::ConstructorClaimItem; 0] = [];
     let decls: [|vf|::FieldDeclItem; 3] = [
         |vf|::FieldDeclItem {

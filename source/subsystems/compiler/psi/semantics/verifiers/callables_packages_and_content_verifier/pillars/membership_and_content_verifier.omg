@@ -216,8 +216,7 @@ machine validate_callback_bindings_loop(
     binding_index: u64
 ) -> u8
     requires binding_index <= bindings.length
-    terminates by bindings.length - binding_index
-{
+    terminates by bindings.length - binding_index {
     transition binding_index < bindings.length {
         false -> |closed_reach|::CR_OK,
         true -> {

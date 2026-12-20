@@ -59,8 +59,7 @@ machine nominal_resolve_step(
 ) -> NominalResolveResult
     requires machine_index <= machines_count
     requires machines_count <= machines.length
-    terminates by machines_count - machine_index
-{
+    terminates by machines_count - machine_index {
     transition machine_index == machines_count {
         true -> {
             transition match_count == 1u64 {
@@ -105,8 +104,7 @@ public machine nominal_root_resolve(
     machines_count: u64,
     target_hash: u64
 ) -> NominalResolveResult
-    requires machines_count <= machines.length
-{
+    requires machines_count <= machines.length {
     transition target_hash == 0u64 {
         true -> NominalResolveResult {
                 status: NOMINAL_MISSING_DECL,
@@ -162,8 +160,7 @@ machine retained_resolve_step(
 ) -> RetainedRootResult
     requires machine_index <= machines_count
     requires machines_count <= machines.length
-    terminates by machines_count - machine_index
-{
+    terminates by machines_count - machine_index {
     transition machine_index == machines_count {
         true -> {
             transition found {
@@ -191,8 +188,7 @@ public machine retained_root_resolve(
     machines: @[ModuleMachineEntry],
     machines_count: u64
 ) -> RetainedRootResult
-    requires machines_count <= machines.length
-{
+    requires machines_count <= machines.length {
     transition req.decl_kind == ROOT_DECL_UNAVAILABLE {
         true -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
         false -> {

@@ -38,8 +38,7 @@ public machine spec_app_collect_forwarded_machine_binders(
     machine_parameters: @[u32],
     forwarded: @mutable [|aos|::ForwardedMachineBinder]
 ) -> u64
-    requires argument_symbols.length <= 4294967295u64
-{
+    requires argument_symbols.length <= 4294967295u64 {
     |aos|::collect_forwarded_machine_binders(argument_symbols, machine_parameters, forwarded)
 }
 
@@ -48,8 +47,7 @@ public machine spec_app_plan_value_projection_fold_rounds(
     worklist_scratch: @mutable [u32]
 ) -> |aos|::ProjectionFoldSummary
     requires nodes.length <= |aos|::MAX_PROJECTION_NODES
-    requires nodes.length <= worklist_scratch.length
-{
+    requires nodes.length <= worklist_scratch.length {
     |aos|::plan_value_projection_fold_rounds(nodes, worklist_scratch)
 }
 
@@ -58,8 +56,7 @@ public machine spec_app_is_bound_parameter(
     sorted_bound_params: @[u32],
     symbol: u32
 ) -> bool
-    requires sorted_bound_params.length <= 1048576u64
-{
+    requires sorted_bound_params.length <= 1048576u64 {
     |dc|::is_bound_parameter(sorted_bound_params, symbol)
 }
 
@@ -71,8 +68,7 @@ public machine spec_app_validate_template_tree(
 ) -> |dc|::TemplateValidationResult
     requires root_binders_sorted.length <= 1048576u64
     requires all_binders.length <= 1048576u64
-    requires all_embedded.length <= 1048576u64
-{
+    requires all_embedded.length <= 1048576u64 {
     |dc|::validate_template_tree(root_binders_sorted, parts, all_binders, all_embedded)
 }
 
@@ -84,8 +80,7 @@ public machine spec_app_plan_copied_symbol_rebinding(
     remaining_out: @mutable [u32],
     seen_coords_out: @mutable [u32]
 ) -> |dc|::RebindingPlanResult
-    requires sorted_bound_params.length <= 1048576u64
-{
+    requires sorted_bound_params.length <= 1048576u64 {
     |dc|::plan_copied_symbol_rebinding(sorted_bound_params, source_type_params, operands, source_coords, remaining_out, seen_coords_out)
 }
 
@@ -103,8 +98,7 @@ public machine spec_app_plan_batched_state_parameters_copy(
     has_specialization_application: bool,
     retain_originals: bool
 ) -> |dc|::BatchedStateCopyPlan
-    requires promoted_runtime_count <= 18446744073709551615u64 - source_param_count
-{
+    requires promoted_runtime_count <= 18446744073709551615u64 - source_param_count {
     |dc|::plan_batched_state_parameters_copy(is_root, promoted_runtime_count, source_param_count, has_specialization_application, retain_originals)
 }
 

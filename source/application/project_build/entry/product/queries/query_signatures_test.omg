@@ -30,8 +30,7 @@ machine check(
     ok: bool
 )
     ensures ok
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -73,8 +72,7 @@ public machine test_declared_boundary_signature_and_formal(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_formal(product, false, false);
 }
 
@@ -82,8 +80,7 @@ public machine test_declared_builtin_references(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_formal(product, true, false);
 }
 
@@ -91,8 +88,7 @@ public machine test_formal_description_does_not_require_call_admission(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_formal(product, true, true);
 }
 
@@ -101,8 +97,7 @@ machine check_formal(
     borrowed: bool,
     stack_clause: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = match {
         stack_clause ->
             "/p/page.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); }public boundary trait Ops { machine old(x: u64) reaches none; machine run(seed: @address, this: @mutable u64) reaches none stack 32 bytes; }",
@@ -496,8 +491,7 @@ public machine test_parameter_uses_the_declaring_file_across_aliases(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |custody|::SourceFile;
     file.origin = |custody|::SOURCE_ORIGIN_USER;
     file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
@@ -581,8 +575,7 @@ public machine test_checked_parameter_domains_use_the_attachment_file(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_domains(product, false);
 }
 
@@ -590,8 +583,7 @@ public machine test_closed_alias_parameter_retains_its_installed_provider(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_domains(product, true);
 }
 
@@ -599,8 +591,7 @@ machine check_domains(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
     wrapped: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = match wrapped {
         true -> "|doc|::Stored in |view|::Valid & |view|::Small",
         false -> "|doc|::Header in |view|::Valid & |view|::Small"
@@ -822,8 +813,7 @@ machine check_provider(
     data_scope: u32,
     value: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let library: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let policy: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let owner: u32 = insert(product, "LayoutStorage", library, |symbols|::KIND_DATA, 0, 10);

@@ -40,6 +40,7 @@
  * by `../test/fake-vscode.js`).
  */
 
+const { spawn } = require('node:child_process');
 const vscode = require('vscode');
 const scan = require('./declarations');
 const formatter = require('./formatter');
@@ -351,9 +352,99 @@ function stem(uri) {
   return name.endsWith('.omg') ? name.slice(0, -4) : name;
 }
 
-function provideDocumentFormattingEdits(document, options) {
+const OMEGA_BINARY_NAME = process.platform === 'win32' ? 'omega.exe' : 'omega';
+const FORMAT_TIMEOUT_MS = 5000;
+
+async function findOmegaBinary(documentUri) {
+  if (documentUri && documentUri.scheme === 'file') {
+    let cursor = parent(documentUri);
+    for (;;) {
+      const candidate = vscode.Uri.joinPath(cursor, 'target', 'release', OMEGA_BINARY_NAME);
+      if (await exists(candidate)) return candidate.fsPath;
+      const up = parent(cursor);
+      if (up.toString() === cursor.toString()) break;
+      cursor = up;
+    }
+  }
+  for (const folder of vscode.workspace.workspaceFolders || []) {
+    if (folder.uri.scheme !== 'file') continue;
+    const candidate = vscode.Uri.joinPath(folder.uri, 'target', 'release', OMEGA_BINARY_NAME);
+    if (await exists(candidate)) return candidate.fsPath;
+  }
+  return OMEGA_BINARY_NAME;
+}
+
+function runOmegaFormatStdin(binaryPath, text, token) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (cancelDisposable) cancelDisposable.dispose();
+      resolve(result);
+    };
+
+    let child;
+    try {
+      child = spawn(binaryPath, ['source', 'format', '--stdin'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+    } catch (error) {
+      finish({ status: 'unavailable', error });
+      return;
+    }
+
+    const stdoutChunks = [];
+    child.stdout.on('data', (chunk) => stdoutChunks.push(chunk));
+    child.on('error', (error) => {
+      if (error && (error.code === 'ENOENT' || error.code === 'EACCES')) {
+        finish({ status: 'unavailable', error });
+      } else {
+        finish({ status: 'failed', error });
+      }
+    });
+    child.on('close', (code) => {
+      if (code === 0) {
+        finish({ status: 'ok', text: Buffer.concat(stdoutChunks).toString('utf8') });
+      } else {
+        finish({ status: 'failed', code });
+      }
+    });
+
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      finish({ status: 'failed' });
+    }, FORMAT_TIMEOUT_MS);
+
+    const cancelDisposable = token && typeof token.onCancellationRequested === 'function'
+      ? token.onCancellationRequested(() => {
+          try { child.kill(); } catch {}
+          finish({ status: 'cancelled' });
+        })
+      : null;
+
+    child.stdin.on('error', () => {});
+    child.stdin.end(text, 'utf8');
+  });
+}
+
+async function provideDocumentFormattingEdits(document, options, token) {
   const original = document.getText();
-  const formatted = formatter.formatDocument(original, options);
+  let formatted;
+  const binaryPath = await findOmegaBinary(document.uri);
+  const cliResult = await runOmegaFormatStdin(binaryPath, original, token);
+  if (cliResult.status === 'ok') {
+    formatted = cliResult.text;
+  } else if (cliResult.status === 'unavailable') {
+    // Fallback when `omega` is not built or in virtual workspaces.
+    formatted = formatter.formatDocument(original, options);
+  } else {
+    // Syntax error, timeout, or cancellation: leave the buffer untouched.
+    return [];
+  }
+
   const edits = [];
   if (document.eol !== vscode.EndOfLine.LF) {
     edits.push(vscode.TextEdit.setEndOfLine(vscode.EndOfLine.LF));

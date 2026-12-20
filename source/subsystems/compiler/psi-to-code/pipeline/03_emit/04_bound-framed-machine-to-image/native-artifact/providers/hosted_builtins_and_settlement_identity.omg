@@ -329,8 +329,7 @@ machine bytes_range_eq_loop(
     requires a_off <= a.length && len <= a.length - a_off
     requires b_off <= b.length && len <= b.length - b_off
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true ->
@@ -348,8 +347,7 @@ machine text_relocation_intersects_loop(
     idx: u64
 ) -> bool
     requires idx <= relocs.length
-    terminates by relocs.length - idx
-{
+    terminates by relocs.length - idx {
     transition idx < relocs.length {
         false -> false,
         true -> {

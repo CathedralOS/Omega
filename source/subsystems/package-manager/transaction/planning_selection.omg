@@ -52,8 +52,7 @@ machine contains_scheme_sep_step(
     index: u64
 ) -> bool
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index >= limit {
         true -> false,
         false ->
@@ -75,8 +74,7 @@ machine contains_scp_at_colon_step(
     saw_at: bool
 ) -> bool
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index >= count || index >= text.length {
         true -> false,
         false -> {
@@ -113,8 +111,7 @@ machine contains_u64_step(
     needle: u64
 ) -> bool
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index >= count || index >= items.length {
         true -> false,
         false ->
@@ -140,8 +137,7 @@ machine collect_unique_aliased_step(
     scratch_len: u64
 ) -> AliasCollectResult
     requires index <= edge_count
-    terminates by edge_count - index
-{
+    terminates by edge_count - index {
     match index >= edge_count || index >= edges.length {
         true -> AliasCollectResult { overflow: false, count: scratch_len },
         false -> {
@@ -180,8 +176,7 @@ machine find_unique_named_pkg_step(
     found_pkg: u64
 ) -> NameMatch
     requires index <= pkg_count
-    terminates by pkg_count - index
-{
+    terminates by pkg_count - index {
     match index >= pkg_count || index >= packages.length || hits > 1u64 {
         true -> NameMatch { hits: hits, pkg_id: found_pkg },
         false -> {
@@ -202,8 +197,7 @@ machine append_scratch_to_selected_step(
     selected_len: u64
 ) -> SelectionResult
     requires index <= scratch_len
-    terminates by scratch_len - index
-{
+    terminates by scratch_len - index {
     match index >= scratch_len || index >= scratch.length {
         true -> SelectionResult { status: SelectionStatus::Ok, count: selected_len },
         false -> {
@@ -241,8 +235,7 @@ machine select_packages_step(
     selected_len: u64
 ) -> SelectionResult
     requires index <= query_count
-    terminates by query_count - index
-{
+    terminates by query_count - index {
     match index >= query_count || index >= query_ids.length {
         true -> SelectionResult { status: SelectionStatus::Ok, count: selected_len },
         false -> {

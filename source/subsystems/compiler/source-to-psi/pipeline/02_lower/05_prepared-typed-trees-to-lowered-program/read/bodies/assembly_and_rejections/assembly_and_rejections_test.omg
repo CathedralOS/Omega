@@ -10,8 +10,7 @@ public trait Stage05AssemblyAndRejectionsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_assembly_service_authority_and_ceiling()
     satisfies Stage05AssemblyAndRejectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let traits: [|asm|::TraitServiceEntry; 2] = [
         |asm|::TraitServiceEntry {
             symbol: 10u64,
@@ -58,8 +56,7 @@ public machine test_assembly_service_authority_and_ceiling()
 
 public machine test_assembly_register_op_and_msr_entry_stub()
     satisfies Stage05AssemblyAndRejectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exp_bits: [u64; 2] = [32u64, 64u64];
     let act_ok: [u64; 2] = [32u64, 64u64];
     let act_bad: [u64; 2] = [32u64, 32u64];
@@ -77,8 +74,7 @@ public machine test_assembly_register_op_and_msr_entry_stub()
 
 public machine test_mistyped_scalar_array_domain_and_access_rejections()
     satisfies Stage05AssemblyAndRejectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_regs: [|rej|::RegionTag; 0] = [];
     let scalar_u32: |rej|::TypeShapeDesc = |rej|::TypeShapeDesc {
         is_scalar: true,
@@ -144,8 +140,7 @@ public machine test_mistyped_scalar_array_domain_and_access_rejections()
 
 public machine test_open_parameter_mismatch_and_region_rejections()
     satisfies Stage05AssemblyAndRejectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Leaves: 0=Param(0), 1=Concrete, 2=Ref(Shared -> 0), 3=Ref(Shared -> 1).
     let leaves: [|rej|::OpenLeaf; 4] = [
         |rej|::OpenLeaf { kind: |rej|::LEAF_PARAM, id_or_referent: 0u64, access: 0u64 },
@@ -198,8 +193,7 @@ public machine test_open_parameter_mismatch_and_region_rejections()
 
 public machine test_assembly_graph_tarjan_scc_and_must_init_worklist()
     satisfies Stage05AssemblyAndRejectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG (5 blocks):
     //   0 -> 1 (entry initializes slots {0, 1} = 0b11)
     //   1 -> {2, 3} (ranked loop header; kills slot 1 -> out keeps slot 0 if in has 0)
@@ -258,8 +252,7 @@ public machine test_assembly_graph_tarjan_scc_and_must_init_worklist()
 
 public machine test_wired_all_assembly_and_rejections_entrypoints()
     satisfies Stage05AssemblyAndRejectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // assembly.omg through facade
     assert_true(|ep|::classify_msr_entry_stub(false, false, |asm|::SYM_OTHER, false, false) == |asm|::ASM_NOT_STUB);
     assert_true(|ep|::classify_msr_entry_stub(true, true, |asm|::SYM_MACHINE_OR_STATE, false, true) == |asm|::ASM_OK);
@@ -312,8 +305,7 @@ machine init_80_block_assembly_cfg_loop(
     requires reachable.length == 80u64 && has_ranking.length == 80u64 && block_gen.length == 80u64 && block_kill.length == 80u64
     requires succ_offsets.length == 81u64 && succ_targets.length == 80u64 && pred_offsets.length == 81u64 && pred_sources.length == 80u64
     requires idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {
             succ_offsets[80u64] = 80u32;
@@ -373,8 +365,7 @@ machine init_80_block_assembly_cfg_loop(
 
 public machine test_unbounded_assembly_scc_and_must_init_80_blocks()
     satisfies Stage05AssemblyAndRejectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80-block CFG (> legacy 64-block cap) with 2-block cycle {78, 79}.
     mutable reachable: [bool; 80];
     mutable has_ranking: [bool; 80];
@@ -492,8 +483,7 @@ data LargeOpenLeavesScratch {
 
 public machine test_peel_open_parameter_mismatch_into_beyond_1024_leaves()
     satisfies Stage05AssemblyAndRejectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeOpenLeavesScratch;
     // Expected chain: 0 -> 1 -> ... -> 1200 (LEAF_PARAM 77), exceeding old 1024 cap.
     // Found chain: 1201 -> 1202 -> ... -> 2401 (LEAF_CONCRETE).
@@ -559,8 +549,7 @@ public machine test_peel_open_parameter_mismatch_into_beyond_1024_leaves()
     )
         requires leaves.length == 2402u64
         requires idx <= end && end < 2402u64
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             false -> {},
             true -> {
@@ -580,8 +569,7 @@ public machine test_peel_open_parameter_mismatch_into_beyond_1024_leaves()
     )
         requires visited.length == 38u64
         requires idx <= 38u64
-        terminates by 38u64 - idx
-    {
+        terminates by 38u64 - idx {
         transition idx < 38u64 {
             false -> {},
             true -> {

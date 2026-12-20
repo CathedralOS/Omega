@@ -82,8 +82,7 @@ machine binary_search_node_summary_loop(
     requires low_index <= count
     requires span <= count - low_index
     ensures !result.found || result.node_index < count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> NodeLookup { found: false, node_index: 0u64 },
         false -> {
@@ -117,8 +116,7 @@ machine probe_node_summary_at(
     requires last_index < sorted_nodes.length
     requires 1u64 <= last_index
     requires probe_index < last_index
-    ensures !result.found || result.node_index < last_index
-{
+    ensures !result.found || result.node_index < last_index {
     match sorted_nodes[probe_index].structural_type_id == target_type_id {
         true -> NodeLookup { found: true, node_index: probe_index },
         false -> binary_search_node_summary_loop(sorted_nodes, last_index, target_type_id, 1u64, last_index - 1u64)
@@ -131,8 +129,7 @@ machine lookup_node_summary(
     target_type_id: u64
 ) -> NodeLookup
     requires count <= sorted_nodes.length
-    ensures !result.found || result.node_index < count
-{
+    ensures !result.found || result.node_index < count {
     let missing: NodeLookup = NodeLookup { found: false, node_index: 0u64 };
     match count == 0u64 {
         true -> missing,
@@ -224,8 +221,7 @@ machine summarize_record_fields_single_pass_loop(
     requires field_count <= fields.length
     requires field_index <= field_count
     requires node_count <= sorted_nodes.length
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     match field_index < field_count {
         false ->
             AggregateSummaryResult {
@@ -308,8 +304,7 @@ public machine summarize_record_aggregate_single_pass(
     node_count: u64
 ) -> AggregateSummaryResult
     requires field_count <= fields.length
-    requires node_count <= sorted_nodes.length
-{
+    requires node_count <= sorted_nodes.length {
     summarize_record_fields_single_pass_loop(fields, field_count, 0u64, sorted_nodes, node_count, true, 0u64, false, true)
 }
 
@@ -323,8 +318,7 @@ machine checked_mul_u64_loop(
     remaining_factor: u64,
     accumulated: u64
 ) -> CheckedMulResult
-    terminates by remaining_factor
-{
+    terminates by remaining_factor {
     match remaining_factor == 0u64 {
         true -> CheckedMulResult { overflowed: false, product: accumulated },
         false -> {
@@ -420,8 +414,7 @@ machine summarize_sum_cases_loop(
     requires case_count <= cases.length
     requires case_index <= case_count
     requires node_count <= sorted_nodes.length
-    terminates by case_count - case_index
-{
+    terminates by case_count - case_index {
     match case_index < case_count {
         false ->
             AggregateSummaryResult {
@@ -508,8 +501,7 @@ public machine summarize_sum_aggregate(
     node_count: u64
 ) -> AggregateSummaryResult
     requires case_count <= cases.length
-    requires node_count <= sorted_nodes.length
-{
+    requires node_count <= sorted_nodes.length {
     summarize_sum_cases_loop(cases, case_count, 0u64, case_fields, sorted_nodes, node_count, 1u64, false)
 }
 
@@ -544,8 +536,7 @@ public machine identity_node_table_empty(
 machine identity_node_hash_slot(
     type_id: u64
 ) -> u64
-    ensures result < IDENTITY_NODE_SLOT_COUNT
-{
+    ensures result < IDENTITY_NODE_SLOT_COUNT {
     let low_half: u64 = type_id & 4294967295u64;
     let high_half: u64 = (type_id >> 32u64) & 4294967295u64;
     let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
@@ -560,8 +551,7 @@ machine identity_node_linear_find(
 ) -> u64
     requires entry_index <= IDENTITY_NODE_MAX_ENTRIES
     ensures result <= IDENTITY_NODE_MAX_ENTRIES
-    terminates by IDENTITY_NODE_MAX_ENTRIES - entry_index
-{
+    terminates by IDENTITY_NODE_MAX_ENTRIES - entry_index {
     match entry_index < table.entry_count && entry_index < IDENTITY_NODE_MAX_ENTRIES {
         false -> IDENTITY_NODE_MAX_ENTRIES,
         true ->
@@ -581,8 +571,7 @@ machine identity_node_probe_find(
     requires slot_position < IDENTITY_NODE_SLOT_COUNT
     requires probe_step <= IDENTITY_NODE_SLOT_COUNT
     ensures result <= IDENTITY_NODE_MAX_ENTRIES
-    terminates by IDENTITY_NODE_SLOT_COUNT - probe_step
-{
+    terminates by IDENTITY_NODE_SLOT_COUNT - probe_step {
     match probe_step < IDENTITY_NODE_SLOT_COUNT {
         false -> IDENTITY_NODE_MAX_ENTRIES,
         true -> {
@@ -610,8 +599,7 @@ machine identity_node_place_slot(
     requires entry_index < IDENTITY_NODE_MAX_ENTRIES
     requires slot_position < IDENTITY_NODE_SLOT_COUNT
     requires probe_step <= IDENTITY_NODE_SLOT_COUNT
-    terminates by IDENTITY_NODE_SLOT_COUNT - probe_step
-{
+    terminates by IDENTITY_NODE_SLOT_COUNT - probe_step {
     transition probe_step < IDENTITY_NODE_SLOT_COUNT {
         false -> {},
         true -> {
@@ -631,8 +619,7 @@ machine identity_node_rebuild_slots(
     entry_index: u64
 )
     requires entry_index <= IDENTITY_NODE_MAX_ENTRIES
-    terminates by IDENTITY_NODE_MAX_ENTRIES - entry_index
-{
+    terminates by IDENTITY_NODE_MAX_ENTRIES - entry_index {
     transition entry_index < table.entry_count && entry_index < IDENTITY_NODE_MAX_ENTRIES {
         false -> {},
         true -> {
@@ -904,8 +891,7 @@ machine find_decl_by_id_loop(
     requires decl_count <= declarations.length
     requires index <= decl_count
     ensures !result.found || result.decl_index < decl_count
-    terminates by decl_count - index
-{
+    terminates by decl_count - index {
     match index < decl_count {
         false -> DeclLookup { found: false, decl_index: 0u64 },
         true ->
@@ -924,8 +910,7 @@ machine active_stack_contains(
 ) -> bool
     requires active_len <= active_ids.length
     requires index <= active_len
-    terminates by active_len - index
-{
+    terminates by active_len - index {
     match index < active_len {
         false -> false,
         true ->
@@ -953,8 +938,7 @@ machine push_child_decl_to_pending(
     requires decl_count <= declarations.length
     requires pending_decl.length == pending_finish.length
     requires pending_len <= pending_decl.length
-    ensures result.pending_len <= pending_decl.length
-{
+    ensures result.pending_len <= pending_decl.length {
     let existing: IdentityNodeLookup = identity_node_table_get(identity_table, child_id);
     match existing.found {
         true -> PendingPushState { ok: true, pending_len: pending_len },
@@ -990,8 +974,7 @@ machine push_fields_reverse_to_pending(
     requires pending_decl.length == pending_finish.length
     requires pending_len <= pending_decl.length
     ensures result.pending_len <= pending_decl.length
-    terminates by cursor - field_start
-{
+    terminates by cursor - field_start {
     match cursor == field_start {
         true -> PendingPushState { ok: true, pending_len: pending_len },
         false -> {
@@ -1087,8 +1070,7 @@ machine push_sum_cases_to_pending(
     requires pending_decl.length == pending_finish.length
     requires pending_len <= pending_decl.length
     ensures result.pending_len <= pending_decl.length
-    terminates by case_count - case_offset
-{
+    terminates by case_count - case_offset {
     match case_offset < case_count {
         false -> PendingPushState { ok: true, pending_len: pending_len },
         true -> {
@@ -1148,8 +1130,7 @@ machine finish_record_fields_loop(
     requires field_count <= fields.length - field_start
     requires field_offset <= field_count
     requires node_count <= nodes.length
-    terminates by field_count - field_offset
-{
+    terminates by field_count - field_offset {
     match field_offset < field_count {
         false ->
             AggregateSummaryResult {
@@ -1246,8 +1227,7 @@ machine finish_sum_case_fields_loop(
     requires field_count <= fields.length - field_start
     requires field_offset <= field_count
     requires node_count <= nodes.length
-    terminates by field_count - field_offset
-{
+    terminates by field_count - field_offset {
     match field_offset < field_count {
         false ->
             AggregateSummaryResult {
@@ -1356,8 +1336,7 @@ machine finish_sum_cases_loop(
     requires case_count <= cases.length - case_start
     requires case_offset <= case_count
     requires node_count <= nodes.length
-    terminates by case_count - case_offset
-{
+    terminates by case_count - case_offset {
     match case_offset < case_count {
         false ->
             AggregateSummaryResult {
@@ -1426,8 +1405,7 @@ machine finish_sum_cases_loop(
 
 machine invalid_aggregate_plan_result(
 ) -> AggregatePlanResult
-    ensures !result.is_valid
-{
+    ensures !result.is_valid {
     AggregatePlanResult {
         is_valid: false,
         node_count: 0u64,
@@ -1461,8 +1439,7 @@ machine build_aggregate_plan_loop(
     requires active_len <= active_ids.length
     requires node_count <= IDENTITY_NODE_MAX_ENTRIES
     ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64)
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match pending_len == 0u64 {
         true ->
             match node_count == 0u64 {
@@ -1710,8 +1687,7 @@ machine build_finished_node(
     node_count: u64,
     identity_table: @IdentityNodeTable
 ) -> AggregatePlanNodeResult
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     match decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR {
         true ->
             match decl.has_scalar_restriction && decl.restriction_scalar_type_tag != decl.scalar_type_tag {
@@ -1883,8 +1859,7 @@ machine aggregate_plan_is_scalar_loop(
 ) -> bool
     requires node_count <= nodes.length
     requires index <= node_count
-    terminates by node_count - index
-{
+    terminates by node_count - index {
     match index < node_count {
         false -> true,
         true -> {
@@ -1909,8 +1884,7 @@ public machine aggregate_plan_is_scalar(
     nodes: @[AggregatePlanNode],
     node_count: u64
 ) -> bool
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     aggregate_plan_is_scalar_loop(nodes, node_count, 0u64)
 }
 
@@ -1919,8 +1893,7 @@ machine identity_node_clear_slots(
     slot_index: u64
 )
     requires slot_index <= IDENTITY_NODE_SLOT_COUNT
-    terminates by IDENTITY_NODE_SLOT_COUNT - slot_index
-{
+    terminates by IDENTITY_NODE_SLOT_COUNT - slot_index {
     transition slot_index < IDENTITY_NODE_SLOT_COUNT {
         false -> {},
         true -> {
@@ -1955,8 +1928,7 @@ public machine build_aggregate_plan_with_scratch(
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires out_nodes.length >= IDENTITY_NODE_MAX_ENTRIES
-    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64)
-{
+    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64) {
     identity_node_table_clear(out_identity_table);
     let root_decl: AggregateTypeDecl = declarations[root_decl_index];
     match root_decl.has_quotient_carrier {
@@ -2053,8 +2025,7 @@ public machine build_aggregate_plan(
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires out_nodes.length >= IDENTITY_NODE_MAX_ENTRIES
-    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64)
-{
+    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64) {
     mutable pending_decl: [u64; 128] = zero_value::<[u64; 128]>();
     mutable pending_finish: [bool; 128] = zero_value::<[bool; 128]>();
     mutable active_ids: [u64; 64] = zero_value::<[u64; 64]>();
@@ -2082,8 +2053,7 @@ public machine aggregate_supports_host_result(
     root_decl_index: u64
 ) -> bool
     requires decl_count <= declarations.length
-    requires root_decl_index < decl_count
-{
+    requires root_decl_index < decl_count {
     mutable scratch_nodes: [AggregatePlanNode; 64] = zero_value::<[AggregatePlanNode; 64]>();
     mutable scratch_table: IdentityNodeTable = identity_node_table_empty();
     let plan: AggregatePlanResult = build_aggregate_plan(
@@ -2124,8 +2094,7 @@ machine copy_path_segments(
     requires dest_start <= dest.length
     requires count <= dest.length - dest_start
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -2151,8 +2120,7 @@ machine push_record_fields_to_visit_reverse(
     requires cursor <= fields.length
     requires visit_len <= visit_stack.length
     ensures result.visit_len <= visit_stack.length
-    terminates by cursor - field_start
-{
+    terminates by cursor - field_start {
     match cursor == field_start {
         true -> VisitPushResult { ok: true, visit_len: visit_len },
         false -> {
@@ -2180,8 +2148,7 @@ machine push_record_fields_to_visit_reverse(
 
 machine invalid_expand_result(
 ) -> ExpandScalarFieldsResult
-    ensures !result.is_valid
-{
+    ensures !result.is_valid {
     ExpandScalarFieldsResult { is_valid: false, leaf_count: 0u64, segment_count: 0u64 }
 }
 
@@ -2207,8 +2174,7 @@ machine expand_scalar_fields_loop(
     requires leaf_count <= out_leaves.length
     requires segment_count <= out_segments.length
     ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match visit_len == 0u64 {
         true -> ExpandScalarFieldsResult {
                 is_valid: true,
@@ -2561,8 +2527,7 @@ public machine expand_aggregate_scalar_fields_with_scratch(
 ) -> ExpandScalarFieldsResult
     requires node_count <= nodes.length
     requires root_index < node_count
-    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
-{
+    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length) {
     match visit_stack.length == 0u64 {
         true -> invalid_expand_result(),
         false -> {
@@ -2604,8 +2569,7 @@ public machine expand_aggregate_scalar_fields(
 ) -> ExpandScalarFieldsResult
     requires node_count <= nodes.length
     requires root_index < node_count
-    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
-{
+    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length) {
     mutable visit_stack: [ScalarVisitFrame; 128] = zero_value::<[ScalarVisitFrame; 128]>();
     mutable path_stack: [CanonicalPathSegment; 32] = zero_value::<[CanonicalPathSegment; 32]>();
     expand_aggregate_scalar_fields_with_scratch(
@@ -2640,8 +2604,7 @@ machine canonical_paths_equal(
     requires right_start <= right_segments.length
     requires count <= right_segments.length - right_start
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> true,
         true -> {
@@ -2671,8 +2634,7 @@ machine find_case_by_id_loop(
     requires case_count <= cases.length - case_start
     requires case_offset <= case_count
     ensures !result.found || result.case_index < cases.length
-    terminates by case_count - case_offset
-{
+    terminates by case_count - case_offset {
     match case_offset < case_count {
         false -> CaseLookup { found: false, case_index: 0u64 },
         true -> {
@@ -2697,8 +2659,7 @@ machine check_and_apply_expected_leaves_loop(
     requires count <= expected_leaves.length
     requires count <= supplied_fields.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> true,
         true -> {
@@ -2761,8 +2722,7 @@ machine check_and_apply_case_fields_loop(
     requires count <= fields.length - field_start
     requires count <= supplied_fields.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> true,
         true -> {
@@ -2839,8 +2799,7 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
 ) -> bool
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    requires supplied_count <= supplied_fields.length
-{
+    requires supplied_count <= supplied_fields.length {
     let root_decl: AggregateTypeDecl = declarations[root_decl_index];
     match root_decl.structural_type_id != value_structural_type_id || root_decl.has_quotient_carrier {
         true -> false,
@@ -2948,8 +2907,7 @@ machine check_or_bind_declared_scalar_fields(
 ) -> bool
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    requires supplied_count <= supplied_fields.length
-{
+    requires supplied_count <= supplied_fields.length {
     mutable pending_decl: [u64; 128] = zero_value::<[u64; 128]>();
     mutable pending_finish: [bool; 128] = zero_value::<[bool; 128]>();
     mutable active_ids: [u64; 64] = zero_value::<[u64; 64]>();
@@ -3006,8 +2964,7 @@ public machine validate_aggregate_scalar_fields_with_scratch(
 ) -> bool
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    requires supplied_count <= supplied_fields.length
-{
+    requires supplied_count <= supplied_fields.length {
     check_or_bind_declared_scalar_fields_with_scratch(
         declarations,
         decl_count,
@@ -3057,8 +3014,7 @@ public machine set_aggregate_declared_scalar_storage_with_scratch(
 ) -> bool
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    requires supplied_count <= supplied_fields.length
-{
+    requires supplied_count <= supplied_fields.length {
     check_or_bind_declared_scalar_fields_with_scratch(
         declarations,
         decl_count,
@@ -3099,8 +3055,7 @@ public machine validate_aggregate_scalar_fields(
 ) -> bool
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    requires supplied_count <= supplied_fields.length
-{
+    requires supplied_count <= supplied_fields.length {
     check_or_bind_declared_scalar_fields(
         declarations,
         decl_count,
@@ -3132,8 +3087,7 @@ public machine set_aggregate_declared_scalar_storage(
 ) -> bool
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    requires supplied_count <= supplied_fields.length
-{
+    requires supplied_count <= supplied_fields.length {
     check_or_bind_declared_scalar_fields(
         declarations,
         decl_count,

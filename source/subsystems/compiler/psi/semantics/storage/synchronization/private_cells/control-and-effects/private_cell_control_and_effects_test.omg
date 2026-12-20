@@ -11,8 +11,7 @@ public trait PrivateCellControlAndEffectsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_coverage_join_and_coordinate_ordering()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Three-arm fork: arm 0 + arm 1 stays Arms(mask=3); adding arm 2 restores parent_kind (All)!
     let arm0: |ccf|::CoverageSpec = |ccf|::CoverageSpec {
         kind: |ccf|::COV_ARMS,
@@ -103,8 +101,7 @@ public machine test_coverage_join_and_coordinate_ordering()
 
 public machine test_compact_stores_assume_and_call_budget()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Events:
     // 0: Write(slot=1)  -> overwritten by 1 => DROPPED
     // 1: Write(slot=1)  -> before Observe barrier => KEPT (bit 1 = 2)
@@ -166,8 +163,7 @@ public machine test_compact_stores_assume_and_call_budget()
 
 public machine test_atomic_attempt_witness_partitioning()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Equal literals: goes only to matched, never mismatched.
     let eq_lit: |neca|::CompareBranchRes = |neca|::compare_witness_branch(true, true, 5u64, true, 5u64);
     assert_true(eq_lit.goes_matched && !eq_lit.goes_mismatched && eq_lit.matched_uses_expected_lit);
@@ -189,8 +185,7 @@ public machine test_atomic_attempt_witness_partitioning()
 
 public machine test_flat_sync_frontier_stable_words_and_incoming()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // DescendingFrontier: out-of-order inserts pop smallest coord first in O(1),
     // duplicate pending coord joins payload, re-queuing visited coord reports cycle!
     mutable fr: |fst|::DescendingFrontier;
@@ -245,8 +240,7 @@ public machine test_flat_sync_frontier_stable_words_and_incoming()
 machine make_visited_coord_key(
     step: u64
 ) -> |ccf|::VisitedCoordinateKey
-    requires step <= 1024u64
-{
+    requires step <= 1024u64 {
     |ccf|::VisitedCoordinateKey {
         head_frame: |ccf|::FramePos {
             machine_id: (step % 7u64) + 1u64,
@@ -270,8 +264,7 @@ machine insert_visited_coords_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step == limit {
         true -> {},
         false -> {
@@ -292,8 +285,7 @@ machine verify_visited_coords_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step == limit {
         true -> {},
         false -> {
@@ -305,8 +297,7 @@ machine verify_visited_coords_loop(
 
 public machine test_visited_coordinate_set_promotes_past_inline_threshold()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable visited: |ccf|::VisitedCoordinateSet = |ccf|::visited_coordinate_set_new();
     insert_visited_coords_loop(@mutable visited, 0u64, 16u64);
     assert_true(!visited.promoted && visited.entry_count == 16u64);
@@ -318,8 +309,7 @@ public machine test_visited_coordinate_set_promotes_past_inline_threshold()
 
 public machine test_pending_coordinate_queue_join_and_min_pop()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pending: |ccf|::PendingCoordinateQueue = |ccf|::pending_coordinate_queue_new();
     let f1: |ccf|::FramePos = |ccf|::FramePos {
         machine_id: 1u64,
@@ -365,8 +355,7 @@ public machine test_pending_coordinate_queue_join_and_min_pop()
 
 public machine test_flat_sync_tables_fail_closed_on_unsorted_and_overflow()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted visited or pending tables fail closed without mutating frontier lengths.
     mutable fr_bad_v: |fst|::DescendingFrontier;
     fr_bad_v.visited[0u64] = 20u64;
@@ -439,8 +428,7 @@ public machine test_flat_sync_tables_fail_closed_on_unsorted_and_overflow()
 
 public machine test_wired_all_private_cell_control_and_effects_entrypoints()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // control_coverage_and_frontier: popcount, coverage_join, frame_pos_cmp, frontier_queue_decision
     assert_true(|ep|::popcount_u32_mask(0b1011u64) == 3u64);
     let cov_a: |ccf|::CoverageSpec = |ccf|::CoverageSpec {
@@ -546,8 +534,7 @@ machine queue_descending_loop(
 ) -> u64
     requires step <= total && total <= 32u64
     terminates by total - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step < total {
         false -> p_len,
         true -> {
@@ -569,8 +556,7 @@ machine pop_all_in_order_loop(
 ) -> u64
     requires step <= total && total <= 32u64
     terminates by total - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step < total {
         false -> v_len,
         true -> {
@@ -591,8 +577,7 @@ machine record_stable_words_loop(
 ) -> u64
     requires step <= total && total <= 32u64
     terminates by total - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step < total {
         false -> len,
         true -> {
@@ -617,8 +602,7 @@ machine add_incoming_edges_loop(
 ) -> u64
     requires step <= total && total <= 32u64
     terminates by total - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step < total {
         false -> len,
         true -> {
@@ -632,8 +616,7 @@ machine add_incoming_edges_loop(
 
 public machine test_unbounded_flat_sync_tables_past_16()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Frontier slices scale past FS_MAX_ROWS=16 (24 distinct coordinates).
     mutable pending: [|fst|::FrontierEntry; 24];
     mutable visited: [u64; 24];
@@ -697,8 +680,7 @@ public machine test_unbounded_flat_sync_tables_past_16()
 
 public machine test_unbounded_visited_and_pending_coordinate_slices_past_caps()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. VisitedCoordinateSet slices past VISITED_COORD_MAX_ENTRIES=64 (80 unique coordinates in 160 slots).
     mutable v_hashes: [u64; 80];
     mutable v_entries: [|ccf|::VisitedCoordinateKey; 80];
@@ -813,8 +795,7 @@ public machine test_unbounded_visited_and_pending_coordinate_slices_past_caps()
     ) -> |ccf|::VisitedCoordinateInsertResult
         requires step <= limit && limit <= 80u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> |ccf|::VisitedCoordinateInsertResult {
                     inserted: true,
@@ -850,8 +831,7 @@ public machine test_unbounded_visited_and_pending_coordinate_slices_past_caps()
     )
         requires step <= limit && limit <= 80u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> {},
             false -> {
@@ -871,8 +851,7 @@ public machine test_unbounded_visited_and_pending_coordinate_slices_past_caps()
     ) -> |ccf|::PendingCoordinatePushResult
         requires step <= total && total <= 48u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == total {
             true -> |ccf|::PendingCoordinatePushResult { ok: true, next_heap_len: hlen, next_occupied_count: occ },
             false -> {
@@ -901,8 +880,7 @@ public machine test_unbounded_visited_and_pending_coordinate_slices_past_caps()
     )
         requires step <= total && total <= 48u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == total {
             true -> {},
             false -> {
@@ -923,8 +901,7 @@ machine verify_popcount_u32_mask_loop(
 )
     requires bit <= 32u64
     terminates by 32u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     transition (bit < 32u64) {
         false -> {},
         true -> {
@@ -940,8 +917,7 @@ machine verify_popcount_u32_mask_loop(
 
 public machine test_popcount_u32_mask_swar_low32_exact()
     satisfies PrivateCellControlAndEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ccf|::popcount_u32_mask(0u64) == 0u64);
     assert_true(|ccf|::popcount_u32_mask(0xffffffff00000000u64) == 0u64);
     assert_true(|ccf|::popcount_u32_mask(0xffffffffu64) == 32u64);

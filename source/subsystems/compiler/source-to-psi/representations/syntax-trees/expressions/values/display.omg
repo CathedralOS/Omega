@@ -93,8 +93,7 @@ machine append(
         index: u64
     ) -> bool
         requires index <= fragment.length
-        terminates by fragment.length - index
-    {
+        terminates by fragment.length - index {
         transition {
             index == fragment.length -> true,
             index >= text.length || text[index] != fragment[index] -> false,
@@ -158,8 +157,7 @@ machine write_identifiers(
         index: u64
     ) -> bool
         requires index <= items.length
-        terminates by items.length - index
-    {
+        terminates by items.length - index {
         let separator: @[u8] = match lifetimes {
             true -> ", ",
             false -> "::"
@@ -229,8 +227,7 @@ machine write_path_parts(
     spelling: @mutable Spelling,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let depth: u64 = spelling.depth;
     transition {
         depth == 0 -> true,
@@ -298,8 +295,7 @@ machine write_integer(
         index: u64
     ) -> bool
         requires index <= raw.length
-        terminates by raw.length - index
-    {
+        terminates by raw.length - index {
         transition index == raw.length {
             true -> true,
             false -> {

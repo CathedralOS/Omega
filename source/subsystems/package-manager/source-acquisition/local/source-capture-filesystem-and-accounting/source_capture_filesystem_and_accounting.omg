@@ -56,8 +56,7 @@ public data ReadAccountingState [copy] {
 machine dec_u64(
     v: u64
 ) -> u64
-    ensures result <= v
-{
+    ensures result <= v {
     transition (v > 0u64) {
         true -> {
             v - 1u64
@@ -86,8 +85,7 @@ machine check_mount_exact_slice_loop(
     candidate_tree_hash: u64
 ) -> u64
     requires idx <= mounts.length
-    terminates by mounts.length - idx
-{
+    terminates by mounts.length - idx {
     transition (idx >= mounts.length) {
         true -> STATUS_OK,
         false -> {
@@ -110,8 +108,7 @@ machine all_mounts_nonzero_root_slice(
     idx: u64
 ) -> bool
     requires idx <= mounts.length
-    terminates by mounts.length - idx
-{
+    terminates by mounts.length - idx {
     transition (idx >= mounts.length) {
         true -> true,
         false -> {
@@ -173,8 +170,7 @@ machine find_mount_at_node_slice_loop(
     node_id: u64
 ) -> u64
     requires idx <= mounts.length
-    terminates by mounts.length - idx
-{
+    terminates by mounts.length - idx {
     transition (node_id == 0u64 || idx >= mounts.length) {
         true -> 0u64,
         false -> {
@@ -197,8 +193,7 @@ machine route_steps_slice_loop(
 ) -> RouteOutcome
     requires idx <= steps.length
     requires depth <= idx
-    terminates by steps.length - idx
-{
+    terminates by steps.length - idx {
     transition (idx >= steps.length) {
         true -> {
             transition (matched_root_id == 0u64) {
@@ -366,8 +361,7 @@ machine check_sorted_capture_conflicts_and_count_slice_loop(
     requires existing.length <= MAX_JOIN_SLICE_LEN && supplied.length <= MAX_JOIN_SLICE_LEN
     requires existing_index <= existing.length && supplied_index <= supplied.length
     requires union_count <= existing_index + supplied_index
-    terminates by existing.length - existing_index + (supplied.length - supplied_index)
-{
+    terminates by existing.length - existing_index + (supplied.length - supplied_index) {
     let has_left: bool = existing_index < existing.length;
     let has_right: bool = supplied_index < supplied.length;
     transition (!has_left && !has_right) {
@@ -431,8 +425,7 @@ machine merge_sorted_captures_slice_loop(
     requires existing.length <= MAX_JOIN_SLICE_LEN && supplied.length <= MAX_JOIN_SLICE_LEN
     requires existing_index <= existing.length && supplied_index <= supplied.length
     requires write_index <= merged.length
-    terminates by existing.length - existing_index + (supplied.length - supplied_index)
-{
+    terminates by existing.length - existing_index + (supplied.length - supplied_index) {
     transition (write_index >= merged.length) {
         true -> write_index,
         false -> {
@@ -495,8 +488,7 @@ machine captures_strictly_sorted_nonzero_slice(
     idx: u64
 ) -> bool
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> true,
         false -> {
@@ -586,8 +578,7 @@ machine scan_canonical_unix_absolute_loop(
 ) -> bool
     requires byte_index <= path_bytes.length
     requires segment_start <= byte_index
-    terminates by path_bytes.length - byte_index
-{
+    terminates by path_bytes.length - byte_index {
     transition byte_index < path_bytes.length {
         false -> {
             let segment: @[u8] = path_bytes[segment_start..byte_index];
@@ -700,16 +691,14 @@ public machine observed_metadata_unchanged(
     before: ObservedFileMetadata,
     after: ObservedFileMetadata
 ) -> bool
-    reaches none
-{
+    reaches none {
     before.is_regular_file && after.is_regular_file && before.device_id == after.device_id && before.inode_id == after.inode_id && before.byte_len == after.byte_len
         && before.mtime_secs == after.mtime_secs && before.mtime_nanos == after.mtime_nanos && before.ctime_secs == after.ctime_secs && before.ctime_nanos == after.ctime_nanos
 }
 
 public machine source_reads_inventory_new(
 ) -> SourceReadsInventoryState
-    reaches none
-{
+    reaches none {
     SourceReadsInventoryState {
         file_count: 0u64,
         retained_bytes: 0u64,
@@ -729,8 +718,7 @@ machine compare_pool_path_loop(
     requires start <= pool.length && len <= pool.length - start
     requires min_len <= len && min_len <= target.length && idx <= min_len
     reaches none
-    terminates by min_len - idx
-{
+    terminates by min_len - idx {
     transition idx < min_len {
         false ->
             match len < target.length {
@@ -761,8 +749,7 @@ machine compare_row_path(
     row: ObservedFileRow,
     target: @[u8]
 ) -> i8
-    reaches none
-{
+    reaches none {
     let start: u64 = row.path_start;
     let len: u64 = row.path_len;
     transition start <= pool.length && len <= pool.length - start {
@@ -788,8 +775,7 @@ machine bsearch_by_path(
     requires low <= by_path.length && span <= by_path.length - low
     ensures result.pos <= by_path.length
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> PathSearchResult { found: false, pos: low },
         false -> {
@@ -828,8 +814,7 @@ machine copy_bytes_into_observed_pool(
 )
     requires idx <= src.length && dst_start <= dst.length && src.length <= dst.length - dst_start
     reaches none
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -846,8 +831,7 @@ machine shift_by_path_right(
 )
     requires insert_pos <= cursor && cursor < by_path.length
     reaches none
-    terminates by cursor - insert_pos
-{
+    terminates by cursor - insert_pos {
     transition cursor > insert_pos {
         false -> {},
         true -> {
@@ -867,8 +851,7 @@ public machine source_reads_lookup(
     path: @[u8],
     current_meta: ObservedFileMetadata
 ) -> ObservedLookupResult
-    reaches none
-{
+    reaches none {
     let count: u64 = inv.file_count;
     transition count <= files.length && count <= by_path.length {
         false -> ObservedLookupResult {
@@ -934,8 +917,7 @@ public machine source_reads_retain(
     after_meta: ObservedFileMetadata,
     text: @[u8]
 ) -> ObservedRetainResult
-    reaches none
-{
+    reaches none {
     let stable: bool = before_meta.is_regular_file && before_meta.byte_len == text.length && observed_metadata_unchanged(before_meta, after_meta);
     transition !stable {
         true -> ObservedRetainResult { retained: false, file_index: 0u64 },

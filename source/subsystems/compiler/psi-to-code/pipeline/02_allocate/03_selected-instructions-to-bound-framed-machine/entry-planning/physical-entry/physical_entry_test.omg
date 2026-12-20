@@ -12,8 +12,7 @@ public trait Stage03PhysicalEntryTests {
 public data Stage03PhysicalEntryTestFn = machine() crashes? Trap;
 
 public machine run_physical_entry_test<const Test: Stage03PhysicalEntryTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -21,8 +20,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -66,8 +64,7 @@ machine base_contract(
 //    greedy 8/4/2/1-byte transfer decomposition across stack & indirect pieces.
 public machine test_stack_switch_sizing_and_transfer_decomposition()
     satisfies Stage03PhysicalEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let locs: [|sw|::ValueLocSpec; 4] = [
         // Register parameter -> ignored.
         |sw|::ValueLocSpec {
@@ -129,8 +126,7 @@ public machine test_stack_switch_sizing_and_transfer_decomposition()
 // 2. Stack-switch rejections: non-x86-64, non-CallReturn, bad alignment, displacement overflow.
 public machine test_stack_switch_rejections()
     satisfies Stage03PhysicalEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let locs: [|sw|::ValueLocSpec; 1] = [|sw|::ValueLocSpec { kind: |sw|::LOC_STACK, is_result: false, stack_byte_offset: 2147483632u64, byte_size: 16u64 }];
     mutable out_transfers: [|sw|::StackTransfer; 2] = [empty_transfer(), empty_transfer()];
 
@@ -204,8 +200,7 @@ public machine test_stack_switch_rejections()
 //    and X86LongModeCpl0WithoutCet derivation.
 public machine test_physical_entry_scopes_reserves_and_cpu_derivation()
     satisfies Stage03PhysicalEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let contract: |pe|::PhysicalEntryContract = base_contract();
     let incoming: |sw|::PhysicalIncomingStackRequirement = |sw|::PhysicalIncomingStackRequirement {
         bytes_below_entry_rsp: 0u64,
@@ -301,8 +296,7 @@ public machine test_physical_entry_scopes_reserves_and_cpu_derivation()
 //    bad transition geometry, unsupported protocol, scope capacity, and stack-demand overflow.
 public machine test_physical_entry_rejections()
     satisfies Stage03PhysicalEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let incoming: |sw|::PhysicalIncomingStackRequirement = |sw|::PhysicalIncomingStackRequirement {
         bytes_below_entry_rsp: 0u64,
         readable_bytes_from_entry_rsp: 40u64,
@@ -419,8 +413,7 @@ public machine test_physical_entry_rejections()
 
 public machine test_physical_entry_entrypoints_wiring()
     satisfies Stage03PhysicalEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::physical_entry_is_power_of_two(16u64));
     assert_true(!|ep|::physical_entry_is_power_of_two(12u64));
 

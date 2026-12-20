@@ -76,8 +76,7 @@ machine init_parents_slice(
 )
     requires n <= parents.length && i <= n
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             parents[i] = ParentLink { requester: PARENT_NONE, edge: PARENT_NONE };
@@ -96,8 +95,7 @@ machine edge_partition_point(
 ) -> u64
     requires lo <= edges.length && span <= edges.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -126,8 +124,7 @@ machine first_requester_edge(
     edges: @[DependencyEdge],
     requester: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     match edges.length == 0u64 {
         true -> 0u64,
         false ->
@@ -160,8 +157,7 @@ machine expand_requester_edges_slice(
 ) -> ExpandResult
     requires edges.length < MAX_U32_SLOTS && ei <= edges.length && pkg_count <= parents.length && pkg_count <= queue_items.length && qlen <= pkg_count
     reaches none
-    terminates by edges.length - ei
-{
+    terminates by edges.length - ei {
     transition ei < edges.length {
         false -> ExpandResult { status: PATH_OK, queue_len: qlen },
         true -> {
@@ -205,8 +201,7 @@ machine bfs_walk_slice(
 ) -> u8
     requires edges.length < MAX_U32_SLOTS && pkg_count <= parents.length && pkg_count <= queue_items.length && qlen <= pkg_count && pos <= pkg_count
     reaches none
-    terminates by pkg_count - pos
-{
+    terminates by pkg_count - pos {
     transition pos < qlen && pos < pkg_count {
         false -> PATH_OK,
         true -> {
@@ -241,8 +236,7 @@ public machine build_shortest_path_tree_into(
     parents: @mutable [ParentLink],
     queue_items: @mutable [u32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let root_u64: u64 = root_idx as u64;
     transition {
         pkg_count >= MAX_U32_SLOTS || edges.length >= MAX_U32_SLOTS -> PATH_ERR_ALLOCATION_FAILED,
@@ -276,8 +270,7 @@ public machine build_shortest_path_tree(
     edges: @[DependencyEdge],
     budget: @mutable |cmp|::ChangeBudget
 ) -> ShortestPathTree
-    reaches none
-{
+    reaches none {
     mutable parents: [ParentLink; 32];
     let root_u64: u64 = root_idx as u64;
     transition pkg_count > MAX_PATH_PACKAGES || edges.length > MAX_PATH_EDGES || root_u64 >= pkg_count {
@@ -313,8 +306,7 @@ machine collect_reversed_steps_slice(
 ) -> ExtractedPathSliceResult
     requires pkg_count <= parents.length && count <= pkg_count
     reaches none
-    terminates by pkg_count - count
-{
+    terminates by pkg_count - count {
     transition current == root_idx {
         true -> ExtractedPathSliceResult { root_idx: root_idx, steps_len: count, status: PATH_OK },
         _ -> {
@@ -417,8 +409,7 @@ machine reverse_steps_in_place(
 )
     requires lo <= hi && hi <= steps.length
     reaches none
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition hi > 0u64 && lo < hi - 1u64 {
         true -> {
             let right: u64 = hi - 1u64;
@@ -443,8 +434,7 @@ public machine extract_dependency_path_into(
     budget: @mutable |cmp|::ChangeBudget,
     steps_out: @mutable [DependencyPathStep]
 ) -> ExtractedPathSliceResult
-    reaches none
-{
+    reaches none {
     let target_u64: u64 = target_idx as u64;
     transition pkg_count > parents.length || target_u64 >= pkg_count {
         true -> ExtractedPathSliceResult {
@@ -491,8 +481,7 @@ public machine extract_dependency_path(
     target_idx: u32,
     budget: @mutable |cmp|::ChangeBudget
 ) -> ExtractedPathResult
-    reaches none
-{
+    reaches none {
     mutable steps: [DependencyPathStep; 32];
     let target_u64: u64 = target_idx as u64;
     transition tree.status != PATH_OK || tree.pkg_count > MAX_PATH_PACKAGES || target_u64 >= tree.pkg_count {

@@ -29,8 +29,7 @@ public trait NativeImportTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -61,8 +60,7 @@ machine name(
     text: @[u8]
 )
     requires id < f.names.length
-    crashes? Trap
-{
+    crashes? Trap {
     let start: u64 = f.writer.offset;
     check(|wire|::write_bytes(@mutable f.writer, @mutable f.bytes[..], text) == |codec|::CODEC_OK);
     f.names[id] = |prefix|::IdentitySlot { start: start, end: f.writer.offset };
@@ -76,8 +74,7 @@ machine variant(
     count: u32
 )
     requires row < 2
-    crashes? Trap
-{
+    crashes? Trap {
     f.records[row].header.type_id = 8 + row;
     f.records[row].cases_start = f.writer.offset;
     f.records[row].case_count = 1;
@@ -93,8 +90,7 @@ machine field(
     identity: u32,
     storage_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable member: |fields|::FieldDeclaration;
     member.header = |fields|::StructuralFieldHeader {
         field_id: 60 + (identity as u64),
@@ -126,8 +122,7 @@ machine declaration(
     elf: bool,
     ordinal: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     f.writer = |wire|::writer_new();
     name(f, 1, "ForeignBinding::DllImport");
     name(f, 2, "import");
@@ -169,8 +164,7 @@ machine declaration(
 machine issue(
     f: @mutable Fixture
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let args: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: f.original };
     check(|tickets|::dispatch(@mutable f.host, f.owner, f.prepare, args) in |tickets|::Result::Ticket);
 }
@@ -180,8 +174,7 @@ machine stage(
     vm: @mutable |storage|::InterpreterState,
     widths: |decoder|::LocatorWidths
 )
-    crashes? Trap
-{
+    crashes? Trap {
     f.owner.invocation = 1;
     f.original = |tickets|::Receiver { root: 2, record_type: 7 };
     f.prepare = |tickets|::Site { machine_id: 1, operation_id: 8, boundary_id: 3 };
@@ -241,8 +234,7 @@ machine write(
 )
     requires index <= text.length
     terminates by text.length - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index < text.length {
         false -> {},
         true -> {
@@ -277,8 +269,7 @@ public machine test_elf_binding_retains_the_realpath_coordinates_until_the_next_
 )
     satisfies NativeImportTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     declaration(@mutable f, "DllImport::ElfVersioned", "object", "symbol", true, false);
     stage(@mutable f, @mutable buffers.vm, |decoder|::LocatorWidths { w0: 9, w1: 8, w2: 9 });
@@ -321,8 +312,7 @@ public machine test_named_imports_read_each_platforms_declared_fields(
 )
     satisfies NativeImportTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: 3, w1: 2, w2: 0 };
     stage(@mutable f, @mutable buffers.vm, widths);
@@ -352,8 +342,7 @@ public machine test_pe_ordinal_requires_a_nonzero_owned_u16(
 )
     satisfies NativeImportTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     stage(@mutable f, @mutable buffers.vm, |decoder|::LocatorWidths { w0: 3,.. });
     declaration(@mutable f, "PeByOrdinal", "library", "ordinal", false, true);

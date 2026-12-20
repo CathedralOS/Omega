@@ -93,8 +93,7 @@ public machine find_case_by_arity_loop(
     requires case_count <= 4u64
     requires idx <= case_count
     terminates by case_count - idx
-    ensures result <= 4u64
-{
+    ensures result <= 4u64 {
     match idx >= case_count {
         true -> 4u64,
         false ->
@@ -163,8 +162,7 @@ public machine bytes_equal_at_loop(
     requires offset <= haystack.length
     requires needle.length <= haystack.length - offset
     requires pos <= needle.length
-    terminates by needle.length - pos
-{
+    terminates by needle.length - pos {
     match pos >= needle.length {
         true -> true,
         false ->
@@ -234,8 +232,7 @@ public machine find_function_by_fingerprint_loop(
 ) -> u64
     requires idx <= entries.length
     terminates by entries.length - idx
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match idx >= entries.length {
         true -> entries.length,
         false -> {
@@ -257,8 +254,7 @@ public machine natural_order_search_loop(
     idx: u64
 ) -> OrderLookupResult
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     match idx >= entries.length {
         true -> OrderLookupResult { status: ORDER_VIOLATION, entry: 0u64 },
         false -> {
@@ -340,8 +336,7 @@ public machine fold_pairs_right_loop(
     requires term_count <= terms.length
     requires remaining <= values.length
     terminates by remaining
-    ensures result.next_term_count <= terms.length
-{
+    ensures result.next_term_count <= terms.length {
     match remaining == 0u64 {
         true -> InhabitantResult { status: ORDER_OK, term_id: acc, next_term_count: term_count },
         false ->
@@ -369,8 +364,7 @@ public machine inhabitant_leaf(
     entry: u64
 ) -> InhabitantResult
     requires term_count <= terms.length
-    ensures result.next_term_count <= terms.length
-{
+    ensures result.next_term_count <= terms.length {
     match entry >= entries.length {
         true -> InhabitantResult {
                 status: ORDER_FOREIGN_IDENTITY,
@@ -470,8 +464,7 @@ public machine inhabitant_record_fields_loop(
     requires field_end <= field_terms.length
     requires out_idx <= out_values.length
     terminates by field_end - field_cur
-    ensures result.next_term_count <= terms.length
-{
+    ensures result.next_term_count <= terms.length {
     match field_cur >= field_end {
         true ->
             match out_idx == 0u64 {
@@ -548,8 +541,7 @@ public machine inhabitant_depth(
 ) -> InhabitantResult
     requires term_count <= terms.length
     terminates by depth
-    ensures result.next_term_count <= terms.length
-{
+    ensures result.next_term_count <= terms.length {
     match depth == 0u64 || entry >= entries.length {
         true -> InhabitantResult {
                 status: ORDER_FOREIGN_IDENTITY,

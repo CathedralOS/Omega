@@ -9,8 +9,7 @@ use root_bindings.omg as bindings;
 public machine root_bindings_validate_authored_default_statement(
     statement: |defaults|::AuthoredDefaultStatement
 ) -> u8
-    reaches none
-{
+    reaches none {
     |defaults|::validate_authored_default_statement(statement)
 }
 
@@ -23,8 +22,7 @@ public machine root_bindings_imported_member_candidates(
     i: u64
 )
     requires 2 <= rows.length
-    requires i <= |symbols|::MAX_SYMBOLS
-{
+    requires i <= |symbols|::MAX_SYMBOLS {
     |imem|::candidates(product, |symbols|::ROOT_SYMBOL, source_id, length, name, rows, i);
 }
 
@@ -32,8 +30,7 @@ public machine root_bindings_resolve_authored_root_binding(
     request: |bindings|::RootBindingRequest,
     candidates: @[|bindings|::MachineBindingCandidate]
 ) -> |bindings|::SingleRootBindingResolution
-    reaches none
-{
+    reaches none {
     |bindings|::resolve_authored_root_binding(request, candidates)
 }
 
@@ -41,8 +38,7 @@ public machine root_bindings_harvest_authored_defaults_into(
     statements: @[|defaults|::AuthoredDefaultStatement],
     rows: @mutable [|defaults|::HarvestedDefaultRow]
 ) -> |defaults|::HarvestedDefaultsOutcome
-    reaches none
-{
+    reaches none {
     |defaults|::harvest_authored_defaults_into(statements, rows)
 }
 
@@ -51,7 +47,6 @@ public machine root_bindings_collect_root_bindings_into(
     candidates: @[|bindings|::MachineBindingCandidate],
     rows: @mutable [|bindings|::AdmittedRootBindingRow]
 ) -> |bindings|::RootBindingsOutcome
-    reaches none
-{
+    reaches none {
     |bindings|::collect_root_bindings_into(requests, candidates, rows)
 }

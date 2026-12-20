@@ -32,8 +32,7 @@ machine operand_word(
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -44,8 +43,7 @@ machine assert_true(
 
 public machine test_signature_clauses_fast_path_and_full_clauses()
     satisfies Stage01SignatureClausesAndFactsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Bare `{` fast path.
     let bare: [|s|::ClauseToken; 1] = [token(|s|::TOKEN_LEFT_BRACE)];
     let bare_summary: |s|::SignatureClausesSummary = |s|::parse_signature_clauses(@bare[..], 0u64);
@@ -136,8 +134,7 @@ public machine test_signature_clauses_fast_path_and_full_clauses()
 
 public machine test_domain_membership_and_satisfies()
     satisfies Stage01SignatureClausesAndFactsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Qualified generic domain chain: `pkg::Bounded::<1, 8> & NonZero;` -> true.
     let domain_chain: [|s|::ClauseToken; 12] = [
         token(|s|::TOKEN_IDENTIFIER),

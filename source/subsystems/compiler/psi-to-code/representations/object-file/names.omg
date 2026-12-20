@@ -53,8 +53,7 @@ machine write_u64_decimal(
         n: u64
     ) -> u64
         requires buf.length == 20u64
-        requires n <= 20u64
-    {
+        requires n <= 20u64 {
         match v == 0u64 && n == 0u64 {
             true -> {
                 buf[0u64] = 48u8;
@@ -71,8 +70,7 @@ machine write_u64_decimal(
     ) -> u64
         requires buf.length == 20u64
         requires n <= 20u64
-        terminates by 20u64 - n
-    {
+        terminates by 20u64 - n {
         transition v > 0u64 && n < 20u64 {
             true -> {
                 let d: u64 = v % 10u64;
@@ -90,8 +88,7 @@ machine write_u64_decimal(
     )
         requires src.length <= dst.length
         requires i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[(src.length - 1u64) - i];
@@ -124,8 +121,7 @@ machine write_hex32(
     )
         requires buf.length >= 64u64
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true -> {
                 let b: u8 = d[i];
@@ -321,8 +317,7 @@ machine digest_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -351,8 +346,7 @@ public machine find_unique_import_symbol(
         sym_idx: u64
     ) -> |cb|::OptU64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match digest_eq(@rows[i].locator_digest, digest) {
@@ -399,8 +393,7 @@ public machine find_unique_function_symbol(
         sym_idx: u64
     ) -> |cb|::OptU64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].identity_valid && rows[i].identity_hash == hash {

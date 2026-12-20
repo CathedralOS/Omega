@@ -60,8 +60,7 @@ public machine unconstrained_type_ref(
         cur: u32,
         rem_hops: u64
     ) -> u32
-        terminates by rem_hops
-    {
+        terminates by rem_hops {
         let idx: u64 = cur as u64;
         transition rem_hops > 0u64 && idx < nodes.length {
             false -> cur,
@@ -94,19 +93,7 @@ public machine collect_recast_storage(
                 true -> RecastOutcome { status: RECAST_ERR_CAPACITY, count: 0u64 },
                 _ -> {
                     clear_u8(visited, node_cap, 0u64);
-                    walk(
-                        nodes,
-                        members,
-                        node_cap,
-                        visited,
-                        pending,
-                        0u64,
-                        1u64,
-                        root,
-                        out_storage,
-                        0u64,
-                        budget.steps
-                    )
+                    walk(nodes, members, node_cap, visited, pending, 0u64, 1u64, root, out_storage, 0u64, budget.steps)
                 }
             }
         }
@@ -118,8 +105,7 @@ public machine collect_recast_storage(
         acc: u64
     ) -> WalkBudget
         requires idx <= rows.length && acc <= MAX_RECAST_WALK_EDGES + MAX_RECAST_WALK_EDGES + 1u64
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> WalkBudget { ok: true, steps: acc + acc + 2u64 },
             true -> {
@@ -155,8 +141,7 @@ public machine collect_recast_storage(
         idx: u64
     )
         requires len <= buf.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> {},
             true -> {
@@ -177,8 +162,7 @@ public machine collect_recast_storage(
     ) -> PushMembersOutcome
         requires end_idx <= members.length && idx <= end_idx && top <= pending.length
         ensures result.top <= pending.length
-        terminates by end_idx - idx
-    {
+        terminates by end_idx - idx {
         transition idx < end_idx {
             false -> PushMembersOutcome { ok: true, has_current: has_last, current: last_ref, top: top },
             true -> {
@@ -215,13 +199,8 @@ public machine collect_recast_storage(
         out_len: u64,
         remaining_steps: u64
     ) -> RecastOutcome
-        requires node_cap == nodes.length
-            && node_cap <= visited.length
-            && top <= pending.length
-            && has_cur <= 1u64
-            && out_len <= out_storage.length
-        terminates by remaining_steps
-    {
+        requires node_cap == nodes.length && node_cap <= visited.length && top <= pending.length && has_cur <= 1u64 && out_len <= out_storage.length
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             false ->
                 match has_cur == 0u64 && top == 0u64 {
@@ -278,7 +257,20 @@ public machine collect_recast_storage(
                                                 },
                                             _ ->
                                                 match node.kind == KIND_FIXED_ARRAY {
-                                                    true -> walk(nodes, members, node_cap, visited, pending, top, 1u64, node.inner, out_storage, out_len, next_steps),
+                                                    true ->
+                                                        walk(
+                                                            nodes,
+                                                            members,
+                                                            node_cap,
+                                                            visited,
+                                                            pending,
+                                                            top,
+                                                            1u64,
+                                                            node.inner,
+                                                            out_storage,
+                                                            out_len,
+                                                            next_steps
+                                                        ),
                                                     _ ->
                                                         match node.kind == KIND_DATA {
                                                             true -> {
@@ -317,10 +309,36 @@ public machine collect_recast_storage(
                                                                                 )
                                                                         }
                                                                     },
-                                                                    _ -> walk(nodes, members, node_cap, visited, pending, top, 0u64, 0u32, out_storage, out_len, next_steps)
+                                                                    _ ->
+                                                                        walk(
+                                                                            nodes,
+                                                                            members,
+                                                                            node_cap,
+                                                                            visited,
+                                                                            pending,
+                                                                            top,
+                                                                            0u64,
+                                                                            0u32,
+                                                                            out_storage,
+                                                                            out_len,
+                                                                            next_steps
+                                                                        )
                                                                 }
                                                             },
-                                                            _ -> walk(nodes, members, node_cap, visited, pending, top, 0u64, 0u32, out_storage, out_len, next_steps)
+                                                            _ ->
+                                                                walk(
+                                                                    nodes,
+                                                                    members,
+                                                                    node_cap,
+                                                                    visited,
+                                                                    pending,
+                                                                    top,
+                                                                    0u64,
+                                                                    0u32,
+                                                                    out_storage,
+                                                                    out_len,
+                                                                    next_steps
+                                                                )
                                                         }
                                                 }
                                         }

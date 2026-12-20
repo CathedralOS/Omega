@@ -10,8 +10,7 @@ public data NativeExecutionScopeTestFn = machine() crashes? Trap reaches none;
 
 public machine run_native_execution_scope_test<const Test: NativeExecutionScopeTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,28 +18,26 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
 
 machine make_program_root(
 ) -> |nes|::NativeRoot
-    reaches none
-{
+    reaches none {
     mutable r: |nes|::NativeRoot;
     r.kind = |nes|::ROOT_PROGRAM;
     r.target_profile = 1;
@@ -54,8 +51,7 @@ machine make_program_root(
 public machine test_admit_and_cohort_roots()
     satisfies NativeExecutionScopeTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let root: |nes|::NativeRoot = make_program_root();
 
     // 1. Valid Program admission
@@ -141,8 +137,7 @@ public machine test_admit_and_cohort_roots()
 public machine test_bind_target_reach_and_queries()
     satisfies NativeExecutionScopeTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let root: |nes|::NativeRoot = make_program_root();
     let src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, true, false, 0);
     require_true(src.status == |nes|::NES_OK);
@@ -305,8 +300,7 @@ public machine test_bind_target_reach_and_queries()
 public machine test_unbounded_native_execution_scope_slices()
     satisfies NativeExecutionScopeTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Admit Program root header and attach 20 cohort extra roots (> MAX_ROOTS = 16)
     // validated against 40 module machine signatures (> MAX_MACHINES = 32).
     let root_hdr: |nes|::NativeRootHeader = |nes|::NativeRootHeader {
@@ -437,8 +431,7 @@ public machine test_unbounded_native_execution_scope_slices()
         idx: u64
     )
         requires cohort.length == 20u64 && sigs.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         transition idx < 40u64 {
             false -> {},
             true -> {
@@ -475,8 +468,7 @@ public machine test_unbounded_native_execution_scope_slices()
             && hw_in.length == 20u64
             && wk_in.length == 20u64
             && idx <= 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         transition idx < 40u64 {
             false -> {},
             true -> {

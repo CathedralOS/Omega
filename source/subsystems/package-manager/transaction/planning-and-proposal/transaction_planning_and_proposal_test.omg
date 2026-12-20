@@ -26,8 +26,7 @@ public trait TransactionPlanningAndProposalTests {
 public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Bufs;
     Test(@mutable bufs);
 }
@@ -35,8 +34,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -49,8 +47,7 @@ public machine test_network_source_and_planning(
     bufs: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|tp|::is_network_source("https://github.com/CathedralOS/Omega.git"));
     require_true(|tp|::is_network_source("git@github.com:CathedralOS/Omega.git"));
     require_true(!|tp|::is_network_source("file:///tmp/local_pkg"));
@@ -170,8 +167,7 @@ public machine test_proposal_targets_envelope_and_source_diff(
     bufs: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.targets[0] = 10;
     bufs.targets[1] = 20;
     bufs.targets[2] = 30;
@@ -339,8 +335,7 @@ machine bytes_eq_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true -> {
@@ -368,8 +363,7 @@ public machine test_command_lifecycle_admission_targets_and_completion(
     bufs: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Command admission gate positive & negative twins.
     let fresh_install: |cl|::CommandAdmissionInput = |cl|::CommandAdmissionInput {
         command: |cl|::CMD_INSTALL,
@@ -486,8 +480,7 @@ public machine test_wired_planning_and_proposal_entrypoints(
     bufs: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::planning_and_proposal_admission_message(|cl|::ADMIT_ERR_NO_PENDING_REVIEW).length > 0u64);
     require_true(|ep|::planning_and_proposal_admission_message(|cl|::ADMIT_REVIEW).length == 0u64);
     require_true(|ep|::planning_and_proposal_is_network_source("https://example.com/repo.git"));
@@ -501,8 +494,7 @@ machine fill_descending_even_targets(
     count: u64
 )
     requires count <= out.length && count <= 200u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             // Descending: (count - 1 - idx) * 2 -> 94, 92, ..., 0
@@ -519,8 +511,7 @@ machine fill_ascending_targets_step(
     count: u64
 )
     requires count <= out.length && count <= 200u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             // Ascending 0, 1, 2, ..., 47 (overlaps with evens 0..46 = 24 duplicates).
@@ -535,8 +526,7 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
     bufs: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 requested (descending evens 94..0) union 48 accepted (ascending 0..47)
     // exceeds MAX_COMMAND_TARGETS = 32 -> 24 overlapping evens (0..46), 24 odds (1..47), 24 high evens (48..94) = 72 unique targets.
     mutable req: [u64; 48];
@@ -619,8 +609,7 @@ public machine test_command_targets_heapsort_large_reversed(
     bufs: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 160 reversed even targets (318, 316, ..., 0) merged with 160 ascending targets (0..159)
     // yields 240 unique strictly ascending targets (0..159 plus evens 160..318).
     mutable requested: [u64; 160];

@@ -151,8 +151,7 @@ machine collect_callbacks_loop(
     ordinal: u64
 ) -> u64
     requires idx <= specs.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     match (idx < spec_count) && (idx < specs.length) {
         false -> 0u64,
         true -> {

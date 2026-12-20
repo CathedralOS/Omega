@@ -107,8 +107,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         match i < 32u64 {
             false -> true,
             _ ->
@@ -154,8 +153,7 @@ public machine find_machine_function(
         i: u64
     ) -> OptFunctionIndex
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 transition buf[i].machine_id == target {
@@ -195,8 +193,7 @@ public machine find_selected_function(
         i: u64
     ) -> OptFunctionIndex
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 transition buf[i].machine_id == target {
@@ -305,8 +302,7 @@ public machine validate_current_program_integrity(
         i: u64
     ) -> u8
         requires phys_slice.length > 0u64 && sel_ids.length == phys_slice.length - 1u64 && i <= sel_ids.length
-        terminates by sel_ids.length - i
-    {
+        terminates by sel_ids.length - i {
         match i < sel_ids.length {
             true ->
                 match sel_ids[i] == phys_slice[i].instruction_id {
@@ -329,8 +325,7 @@ public machine validate_current_program_integrity(
         i: u64
     ) -> u8
         requires sb_slice.length == pb_slice.length && i <= sb_slice.length
-        terminates by sb_slice.length - i
-    {
+        terminates by sb_slice.length - i {
         match i < sb_slice.length {
             false -> VAL_OK,
             _ -> {
@@ -369,8 +364,7 @@ public machine validate_current_program_integrity(
         i: u64
     ) -> u8
         requires sel_functions.length == phys_functions.length && i <= sel_functions.length
-        terminates by sel_functions.length - i
-    {
+        terminates by sel_functions.length - i {
         match i < sel_functions.length {
             false -> VAL_OK,
             _ -> {
@@ -503,8 +497,7 @@ public machine validate_current_program(
     ) -> bool
         requires cur.length == orig.length
         requires i <= cur.length
-        terminates by cur.length - i
-    {
+        terminates by cur.length - i {
         transition i < cur.length {
             true -> {
                 let a: SelectedFunctionSummary = cur[i];

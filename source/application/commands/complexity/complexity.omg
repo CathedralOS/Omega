@@ -130,8 +130,7 @@ machine write_stdout_chunks(
 )
     reaches |process|::StandardOutput
     requires offset <= text.length
-    terminates by text.length - offset
-{
+    terminates by text.length - offset {
     transition offset < text.length {
         false -> {},
         true -> {
@@ -157,8 +156,7 @@ machine copy_slice(
 )
     requires source.length <= destination.length
     requires offset <= source.length
-    terminates by source.length - offset
-{
+    terminates by source.length - offset {
     transition offset == source.length {
         true -> {},
         false -> {
@@ -173,8 +171,7 @@ machine resolve_complexity_target(
     target_arg_index: u64,
     verbose: bool
 ) -> u8
-    reaches |process|::ProcessArguments + |process|::StandardError
-{
+    reaches |process|::ProcessArguments + |process|::StandardError {
     transition !has_target {
         true -> |hosted|::HostTarget::profile(),
         false -> {
@@ -218,8 +215,7 @@ machine symbol_in_product(
     current: u32,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0u64 || current == 0u32 || current == |resolved_table|::ROOT_SYMBOL -> true,
         current > resolved.symbol_count -> false,
@@ -246,8 +242,7 @@ machine append_name_segment_bytes(
     cursor: u64
 ) -> u64
     requires cursor <= output.length
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     transition name_id == 0u32 {
         true -> cursor,
         false -> {
@@ -283,8 +278,7 @@ machine write_segments_forward(
     requires remaining <= segments.length
     requires cursor <= output.length
     ensures result <= output.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> cursor,
         false -> {
@@ -307,8 +301,7 @@ machine format_symbol_display_name(
     start_cursor: u64
 ) -> u64
     requires start_cursor <= output.length
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     mutable segments: [u32; 16];
     let count: u64 = |display_path|::collect_display_segments(resolved, symbol, |resolved_table|::MAX_WALK_DEPTH, @mutable segments[..], 0u64);
     transition count > 0u64 && count <= segments.length {
@@ -339,8 +332,7 @@ machine select_requested_machine(
         found_symbol: u32
     ) -> SelectedMachine
         requires slot <= count && count <= program.machines.length
-        terminates by count - slot
-    {
+        terminates by count - slot {
         transition slot == count {
             true ->
                 match found_machine_id == 0u32 {
@@ -393,8 +385,7 @@ machine find_default_entry_machine(
         count: u64
     ) -> SelectedMachine
         requires slot <= count && count <= program.machines.length
-        terminates by count - slot
-    {
+        terminates by count - slot {
         transition slot == count {
             true -> SelectedMachine::NotFound,
             false -> {
@@ -424,8 +415,7 @@ machine lower_inst_to_path_op(
     inst_index: u64,
     inst: |lowered_ir|::LoweredInst
 ) -> |complexity_paths|::PathOperation
-    requires inst_index < 18446744073709551615u64
-{
+    requires inst_index < 18446744073709551615u64 {
     let op_kind: u8 = match inst.op {
         |lowered_ir|::OP_CONST_UINT -> |complexity_ie|::OP_INT_CONST,
         |lowered_ir|::OP_COLLECTION_LENGTH -> |complexity_ie|::OP_SEQ_LEN,
@@ -488,8 +478,7 @@ machine extract_block_ops_loop(
     requires inst_offset <= inst_count
     requires op_cursor <= operations.length
     ensures result <= operations.length
-    terminates by inst_count - inst_offset
-{
+    terminates by inst_count - inst_offset {
     transition inst_offset == inst_count || op_cursor >= operations.length {
         true -> op_cursor,
         false -> {
@@ -514,8 +503,7 @@ machine extract_machine_blocks_loop(
     cursor: ExtractCursor
 ) -> ExtractCursor
     requires block_offset <= block_count
-    terminates by block_count - block_offset
-{
+    terminates by block_count - block_offset {
     transition block_offset == block_count || cursor.block_count >= MAX_COMPLEXITY_BLOCKS {
         true -> cursor,
         false -> {
@@ -652,8 +640,7 @@ machine extract_all_machines_loop(
 ) -> ExtractCursor
     requires machine_index <= total_machines
     requires total_machines <= program.machines.length
-    terminates by total_machines - machine_index
-{
+    terminates by total_machines - machine_index {
     transition machine_index == total_machines || cursor.machine_count >= MAX_COMPLEXITY_MACHINES {
         true -> cursor,
         false -> {
@@ -744,8 +731,7 @@ machine report_check_refusal(
     workspace: @|frontend|::Stage06Workspace,
     verbose: bool
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let fallback: @[u8] = "could not check the selected source";
     match check {
         |project|::SourceCheck::Finished { outcome, position } ->
@@ -821,8 +807,7 @@ machine analyze_checked_workspace(
     write_baseline: bool,
     ws: @mutable ComplexityWorkspace
 ) -> SingleAnalysisOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError
-{
+    reaches |process|::ProcessArguments + |process|::StandardError {
     let checked_ref: @|frontend|::Stage06Workspace = match use_bound {
         true -> @ws.bound.checked,
         false -> @ws.frontend_workspace
@@ -1104,8 +1089,7 @@ machine build_and_analyze_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |page_slabs|::allocate_project(|page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY) {
         |page_slabs|::ProjectAllocation::Failed -> fail_analysis(),
         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
@@ -1154,8 +1138,7 @@ machine build_and_analyze_inner(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? |project|::retain_build(
             command,
             display_path,
@@ -1233,8 +1216,7 @@ machine check_product_and_analyze_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
         |page_slabs|::Allocation::Failed -> fail_analysis(),
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
@@ -1274,8 +1256,7 @@ machine compile_and_analyze_path(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
     mutable resolved_path: [u8; 8192];
@@ -1401,8 +1382,7 @@ machine hash_binary_file(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable zero_hex: [u8; 64];
     transition blocks? |pages|::read(path) {
         |pages|::Result::Loaded { buffer, length } -> {
@@ -1440,8 +1420,7 @@ machine append_span(
     bytes: @[u8]
 ) -> AppendedSpan
     requires cursor <= pool.length
-    ensures result.end <= pool.length
-{
+    ensures result.end <= pool.length {
     let end_cursor: u64 = |src|::append_bytes(pool, cursor, bytes);
     AppendedSpan {
         span: |inspection_summary|::TextSpan { offset: cursor, length: end_cursor -| cursor },
@@ -1458,8 +1437,7 @@ machine execute_complexity_in_workspace(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let target: u8 = resolve_complexity_target(request.has_target, request.target_arg_index, request.verbose);
     transition target == |targets|::PROFILE_NONE {
         true -> 1i32,
@@ -1888,8 +1866,7 @@ machine run_complexity_in_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("omega: complexity workspace initialization failed");
@@ -1907,8 +1884,7 @@ public machine run(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let raw_size: u64 = size_of::<ComplexityWorkspace>();
     let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
     transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {

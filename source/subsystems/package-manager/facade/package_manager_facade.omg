@@ -100,8 +100,7 @@ machine min_u64(
     left_value: u64,
     right_value: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match left_value < right_value {
         true -> left_value,
         false -> right_value
@@ -112,8 +111,7 @@ public machine clamp_bounded_limits(
     requested: BoundedResourceLimits,
     ceiling: BoundedResourceLimits
 ) -> BoundedResourceLimits
-    reaches none
-{
+    reaches none {
     BoundedResourceLimits {
         max_entries: min_u64(requested.max_entries, ceiling.max_entries),
         max_bytes: min_u64(requested.max_bytes, ceiling.max_bytes),
@@ -125,8 +123,7 @@ public machine try_reserve_exact_bytes(
     budget: @mutable ReservationBudget,
     requested_bytes: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match requested_bytes > budget.remaining_bytes {
         true -> FACADE_ERR_ALLOCATION_FAILED,
         false -> {
@@ -140,8 +137,7 @@ public machine advance_command_transaction(
     transaction: @mutable PackageCommandTransactionState,
     admission_mode: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match transaction.command_kind > COMMAND_KIND_VERIFY {
         true -> FACADE_ERR_INVALID_TRANSITION,
         false ->
@@ -180,8 +176,7 @@ public machine advance_command_transaction(
 public machine dependency_purpose_name(
     purpose: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match purpose {
         0u8 -> "product",
         1u8 -> "build",
@@ -193,8 +188,7 @@ public machine resolved_alias_id(
     request: DependencySourceRequestRecord,
     default_package_name_id: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match request.has_explicit_alias {
         true -> request.explicit_alias_id,
         false -> default_package_name_id
@@ -213,8 +207,7 @@ public machine project_executed_requests_into(
     out_build_uses: @mutable [DependencyUseRecord]
 ) -> DependencyProjectionsSliceResult
     ensures result.product_count <= out_product_uses.length && result.build_count <= out_build_uses.length
-    reaches none
-{
+    reaches none {
     collect_loop(executed_requests, out_product_uses, out_build_uses, 0u64, 0u64, 0u64)
 
     machine collect_loop(
@@ -228,8 +221,7 @@ public machine project_executed_requests_into(
         requires request_index <= requests.length && product_count <= product_uses.length && build_count <= build_uses.length
         ensures result.product_count <= product_uses.length && result.build_count <= build_uses.length
         terminates by requests.length - request_index
-        reaches none
-    {
+        reaches none {
         transition request_index == requests.length {
             true -> DependencyProjectionsSliceResult {
                     status: PROJ_ERR_NONE,
@@ -314,8 +306,7 @@ public machine project_executed_requests_into(
 public machine project_executed_requests(
     executed_requests: @[ExecutedBuildRequestRecord]
 ) -> DependencyProjectionsSummary
-    reaches none
-{
+    reaches none {
     mutable summary: DependencyProjectionsSummary;
     let res: DependencyProjectionsSliceResult = project_executed_requests_into(
         executed_requests,
@@ -331,8 +322,7 @@ public machine project_executed_requests(
 public machine authored_request_count(
     summary: @DependencyProjectionsSummary
 ) -> u64
-    reaches none
-{
+    reaches none {
     match summary.status == PROJ_ERR_NONE && summary.product_count <= MAX_SCOPE_DEPENDENCIES && summary.build_count <= MAX_SCOPE_DEPENDENCIES {
         true -> summary.product_count + summary.build_count,
         false -> 0u64
@@ -343,8 +333,7 @@ public machine validate_scope_alias_uniqueness(
     uses: @[DependencyUseRecord],
     selected_package_name_ids: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match uses.length != selected_package_name_ids.length {
         true -> PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS,
         false -> outer_loop(uses, selected_package_name_ids, 0u64)
@@ -357,8 +346,7 @@ public machine validate_scope_alias_uniqueness(
     ) -> u8
         requires inner_uses.length == inner_names.length && first_index <= inner_uses.length
         terminates by inner_uses.length - first_index
-        reaches none
-    {
+        reaches none {
         match first_index == inner_uses.length {
             true -> PROJ_ERR_NONE,
             false -> {
@@ -380,8 +368,7 @@ public machine validate_scope_alias_uniqueness(
     ) -> bool
         requires inner_uses.length == inner_names.length && second_index <= inner_uses.length
         terminates by inner_uses.length - second_index
-        reaches none
-    {
+        reaches none {
         match second_index == inner_uses.length {
             true -> false,
             false -> {
@@ -400,8 +387,7 @@ public machine validate_scope_alias_uniqueness(
 public machine map_dependency_row_error(
     row_error: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match row_error {
         0u8 -> PROJ_ERR_NONE,
         1u8 -> PROJ_ERR_WRONG_DEPENDENCY_RECEIVER,

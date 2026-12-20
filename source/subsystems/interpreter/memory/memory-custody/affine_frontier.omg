@@ -129,8 +129,7 @@ machine search_place(
     place: u64
 ) -> u64
     requires start <= end && end <= entries.length
-    terminates by end - start
-{
+    terminates by end - start {
     match start == end {
         true -> start,
         false -> {
@@ -164,8 +163,7 @@ machine shift_left_loop(
     idx: u64
 ) -> [FrontierEntry; 8]
     requires count <= MAX_FRONTIER && idx < count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx + 1u64 >= count) {
         true -> {
             let next: [FrontierEntry; 8] = entries;
@@ -193,8 +191,7 @@ machine copy_slot_left(
     entries: [FrontierEntry; 8],
     idx: u64
 ) -> [FrontierEntry; 8]
-    requires idx < 7u64
-{
+    requires idx < 7u64 {
     let val: FrontierEntry = entries[idx + 1u64];
     let e0: FrontierEntry = pick_entry(idx == 0u64, val, entries[0u64]);
     let e1: FrontierEntry = pick_entry(idx == 1u64, val, entries[1u64]);
@@ -259,8 +256,7 @@ machine scan_projected_claims_loop(
     acc: u64
 ) -> ProjectedClaimsResult
     requires count <= MAX_FRONTIER && idx <= count && acc <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> ProjectedClaimsResult { ok: true, matched_count: acc },
         false -> {
@@ -289,8 +285,7 @@ public machine projected_ownership_claims(
     arg_place: u64,
     arg_path: PathKey
 ) -> ProjectedClaimsResult
-    requires claim_count <= MAX_FRONTIER
-{
+    requires claim_count <= MAX_FRONTIER {
     scan_projected_claims_loop(claims, claim_count, 0u64, arg_place, arg_path, 0u64)
 }
 
@@ -312,8 +307,7 @@ machine remove_place_prefix_range_loop(
     requires entry_count <= MAX_FRONTIER
     requires scan_index <= entry_count
     ensures result.count <= entry_count
-    terminates by entry_count - scan_index
-{
+    terminates by entry_count - scan_index {
     transition (scan_index >= entry_count) {
         true -> FrontierTable { count: entry_count, entries: entries },
         false -> {
@@ -455,8 +449,7 @@ public data ClaimPathEntry [copy] {
 
 public machine empty_frontier_table(
 ) -> FrontierTable
-    reaches none
-{
+    reaches none {
     FrontierTable { count: 0u64, entries: zero_value::<[FrontierEntry; 8]>() }
 }
 
@@ -465,8 +458,7 @@ machine path_append_seg(
     seg: u64
 ) -> PathKey
     requires path.len < 2u64
-    reaches none
-{
+    reaches none {
     match path.len == 0u64 {
         true -> PathKey { len: 1u64, seg0: seg, seg1: 0u64 },
         false -> PathKey { len: 2u64, seg0: path.seg0, seg1: seg }
@@ -478,8 +470,7 @@ machine path_get_seg(
     index: u64
 ) -> u64
     requires index < path.len && path.len <= 2u64
-    reaches none
-{
+    reaches none {
     match index == 0u64 {
         true -> path.seg0,
         false -> path.seg1
@@ -490,8 +481,7 @@ machine compare_paths(
     a: PathKey,
     b: PathKey
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a.len == 0u64 {
         true ->
             match b.len == 0u64 {
@@ -538,8 +528,7 @@ public machine compare_frontier_entries(
     a: FrontierEntry,
     b: FrontierEntry
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a.place < b.place {
         true -> CMP_LT,
         false ->
@@ -573,8 +562,7 @@ machine frontier_lower_bound_entry_loop(
     requires low <= entries.length
     requires span <= entries.length - low
     terminates by span
-    reaches none
-{
+    reaches none {
     match span == 0u64 {
         true -> low,
         false -> {
@@ -601,8 +589,7 @@ machine shift_frontier_right_loop(
 )
     requires cursor < entries.length
     terminates by cursor
-    reaches none
-{
+    reaches none {
     transition cursor > from_pos {
         false -> {},
         true -> {
@@ -616,8 +603,7 @@ public machine frontier_table_insert(
     table: FrontierTable,
     entry: FrontierEntry
 ) -> FrontierInsertResult
-    reaches none
-{
+    reaches none {
     match table.count > MAX_FRONTIER {
         true -> FrontierInsertResult { ok: false, inserted: false, table: table },
         false -> {
@@ -644,8 +630,7 @@ public machine frontier_table_remove_entry(
     table: FrontierTable,
     entry: FrontierEntry
 ) -> FrontierRemoveResult
-    reaches none
-{
+    reaches none {
     match table.count == 0u64 || table.count > MAX_FRONTIER {
         true -> FrontierRemoveResult { removed: false, table: table },
         false -> {
@@ -674,8 +659,7 @@ machine upper_bound_place_loop(
     requires low <= entries.length
     requires span <= entries.length - low
     terminates by span
-    reaches none
-{
+    reaches none {
     match span == 0u64 {
         true -> low,
         false -> {
@@ -699,8 +683,7 @@ public machine frontier_place_range(
     table: FrontierTable,
     place: u64
 ) -> PlaceRange
-    reaches none
-{
+    reaches none {
     match table.count == 0u64 || table.count > MAX_FRONTIER {
         true -> PlaceRange { start: 0u64, end: 0u64 },
         false -> {
@@ -731,8 +714,7 @@ machine bsearch_sorted_place_loop(
     requires low <= roots.length
     requires span <= roots.length - low
     terminates by span
-    reaches none
-{
+    reaches none {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -764,8 +746,7 @@ public machine contains_sorted_place(
     target: u64
 ) -> bool
     requires count <= roots.length
-    reaches none
-{
+    reaches none {
     match count == 0u64 {
         true -> false,
         false -> {
@@ -817,8 +798,7 @@ machine bind_affine_frontier_loop(
     requires param_count <= params.length
     requires index <= param_count
     terminates by param_count - index
-    reaches none
-{
+    reaches none {
     match index < param_count {
         false -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, table: table },
         true -> {
@@ -873,8 +853,7 @@ public machine bind_affine_frontier_types(
     param_count: u64
 ) -> FrontierOpOutcome
     requires param_count <= params.length
-    reaches none
-{
+    reaches none {
     bind_affine_frontier_loop(params, param_count, 0u64, empty_frontier_table())
 }
 
@@ -882,8 +861,7 @@ public machine bind_affine_frontier_types(
 public machine cleanup_field_type(
     field: FrontierFieldDecl
 ) -> CleanupFieldTypeResult
-    reaches none
-{
+    reaches none {
     match field.field_kind == FIELD_KIND_STRUCTURAL {
         true -> CleanupFieldTypeResult {
                 status: FRONTIER_OK,
@@ -924,8 +902,7 @@ machine find_type_decl_loop(
     requires type_count <= type_decls.length
     requires index <= type_count
     terminates by type_count - index
-    reaches none
-{
+    reaches none {
     match index < type_count {
         false -> TypeDeclLookup { found: false, index: 0u64 },
         true ->
@@ -951,8 +928,7 @@ machine find_active_case_loop(
     requires case_count <= active_cases.length
     requires index <= case_count
     terminates by case_count - index
-    reaches none
-{
+    reaches none {
     match index < case_count {
         false -> ActiveCaseLookup { found: false, case_id: 0u64 },
         true -> {
@@ -988,8 +964,7 @@ machine split_record_or_sum_fields_loop(
     requires index >= field_start && index <= field_end
     requires current.path.len < 2u64
     terminates by field_end - index
-    reaches none
-{
+    reaches none {
     match index < field_end {
         false -> SplitStepOutcome {
                 status: FRONTIER_OK,
@@ -1117,8 +1092,7 @@ machine split_fixed_array_loop(
     requires current.path.len < 2u64
     requires index <= array_length
     terminates by array_length - index
-    reaches none
-{
+    reaches none {
     match index < array_length {
         false -> SplitStepOutcome {
                 status: FRONTIER_OK,
@@ -1178,8 +1152,7 @@ machine split_affine_frontier_loop(
     requires field_count <= fields.length
     requires case_count <= active_cases.length
     terminates by remaining_depth
-    reaches none
-{
+    reaches none {
     match path_eq(current.path, projected_path) {
         true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: true, table: table },
         false ->
@@ -1321,8 +1294,7 @@ public machine split_affine_frontier_at_projection(
     requires type_count <= type_decls.length
     requires field_count <= fields.length
     requires case_count <= active_cases.length
-    reaches none
-{
+    reaches none {
     split_affine_frontier_loop(type_decls, type_count, fields, field_count, active_cases, case_count, table, current, projected_path, 3u64)
 }
 
@@ -1341,8 +1313,7 @@ machine find_containing_entry_loop(
     requires end <= MAX_FRONTIER
     requires index <= end
     terminates by end - index
-    reaches none
-{
+    reaches none {
     match index < end {
         false -> ContainingEntryLookup { found: false, entry: empty_frontier_entry() },
         true -> {
@@ -1367,8 +1338,7 @@ machine collect_unique_places_loop(
     requires written <= out_roots.length
     ensures result <= out_roots.length
     terminates by count - index
-    reaches none
-{
+    reaches none {
     match index < count {
         false -> written,
         true -> {
@@ -1406,8 +1376,7 @@ machine exclude_linear_regions_loop(
     requires claim_count <= claims.length
     requires index <= claim_count
     terminates by claim_count - index
-    reaches none
-{
+    reaches none {
     match index < claim_count {
         false -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, table: table },
         true -> {
@@ -1501,8 +1470,7 @@ public machine exclude_linear_regions(
     requires field_count <= fields.length
     requires case_count <= active_cases.length
     requires claim_count <= claims.length
-    reaches none
-{
+    reaches none {
     match table.count == 0u64 || table.count > MAX_FRONTIER || claim_count == 0u64 {
         true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, table: table },
         false -> {
@@ -1544,8 +1512,7 @@ public machine whole_value_frontier(
     requires field_count <= fields.length
     requires case_count <= active_cases.length
     requires claim_count <= claims.length
-    reaches none
-{
+    reaches none {
     match multiplicity != MULT_AFFINE {
         true -> FrontierOpOutcome {
                 status: FRONTIER_OK,
@@ -1580,8 +1547,7 @@ public machine consume_affine_projection_if_present(
     requires type_count <= type_decls.length
     requires field_count <= fields.length
     requires case_count <= active_cases.length
-    reaches none
-{
+    reaches none {
     let pr: PlaceRange = frontier_place_range(table, place);
     match pr.start > pr.end || pr.end > MAX_FRONTIER {
         true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, table: table },
@@ -1628,8 +1594,7 @@ public machine consume_affine_projection(
     requires type_count <= type_decls.length
     requires field_count <= fields.length
     requires case_count <= active_cases.length
-    reaches none
-{
+    reaches none {
     let res: FrontierOpOutcome = consume_affine_projection_if_present(
         type_decls,
         type_count,
@@ -1662,8 +1627,7 @@ machine any_claim_overlaps_path_loop(
     requires claim_count <= claims.length
     requires index <= claim_count
     terminates by claim_count - index
-    reaches none
-{
+    reaches none {
     match index < claim_count {
         false -> false,
         true -> {
@@ -1697,8 +1661,7 @@ public machine consume_affine_discard(
     requires field_count <= fields.length
     requires case_count <= active_cases.length
     requires claim_count <= claims.length
-    reaches none
-{
+    reaches none {
     match resolved_path_type != discard_structural_type || any_claim_overlaps_path_loop(claims, claim_count, discard_place, discard_path, 0u64) {
         true -> FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, table: table },
         false ->
@@ -1734,8 +1697,7 @@ public machine consume_projected_affine_complement(
     requires type_count <= type_decls.length
     requires field_count <= fields.length
     requires case_count <= active_cases.length
-    reaches none
-{
+    reaches none {
     match arg_access != ACCESS_OWNED || arg_path.len == 0u64 {
         true -> FrontierOpOutcome {
                 status: FRONTIER_ERR_MALFORMED,
@@ -1781,8 +1743,7 @@ machine filter_overlapping_entries_loop(
     requires end <= MAX_FRONTIER
     requires index <= end
     terminates by end - index
-    reaches none
-{
+    reaches none {
     match index < end {
         false -> acc,
         true -> {
@@ -1807,8 +1768,7 @@ machine frontier_tables_equal_loop(
     requires count <= MAX_FRONTIER
     requires index <= count
     terminates by count - index
-    reaches none
-{
+    reaches none {
     match index < count {
         false -> true,
         true ->
@@ -1838,8 +1798,7 @@ public machine validate_complete_affine_frontier(
     requires field_count <= fields.length
     requires case_count <= active_cases.length
     requires claim_count <= claims.length
-    reaches none
-{
+    reaches none {
     match resolved_subject_type != expected_structural_type {
         true -> FrontierOpOutcome {
                 status: FRONTIER_ERR_MISMATCH,
@@ -1940,8 +1899,7 @@ machine shift_frontier_left_slice_loop(
     requires entry_count <= entries.length
     requires slot_index < entry_count
     terminates by entry_count - slot_index
-    reaches none
-{
+    reaches none {
     let next_index: u64 = slot_index + 1u64;
     transition (next_index >= entry_count) {
         true -> {},
@@ -1960,8 +1918,7 @@ public machine remove_affine_root_slice(
 ) -> FrontierSliceRemoveResult
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none
-{
+    reaches none {
     transition (entry_count == 0u64) {
         true -> FrontierSliceRemoveResult { removed: false, count: entry_count },
         false -> {
@@ -2004,8 +1961,7 @@ machine scan_projected_claims_slice_loop(
     requires claim_count <= claims.length
     requires claim_index <= claim_count
     terminates by claim_count - claim_index
-    reaches none
-{
+    reaches none {
     transition (claim_index == claim_count) {
         true -> ProjectedClaimsResult { ok: true, matched_count: matched_count },
         false -> {
@@ -2041,8 +1997,7 @@ public machine projected_ownership_claims_slice(
     arg_path: PathKey
 ) -> ProjectedClaimsResult
     requires claim_count <= claims.length
-    reaches none
-{
+    reaches none {
     scan_projected_claims_slice_loop(claims, claim_count, 0u64, arg_place, arg_path, 0u64)
 }
 
@@ -2057,8 +2012,7 @@ machine remove_place_prefix_range_slice_loop(
     requires scan_index <= entry_count
     ensures result <= entry_count
     terminates by entry_count - scan_index
-    reaches none
-{
+    reaches none {
     transition (scan_index >= entry_count) {
         true -> entry_count,
         false -> {
@@ -2088,8 +2042,7 @@ public machine remove_frontier_entries_for_place_prefix_slice(
 ) -> FrontierSliceRemoveRangeResult
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none
-{
+    reaches none {
     transition (entry_count == 0u64) {
         true -> FrontierSliceRemoveRangeResult { removed_count: 0u64, count: entry_count },
         false -> {
@@ -2112,8 +2065,7 @@ public machine frontier_slice_insert(
 ) -> FrontierSliceInsertResult
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     let position: u64 = frontier_lower_bound_entry_loop(@entries[..], 0u64, entry_count, entry);
     match position < entry_count && compare_frontier_entries(entries[position], entry) == CMP_EQ {
         true -> FrontierSliceInsertResult { ok: true, inserted: false, count: entry_count },
@@ -2136,8 +2088,7 @@ public machine frontier_slice_remove_entry(
 ) -> FrontierSliceRemoveResult
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none
-{
+    reaches none {
     match entry_count == 0u64 {
         true -> FrontierSliceRemoveResult { removed: false, count: entry_count },
         false -> {
@@ -2159,8 +2110,7 @@ public machine frontier_place_range_slice(
     place: u64
 ) -> PlaceRange
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     match entry_count == 0u64 {
         true -> PlaceRange { start: 0u64, end: 0u64 },
         false -> {
@@ -2201,8 +2151,7 @@ machine split_record_or_sum_fields_slice_loop(
     requires entry_count <= entries.length
     ensures result.count <= entries.length
     terminates by field_end - field_index
-    reaches none
-{
+    reaches none {
     match field_index < field_end {
         false -> SplitSliceStepOutcome {
                 status: FRONTIER_OK,
@@ -2337,8 +2286,7 @@ machine split_fixed_array_slice_loop(
     requires entry_count <= entries.length
     ensures result.count <= entries.length
     terminates by array_length - element_index
-    reaches none
-{
+    reaches none {
     match element_index < array_length {
         false -> SplitSliceStepOutcome {
                 status: FRONTIER_OK,
@@ -2413,8 +2361,7 @@ machine split_affine_frontier_slice_loop(
     requires entry_count <= entries.length
     ensures result.count <= entries.length
     terminates by remaining_depth
-    reaches none
-{
+    reaches none {
     match path_eq(current.path, projected_path) {
         true -> FrontierSliceOpOutcome { status: FRONTIER_OK, consumed: true, count: entry_count },
         false ->
@@ -2568,8 +2515,7 @@ public machine split_affine_frontier_at_projection_slice(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     split_affine_frontier_slice_loop(type_decls, type_count, fields, field_count, active_cases, case_count, entries, entry_count, current, projected_path, 3u64)
 }
 
@@ -2583,8 +2529,7 @@ machine find_containing_entry_slice_loop(
     requires end_index <= entries.length
     requires entry_index <= end_index
     terminates by end_index - entry_index
-    reaches none
-{
+    reaches none {
     match entry_index < end_index {
         false -> ContainingEntryLookup { found: false, entry: empty_frontier_entry() },
         true -> {
@@ -2609,8 +2554,7 @@ machine collect_unique_places_slice_loop(
     requires written_count <= out_roots.length
     ensures result <= out_roots.length
     terminates by entry_count - entry_index
-    reaches none
-{
+    reaches none {
     match entry_index < entry_count {
         false -> written_count,
         true -> {
@@ -2651,8 +2595,7 @@ machine exclude_linear_regions_slice_loop(
     requires entry_count <= entries.length
     ensures result.count <= entries.length
     terminates by claim_count - claim_index
-    reaches none
-{
+    reaches none {
     match claim_index < claim_count {
         false -> FrontierSliceOpOutcome { status: FRONTIER_OK, consumed: false, count: entry_count },
         true -> {
@@ -2759,8 +2702,7 @@ public machine exclude_linear_regions_slice(
     requires entry_count <= entries.length
     requires claim_count <= claims.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     match entry_count == 0u64 || claim_count == 0u64 {
         true -> FrontierSliceOpOutcome { status: FRONTIER_OK, consumed: false, count: entry_count },
         false -> {
@@ -2805,8 +2747,7 @@ public machine whole_value_frontier_slice(
     requires case_count <= active_cases.length
     requires claim_count <= claims.length
     ensures result.count <= out_entries.length
-    reaches none
-{
+    reaches none {
     match multiplicity != MULT_AFFINE {
         true -> FrontierSliceOpOutcome { status: FRONTIER_OK, consumed: false, count: 0u64 },
         false -> {
@@ -2856,8 +2797,7 @@ public machine consume_affine_projection_if_present_slice(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     let place_range: PlaceRange = frontier_place_range_slice(@entries[..], entry_count, place);
     match place_range.start > place_range.end || place_range.end > entry_count {
         true -> FrontierSliceOpOutcome { status: FRONTIER_OK, consumed: false, count: entry_count },
@@ -2912,8 +2852,7 @@ public machine consume_affine_projection_slice(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     let outcome: FrontierSliceOpOutcome = consume_affine_projection_if_present_slice(
         type_decls,
         type_count,
@@ -2965,8 +2904,7 @@ public machine consume_affine_discard_slice(
     requires entry_count <= entries.length
     requires claim_count <= claims.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     match resolved_path_type != discard_structural_type || any_claim_overlaps_path_loop(claims, claim_count, discard_place, discard_path, 0u64) {
         true -> FrontierSliceOpOutcome {
                 status: FRONTIER_ERR_MISMATCH,
@@ -3010,8 +2948,7 @@ public machine consume_projected_affine_complement_slice(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none
-{
+    reaches none {
     match arg_access != ACCESS_OWNED || arg_path.len == 0u64 {
         true -> FrontierSliceOpOutcome {
                 status: FRONTIER_ERR_MALFORMED,
@@ -3066,8 +3003,7 @@ machine filter_overlapping_entries_slice_loop(
     requires out_count <= out_entries.length
     ensures result.count <= out_entries.length
     terminates by end_index - entry_index
-    reaches none
-{
+    reaches none {
     match entry_index < end_index {
         false -> FrontierSliceInsertResult { ok: true, inserted: false, count: out_count },
         true -> {
@@ -3096,8 +3032,7 @@ machine frontier_slices_equal_loop(
     requires entry_count <= right_entries.length
     requires entry_index <= entry_count
     terminates by entry_count - entry_index
-    reaches none
-{
+    reaches none {
     match entry_index < entry_count {
         false -> true,
         true ->
@@ -3133,8 +3068,7 @@ public machine validate_complete_affine_frontier_slice(
     requires entry_count <= entries.length
     requires claim_count <= claims.length
     ensures result.count <= expected_scratch.length
-    reaches none
-{
+    reaches none {
     match resolved_subject_type != expected_structural_type {
         true -> FrontierSliceOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, count: 0u64 },
         false -> {

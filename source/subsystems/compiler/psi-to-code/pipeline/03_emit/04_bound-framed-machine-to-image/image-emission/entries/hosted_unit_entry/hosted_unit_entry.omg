@@ -175,8 +175,7 @@ machine bytes_equal_at_loop(
     index: u64
 ) -> bool
     requires offset <= haystack.length && expected.length <= haystack.length - offset && index <= expected.length
-    terminates by expected.length - index
-{
+    terminates by expected.length - index {
     match index >= expected.length {
         true -> true,
         false ->
@@ -297,8 +296,7 @@ machine unique_region_loop(
     found: u64
 ) -> bool
     requires index <= regions.length
-    terminates by regions.length - index
-{
+    terminates by regions.length - index {
     match found >= 2u64 {
         true -> false,
         false ->
@@ -353,8 +351,7 @@ machine pe_scan_sections_loop(
     found: PeTextSection
 ) -> PeTextSection
     requires index <= section_count
-    terminates by section_count - index
-{
+    terminates by section_count - index {
     match found.invalid {
         true -> found,
         false ->
@@ -622,8 +619,7 @@ machine elf_find_shim_file_offset_loop(
     index: u64
 ) -> U64Result
     requires index <= header_count
-    terminates by header_count - index
-{
+    terminates by header_count - index {
     match index >= header_count {
         true -> U64Result { ok: false, value: 0u64 },
         false -> {
@@ -719,8 +715,7 @@ machine macho_scan_sections_loop(
     state: MachoTextScan
 ) -> MachoTextScan
     requires index <= sections
-    terminates by sections - index
-{
+    terminates by sections - index {
     match !state.ok || index >= sections {
         true -> state,
         false -> {
@@ -886,8 +881,7 @@ machine macho_scan_commands_loop(
     state: MachoScanState
 ) -> MachoScanState
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match !state.ok || index >= count {
         true -> state,
         false -> {
@@ -1118,8 +1112,7 @@ machine regions_sorted_by_offset_soa_loop(
     idx: u64
 ) -> bool
     requires idx <= offsets.length
-    terminates by offsets.length - idx
-{
+    terminates by offsets.length - idx {
     match idx >= offsets.length {
         true -> true,
         false -> {
@@ -1150,8 +1143,7 @@ machine bs_region_offset_lower_bound_soa(
 ) -> u64
     requires lo <= offsets.length && span <= offsets.length - lo
     ensures result <= offsets.length
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < offsets.length - lo {
         false -> lo,
@@ -1190,8 +1182,7 @@ machine count_matching_regions_sorted_soa_loop(
 ) -> u64
     requires origins.length == offsets.length && offsets.length == byte_counts.length && offsets.length == symbol_hashes.length
     requires idx <= offsets.length && found_count <= 2u64
-    terminates by offsets.length - idx
-{
+    terminates by offsets.length - idx {
     match idx >= offsets.length || found_count >= 2u64 {
         true -> found_count,
         false ->

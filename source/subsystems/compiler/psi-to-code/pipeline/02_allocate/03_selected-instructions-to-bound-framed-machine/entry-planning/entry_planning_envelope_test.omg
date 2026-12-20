@@ -9,16 +9,14 @@ public trait EntryPlanningEnvelopeTests {
 public data EntryPlanningEnvelopeTestFn = machine() crashes? Trap;
 
 public machine run_entry_planning_envelope_test<const Test: EntryPlanningEnvelopeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -29,8 +27,7 @@ machine require_ok(
 
 public machine test_validate_entry_planning_envelope()
     satisfies EntryPlanningEnvelopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok: |env|::EntryPlanningEnvelopeResult = |env|::validate_entry_planning_envelope(true);
     require_ok(ok.status == |env|::ENTRY_PLAN_ENVELOPE_OK);
     require_ok(ok.checked_subpackages == 8u64);
@@ -41,8 +38,7 @@ public machine test_validate_entry_planning_envelope()
 
 public machine test_entry_planning_closure_negative_twins()
     satisfies EntryPlanningEnvelopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |env|::EntryPlanningClosureInput = |env|::default_valid_entry_planning_input();
     let ok_res: |env|::EntryPlanningEnvelopeResult = |env|::admit_entry_planning_closure(base);
     require_ok(ok_res.status == |env|::ENTRY_PLAN_ENVELOPE_OK && ok_res.checked_subpackages == 8u64);

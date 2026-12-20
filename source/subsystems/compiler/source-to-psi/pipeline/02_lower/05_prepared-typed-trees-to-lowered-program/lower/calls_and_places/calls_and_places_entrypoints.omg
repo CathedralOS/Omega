@@ -14,8 +14,7 @@ public machine sort_and_dedup_service_tail(
     tail_start: u64,
     tail_end: u64
 ) -> u64
-    requires tail_start <= tail_end && tail_end <= services.length
-{
+    requires tail_start <= tail_end && tail_end <= services.length {
     |c|::sort_and_dedup_service_tail(services, tail_start, tail_end)
 }
 
@@ -31,8 +30,7 @@ public machine find_structural_type_idx(
     type_ids: @[u64],
     target_id: u64
 ) -> |r|::FoundTypeIdx
-    ensures result.found == false || result.index < type_ids.length
-{
+    ensures result.found == false || result.index < type_ids.length {
     |r|::find_structural_type_idx(type_ids, target_id)
 }
 

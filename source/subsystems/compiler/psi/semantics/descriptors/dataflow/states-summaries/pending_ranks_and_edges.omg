@@ -19,8 +19,7 @@ public machine mark_normal_exit(
     words: @mutable [RankWord],
     rank: u64
 )
-    requires rank / 64u64 < words.length
-{
+    requires rank / 64u64 < words.length {
     let index: u64 = rank / 64u64;
     words[index].normal_exits = words[index].normal_exits | (1u64 << (rank % 64u64));
 }
@@ -33,8 +32,7 @@ public machine pending_ranks_insert(
 ) -> u64
     requires active_words <= words.length
     requires rank / 64u64 < words.length
-    ensures result <= words.length
-{
+    ensures result <= words.length {
     insert_word(words, active_words, rank / 64u64, 1u64 << (rank % 64u64))
 
     machine insert_word(
@@ -44,8 +42,7 @@ public machine pending_ranks_insert(
         mask: u64
     ) -> u64
         requires active_words <= words.length && index < words.length
-        ensures result <= words.length
-    {
+        ensures result <= words.length {
         words[index].pending = words[index].pending | mask;
         transition index < active_words {
             true -> active_words,
@@ -63,8 +60,7 @@ public machine pending_ranks_pop_last(
     requires active_words <= words.length
     requires words.length <= 18446744073709551615u64 / 64u64
     ensures result.active_words <= active_words
-    terminates by active_words
-{
+    terminates by active_words {
     transition active_words == 0u64 {
         true -> PopRankResult { rank_handle: 0u64, is_normal_exit: false, active_words: 0u64 },
         false -> {
@@ -125,8 +121,7 @@ public machine single_exit_cleanup_edge(
         first_index: u64
     ) -> ExitCleanupResult
         requires index <= owners.length
-        terminates by owners.length - index
-    {
+        terminates by owners.length - index {
         transition index == owners.length {
             true -> {
                 transition selected_edge == 0u64 {
@@ -188,8 +183,7 @@ public machine build_rank_block_offsets(
     rows: @[FlowPositionKey],
     offsets_out: @mutable [u32]
 ) -> u64
-    ensures result <= offsets_out.length
-{
+    ensures result <= offsets_out.length {
     match rows.length == 0u64 || rows.length > U32_MAX_AS_U64 {
         true -> 0u64,
         false -> {
@@ -237,8 +231,7 @@ public machine build_rank_block_offsets(
         end: u64
     )
         requires pos <= end && end <= buf.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos < end {
             true -> {
                 buf[pos] = 0u32;
@@ -256,8 +249,7 @@ public machine build_rank_block_offsets(
         idx: u64
     ) -> bool
         requires idx <= rows.length && needed <= offsets.length && last_block >= 1u64 && last_block < needed
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx >= rows.length {
             true -> true,
             false -> {
@@ -285,8 +277,7 @@ public machine build_rank_block_offsets(
         limit: u64
     )
         requires limit < offsets.length && slot <= limit
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 offsets[slot + 1u64] = offsets[slot + 1u64] +% offsets[slot];
@@ -358,8 +349,7 @@ public machine lookup_rank_row(
         target_ord: u32
     ) -> RankLookupResult
         requires lo <= rows.length && span <= rows.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
             false -> {
@@ -391,8 +381,7 @@ public machine lookup_rank_row(
         target: FlowPositionKey
     ) -> RankLookupResult
         requires lo <= rows.length && span <= rows.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> RankLookupResult { found: false, row: 0u64, used_direct_probe: false },
             false -> {

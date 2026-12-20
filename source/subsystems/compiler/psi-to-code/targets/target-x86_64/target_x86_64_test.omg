@@ -62,8 +62,7 @@ public trait TargetX86Tests {
 public data TargetX86TestFn = machine(bufs: @mutable TargetX86Bufs) crashes? Trap;
 
 public machine with_x86_bufs<const Test: TargetX86TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TargetX86Bufs;
     Test(@mutable bufs);
 }
@@ -71,8 +70,7 @@ public machine with_x86_bufs<const Test: TargetX86TestFn>()
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -82,8 +80,7 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -92,8 +89,7 @@ public machine test_abi_hosted_kernel_thunks_frames_and_msr(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Hosted kernel tables (Linux vs macOS vs Windows).
     let lk: |hk|::OptHostedKernel = |hk|::hosted_kernel(|tp|::target_linux_x64());
     assert_true(lk.some && lk.value.write == 1u32 && lk.value.exit == 231u32 && !lk.value.carry_reports_failure);
@@ -272,8 +268,7 @@ public machine test_instruction_decoder_and_generated_entry(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Decode representative instructions from `instruction_bytes`.
     let b_ret: [u8; 1] = [195u8];
     let d_ret: |ib|::DecodedInst = |ib|::decode_one(@b_ret[..]);
@@ -373,8 +368,7 @@ public machine test_inspection_decoders(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Floating-control STMXCSR/LDMXCSR canonical forms (0, disp8, disp32) and non-canonical rejections.
     let save0: [u8; 4] = [15u8, 174u8, 28u8, 36u8];
     let rest0: [u8; 4] = [15u8, 174u8, 20u8, 36u8];
@@ -521,8 +515,7 @@ public machine test_physical_model_and_preservation_storage(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lay: |pm|::X86PhysicalModelLayout = |pm|::build_x86_64_physical_register_model(
         @mutable bufs.units[..],
         @mutable bufs.views[..],
@@ -666,8 +659,7 @@ public machine test_form_effects(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
 
@@ -774,8 +766,7 @@ public machine test_calling_and_keys(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
     let win: |tp|::NativeTarget = |tp|::target_windows_x64();
@@ -960,8 +951,7 @@ public machine test_catalog_and_machine_effects(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
     let win: |tp|::NativeTarget = |tp|::target_windows_x64();
@@ -1371,8 +1361,7 @@ public machine test_wired_all_target_x86_64_entrypoints(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rax: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_X86_GPR, index: 0u8 };
     let empty_places: [|sf|::LayoutPlacementReport; 0] = [];
     let cb_bytes: |cg|::OptU16 = |x86_ep|::x86_callback_field_bytes(rax, @empty_places[..]);

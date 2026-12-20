@@ -119,8 +119,7 @@ public machine scan_authored_contracts_loop(
     has_ens: bool
 ) -> AuthoredContractFlags
     requires idx <= clauses.length
-    terminates by clauses.length - idx
-{
+    terminates by clauses.length - idx {
     match idx >= clauses.length || (has_req && has_ens) {
         true -> AuthoredContractFlags { inherit_requires: !has_req, inherit_ensures: !has_ens },
         false -> {
@@ -149,8 +148,7 @@ public machine slice_contains_u64_loop(
 ) -> bool
     requires count <= items.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> false,
         false ->
@@ -170,8 +168,7 @@ public machine merge_inherited_ensures_loop(
     requires idx <= inherited.length
     requires count <= out.length
     terminates by inherited.length - idx
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match idx >= inherited.length {
         true -> count,
         false -> {
@@ -194,8 +191,7 @@ public machine check_value_binder_correspondence_loop(
 ) -> BinderCheckResult
     requires required.length == params.length
     requires idx <= required.length
-    terminates by required.length - idx
-{
+    terminates by required.length - idx {
     match idx >= required.length {
         true -> BinderCheckResult { status: MC_OK, count: required.length },
         false -> {
@@ -234,8 +230,7 @@ public machine filter_requirement_value_sources_loop(
     requires idx <= params.length
     requires count <= out_symbols.length
     terminates by params.length - idx
-    ensures result.count <= out_symbols.length
-{
+    ensures result.count <= out_symbols.length {
     match idx >= params.length {
         true -> BinderCheckResult { status: MC_OK, count: count },
         false -> {

@@ -114,8 +114,7 @@ machine checked_mul_loop(
     b: u64,
     acc: u64
 ) -> U64Option
-    terminates by b
-{
+    terminates by b {
     match b == 0u64 {
         true -> U64Option { valid: true, value: acc },
         false -> {
@@ -175,8 +174,7 @@ machine align_at_loop(
     byte_offset: u64,
     candidate: u64
 ) -> u64
-    terminates by candidate
-{
+    terminates by candidate {
     match candidate <= 1u64 {
         true -> 1u64,
         false ->
@@ -304,8 +302,7 @@ machine copy_spans_loop(
     index: u64
 )
     requires index <= source.length && source.length <= sorted.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     match index < source.length {
         false -> {},
         true -> {
@@ -321,8 +318,7 @@ machine spans_non_decreasing_loop(
     index: u64
 ) -> bool
     requires len <= spans.length && index <= len
-    terminates by len - index
-{
+    terminates by len - index {
     match index < len {
         false -> true,
         true ->
@@ -339,8 +335,7 @@ machine sift_down_spans_loop(
     end: u64
 )
     requires end <= spans.length && root < end
-    terminates by end - root
-{
+    terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -376,8 +371,7 @@ machine build_spans_heap_loop(
     next_start: u64
 )
     requires len <= spans.length && next_start <= len
-    terminates by next_start
-{
+    terminates by next_start {
     match next_start == 0u64 {
         true -> {},
         false -> {
@@ -393,8 +387,7 @@ machine drain_spans_heap_loop(
     end: u64
 )
     requires end <= spans.length
-    terminates by end
-{
+    terminates by end {
     match end <= 1u64 {
         true -> {},
         false -> {
@@ -412,8 +405,7 @@ machine sort_spans_into(
     source: @[ByteSpanRow],
     sorted: @mutable [ByteSpanRow]
 )
-    requires source.length <= sorted.length
-{
+    requires source.length <= sorted.length {
     copy_spans_loop(source, sorted, 0u64);
     let len: u64 = source.length;
     match len > 1u64 && !spans_non_decreasing_loop(@sorted[..], len, 1u64) {
@@ -435,8 +427,7 @@ machine sum_spans_cover_storage(
     storage_size: u64
 ) -> bool
     requires shared <= shared_len && shared_len <= payload && payload <= spans.length
-    terminates by spans.length - (payload - (shared_len - shared))
-{
+    terminates by spans.length - (payload - (shared_len - shared)) {
     match {
         shared == shared_len && payload == spans.length -> cursor == storage_size,
         shared < shared_len && (payload == spans.length || span_less(spans[shared], spans[payload])) -> {
@@ -465,8 +456,7 @@ machine sum_cases_initialized_loop(
     scratch: @mutable [ByteSpanRow]
 ) -> bool
     requires case_index <= cases.length && shared_len <= scratch.length
-    terminates by cases.length - case_index
-{
+    terminates by cases.length - case_index {
     match case_index == cases.length {
         true -> true,
         false -> {
@@ -557,8 +547,7 @@ machine clear_u64_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> {},
         true -> {
@@ -583,8 +572,7 @@ machine next_field_layout(
     node_count: u64
 ) -> LayoutStep
     requires cursor <= fields.length
-    terminates by fields.length - cursor
-{
+    terminates by fields.length - cursor {
     match cursor == fields.length {
         true -> LayoutStep { symbolic: false, child_handle: 0, resume_at: 0 },
         false -> {
@@ -648,8 +636,7 @@ machine walk_symbolic_layout(
     remaining: u64
 ) -> bool
     requires stack_node.length == stack_cursor.length && depth <= stack_node.length
-    terminates by remaining
-{
+    terminates by remaining {
     match {
         depth == 0u64 -> false,
         remaining == 0u64 -> true,
@@ -690,8 +677,7 @@ public machine layout_is_symbolic(
     stack_node: @mutable [u64],
     stack_cursor: @mutable [u64]
 ) -> bool
-    requires stack_node.length == stack_cursor.length
-{
+    requires stack_node.length == stack_cursor.length {
     match root < nodes.length && root < state.length && stack_node.length > 0u64 && nodes.length <= U64_MAX / 2u64 {
         false -> true,
         true -> {
@@ -716,8 +702,7 @@ machine packed_fields_finish_loop(
     cur_align: u64
 ) -> GeometryResult
     requires idx <= end && end <= edges.length && node_size.length == node_align.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> {
             let final_size: U64Option = align_up(cur_size, cur_align);
@@ -802,8 +787,7 @@ machine geom_dfs_loop(
         && edges.length <= 1000000u64
         && unvisited <= 1000000u64
         && stack_rem <= 1000000000000u64
-    terminates by 1000002u64 * unvisited + stack_rem
-{
+    terminates by 1000002u64 * unvisited + stack_rem {
     match stack_len == 0u64 {
         true -> GEOM_OK,
         false ->
@@ -1055,8 +1039,7 @@ public machine compute_type_geometry(
     stack_node: @mutable [u64],
     stack_cursor: @mutable [u64]
 ) -> GeometryResult
-    requires state.length == node_size.length && state.length == node_align.length && stack_node.length == stack_cursor.length
-{
+    requires state.length == node_size.length && state.length == node_align.length && stack_node.length == stack_cursor.length {
     match root < nodes.length && root < state.length && stack_node.length > 0u64 && nodes.length <= 1000000u64 && edges.length <= 1000000u64 {
         false -> GeometryResult {
                 status: GEOM_ERR_MISSING,

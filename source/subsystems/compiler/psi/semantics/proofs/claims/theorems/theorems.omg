@@ -176,8 +176,7 @@ machine check_scalar_formals_loop(
     idx: u64
 ) -> u32
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> ERR_OK,
         true -> {
@@ -201,8 +200,7 @@ machine check_sum_subjects_loop(
     idx: u64
 ) -> u32
     requires idx <= subjects.length
-    terminates by subjects.length - idx
-{
+    terminates by subjects.length - idx {
     match idx < subjects.length {
         false -> ERR_OK,
         true ->
@@ -226,8 +224,7 @@ machine check_clauses_loop(
     idx: u64
 ) -> u32
     requires idx <= clauses.length
-    terminates by clauses.length - idx
-{
+    terminates by clauses.length - idx {
     match idx < clauses.length {
         false -> ERR_OK,
         true -> {
@@ -257,8 +254,7 @@ machine check_nested_proof_params_loop(
     idx: u64
 ) -> u32
     requires idx <= nested_proof_counts.length
-    terminates by nested_proof_counts.length - idx
-{
+    terminates by nested_proof_counts.length - idx {
     match idx < nested_proof_counts.length {
         false -> ERR_OK,
         true ->
@@ -303,8 +299,7 @@ machine find_param_row_loop(
     found_contract: u32
 ) -> LookupResult
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false ->
             match found_count {
@@ -367,8 +362,7 @@ machine blocks_strictly_sorted_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx < blocks.length {
         false -> true,
         true ->
@@ -393,8 +387,7 @@ machine bsearch_block_position_loop(
     blocks.length
     requires span <=
     blocks.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> LookupResult { status: 1u32, value: 0u64 },
         false -> {
@@ -431,8 +424,7 @@ machine find_block_position_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx < blocks.length {
         false -> LookupResult { status: 1u32, value: 0u64 },
         true ->
@@ -474,8 +466,7 @@ machine ops_allowed_loop(
     allow_logical_calls: bool
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset < len {
         false -> true,
         true ->
@@ -506,8 +497,7 @@ machine check_blocks_return_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx < blocks.length {
         false -> true,
         true -> {
@@ -602,8 +592,7 @@ machine find_place_type_loop(
     idx: u64
 ) -> LookupResult
     requires idx <= places.length
-    terminates by places.length - idx
-{
+    terminates by places.length - idx {
     match idx < places.length {
         false -> LookupResult { status: 1u32, value: 0u64 },
         true -> {
@@ -641,8 +630,7 @@ machine check_app_data_args_loop(
 ) -> u32
     requires data_args.length == data_subjects.length
     requires idx <= data_args.length
-    terminates by data_args.length - idx
-{
+    terminates by data_args.length - idx {
     match idx < data_args.length {
         false -> ERR_OK,
         true -> {
@@ -668,8 +656,7 @@ machine check_app_scalar_args_loop(
 ) -> u32
     requires args.length == formals.length
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx < args.length {
         false -> ERR_OK,
         true -> {
@@ -698,8 +685,7 @@ machine check_app_cfg_loop(
     requires incoming_count <= 1u64
     requires jump_source_count <= idx
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx < blocks.length {
         false ->
             match incoming_count == 1u64 && incoming_edge_matches {
@@ -817,8 +803,7 @@ machine resolve_subject_sum_scan_loop(
     idx: u64
 ) -> LookupResult
     requires idx <= data_subjects.length
-    terminates by data_subjects.length - idx
-{
+    terminates by data_subjects.length - idx {
     match idx < data_subjects.length {
         false -> LookupResult { status: 1u32, value: 0u64 },
         true ->
@@ -877,8 +862,7 @@ machine validate_derivations_loop(
     idx: u64
 ) -> u32
     requires idx <= derivations.length
-    terminates by derivations.length - idx
-{
+    terminates by derivations.length - idx {
     match idx < derivations.length {
         false -> ERR_OK,
         true -> {
@@ -906,8 +890,7 @@ machine weaken_indices_loop(
     idx: u64
 ) -> bool
     requires idx <= indices.length
-    terminates by indices.length - idx
-{
+    terminates by indices.length - idx {
     match idx < indices.length {
         false -> true,
         true -> {

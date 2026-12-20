@@ -77,8 +77,7 @@ public data ForkCatalogueOutcome [copy] {
 public machine eager_body_scope(
     purpose_kind: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match purpose_kind == PURPOSE_PRODUCT {
         true -> BODY_SCOPE_ALL,
         false -> BODY_SCOPE_BUILD_AND_TOOLCHAIN
@@ -91,8 +90,7 @@ public machine can_finalize_without_frontier(
     is_declaration_entry_files: bool,
     has_pending_machines: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     !will_retain && !should_store_core && (is_declaration_entry_files || !has_pending_machines)
 }
 
@@ -101,8 +99,7 @@ public machine decide_loaded_core_transition(
     will_retain: bool,
     has_pending_machines: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match loaded_finalized {
         true -> LOADED_CORE_RETURN_FINALIZED,
         false ->
@@ -126,8 +123,7 @@ public const BODY_DEMAND_PRODUCT_DEMAND: u64 = 2u64;
 public machine should_release_declaration_bases(
     body_demand_kind: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     body_demand_kind == BODY_DEMAND_PRODUCT_DEMAND
 }
 
@@ -137,8 +133,7 @@ public machine should_retain_prechecked_projection(
     retain_in_process: bool,
     has_disk_backend: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     retain_in_process || !has_disk_backend
 }
 
@@ -146,8 +141,7 @@ public machine compute_typed_node_delta(
     nodes_before: u64,
     nodes_after: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match nodes_after >= nodes_before {
         true -> nodes_after - nodes_before,
         false -> 0u64
@@ -158,8 +152,7 @@ public machine same_symbol_handle(
     left: SymbolHandleRecord,
     right: SymbolHandleRecord
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.valid == right.valid && left.slot_index == right.slot_index && left.generation == right.generation
 }
 
@@ -167,8 +160,7 @@ public machine completed_roots_reset_slices(
     order_count: @mutable u64,
     by_slot: @mutable [SymbolHandleRecord]
 )
-    reaches none
-{
+    reaches none {
     let invalid_handle: SymbolHandleRecord = SymbolHandleRecord { valid: false, slot_index: 0u64, generation: 0u64 };
     $order_count = 0u64;
     clear_slots(0u64, invalid_handle, by_slot);
@@ -180,8 +172,7 @@ public machine completed_roots_reset_slices(
     )
         reaches none
         requires slot_cursor <= slots.length
-        terminates by slots.length - slot_cursor
-    {
+        terminates by slots.length - slot_cursor {
         match slot_cursor < slots.length {
             false -> {},
             true -> {
@@ -195,8 +186,7 @@ public machine completed_roots_reset_slices(
 public machine completed_roots_reset(
     table: @mutable CompletedRootTable
 )
-    reaches none
-{
+    reaches none {
     completed_roots_reset_slices(@mutable table.order_count, @mutable table.by_slot[..]);
 }
 
@@ -206,8 +196,7 @@ public machine completed_roots_insert_slices(
     by_slot: @mutable [SymbolHandleRecord],
     symbol: SymbolHandleRecord
 ) -> bool
-    reaches none
-{
+    reaches none {
     match symbol.valid && symbol.slot_index < by_slot.length {
         true -> {
             let recorded: SymbolHandleRecord = by_slot[symbol.slot_index];
@@ -231,8 +220,7 @@ public machine completed_roots_insert_slices(
         count_ref: @mutable u64,
         entry: SymbolHandleRecord
     ) -> bool
-        reaches none
-    {
+        reaches none {
         let current_count: u64 = $count_ref;
         match current_count < target_order.length {
             true -> {
@@ -253,8 +241,7 @@ public machine completed_roots_insert_slices(
         reaches none
         requires bounded_count <= target_order.length
         requires order_index <= bounded_count
-        terminates by bounded_count - order_index
-    {
+        terminates by bounded_count - order_index {
         match order_index < bounded_count {
             false -> false,
             true ->
@@ -270,8 +257,7 @@ public machine completed_roots_insert_slices(
         count_ref: @mutable u64,
         entry: SymbolHandleRecord
     ) -> bool
-        reaches none
-    {
+        reaches none {
         let bounded_count: u64 = match $count_ref <= target_order.length {
             true -> $count_ref,
             false -> target_order.length
@@ -287,8 +273,7 @@ public machine completed_roots_insert(
     table: @mutable CompletedRootTable,
     symbol: SymbolHandleRecord
 ) -> bool
-    reaches none
-{
+    reaches none {
     completed_roots_insert_slices(@mutable table.order[..], @mutable table.order_count, @mutable table.by_slot[..], symbol)
 }
 
@@ -301,8 +286,7 @@ public machine classify_base_partition_with_scratch(
     files: @[SourcePartitionEntry],
     root_packages: @mutable [u64]
 ) -> BasePartitionOutcome
-    reaches none
-{
+    reaches none {
     let collected: CollectRootPackagesResult = collect_root_packages(files, 0u64, root_packages, 0u64);
     match !collected.ok {
         true ->
@@ -338,8 +322,7 @@ public machine classify_base_partition_with_scratch(
     ) -> bool
         reaches none
         requires package_index <= packages.length
-        terminates by packages.length - package_index
-    {
+        terminates by packages.length - package_index {
         match package_index < packages.length {
             false -> false,
             true ->
@@ -360,8 +343,7 @@ public machine classify_base_partition_with_scratch(
         requires entry_index <= entries.length
         requires count <= packages.length
         ensures result.count <= packages.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> CollectRootPackagesResult { ok: true, count: count },
             true -> {
@@ -396,8 +378,7 @@ public machine classify_base_partition_with_scratch(
     )
         reaches none
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> {},
             true -> {
@@ -430,8 +411,7 @@ public machine classify_base_partition_with_scratch(
 public machine classify_base_partition(
     files: @[SourcePartitionEntry]
 ) -> BasePartitionSummary
-    reaches none
-{
+    reaches none {
     mutable root_packages: [u64; 16];
     classify_base_partition_with_scratch(files, @mutable root_packages[..]).summary
 }
@@ -442,8 +422,7 @@ public machine expand_file_cohesive_batch_with_scratch(
     order: @mutable [SymbolHandleRecord],
     by_slot: @mutable [SymbolHandleRecord]
 ) -> u64
-    reaches none
-{
+    reaches none {
     mutable order_count: u64 = 0u64;
     completed_roots_reset_slices(@mutable order_count, by_slot);
     match initial_batch.length == 0u64 {
@@ -464,8 +443,7 @@ public machine expand_file_cohesive_batch_with_scratch(
     )
         reaches none
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> {},
             true -> {
@@ -482,8 +460,7 @@ public machine expand_file_cohesive_batch_with_scratch(
     ) -> bool
         reaches none
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> false,
             true ->
@@ -504,8 +481,7 @@ public machine expand_file_cohesive_batch_with_scratch(
     )
         reaches none
         requires pending_index <= pending_rows.length
-        terminates by pending_rows.length - pending_index
-    {
+        terminates by pending_rows.length - pending_index {
         match pending_index < pending_rows.length {
             false -> {},
             true -> {
@@ -527,8 +503,7 @@ public machine expand_file_cohesive_batch(
     all_pending: @[PendingMachineRow],
     output: @mutable CompletedRootTable
 )
-    reaches none
-{
+    reaches none {
     output.order_count = expand_file_cohesive_batch_with_scratch(initial_batch, all_pending, @mutable output.order[..], @mutable output.by_slot[..]);
 }
 
@@ -539,8 +514,7 @@ public machine fork_source_preparation_catalogue(
     parent: SourcePreparationState,
     next_catalogue_identity: u64
 ) -> ForkCatalogueOutcome
-    reaches none
-{
+    reaches none {
     match parent.catalogue_locked || next_catalogue_identity == 0u64 || next_catalogue_identity == parent.catalogue_identity {
         true ->
             ForkCatalogueOutcome {
@@ -576,7 +550,6 @@ public machine can_compute_selected_declaration_key(
     has_encoded_demand: bool,
     has_encoded_selected_sources: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     has_toolchain_sources && has_selection_digest && has_toolchain_identity && has_encoded_demand && has_encoded_selected_sources
 }

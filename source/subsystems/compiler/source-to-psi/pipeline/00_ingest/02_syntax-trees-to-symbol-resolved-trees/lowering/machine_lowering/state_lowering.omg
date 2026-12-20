@@ -111,8 +111,7 @@ machine shift_origins_from_start(
     shifted: u32
 ) -> u32
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index < limit && index < origin_offsets.length {
         false -> shifted,
         true -> {
@@ -190,8 +189,7 @@ machine advance_origin_cursor(
     target_index: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || cursor >= count {
         true -> cursor,
         false -> {

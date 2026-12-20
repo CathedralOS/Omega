@@ -176,8 +176,7 @@ public machine root_prefix_length(
         has_segment: bool
     ) -> u64
         requires index <= text.length
-        terminates by text.length - index
-    {
+        terminates by text.length - index {
         transition {
             index == text.length ->
                 match has_server && has_segment {
@@ -212,8 +211,7 @@ public machine canonical_host_root(
         segment_start: u64
     ) -> bool
         requires segment_start <= index && index <= rest.length
-        terminates by rest.length - index
-    {
+        terminates by rest.length - index {
         transition {
             index == rest.length -> valid_component(rest, segment_start, index),
             rest[index] == 0 || rest[index] == 47 -> false,
@@ -228,8 +226,7 @@ public machine canonical_host_root(
         start: u64,
         end: u64
     ) -> bool
-        requires start <= end && end <= rest.length
-    {
+        requires start <= end && end <= rest.length {
         transition {
             start == end -> false,
             end - start == 1 -> rest[start] != 46,
@@ -298,8 +295,7 @@ machine local_root(
         i: u64
     ) -> bool
         requires i <= text.length
-        terminates by text.length - i
-    {
+        terminates by text.length - i {
         transition {
             i == text.length -> true,
             text[i] < 32 || text[i] == 127 -> false,

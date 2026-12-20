@@ -326,8 +326,7 @@ machine plans_are_sorted(
     plan_count: u64
 ) -> bool
     requires check_index <= plan_count && plan_count <= plans.length
-    terminates by plan_count - check_index
-{
+    terminates by plan_count - check_index {
     transition check_index < plan_count {
         true ->
             match check_index > 0 && plans[check_index].boundary_id < plans[check_index - 1].boundary_id {
@@ -344,8 +343,7 @@ machine insert_plan_step(
     key_plan: AccessLifecyclePlanRow
 )
     requires shift_index < plans.length
-    terminates by shift_index
-{
+    terminates by shift_index {
     transition shift_index > 0 && key_plan.boundary_id < plans[shift_index - 1].boundary_id {
         true -> {
             plans[shift_index] = plans[shift_index - 1];
@@ -363,8 +361,7 @@ machine sort_plans_loop(
     plan_count: u64
 )
     requires outer_index <= plan_count && plan_count <= plans.length
-    terminates by plan_count - outer_index
-{
+    terminates by plan_count - outer_index {
     transition outer_index < plan_count {
         true -> {
             let key_plan: AccessLifecyclePlanRow = plans[outer_index];
@@ -385,8 +382,7 @@ machine collect_primitive_plans_loop(
     requires scan_index <= input_count && input_count <= input_plans.length && input_count <= output_plans.length
     requires output_count <= scan_index
     ensures result <= input_count
-    terminates by input_count - scan_index
-{
+    terminates by input_count - scan_index {
     transition scan_index < input_count {
         true ->
             match input_plans[scan_index].execution_kind == LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE {
@@ -409,8 +405,7 @@ machine dedup_plans_last_wins_loop(
     requires read_index <= plan_count && plan_count <= plans.length
     requires write_index <= read_index
     ensures result <= plan_count
-    terminates by plan_count - read_index
-{
+    terminates by plan_count - read_index {
     transition read_index < plan_count {
         true -> {
             let current_plan: AccessLifecyclePlanRow = plans[read_index];
@@ -436,8 +431,7 @@ public machine compact_primitive_plans(
     input_count: u64
 ) -> CompactPlansResult
     requires input_count <= MAX_PLANS && input_count <= input_plans.length
-    ensures result.plan_count <= MAX_PLANS
-{
+    ensures result.plan_count <= MAX_PLANS {
     mutable compacted: CompactPlansResult;
     let filtered_count: u64 = collect_primitive_plans_loop(input_plans, input_count, 0, @mutable compacted.plans[..], 0);
     match filtered_count <= 1 {
@@ -470,8 +464,7 @@ machine find_schema_index_loop(
 ) -> u64
     requires schema_index <= schema_count && schema_count <= schemas.length
     ensures result <= schema_count
-    terminates by schema_count - schema_index
-{
+    terminates by schema_count - schema_index {
     transition schema_index < schema_count {
         true ->
             match schemas[schema_index].schema_type_id == schema_type_id {
@@ -488,8 +481,7 @@ machine schemas_have_duplicate_id_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= schema_count && schema_count <= schemas.length
-    terminates by schema_count - scan_index
-{
+    terminates by schema_count - scan_index {
     transition scan_index < schema_count {
         true ->
             match find_schema_index_loop(schemas, schema_count, schemas[scan_index].schema_type_id, scan_index + 1) < schema_count {
@@ -507,8 +499,7 @@ machine field_id_exists_loop(
     field_index: u64
 ) -> bool
     requires field_index <= field_count && field_count <= fields.length
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index < field_count {
         true ->
             match fields[field_index].field_id == target_field_id {
@@ -528,8 +519,7 @@ machine check_image_fields_loop(
 ) -> bool
     requires record_field_count <= record_fields.length
     requires image_index <= image_field_count && image_field_count <= image_fields.length
-    terminates by image_field_count - image_index
-{
+    terminates by image_field_count - image_index {
     transition image_index < image_field_count {
         true ->
             match field_id_exists_loop(record_fields, record_field_count, image_fields[image_index], 0) {
@@ -579,8 +569,7 @@ machine runtime_value_dfs_loop(
     requires remaining_steps <= MAX_DFS_STEPS
     requires visited_nodes <= MAX_DFS_STEPS + 1
     requires visited_nodes + remaining_steps <= MAX_DFS_STEPS + 1
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_depth > 0 && remaining_steps > 0 {
         true -> {
             let top_index: u64 = stack_depth - 1;
@@ -984,8 +973,7 @@ public machine require_image_contract(
     schema_count: u64,
     plan: @AccessLifecyclePlanRow
 ) -> RuntimeValueCheckResult
-    requires schema_count <= MAX_SCHEMAS && schema_count <= schemas.length
-{
+    requires schema_count <= MAX_SCHEMAS && schema_count <= schemas.length {
     match plan.operation_kind < LIFECYCLE_OPERATION_VIEW || plan.operation_kind > LIFECYCLE_OPERATION_RETIRE {
         true -> RuntimeValueCheckResult {
                 status: STATUS_ERR_CONTRACT_REFUSED,
@@ -1091,8 +1079,7 @@ machine selected_profile_call_loop(
     requires call_index <= call_count && call_count <= calls.length
     requires match_count <= call_index
     requires matched_index <= call_count
-    terminates by call_count - call_index
-{
+    terminates by call_count - call_index {
     transition call_index < call_count {
         true -> {
             let entry: InstalledProviderCallRow = calls[call_index];
@@ -1154,8 +1141,7 @@ public machine selected_profile_call(
     producer_operation_id: u64,
     requirement_boundary_id: u64
 ) -> SelectedCallLookupResult
-    requires call_count <= calls.length
-{
+    requires call_count <= calls.length {
     selected_profile_call_loop(calls, call_count, caller_machine_id, producer_operation_id, requirement_boundary_id, 0, 0, call_count)
 }
 
@@ -1166,8 +1152,7 @@ machine paths_equal_loop(
     segment_index: u64
 ) -> bool
     requires segment_index <= path_len && path_len <= left_path.length && path_len <= right_path.length
-    terminates by path_len - segment_index
-{
+    terminates by path_len - segment_index {
     transition segment_index < path_len {
         true ->
             match left_path[segment_index] == right_path[segment_index] {
@@ -1185,8 +1170,7 @@ machine paths_equal(
     right_len: u64
 ) -> bool
     requires left_len <= left_path.length
-    requires right_len <= right_path.length
-{
+    requires right_len <= right_path.length {
     match left_len == right_len {
         true -> paths_equal_loop(left_path, right_path, left_len, 0),
         _ -> false
@@ -1200,8 +1184,7 @@ machine place_in_visited_loop(
     visit_index: u64
 ) -> bool
     requires visit_index <= visited_count && visited_count <= visited.length
-    terminates by visited_count - visit_index
-{
+    terminates by visited_count - visit_index {
     transition visit_index < visited_count {
         true ->
             match visited[visit_index] == place_id {
@@ -1220,8 +1203,7 @@ machine find_move_step_loop(
 ) -> u64
     requires step_index <= move_step_count && move_step_count <= move_steps.length
     ensures result <= move_step_count
-    terminates by move_step_count - step_index
-{
+    terminates by move_step_count - step_index {
     transition step_index < move_step_count {
         true ->
             match move_steps[step_index].destination_place_id == destination_place_id {
@@ -1239,8 +1221,7 @@ machine copy_prefix_loop(
     copy_index: u64
 )
     requires copy_index <= prefix_len && prefix_len <= source_path.length && prefix_len <= dest_path.length
-    terminates by prefix_len - copy_index
-{
+    terminates by prefix_len - copy_index {
     transition copy_index < prefix_len {
         true -> {
             dest_path[copy_index] = source_path[copy_index];
@@ -1260,8 +1241,7 @@ machine copy_suffix_loop(
     requires copy_index <= suffix_len
     requires suffix_len <= suffix_path.length && prefix_len <= dest_path.length
     requires suffix_len <= dest_path.length - prefix_len
-    terminates by suffix_len - copy_index
-{
+    terminates by suffix_len - copy_index {
     transition copy_index < suffix_len {
         true -> {
             dest_path[prefix_len + copy_index] = suffix_path[copy_index];
@@ -1289,8 +1269,7 @@ machine trace_consumed_storage_loop(
     requires current_path_len <= MAX_PATH_SEGMENTS
     requires supplied_path_len <= supplied_path.length
     requires move_step_count <= move_steps.length
-    terminates by MAX_TRACE_STEPS - step_count
-{
+    terminates by MAX_TRACE_STEPS - step_count {
     transition step_count < MAX_TRACE_STEPS {
         true -> {
             let matches_supplied: bool = current_place_id == supplied_root && paths_equal(@current_path[..], current_path_len, supplied_path, supplied_path_len);
@@ -1422,8 +1401,7 @@ public machine resolve_unchanged_consumed_storage(
 ) -> ConsumedStorageTraceResult
     requires initial_path_len <= MAX_PATH_SEGMENTS && initial_path_len <= initial_path.length
     requires supplied_path_len <= supplied_path.length
-    requires move_step_count <= move_steps.length
-{
+    requires move_step_count <= move_steps.length {
     mutable visited: [u64; 16];
     mutable starting_path: [u64; 8];
     copy_prefix_loop(initial_path, initial_path_len, @mutable starting_path[..], 0);
@@ -1451,8 +1429,7 @@ machine find_local_step_loop(
 ) -> u64
     requires step_index <= local_step_count && local_step_count <= local_steps.length
     ensures result <= local_step_count
-    terminates by local_step_count - step_index
-{
+    terminates by local_step_count - step_index {
     transition step_index < local_step_count {
         true ->
             match local_steps[step_index].local_place_id == local_place_id {
@@ -1473,8 +1450,7 @@ machine trace_profile_producer_loop(
 ) -> ProfileProducerTraceResult
     requires visited_count <= step_count && step_count <= MAX_TRACE_STEPS && MAX_TRACE_STEPS <= visited.length
     requires local_step_count <= local_steps.length
-    terminates by MAX_TRACE_STEPS - step_count
-{
+    terminates by MAX_TRACE_STEPS - step_count {
     transition step_count < MAX_TRACE_STEPS {
         true -> {
             let step_index: u64 = find_local_step_loop(local_steps, local_step_count, current_place_id, 0);
@@ -1563,8 +1539,7 @@ public machine resolve_unchanged_profile_producer(
     local_steps: @[LocalStoreInitStepRow],
     local_step_count: u64
 ) -> ProfileProducerTraceResult
-    requires local_step_count <= local_steps.length
-{
+    requires local_step_count <= local_steps.length {
     mutable visited: [u64; 16];
     trace_profile_producer_loop(@mutable visited[..], 0, initial_place_id, local_steps, local_step_count, 0)
 }
@@ -1578,8 +1553,7 @@ machine bind_profile_operands_loop(
     requires input.installed_call_count <= MAX_INSTALLED_CALLS
     requires input.local_step_count <= MAX_TRACE_STEPS
     requires input.move_step_count <= MAX_TRACE_STEPS
-    terminates by input.operand_count - operand_index
-{
+    terminates by input.operand_count - operand_index {
     transition operand_index < input.operand_count {
         true -> {
             let operand: LifecycleOperandSpec = input.operands[operand_index];
@@ -1708,8 +1682,7 @@ public machine bind_profile(
     requires input.argument_count <= 8
     requires input.installed_call_count <= MAX_INSTALLED_CALLS
     requires input.local_step_count <= MAX_TRACE_STEPS
-    requires input.move_step_count <= MAX_TRACE_STEPS
-{
+    requires input.move_step_count <= MAX_TRACE_STEPS {
     match input.plan.operation_kind < LIFECYCLE_OPERATION_VIEW || input.plan.operation_kind > LIFECYCLE_OPERATION_RETIRE {
         true -> STATUS_ERR_CONTRACT_REFUSED,
         _ ->
@@ -1736,8 +1709,7 @@ machine find_compacted_plan_loop(
 ) -> u64
     requires plan_index <= plan_count && plan_count <= plans.length
     ensures result <= plan_count
-    terminates by plan_count - plan_index
-{
+    terminates by plan_count - plan_index {
     transition plan_index < plan_count {
         true ->
             match plans[plan_index].boundary_id == boundary_id {
@@ -1767,8 +1739,7 @@ machine settle_lifecycle_sites_loop(
     requires site_index <= call_site_count && call_site_count <= MAX_OPERATIONS && call_site_count <= call_sites.length
     requires result.settlement_count <= site_index
     requires image_checks_performed <= site_index
-    terminates by call_site_count - site_index
-{
+    terminates by call_site_count - site_index {
     transition site_index < call_site_count {
         true -> {
             let site: LifecycleCallSiteRow = call_sites[site_index];
@@ -1913,8 +1884,7 @@ machine find_invalid_plan_execution_loop(
 ) -> u64
     requires plan_index <= raw_plan_count && raw_plan_count <= raw_plans.length
     ensures result <= raw_plan_count
-    terminates by raw_plan_count - plan_index
-{
+    terminates by raw_plan_count - plan_index {
     transition plan_index < raw_plan_count {
         true ->
             match raw_plans[plan_index].execution_kind > LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE {
@@ -1936,8 +1906,7 @@ public machine settle_native_lifecycles(
 ) -> LifecycleSettlementResult
     requires raw_plan_count <= MAX_PLANS && raw_plan_count <= raw_plans.length
     requires schema_count <= MAX_SCHEMAS && schema_count <= schemas.length
-    requires call_site_count <= MAX_OPERATIONS && call_site_count <= call_sites.length
-{
+    requires call_site_count <= MAX_OPERATIONS && call_site_count <= call_sites.length {
     mutable settled: LifecycleSettlementResult;
     let invalid_exec_index: u64 = find_invalid_plan_execution_loop(raw_plans, raw_plan_count, 0);
     match invalid_exec_index < raw_plan_count && invalid_exec_index < raw_plans.length {
@@ -1988,8 +1957,7 @@ machine u64_list_is_sorted(
     value_count: u64
 ) -> bool
     requires check_index <= value_count && value_count <= values.length
-    terminates by value_count - check_index
-{
+    terminates by value_count - check_index {
     transition check_index < value_count {
         true ->
             match check_index > 0 && values[check_index] < values[check_index - 1] {
@@ -2006,8 +1974,7 @@ machine insert_u64_step(
     key_value: u64
 )
     requires shift_index < values.length
-    terminates by shift_index
-{
+    terminates by shift_index {
     transition shift_index > 0 && key_value < values[shift_index - 1] {
         true -> {
             values[shift_index] = values[shift_index - 1];
@@ -2025,8 +1992,7 @@ machine sort_u64_loop(
     value_count: u64
 )
     requires outer_index <= value_count && value_count <= values.length
-    terminates by value_count - outer_index
-{
+    terminates by value_count - outer_index {
     transition outer_index < value_count {
         true -> {
             let key_value: u64 = values[outer_index];
@@ -2046,8 +2012,7 @@ machine dedup_u64_loop(
     requires read_index <= value_count && value_count <= values.length
     requires write_index <= read_index
     ensures result <= value_count
-    terminates by value_count - read_index
-{
+    terminates by value_count - read_index {
     transition read_index < value_count {
         true -> {
             let current: u64 = values[read_index];
@@ -2070,8 +2035,7 @@ machine copy_u64_16_loop(
     copy_index: u64
 )
     requires copy_index <= value_count && value_count <= source_values.length && value_count <= dest_values.length
-    terminates by value_count - copy_index
-{
+    terminates by value_count - copy_index {
     transition copy_index < value_count {
         true -> {
             dest_values[copy_index] = source_values[copy_index];
@@ -2086,8 +2050,7 @@ machine sort_and_dedup_u64(
     value_count: u64
 ) -> DedupedIdList
     requires value_count <= MAX_BOUNDARIES && value_count <= input_values.length
-    ensures result.count <= MAX_BOUNDARIES
-{
+    ensures result.count <= MAX_BOUNDARIES {
     mutable out: DedupedIdList;
     copy_u64_16_loop(input_values, value_count, @mutable out.values[..], 0);
     match value_count <= 1 {
@@ -2116,8 +2079,7 @@ machine find_empty_release_boundary_loop(
 ) -> u64
     requires boundary_index <= boundary_count && boundary_count <= boundaries.length
     ensures result <= boundary_count
-    terminates by boundary_count - boundary_index
-{
+    terminates by boundary_count - boundary_index {
     transition boundary_index < boundary_count {
         true ->
             match boundaries[boundary_index].boundary_id == boundary_id {
@@ -2145,8 +2107,7 @@ machine settle_empty_releases_loop(
     requires reached_index <= unique_count && unique_count <= MAX_BOUNDARIES && unique_count <= unique_reached.length
     requires boundary_count <= boundaries.length
     requires result.settlement_count <= reached_index
-    terminates by unique_count - reached_index
-{
+    terminates by unique_count - reached_index {
     transition reached_index < unique_count {
         true -> {
             let boundary_id: u64 = unique_reached[reached_index];
@@ -2212,8 +2173,7 @@ machine find_duplicate_empty_release_boundary_loop(
 ) -> u64
     requires scan_index <= boundary_count && boundary_count <= boundaries.length
     ensures result <= boundary_count
-    terminates by boundary_count - scan_index
-{
+    terminates by boundary_count - scan_index {
     transition scan_index < boundary_count {
         true ->
             match find_empty_release_boundary_loop(boundaries, boundary_count, boundaries[scan_index].boundary_id, scan_index + 1) < boundary_count {
@@ -2231,8 +2191,7 @@ public machine settle_empty_releases(
     boundary_count: u64
 ) -> EmptyReleaseSettlementResult
     requires reached_count <= MAX_BOUNDARIES && reached_count <= reached_boundary_ids.length
-    requires boundary_count <= boundaries.length
-{
+    requires boundary_count <= boundaries.length {
     mutable settled: EmptyReleaseSettlementResult;
     let dup_index: u64 = find_duplicate_empty_release_boundary_loop(boundaries, boundary_count, 0);
     match dup_index < boundary_count && dup_index < boundaries.length {
@@ -2263,8 +2222,7 @@ machine find_accessor_row_loop(
 ) -> u64
     requires accessor_index <= accessor_count && accessor_count <= accessor_rows.length
     ensures result <= accessor_count
-    terminates by accessor_count - accessor_index
-{
+    terminates by accessor_count - accessor_index {
     transition accessor_index < accessor_count {
         true ->
             match accessor_rows[accessor_index].boundary_id == boundary_id {
@@ -2282,8 +2240,7 @@ machine find_duplicate_accessor_boundary_loop(
 ) -> u64
     requires scan_index <= accessor_count && accessor_count <= accessor_rows.length
     ensures result <= accessor_count
-    terminates by accessor_count - scan_index
-{
+    terminates by accessor_count - scan_index {
     transition scan_index < accessor_count {
         true ->
             match find_accessor_row_loop(accessor_rows, accessor_count, accessor_rows[scan_index].boundary_id, scan_index + 1) < accessor_count {
@@ -2299,8 +2256,7 @@ public machine is_generated_accessor_boundary(
     accessor_count: u64,
     boundary_id: u64
 ) -> bool
-    requires accessor_count <= accessor_rows.length
-{
+    requires accessor_count <= accessor_rows.length {
     find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, 0) < accessor_count
 }
 
@@ -2311,8 +2267,7 @@ machine u64_list_contains_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= value_count && value_count <= values.length
-    terminates by value_count - scan_index
-{
+    terminates by value_count - scan_index {
     transition scan_index < value_count {
         true ->
             match values[scan_index] == target {
@@ -2336,8 +2291,7 @@ machine collect_unsettled_accessors_loop(
     requires already_settled_count <= already_settled.length
     requires out_count <= collect_index
     ensures result <= accessor_count
-    terminates by accessor_count - collect_index
-{
+    terminates by accessor_count - collect_index {
     transition collect_index < accessor_count {
         true -> {
             let candidate_id: u64 = accessor_rows[collect_index].boundary_id;
@@ -2383,8 +2337,7 @@ machine filter_reached_accessors_loop(
     requires unsettled_count <= unsettled_ids.length
     requires out_count <= reached_index
     ensures result <= reached_count
-    terminates by reached_count - reached_index
-{
+    terminates by reached_count - reached_index {
     transition reached_index < reached_count {
         true -> {
             let boundary_id: u64 = reached_boundary_ids[reached_index];
@@ -2428,8 +2381,7 @@ machine settle_accessors_loop(
     requires accessor_count <= accessor_rows.length
     requires candidate_index <= candidate_count && candidate_count <= MAX_BOUNDARIES && candidate_count <= candidates.length
     requires result.settlement_count <= candidate_index
-    terminates by candidate_count - candidate_index
-{
+    terminates by candidate_count - candidate_index {
     transition candidate_index < candidate_count {
         true -> {
             let boundary_id: u64 = candidates[candidate_index];
@@ -2517,8 +2469,7 @@ public machine settle_native_accessors(
 ) -> AccessorSettlementResult
     requires accessor_count <= MAX_ACCESS_VIEW_PLANS && accessor_count <= accessor_rows.length
     requires already_settled_count <= already_settled_boundaries.length
-    requires reached_count <= MAX_BOUNDARIES && reached_count <= reached_boundary_ids.length
-{
+    requires reached_count <= MAX_BOUNDARIES && reached_count <= reached_boundary_ids.length {
     mutable settled: AccessorSettlementResult;
     match accessor_count == 0 {
         true -> {
@@ -2592,16 +2543,14 @@ public data DensePlaceIdSet [copy] {
 
 public machine dense_place_id_set_empty(
 ) -> DensePlaceIdSet
-    reaches none
-{
+    reaches none {
     zero_value::<DensePlaceIdSet>()
 }
 
 public machine dense_place_id_set_overflowed(
     set: @DensePlaceIdSet
 ) -> bool
-    reaches none
-{
+    reaches none {
     set.overflowed || set.overflow_count > DENSE_PLACE_OVERFLOW_LIMIT
 }
 
@@ -2614,8 +2563,7 @@ machine dense_place_overflow_contains(
     requires limit <= DENSE_PLACE_OVERFLOW_LIMIT
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index == limit {
         true -> false,
         false ->
@@ -2630,8 +2578,7 @@ public machine dense_place_id_set_contains(
     set: @DensePlaceIdSet,
     place_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match place_id < DENSE_PLACE_INLINE_BITS {
         true -> {
             let word_index: u64 = place_id >> 6u64;
@@ -2650,8 +2597,7 @@ public machine dense_place_id_set_insert(
     set: @mutable DensePlaceIdSet,
     place_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match place_id < DENSE_PLACE_INLINE_BITS {
         true -> {
             let word_index: u64 = place_id >> 6u64;
@@ -2745,8 +2691,7 @@ machine al_sift_down_key(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= arr.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
@@ -2787,8 +2732,7 @@ machine al_heapify_key_loop(
     n: u64
 )
     requires rem <= n && n <= arr.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0 {
         true -> {
             let idx: u64 = rem - 1;
@@ -2804,8 +2748,7 @@ machine al_drain_key_loop(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1 {
         true -> {
             let last: u64 = end - 1;
@@ -2823,8 +2766,7 @@ machine al_heapsort_key(
     arr: @mutable [AlKeyIndex],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     transition n > 1 {
         true -> {
             al_heapify_key_loop(arr, n / 2, n);
@@ -2842,8 +2784,7 @@ machine al_dedup_key_last_wins(
 ) -> u64
     requires read <= n && write <= read && n <= arr.length
     ensures result <= n
-    terminates by n - read
-{
+    terminates by n - read {
     transition read < n {
         true ->
             match write > 0 && arr[read].key == arr[write - 1].key {
@@ -2868,8 +2809,7 @@ machine al_dedup_key_first_wins(
 ) -> u64
     requires read <= n && write <= read && n <= arr.length
     ensures result <= n
-    terminates by n - read
-{
+    terminates by n - read {
     transition read < n {
         true ->
             match write > 0 && arr[read].key == arr[write - 1].key {
@@ -2890,8 +2830,7 @@ machine al_key_find_dup_adj(
 ) -> u64
     requires i <= n && n <= arr.length
     ensures result <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].key == arr[i - 1].key {
@@ -2910,8 +2849,7 @@ machine al_bsearch_key(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -2940,8 +2878,7 @@ machine al_sift_down_u64(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= arr.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
@@ -2982,8 +2919,7 @@ machine al_heapify_u64_loop(
     n: u64
 )
     requires rem <= n && n <= arr.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0 {
         true -> {
             let idx: u64 = rem - 1;
@@ -2999,8 +2935,7 @@ machine al_drain_u64_loop(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1 {
         true -> {
             let last: u64 = end - 1;
@@ -3018,8 +2953,7 @@ machine al_heapsort_u64(
     arr: @mutable [u64],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     transition n > 1 {
         true -> {
             al_heapify_u64_loop(arr, n / 2, n);
@@ -3035,8 +2969,7 @@ machine al_u64_strictly_increasing(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i] <= arr[i - 1] {
@@ -3055,8 +2988,7 @@ machine al_bsearch_u64(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -3083,8 +3015,7 @@ machine al_zero_u8_loop(
     n: u64
 )
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             arr[i] = 0u8;
@@ -3102,8 +3033,7 @@ machine al_schemas_strictly_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= schemas.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && schemas[i].schema_type_id <= schemas[i - 1].schema_type_id {
@@ -3121,8 +3051,7 @@ machine al_fill_schema_index(
     n: u64
 )
     requires i <= n && n <= schemas.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = AlKeyIndex { key: schemas[i].schema_type_id, row_idx: i };
@@ -3140,8 +3069,7 @@ machine al_bsearch_schemas(
 ) -> u64
     requires lo <= hi && hi <= schemas.length
     ensures result <= schemas.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -3170,8 +3098,7 @@ machine al_lookup_schema_row(
     type_id: u64
 ) -> u64
     requires schema_idx_n <= schema_idx.length
-    ensures result <= schemas.length
-{
+    ensures result <= schemas.length {
     transition schemas_direct {
         true -> al_bsearch_schemas(schemas, 0, schemas.length, type_id),
         _ -> {
@@ -3191,8 +3118,7 @@ machine al_record_has_field_id(
     fid: u64
 ) -> bool
     requires i <= n && n <= fields.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match fields[i].field_id == fid {
@@ -3211,8 +3137,7 @@ machine al_all_image_fields_present(
     field_n: u64
 ) -> bool
     requires i <= img_n && img_n <= image_fields.length && field_n <= fields.length
-    terminates by img_n - i
-{
+    terminates by img_n - i {
     transition i < img_n {
         true ->
             match !al_record_has_field_id(fields, 0, field_n, image_fields[i]) {
@@ -3237,8 +3162,7 @@ machine al_runtime_value_dfs(
     requires schema_idx_n <= schema_idx.length
     requires schemas.length <= schema_flags.length
     requires sp <= dfs_stack.length
-    terminates by budget
-{
+    terminates by budget {
     transition sp == 0 {
         true -> STATUS_OK,
         _ ->
@@ -3571,8 +3495,7 @@ machine al_require_image_contract_unbounded(
     schema_flags: @mutable [u8],
     dfs_stack: @mutable [AlDfsFrame]
 ) -> u64
-    requires schema_idx_n <= schema_idx.length && schemas.length <= schema_flags.length
-{
+    requires schema_idx_n <= schema_idx.length && schemas.length <= schema_flags.length {
     transition plan.operation_kind == LIFECYCLE_OPERATION_VIEW {
         true ->
             match plan.view_content_valid {
@@ -3644,8 +3567,7 @@ machine al_collect_primitive_plan_indices(
 ) -> u64
     requires i <= n && n <= raw_plans.length && n <= out_idx.length && out_n <= i
     ensures result <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match raw_plans[i].execution_kind == LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE {
@@ -3680,8 +3602,7 @@ machine al_settle_lifecycle_sites_unbounded_loop(
     requires plan_idx_n <= plan_idx.length && plan_idx_n <= plan_flags.length
     requires schema_idx_n <= schema_idx.length && schemas.length <= schema_flags.length
     requires i <= sites_n && sites_n <= call_sites.length
-    terminates by sites_n - i
-{
+    terminates by sites_n - i {
     transition i < sites_n {
         true -> {
             let site: LifecycleCallSiteRow = call_sites[i];
@@ -3952,8 +3873,7 @@ machine al_er_boundaries_strictly_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].boundary_id <= arr[i - 1].boundary_id {
@@ -3971,8 +3891,7 @@ machine al_fill_er_boundary_index(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = AlKeyIndex { key: src[i].boundary_id, row_idx: i };
@@ -3990,8 +3909,7 @@ machine al_bsearch_er_boundaries(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -4020,8 +3938,7 @@ machine al_lookup_er_boundary(
     bid: u64
 ) -> u64
     requires idx_n <= idx.length
-    ensures result <= boundaries.length
-{
+    ensures result <= boundaries.length {
     transition direct {
         true -> al_bsearch_er_boundaries(boundaries, 0, boundaries.length, bid),
         _ -> {
@@ -4046,8 +3963,7 @@ machine al_settle_empty_releases_loop(
     summary: @mutable UnboundedBoundarySettlementSummary
 )
     requires i <= unique_n && unique_n <= unique_reached.length && b_idx_n <= b_idx.length
-    terminates by unique_n - i
-{
+    terminates by unique_n - i {
     transition i < unique_n {
         true -> {
             let bid: u64 = unique_reached[i];
@@ -4222,8 +4138,7 @@ machine al_fill_accessor_index(
     n: u64
 )
     requires i <= n && n <= rows.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = AlKeyIndex { key: rows[i].boundary_id, row_idx: i };
@@ -4245,8 +4160,7 @@ machine al_filter_unsettled_accessor_indices(
     requires i <= acc_n && acc_n <= sorted_acc.length && acc_n <= out_unsettled.length
     requires settled_n <= sorted_settled.length && out_n <= i
     ensures result <= acc_n
-    terminates by acc_n - i
-{
+    terminates by acc_n - i {
     transition i < acc_n {
         true -> {
             let entry: AlKeyIndex = sorted_acc[i];
@@ -4276,8 +4190,7 @@ machine al_scan_reached_accessors_early_exit(
     requires unsettled_n <= unsettled.length && unsettled_n <= seen_flags.length
     requires seen_count <= unsettled_n
     ensures result <= unsettled_n
-    terminates by reached_n - i
-{
+    terminates by reached_n - i {
     transition i < reached_n && seen_count < unsettled_n {
         true -> {
             let bid: u64 = reached[i];
@@ -4304,8 +4217,7 @@ machine al_emit_seen_accessors_loop(
     summary: @mutable UnboundedBoundarySettlementSummary
 )
     requires i <= unsettled_n && unsettled_n <= unsettled.length && unsettled_n <= seen_flags.length
-    terminates by unsettled_n - i
-{
+    terminates by unsettled_n - i {
     transition i < unsettled_n {
         true ->
             match seen_flags[i] == 0u8 {

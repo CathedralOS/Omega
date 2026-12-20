@@ -85,8 +85,7 @@ public boundary trait PosixConsoleProcessTarget {
 public machine posix_process_errno_to_kind(
     neg_errno: i32
 ) -> |cp|::ProcessErrorKind
-    reaches none
-{
+    reaches none {
     transition neg_errno {
         -1 -> |cp|::ProcessErrorKind::PermissionDenied,
         -2 -> |cp|::ProcessErrorKind::NotFound,

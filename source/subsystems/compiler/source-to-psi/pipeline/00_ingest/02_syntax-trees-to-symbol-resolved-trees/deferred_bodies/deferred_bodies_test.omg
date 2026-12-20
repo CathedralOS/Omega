@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_equal_bool(
 // 1. PendingPositions binary search resolves full (arena_index, generation) keys accurately.
 public machine test_pending_positions_binary_search()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|db|::PendingSlotEntry; 4];
     entries[0u64] = |db|::PendingSlotEntry { sym_idx: 2u32, sym_gen: 1u32, position: 3u32 };
     entries[1u64] = |db|::PendingSlotEntry { sym_idx: 5u32, sym_gen: 0u32, position: 1u32 };
@@ -58,8 +55,7 @@ public machine test_pending_positions_binary_search()
 // 2. Callable-type demand propagates transitively from lexical parents to nested children.
 public machine test_lexical_callable_type_demand_propagation()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0 (sym 1): top-level, pending param -> demanded
     // 1 (sym 2): child of sym 1, no own param -> demanded via parent
     // 2 (sym 3): child of sym 2, no own param -> demanded transitively
@@ -103,8 +99,7 @@ public machine test_lexical_callable_type_demand_propagation()
 // 3. Deferred body scope filtering and conformance inclusion rules match Stage 02 demand closure.
 public machine test_deferred_scope_and_conformance_inclusion()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_ALL, false, false, false), true);
     assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_BUILD_AND_TOOLCHAIN, true, false, false), true);
     assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_BUILD_ONLY, true, false, false), false);
@@ -155,8 +150,7 @@ public machine test_deferred_scope_and_conformance_inclusion()
 // 4. Transactional batch partitioning deduplicates selected bodies in order and rejects missing symbols.
 public machine test_transactional_pending_batch_partitioning()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pending: [u32; 4];
     pending[0u64] = 10u32;
     pending[1u64] = 20u32;
@@ -203,8 +197,7 @@ public machine test_transactional_pending_batch_partitioning()
 // fallback scans when no duplicate pending symbols exist.
 public machine test_zero_clone_pending_partition_and_dup_fast_path()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sorted_unique: [u32; 4];
     sorted_unique[0u64] = 10u32;
     sorted_unique[1u64] = 20u32;
@@ -283,8 +276,7 @@ public machine test_zero_clone_pending_partition_and_dup_fast_path()
 // 6. Incremental demand-closure cursors skip redundant machine scans across iterations.
 public machine test_incremental_demand_closure_cursor_planning()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable state: |dcp|::ClosureCursorState = |dcp|::new_closure_cursor_state();
 
     // Iteration 1: 1 visited non-float machine, 1 trait, 1 non-natural type -> scan provider defaults only.
@@ -329,8 +321,7 @@ public machine test_incremental_demand_closure_cursor_planning()
 
 public machine test_wired_all_deferred_bodies_entrypoints()
     satisfies Stage02DeferredBodiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|entrypoints|::deferred_bodies_machine_matches_scope(|db|::SCOPE_ALL, false, false, false), true);
     let empty_entries: [|db|::PendingSlotEntry; 0] = [];
     assert_equal_u32(|entrypoints|::deferred_bodies_find_pending_position(@empty_entries[..], 1u32, 1u32), |db|::PENDING_NOT_FOUND);

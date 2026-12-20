@@ -81,8 +81,7 @@ public machine shared_allocation_bytes(
         size: u64,
         align: u64
     ) -> OptSize
-        requires align > 0
-    {
+        requires align > 0 {
         let header: u64 = 16u64;
         let max_align: u64 = match align >= 8u64 {
             true -> align,

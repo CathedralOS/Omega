@@ -20,8 +20,7 @@ public machine an_has_edge_use(
     subs: @[|lf|::EdgeSubPair],
     register: u32
 ) -> bool
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     |lf|::has_edge_use(edges, edge_count, subs, register)
 }
 
@@ -61,8 +60,7 @@ public machine an_compute_liveness_flow_words(
     requires block_count <= pending.length
     requires block_count <= work_stack.length
     requires word_count <= scratch_exit_words.length
-    requires word_count <= scratch_param_words.length
-{
+    requires word_count <= scratch_param_words.length {
     |lf|::compute_liveness_flow_words(
         block_count,
         word_count,
@@ -101,8 +99,7 @@ public machine an_tied_contains(
     reg_len: u64,
     register: u32
 ) -> bool
-    requires reg_len <= regs.length
-{
+    requires reg_len <= regs.length {
     |tr|::tied_contains(regs, reg_len, register)
 }
 
@@ -114,8 +111,7 @@ public machine an_reject_unsupported_constraints_with_scratch(
     regs_scratch: @mutable [u32],
     comps_scratch: @mutable [|tr|::TiedComponent]
 ) -> u32
-    requires op_count <= operands.length
-{
+    requires op_count <= operands.length {
     |lf|::reject_unsupported_constraints_with_scratch(operands, op_count, tied_edges_scratch, early_defs_scratch, regs_scratch, comps_scratch)
 }
 

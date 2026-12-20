@@ -11,8 +11,7 @@ public trait Stage05InterruptsQuotientsAndMathCalleesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_installed_interrupts_owner_and_registration()
     satisfies Stage05InterruptsQuotientsAndMathCalleesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nominal callback owner prefers valid receiving trait over declaring supertrait.
     let o1: |intr|::CallbackOwner = |intr|::nominal_callback_owner(7u64, 2u64, 3u64, 1u64);
     let o2: |intr|::CallbackOwner = |intr|::nominal_callback_owner(0u64, 0u64, 3u64, 1u64);
@@ -64,8 +62,7 @@ public machine test_installed_interrupts_owner_and_registration()
 
 public machine test_quotient_family_and_pointwise_equivalence()
     satisfies Stage05InterruptsQuotientsAndMathCalleesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fam_ok: |quot|::QuotientFamilyLevels = |quot|::quotient_family_levels(2u64, 2u64, true, 5u64);
     assert_true(fam_ok.valid && (fam_ok.max_level == 5u64));
     let fam_bad: |quot|::QuotientFamilyLevels = |quot|::quotient_family_levels(2u64, 1u64, true, 5u64);
@@ -126,8 +123,7 @@ public machine test_quotient_family_and_pointwise_equivalence()
 
 public machine test_mathematical_function_and_open_callee_fast_fail()
     satisfies Stage05InterruptsQuotientsAndMathCalleesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // State symbol resolves to parent machine when proof machine + return type + matching template args.
     let state_call: |mcal|::MathFunctionCall = |mcal|::MathFunctionCall {
         has_receiver: false,
@@ -189,8 +185,7 @@ public machine test_mathematical_function_and_open_callee_fast_fail()
 
 public machine test_clause_receiver_and_executable_domain_tests()
     satisfies Stage05InterruptsQuotientsAndMathCalleesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Name precedence: proposition argument > universal binder > scope slot.
     assert_true(|mcal|::clause_receiver_type(|mcal|::ClauseReceiverInput {
         expr_kind: 1u64,
@@ -269,8 +264,7 @@ public machine test_clause_receiver_and_executable_domain_tests()
 
 public machine test_wired_interrupts_quotients_and_math_callees_entrypoints()
     satisfies Stage05InterruptsQuotientsAndMathCalleesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let own_recv: |intr|::CallbackOwner = |entrypoints|::nominal_callback_owner(10u64, 2u64, 20u64, 3u64);
     let own_def: |intr|::CallbackOwner = |entrypoints|::nominal_callback_owner(0u64, 0u64, 20u64, 3u64);
     assert_true(own_recv.owner_symbol == 10u64 && own_recv.arg_count == 2u64);

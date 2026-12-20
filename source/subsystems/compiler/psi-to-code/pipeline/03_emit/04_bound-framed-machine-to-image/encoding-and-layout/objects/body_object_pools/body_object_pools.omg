@@ -62,8 +62,7 @@ machine next_multiple_of_pow2(
     value: u64,
     align: u64
 ) -> u64
-    requires align > 0u64 && value <= MAX_U64 - align
-{
+    requires align > 0u64 && value <= MAX_U64 - align {
     let mask: u64 = align - 1u64;
     let rem: u64 = match (align & mask) == 0u64 {
         true -> value & mask,
@@ -84,8 +83,7 @@ machine slice_eq_loop(
     index: u64
 ) -> bool
     requires a_off <= a.length && len <= a.length - a_off && b_off <= b.length && len <= b.length - b_off && index <= len
-    terminates by len - index
-{
+    terminates by len - index {
     match index >= len {
         true -> true,
         false ->
@@ -105,8 +103,7 @@ machine copy_bytes_loop(
     index: u64
 )
     requires src_off <= src.length && len <= src.length - src_off && dst_off <= dst.length && len <= dst.length - dst_off && index <= len
-    terminates by len - index
-{
+    terminates by len - index {
     match index >= len {
         true -> {},
         false -> {
@@ -122,8 +119,7 @@ machine zero_bytes_loop(
     end: u64
 )
     requires start <= end && end <= dst.length
-    terminates by end - start
-{
+    terminates by end - start {
     match start >= end {
         true -> {},
         false -> {
@@ -156,8 +152,7 @@ machine find_aligned_duplicate_loop(
         && target_start <= src_bytes.length
         && target_len <= src_bytes.length - target_start
         && text_offset <= 0xffffffffu64
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index >= limit {
         true -> MatchOffset { found: false, offset: 0u64 },
         false -> {
@@ -200,8 +195,7 @@ machine pack_new_literal(
         && lit_align > 0u64
         && lit_align <= 16u64
         && lit_start <= src_bytes.length
-        && lit_len <= src_bytes.length - lit_start
-{
+        && lit_len <= src_bytes.length - lit_start {
     let aligned_abs: u64 = next_multiple_of_pow2(text_offset + pool_len, lit_align);
     match aligned_abs >= text_offset {
         false -> PackResult { ok: false, pool_len: 0u64 },
@@ -234,8 +228,7 @@ machine pack_literals_loop(
         && pool_len <= out_pool.length
         && text_offset <= 0xffffffffu64
         && out_pool.length <= 0xffffffffu64
-    terminates by literals.length - index
-{
+    terminates by literals.length - index {
     match index >= literals.length {
         true -> {
             let min_len: u64 = match pool_len == 0u64 {
@@ -311,8 +304,7 @@ machine validate_literals_loop(
     index: u64
 ) -> bool
     requires index <= literals.length
-    terminates by literals.length - index
-{
+    terminates by literals.length - index {
     transition index < literals.length {
         false -> true,
         true -> {
@@ -354,8 +346,7 @@ machine zero_u32_slice_loop(
     index: u64
 )
     requires index <= dst.length
-    terminates by dst.length - index
-{
+    terminates by dst.length - index {
     match index >= dst.length {
         true -> {},
         false -> {
@@ -376,8 +367,7 @@ machine hash_octets_loop(
     requires len <= src_bytes.length - start
     requires index <= len
     requires acc <= 0xffffffffu64
-    terminates by len - index
-{
+    terminates by len - index {
     match index >= len {
         true -> acc,
         false -> {
@@ -404,8 +394,7 @@ machine probe_literal_bucket(
     requires slot_position < bucket_slots.length
     requires target_start <= src_bytes.length
     requires target_len <= src_bytes.length - target_start
-    terminates by probes_left
-{
+    terminates by probes_left {
     transition probes_left == 0u64 {
         true -> BucketProbe {
                 found: false,
@@ -494,8 +483,7 @@ machine pack_literals_indexed_loop(
     requires pool_len <= out_pool.length
     requires text_offset <= 0xffffffffu64
     requires out_pool.length <= 0xffffffffu64
-    terminates by literals.length - index
-{
+    terminates by literals.length - index {
     match index >= literals.length {
         true -> {
             let min_len: u64 = match pool_len == 0u64 {
@@ -750,8 +738,7 @@ machine write_u64_le(
     offset: u64,
     value: u64
 )
-    requires out.length >= 8u64 && offset <= out.length - 8u64
-{
+    requires out.length >= 8u64 && offset <= out.length - 8u64 {
     out[offset] = (value & 0xffu64) as u8;
     out[offset + 1u64] = ((value >> 8u64) & 0xffu64) as u8;
     out[offset + 2u64] = ((value >> 16u64) & 0xffu64) as u8;
@@ -769,8 +756,7 @@ machine write_region_lengths_loop(
     index: u64
 )
     requires index <= region_lengths.length && out.length <= 0xffffffffu64 && entry_off <= out.length
-    terminates by region_lengths.length - index
-{
+    terminates by region_lengths.length - index {
     match index >= region_lengths.length {
         true -> {},
         false ->

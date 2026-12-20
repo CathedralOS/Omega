@@ -103,8 +103,7 @@ machine lookup_fixed_view_loop(
     register_id: u64
 ) -> u64
     requires idx <= views.length
-    terminates by views.length - idx
-{
+    terminates by views.length - idx {
     match idx >= views.length {
         true -> NO_VIEW,
         false ->
@@ -125,8 +124,7 @@ machine dup_fixed_input_in_slice_loop(
     register_id: u64
 ) -> bool
     requires limit <= inputs.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> false,
         false -> {
@@ -149,8 +147,7 @@ machine push_fixed_input(
     parameter_index: u64,
     register_id: u64
 ) -> CollectFixedInputsResult
-    requires fn_start <= out_len && out_len <= inputs.length
-{
+    requires fn_start <= out_len && out_len <= inputs.length {
     match dup_fixed_input_in_slice_loop(inputs, fn_start, out_len, machine_id, source_value, parameter_index, register_id) {
         true -> CollectFixedInputsResult { ok: true, out_len: out_len },
         false -> {
@@ -186,8 +183,7 @@ machine collect_normal_params_loop(
     out_len: u64
 ) -> CollectFixedInputsResult
     requires idx <= params.length && fn_start <= out_len && out_len <= inputs.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length {
         true -> CollectFixedInputsResult { ok: true, out_len: out_len },
         false -> {
@@ -257,8 +253,7 @@ machine count_matching_fixed_inputs_loop(
     first_view: u64
 ) -> FixedInputLookup
     requires len <= inputs.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true ->
             FixedInputLookup {
@@ -313,8 +308,7 @@ machine catalog_contains_key_loop(
     key: u64
 ) -> bool
     requires idx <= catalog_keys.length
-    terminates by catalog_keys.length - idx
-{
+    terminates by catalog_keys.length - idx {
     match idx >= catalog_keys.length {
         true -> false,
         false ->
@@ -331,8 +325,7 @@ machine validate_keys_loop(
     catalog_keys: @[u64]
 ) -> bool
     requires idx <= required_keys.length
-    terminates by required_keys.length - idx
-{
+    terminates by required_keys.length - idx {
     match idx >= required_keys.length {
         true -> true,
         false ->
@@ -357,8 +350,7 @@ machine bind_operands_loop(
     out: @mutable [BoundOperandRow]
 )
     requires specs.length == regs.length && specs.length <= out.length && idx <= specs.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     match idx >= specs.length {
         true -> {},
         false -> {

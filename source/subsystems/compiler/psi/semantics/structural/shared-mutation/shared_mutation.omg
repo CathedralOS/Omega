@@ -108,8 +108,7 @@ machine clear_mutation_marks(
 )
     requires mark_cursor <= types_len
     requires types_len <= state_marks.length
-    terminates by types_len - mark_cursor
-{
+    terminates by types_len - mark_cursor {
     transition mark_cursor == types_len {
         true -> {},
         false -> {
@@ -127,8 +126,7 @@ machine find_first_type_step(
 ) -> u64
     requires type_cursor <= types_len
     requires types_len <= types.length
-    terminates by types_len - type_cursor
-{
+    terminates by types_len - type_cursor {
     transition type_cursor == types_len {
         true -> types_len,
         false -> {
@@ -172,8 +170,7 @@ machine push_composite_frame(
     frames: @mutable [MutFrame],
     stack_depth: u64
 ) -> PushFrameOutcome
-    requires stack_depth < frames.length
-{
+    requires stack_depth < frames.length {
     transition type_row.shape == SM_SHAPE_REF_SHARED || type_row.shape == SM_SHAPE_ELEMENT_VIEW {
         true -> {
             frames[stack_depth] = MutFrame {
@@ -262,8 +259,7 @@ machine mut_dfs_step(
     requires return_phase <= 1u64
     requires remaining_edges <= MAX_UNBOUNDED_MUT_EDGES
     requires remaining_pushes <= MAX_UNBOUNDED_MUT_PUSHES
-    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase
-{
+    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase {
     transition stack_depth == 0u64 {
         true -> child_result,
         false -> {
@@ -669,8 +665,7 @@ public machine shared_mutation_for_type_with_scratch(
     frames: @mutable [MutFrame],
     state_marks: @mutable [u8]
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     let root_position: u64 = find_first_type_step(types, 0u64, types_len, root_type_id);
     transition root_position < types_len {
         false -> MUT_UNBOUNDED,
@@ -714,8 +709,7 @@ public machine shared_mutation_for_field_with_scratch(
     frames: @mutable [MutFrame],
     state_marks: @mutable [u8]
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     transition field.is_erased || field.kind == SM_FIELD_SCALAR || field.kind == SM_FIELD_BYTE_SHARED {
         true -> MUT_NONE,
         false -> {
@@ -739,8 +733,7 @@ public machine shared_mutation_for_type(
     fields: @[SharedMutFieldRow],
     root_type_id: u32
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     mutable frames: [MutFrame; 32];
     mutable state_marks: [u8; 128];
     shared_mutation_for_type_with_scratch(types, types_len, fields, root_type_id, @mutable frames[..], @mutable state_marks[..])
@@ -753,8 +746,7 @@ public machine shared_mutation_for_field(
     fields: @[SharedMutFieldRow],
     field: SharedMutFieldRow
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     mutable frames: [MutFrame; 32];
     mutable state_marks: [u8; 128];
     shared_mutation_for_field_with_scratch(types, types_len, fields, field, @mutable frames[..], @mutable state_marks[..])

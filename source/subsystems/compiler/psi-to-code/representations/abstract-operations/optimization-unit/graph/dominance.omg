@@ -46,8 +46,7 @@ machine find_block_pos_span(
     requires count <=
     blocks.length && lo <= count && span <= count - lo
     ensures !result.found || result.position < count
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> DomLookup { found: false, position: 0u64 },
         _ -> {
@@ -79,8 +78,7 @@ machine find_block_pos(
 ) -> DomLookup
     requires count <=
     blocks.length
-    ensures !result.found || result.position < count
-{
+    ensures !result.found || result.position < count {
     match count == 0u64 {
         true -> DomLookup { found: false, position: 0u64 },
         _ ->
@@ -103,8 +101,7 @@ machine check_blocks_sorted_loop(
     blocks.length > 1u64 && i <=
     blocks.length - 1u64
     terminates by
-    blocks.length - 1u64 - i
-{
+    blocks.length - 1u64 - i {
     transition i < blocks.length - 1u64 {
         true ->
             match blocks[i] >= blocks[i + 1u64] {
@@ -130,8 +127,7 @@ machine check_csr_offsets(
     i: u64
 ) -> bool
     requires block_count <= MAX_DOM_BLOCKS && offsets.length == block_count + 1u64 && i <= block_count
-    terminates by block_count - i
-{
+    terminates by block_count - i {
     transition i < block_count {
         true ->
             match offsets[i] > offsets[i + 1u64] {
@@ -149,8 +145,7 @@ machine check_csr_edges(
     e: u64
 ) -> bool
     requires total <= edges.length && e <= total
-    terminates by total - e
-{
+    terminates by total - e {
     transition e < total {
         true ->
             match edges[e] >= block_count {
@@ -166,8 +161,7 @@ machine validate_csr(
     offsets: @[u64],
     edges: @[u64]
 ) -> bool
-    requires block_count <= MAX_DOM_BLOCKS
-{
+    requires block_count <= MAX_DOM_BLOCKS {
     match offsets.length == block_count + 1u64 {
         true ->
             match offsets[0u64] == 0u64 && check_csr_offsets(block_count, offsets, 0u64) {
@@ -190,8 +184,7 @@ machine zero_out_offsets(
     limit: u64
 )
     requires limit <= MAX_DOM_BLOCKS + 1u64 && i <= limit
-    terminates by limit - i
-{
+    terminates by limit - i {
     transition i < limit {
         true -> {
             scratch.out_offsets[i] = 0u64;
@@ -209,8 +202,7 @@ machine count_pred_edges(
     scratch: @mutable DomScratch
 )
     requires block_count <= MAX_DOM_BLOCKS && e <= end && end <= inc_sources.length
-    terminates by end - e
-{
+    terminates by end - e {
     transition e < end {
         true -> {
             let pred: u64 = inc_sources[e];
@@ -240,8 +232,7 @@ machine count_all_degrees(
     scratch: @mutable DomScratch
 )
     requires block_count <= MAX_DOM_BLOCKS && inc_offsets.length == block_count + 1u64 && target <= block_count
-    terminates by block_count - target
-{
+    terminates by block_count - target {
     transition target < block_count {
         true -> {
             let start: u64 = inc_offsets[target];
@@ -265,8 +256,7 @@ machine prefix_sum_offsets(
     scratch: @mutable DomScratch
 )
     requires block_count <= MAX_DOM_BLOCKS && b <= block_count && acc <= MAX_DOM_EDGES
-    terminates by block_count - b
-{
+    terminates by block_count - b {
     transition b < block_count {
         true -> {
             let deg: u64 = scratch.out_offsets[b + 1u64];
@@ -293,8 +283,7 @@ machine scatter_pred_edges(
     scratch: @mutable DomScratch
 )
     requires block_count <= MAX_DOM_BLOCKS && e <= end && end <= inc_sources.length
-    terminates by end - e
-{
+    terminates by end - e {
     transition e < end {
         true -> {
             let pred: u64 = inc_sources[e];
@@ -325,8 +314,7 @@ machine scatter_all_targets(
     scratch: @mutable DomScratch
 )
     requires block_count <= MAX_DOM_BLOCKS && inc_offsets.length == block_count + 1u64 && target <= block_count
-    terminates by block_count - target
-{
+    terminates by block_count - target {
     transition target < block_count {
         true -> {
             let start: u64 = inc_offsets[target];
@@ -352,8 +340,7 @@ machine dfs_step_loop(
 ) -> u64
     requires block_count <= MAX_DOM_BLOCKS && sp <= MAX_DOM_BLOCKS && finished <= block_count
     ensures result <= block_count
-    terminates by rem
-{
+    terminates by rem {
     transition sp > 0u64 && rem > 0u64 {
         true -> {
             let top: u64 = sp - 1u64;
@@ -402,8 +389,7 @@ machine dfs_from_root(
     finished: u64
 ) -> u64
     requires root < block_count && block_count <= MAX_DOM_BLOCKS && finished <= block_count
-    ensures result <= block_count
-{
+    ensures result <= block_count {
     match scratch.seen[root] {
         true -> finished,
         _ -> {
@@ -421,8 +407,7 @@ machine init_rpo_arrays(
     scratch: @mutable DomScratch
 )
     requires block_count <= MAX_DOM_BLOCKS && i <= block_count
-    terminates by block_count - i
-{
+    terminates by block_count - i {
     transition i < block_count {
         true -> {
             scratch.seen[i] = false;
@@ -441,8 +426,7 @@ machine dfs_all_roots(
 ) -> u64
     requires block_count <= MAX_DOM_BLOCKS && root <= block_count && finished <= block_count
     ensures result <= block_count
-    terminates by block_count - root
-{
+    terminates by block_count - root {
     transition root < block_count {
         true -> {
             let next_fin: u64 = dfs_from_root(root, block_count, scratch, finished);
@@ -458,8 +442,7 @@ machine reverse_order_loop(
     right: u64
 )
     requires left <= right && right < MAX_DOM_BLOCKS
-    terminates by right - left
-{
+    terminates by right - left {
     transition left < right {
         true -> {
             let tmp: u64 = scratch.order[left];
@@ -477,8 +460,7 @@ machine reverse_order_loop(
 machine word_bit(
     bit_in_word: u64
 ) -> u64
-    requires bit_in_word < 64u64
-{
+    requires bit_in_word < 64u64 {
     1u64 << bit_in_word
 }
 
@@ -490,8 +472,7 @@ machine copy_blocks_loop(
 )
     requires n <= MAX_DOM_BLOCKS && n ==
     blocks.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             out.blocks[i] = blocks[i];
@@ -509,8 +490,7 @@ machine init_row_words(
     out: @mutable DominatorSets
 )
     requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
-    terminates by wc - w
-{
+    terminates by wc - w {
     transition w < wc {
         true -> {
             match base < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - base {
@@ -537,8 +517,7 @@ machine init_all_rows(
     out: @mutable DominatorSets
 )
     requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && row_i <= n
-    terminates by n - row_i
-{
+    terminates by n - row_i {
     transition row_i < n {
         true -> {
             init_row_words(row_i * wc, wc, 0u64, last_mask, out);
@@ -556,8 +535,7 @@ machine zero_entry_row(
     out: @mutable DominatorSets
 )
     requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
-    terminates by wc - w
-{
+    terminates by wc - w {
     transition w < wc {
         true -> {
             match ebase < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - ebase {
@@ -580,8 +558,7 @@ machine copy_row_to_next(
     scratch: @mutable DomScratch
 )
     requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
-    terminates by wc - w
-{
+    terminates by wc - w {
     transition w < wc {
         true -> {
             scratch.next_row[w] = match fbase < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - fbase {
@@ -602,8 +579,7 @@ machine intersect_row_into_next(
     scratch: @mutable DomScratch
 )
     requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
-    terminates by wc - w
-{
+    terminates by wc - w {
     transition w < wc {
         true -> {
             let pword: u64 = match pbase < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - pbase {
@@ -627,8 +603,7 @@ machine intersect_preds_loop(
     scratch: @mutable DomScratch
 )
     requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && pe <= p_end && p_end <= inc_sources.length
-    terminates by p_end - pe
-{
+    terminates by p_end - pe {
     transition pe < p_end {
         true -> {
             let pred: u64 = inc_sources[pe];
@@ -653,8 +628,7 @@ machine commit_next_row(
     out: @mutable DominatorSets
 ) -> bool
     requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
-    terminates by wc - w
-{
+    terminates by wc - w {
     transition w < wc {
         true -> {
             let did_change: bool = match pos_base < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - pos_base {
@@ -683,8 +657,7 @@ machine mark_succs_dirty(
 ) -> u64
     requires n <= MAX_DOM_BLOCKS && se <= s_end && s_end <= MAX_DOM_EDGES && pending <= MAX_DOM_BLOCKS
     ensures result <= MAX_DOM_BLOCKS
-    terminates by s_end - se
-{
+    terminates by s_end - se {
     transition se < s_end {
         true -> {
             let succ: u64 = scratch.out_targets[se];
@@ -713,8 +686,7 @@ machine compute_pred_intersection(
     out: @DominatorSets,
     scratch: @mutable DomScratch
 )
-    requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && p_start < p_end && p_end <= inc_sources.length && p_end <= MAX_DOM_EDGES
-{
+    requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && p_start < p_end && p_end <= inc_sources.length && p_end <= MAX_DOM_EDGES {
     let first_pred: u64 = inc_sources[p_start];
     match first_pred < n {
         true -> {
@@ -740,8 +712,7 @@ machine sweep_order_loop(
 ) -> u64
     requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && inc_offsets.length == n + 1u64 && ord_i <= n && pending <= MAX_DOM_BLOCKS
     ensures result <= MAX_DOM_BLOCKS
-    terminates by n - ord_i
-{
+    terminates by n - ord_i {
     transition ord_i < n {
         true -> {
             let pos: u64 = scratch.order[ord_i];
@@ -810,8 +781,7 @@ machine fixed_point_loop(
     out: @mutable DominatorSets
 )
     requires n <= MAX_DOM_BLOCKS && wc >= 1u64 && wc <= MAX_DOM_WORDS && inc_offsets.length == n + 1u64 && pending <= MAX_DOM_BLOCKS
-    terminates by rem
-{
+    terminates by rem {
     transition pending > 0u64 && rem > 0u64 {
         true -> {
             let next_pending: u64 = sweep_order_loop(n, wc, inc_offsets, inc_sources, 0u64, pending, scratch, out);
@@ -1122,8 +1092,7 @@ public machine dom_solve_slices(
         i: u64
     ) -> bool
         requires n <= 1000000u64 && n + 1u64 <= offsets.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match offsets[i] > offsets[i + 1u64] {
@@ -1141,8 +1110,7 @@ public machine dom_solve_slices(
         e: u64
     ) -> bool
         requires total <= edges.length && e <= total
-        terminates by total - e
-    {
+        terminates by total - e {
         transition e < total {
             true ->
                 match (edges[e] as u64) >= n {
@@ -1159,8 +1127,7 @@ public machine dom_solve_slices(
         i: u64
     )
         requires limit <= buf.length && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true -> {
                 buf[i] = 0u32;
@@ -1178,8 +1145,7 @@ public machine dom_solve_slices(
         e: u64
     )
         requires n <= 1000000u64 && n + 1u64 <= out_offsets.length && total <= inc_sources.length && e <= total
-        terminates by total - e
-    {
+        terminates by total - e {
         transition e < total {
             true -> {
                 let pred: u64 = inc_sources[e] as u64;
@@ -1217,8 +1183,7 @@ public machine dom_solve_slices(
     )
         requires n <= 1000000u64 && total_edges <= 1000000u64
         requires n + 1u64 <= out_offsets.length && n <= out_cursor.length && b <= n && acc <= total_edges
-        terminates by n - b
-    {
+        terminates by n - b {
         transition b < n {
             true -> {
                 let deg: u64 = out_offsets[b + 1u64] as u64;
@@ -1247,8 +1212,7 @@ public machine dom_solve_slices(
         out_targets: @mutable [u32]
     )
         requires n <= out_cursor.length && e <= end && end <= inc_sources.length
-        terminates by end - e
-    {
+        terminates by end - e {
         transition e < end {
             true -> {
                 let pred: u64 = inc_sources[e] as u64;
@@ -1280,8 +1244,7 @@ public machine dom_solve_slices(
         target: u64
     )
         requires n <= 1000000u64 && n + 1u64 <= inc_offsets.length && n <= out_cursor.length && target <= n
-        terminates by n - target
-    {
+        terminates by n - target {
         transition target < n {
             true -> {
                 let start: u64 = inc_offsets[target] as u64;
@@ -1305,8 +1268,7 @@ public machine dom_solve_slices(
         i: u64
     )
         requires n <= 1000000u64 && n <= seen.length && n <= order.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 seen[i] = false;
@@ -1333,8 +1295,7 @@ public machine dom_solve_slices(
         requires n <= seen.length && n <= order.length && n <= stack_node.length && n <= stack_edge.length
         requires sp <= n && finished <= n
         ensures result <= n
-        terminates by rem
-    {
+        terminates by rem {
         transition sp > 0u64 && rem > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
@@ -1391,8 +1352,7 @@ public machine dom_solve_slices(
         requires root < n && n <= 1000000u64 && n + 1u64 <= out_offsets.length
         requires n <= seen.length && n <= order.length && n <= stack_node.length && n <= stack_edge.length
         requires finished <= n
-        ensures result <= n
-    {
+        ensures result <= n {
         match seen[root] {
             true -> finished,
             _ -> {
@@ -1420,8 +1380,7 @@ public machine dom_solve_slices(
         requires n <= seen.length && n <= order.length && n <= stack_node.length && n <= stack_edge.length
         requires finished <= n
         ensures result <= n
-        terminates by n - root
-    {
+        terminates by n - root {
         transition root < n {
             true -> {
                 let next_fin: u64 = dfs_root_u32(root, n, out_offsets, out_targets, seen, order, stack_node, stack_edge, finished, budget);
@@ -1437,8 +1396,7 @@ public machine dom_solve_slices(
         right: u64
     )
         requires left <= right && right < order.length
-        terminates by right - left
-    {
+        terminates by right - left {
         transition left < right {
             true -> {
                 let tmp: u32 = order[left];
@@ -1461,8 +1419,7 @@ public machine dom_solve_slices(
         w: u64
     )
         requires wc >= 1u64 && w <= wc && base <= rows.length && wc <= rows.length - base
-        terminates by wc - w
-    {
+        terminates by wc - w {
         transition w < wc {
             true -> {
                 rows[base + w] = match w + 1u64 == wc {
@@ -1484,8 +1441,7 @@ public machine dom_solve_slices(
         row_i: u64
     )
         requires n <= 1000000u64 && wc >= 1u64 && wc <= 15626u64 && n <= dirty.length && n * wc <= rows.length && row_i <= n
-        terminates by n - row_i
-    {
+        terminates by n - row_i {
         transition row_i < n {
             true -> {
                 let base: u64 = row_i * wc;
@@ -1509,8 +1465,7 @@ public machine dom_solve_slices(
         w: u64
     )
         requires w <= wc && base <= rows.length && wc <= rows.length - base
-        terminates by wc - w
-    {
+        terminates by wc - w {
         transition w < wc {
             true -> {
                 rows[base + w] = 0u64;
@@ -1530,8 +1485,7 @@ public machine dom_solve_slices(
     ) -> u64
         requires n <= 1000000u64 && n <= dirty.length && e <= end && end <= out_targets.length && pending <= n
         ensures result <= n
-        terminates by end - e
-    {
+        terminates by end - e {
         transition e < end {
             true -> {
                 let succ: u64 = out_targets[e] as u64;
@@ -1557,8 +1511,7 @@ public machine dom_solve_slices(
         acc: u64
     ) -> u64
         requires e <= end && end <= inc_sources.length
-        terminates by end - e
-    {
+        terminates by end - e {
         transition e < end {
             true -> {
                 let pred: u64 = inc_sources[e] as u64;
@@ -1587,8 +1540,7 @@ public machine dom_solve_slices(
         requires n <= 64u64 && n + 1u64 <= inc_offsets.length && n + 1u64 <= out_offsets.length
         requires n <= order.length && n <= dirty.length && n <= rows.length && ord_i <= n && pending <= n
         ensures result <= n
-        terminates by n - ord_i
-    {
+        terminates by n - ord_i {
         transition ord_i < n {
             true -> {
                 let pos: u64 = order[ord_i] as u64;
@@ -1663,8 +1615,7 @@ public machine dom_solve_slices(
     )
         requires n <= 64u64 && n + 1u64 <= inc_offsets.length && n + 1u64 <= out_offsets.length
         requires n <= order.length && n <= dirty.length && n <= rows.length && pending <= n
-        terminates by rem
-    {
+        terminates by rem {
         transition pending > 0u64 && rem > 0u64 {
             true -> {
                 let next_p: u64 = sweep_single_word_u32(n, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, rows, 0u64, pending);
@@ -1683,8 +1634,7 @@ public machine dom_solve_slices(
         w: u64
     )
         requires w <= wc && wc <= next_row.length && src_base <= rows.length && wc <= rows.length - src_base
-        terminates by wc - w
-    {
+        terminates by wc - w {
         transition w < wc {
             true -> {
                 next_row[w] = rows[src_base + w];
@@ -1702,8 +1652,7 @@ public machine dom_solve_slices(
         w: u64
     )
         requires w <= wc && wc <= next_row.length && src_base <= rows.length && wc <= rows.length - src_base
-        terminates by wc - w
-    {
+        terminates by wc - w {
         transition w < wc {
             true -> {
                 next_row[w] = next_row[w] & rows[src_base + w];
@@ -1719,8 +1668,7 @@ public machine dom_solve_slices(
         w: u64
     )
         requires w <= wc && wc <= next_row.length
-        terminates by wc - w
-    {
+        terminates by wc - w {
         transition w < wc {
             true -> {
                 next_row[w] = 0u64;
@@ -1741,8 +1689,7 @@ public machine dom_solve_slices(
     )
         requires n <= 1000000u64 && wc >= 1u64 && wc <= 15626u64 && wc <= next_row.length && n * wc <= rows.length
         requires e <= end && end <= inc_sources.length
-        terminates by end - e
-    {
+        terminates by end - e {
         transition e < end {
             true -> {
                 let pred: u64 = inc_sources[e] as u64;
@@ -1773,8 +1720,7 @@ public machine dom_solve_slices(
         changed: bool
     ) -> bool
         requires w <= wc && wc <= next_row.length && dst_base <= rows.length && wc <= rows.length - dst_base
-        terminates by wc - w
-    {
+        terminates by wc - w {
         transition w < wc {
             true -> {
                 let nv: u64 = next_row[w];
@@ -1809,8 +1755,7 @@ public machine dom_solve_slices(
         requires n + 1u64 <= inc_offsets.length && n + 1u64 <= out_offsets.length
         requires n <= order.length && n <= dirty.length && ord_i <= n && pending <= n
         ensures result <= n
-        terminates by n - ord_i
-    {
+        terminates by n - ord_i {
         transition ord_i < n {
             true -> {
                 let pos: u64 = order[ord_i] as u64;
@@ -1915,8 +1860,7 @@ public machine dom_solve_slices(
         requires n <= 1000000u64 && wc >= 1u64 && wc <= 15626u64 && n * wc <= rows.length && wc <= next_row.length
         requires n + 1u64 <= inc_offsets.length && n + 1u64 <= out_offsets.length
         requires n <= order.length && n <= dirty.length && pending <= n
-        terminates by rem
-    {
+        terminates by rem {
         transition pending > 0u64 && rem > 0u64 {
             true -> {
                 let next_p: u64 = sweep_multi_word_u32(n, wc, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, next_row, rows, 0u64, pending);

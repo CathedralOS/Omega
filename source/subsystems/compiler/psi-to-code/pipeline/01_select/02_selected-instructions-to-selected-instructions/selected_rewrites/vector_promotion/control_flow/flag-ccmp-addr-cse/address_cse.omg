@@ -42,8 +42,7 @@ machine zero_stamps(
     pos: u64
 )
     requires pos <= stamps.length
-    terminates by stamps.length - pos
-{
+    terminates by stamps.length - pos {
     transition pos < stamps.length {
         true -> {
             stamps[pos] = 0u32;
@@ -61,8 +60,7 @@ public machine split_aarch64_large_offsets_in_block(
     cand_slots: @mutable [u32],
     cands: @mutable [SplitCandidateMeta]
 ) -> SplitSummary
-    requires cand_stamps.length == cand_slots.length
-{
+    requires cand_stamps.length == cand_slots.length {
     zero_stamps(cand_stamps, 0u64);
     let cand_count: u64 = collect_candidates(@insts[..], cand_stamps, cand_slots, cands, 1u32);
     match cand_count == 0u64 {
@@ -82,8 +80,7 @@ machine collect_candidates(
     gen: u32
 ) -> u64
     requires cand_stamps.length == cand_slots.length
-    ensures result <= cands.length
-{
+    ensures result <= cands.length {
     walk(insts, cand_stamps, cand_slots, cands, gen, 0u64, 0u64)
 
     machine walk(
@@ -99,8 +96,7 @@ machine collect_candidates(
         requires pos <= insts.length
         requires count <= cands.length
         ensures result <= cands.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             true -> {
                 let row: AddrInstRow = insts[pos];
@@ -138,8 +134,7 @@ machine verify_uses(
     cands: @mutable [SplitCandidateMeta],
     gen: u32
 )
-    requires cand_stamps.length == cand_slots.length
-{
+    requires cand_stamps.length == cand_slots.length {
     walk(insts, cand_stamps, cand_slots, cands, gen, 0u64)
 
     machine walk(
@@ -152,8 +147,7 @@ machine verify_uses(
     )
         requires cand_stamps.length == cand_slots.length
         requires pos <= insts.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             true -> {
                 let row: AddrInstRow = insts[pos];
@@ -238,8 +232,7 @@ machine apply_splits(
     gen: u32
 ) -> SplitSummary
     requires cand_stamps.length == cand_slots.length
-    requires cand_count <= cands.length
-{
+    requires cand_count <= cands.length {
     let split_defs: u32 = rewrite_defs(insts, cands, cand_count);
     let updated_users: u32 = rewrite_users(insts, cand_stamps, cand_slots, cands, gen);
     SplitSummary { split_defs: split_defs, updated_users: updated_users }
@@ -250,8 +243,7 @@ machine rewrite_defs(
     cands: @[SplitCandidateMeta],
     cand_count: u64
 ) -> u32
-    requires cand_count <= cands.length
-{
+    requires cand_count <= cands.length {
     walk(insts, cands, cand_count, 0u64, 0u32)
 
     machine walk(
@@ -263,8 +255,7 @@ machine rewrite_defs(
     ) -> u32
         requires cand_count <= cands.length
         requires pos <= cand_count
-        terminates by cand_count - pos
-    {
+        terminates by cand_count - pos {
         transition pos < cand_count {
             true -> {
                 let meta: SplitCandidateMeta = cands[pos];
@@ -307,8 +298,7 @@ machine rewrite_users(
     cands: @[SplitCandidateMeta],
     gen: u32
 ) -> u32
-    requires cand_stamps.length == cand_slots.length
-{
+    requires cand_stamps.length == cand_slots.length {
     walk(insts, cand_stamps, cand_slots, cands, gen, 0u64, 0u32)
 
     machine walk(
@@ -322,8 +312,7 @@ machine rewrite_users(
     ) -> u32
         requires cand_stamps.length == cand_slots.length
         requires pos <= insts.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             true -> {
                 let row: AddrInstRow = insts[pos];
@@ -399,8 +388,7 @@ machine find_seen_match(
     vreg_class: u16,
     scalar_type: u16
 ) -> u64
-    requires seen_len <= seen.length
-{
+    requires seen_len <= seen.length {
     walk(seen, seen_len, kind, base, byte_offset, imm_value, vreg_class, scalar_type, 0u64)
 
     machine walk(
@@ -416,8 +404,7 @@ machine find_seen_match(
     ) -> u64
         requires seen_len <= seen.length
         requires pos <= seen_len
-        terminates by seen_len - pos
-    {
+        terminates by seen_len - pos {
         transition pos < seen_len {
             true -> {
                 let e: PureSeenEntry = seen[pos];
@@ -441,8 +428,7 @@ public machine cse_same_block_pure_defs(
     repl_stamps: @mutable [u32],
     repl_vals: @mutable [u32]
 ) -> CseSummary
-    requires repl_stamps.length == repl_vals.length
-{
+    requires repl_stamps.length == repl_vals.length {
     zero_stamps(repl_stamps, 0u64);
     let eliminated: u32 = collect_cse(insts, seen, repl_stamps, repl_vals, 1u32);
     match eliminated == 0u32 {
@@ -461,8 +447,7 @@ machine collect_cse(
     repl_vals: @mutable [u32],
     gen: u32
 ) -> u32
-    requires repl_stamps.length == repl_vals.length
-{
+    requires repl_stamps.length == repl_vals.length {
     walk(insts, seen, repl_stamps, repl_vals, gen, 0u64, 0u64, 0u32)
 
     machine walk(
@@ -478,8 +463,7 @@ machine collect_cse(
         requires repl_stamps.length == repl_vals.length
         requires pos <= insts.length
         requires seen_len <= seen.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             true -> {
                 let row: AddrInstRow = insts[pos];
@@ -595,8 +579,7 @@ machine rewrite_cse_uses(
     repl_vals: @[u32],
     gen: u32
 ) -> u32
-    requires repl_stamps.length == repl_vals.length
-{
+    requires repl_stamps.length == repl_vals.length {
     walk(insts, repl_stamps, repl_vals, gen, 0u64, 0u32)
 
     machine walk(
@@ -609,8 +592,7 @@ machine rewrite_cse_uses(
     ) -> u32
         requires repl_stamps.length == repl_vals.length
         requires pos <= insts.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             true -> {
                 let row: AddrInstRow = insts[pos];
@@ -699,8 +681,7 @@ public machine collect_address_cse_vreg_def_counts(
     def_counts: @mutable [u32],
     has_block_entry_def: @mutable [bool]
 )
-    requires def_counts.length == has_block_entry_def.length
-{
+    requires def_counts.length == has_block_entry_def.length {
     zero_def_scratch(def_counts, has_block_entry_def, 0u64);
     count_entries(vregs, def_counts, 0u64);
     count_inst_defs(inst_def_vregs, def_counts, 0u64);
@@ -712,8 +693,7 @@ public machine collect_address_cse_vreg_def_counts(
         pos: u64
     )
         requires counts.length == entry_flags.length && pos <= counts.length
-        terminates by counts.length - pos
-    {
+        terminates by counts.length - pos {
         transition pos < counts.length {
             false -> {},
             true -> {
@@ -743,8 +723,7 @@ public machine collect_address_cse_vreg_def_counts(
         pos: u64
     )
         requires pos <= metas.length
-        terminates by metas.length - pos
-    {
+        terminates by metas.length - pos {
         transition pos < metas.length {
             false -> {},
             true -> {
@@ -764,8 +743,7 @@ public machine collect_address_cse_vreg_def_counts(
         pos: u64
     )
         requires pos <= defs.length
-        terminates by defs.length - pos
-    {
+        terminates by defs.length - pos {
         transition pos < defs.length {
             false -> {},
             true -> {
@@ -782,8 +760,7 @@ public machine collect_address_cse_vreg_def_counts(
         pos: u64
     )
         requires counts.length == entry_flags.length && pos <= edges.length
-        terminates by edges.length - pos
-    {
+        terminates by edges.length - pos {
         transition pos < edges.length {
             false -> {},
             true -> {
@@ -821,8 +798,7 @@ public machine mark_address_cse_edge_uses(
         pos: u64
     )
         requires pos <= edges.length
-        terminates by edges.length - pos
-    {
+        terminates by edges.length - pos {
         transition pos < edges.length {
             false -> {},
             true -> {

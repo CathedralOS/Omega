@@ -73,8 +73,7 @@ machine has_dup_source_body_inner_iter(
     idx: u64
 ) -> bool
     requires idx <= bodies.length
-    terminates by bodies.length - idx
-{
+    terminates by bodies.length - idx {
     transition (idx >= bodies.length) {
         true -> false,
         false -> {
@@ -91,8 +90,7 @@ machine has_dup_source_body_iter(
     idx: u64
 ) -> bool
     requires idx <= bodies.length
-    terminates by bodies.length - idx
-{
+    terminates by bodies.length - idx {
     transition (idx >= bodies.length) {
         true -> false,
         false -> {
@@ -120,8 +118,7 @@ machine has_dup_helper_inner_iter(
     idx: u64
 ) -> bool
     requires idx <= helpers.length
-    terminates by helpers.length - idx
-{
+    terminates by helpers.length - idx {
     transition (idx >= helpers.length) {
         true -> false,
         false -> {
@@ -141,8 +138,7 @@ machine has_dup_helper_iter(
     idx: u64
 ) -> bool
     requires idx <= helpers.length
-    terminates by helpers.length - idx
-{
+    terminates by helpers.length - idx {
     transition (idx >= helpers.length) {
         true -> false,
         false -> {
@@ -168,8 +164,7 @@ machine find_source_body_bsearch(
     span: u64
 ) -> u64
     requires low <= bodies.length && span <= bodies.length - low
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> 18446744073709551615u64,
         false -> {
@@ -201,8 +196,7 @@ machine find_source_body_iter(
     idx: u64
 ) -> u64
     requires idx <= bodies.length
-    terminates by bodies.length - idx
-{
+    terminates by bodies.length - idx {
     transition (idx >= bodies.length) {
         true -> 18446744073709551615u64,
         false -> {
@@ -222,8 +216,7 @@ machine find_scoped_helper_iter(
     idx: u64
 ) -> u64
     requires idx <= helpers.length
-    terminates by helpers.length - idx
-{
+    terminates by helpers.length - idx {
     transition (idx >= helpers.length) {
         true -> 18446744073709551615u64,
         false -> {
@@ -243,8 +236,7 @@ machine contains_machine_iter(
     idx: u64
 ) -> bool
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition (idx >= machines.length) {
         true -> false,
         false -> {
@@ -272,8 +264,7 @@ machine find_call_by_owner_iter(
     first_idx: u64
 ) -> MatchCallOutcome
     requires start <= calls.length && len <= calls.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     transition (off >= len) {
         true -> MatchCallOutcome { found_count: found_count, first_idx: first_idx },
         false -> {
@@ -310,8 +301,7 @@ machine check_obligations_iter(
         && ob_off <= ob_len
         && c_start <= calls.length
         && c_len <= calls.length - c_start
-    terminates by ob_len - ob_off
-{
+    terminates by ob_len - ob_off {
     transition (ob_off >= ob_len) {
         true -> RAM_OK,
         false -> {
@@ -451,8 +441,7 @@ machine check_selected_functions_iter(
     idx: u64
 ) -> u32
     requires idx <= selected_fns.length
-    terminates by selected_fns.length - idx
-{
+    terminates by selected_fns.length - idx {
     transition (idx >= selected_fns.length) {
         true -> RAM_OK,
         false -> {
@@ -534,8 +523,7 @@ machine is_source_bodies_strictly_ascending(
     body_index: u64
 ) -> bool
     requires bodies.length >= 1u64 && body_index >= 1u64 && body_index <= bodies.length
-    terminates by bodies.length - body_index
-{
+    terminates by bodies.length - body_index {
     transition (body_index < bodies.length) {
         true -> {
             transition (bodies[body_index - 1u64].machine_id < bodies[body_index].machine_id) {
@@ -556,8 +544,7 @@ machine is_scoped_helpers_strictly_ascending(
     prev_op: u32
 ) -> bool
     requires helper_index <= helpers.length
-    terminates by helpers.length - helper_index
-{
+    terminates by helpers.length - helper_index {
     transition (helper_index < helpers.length) {
         true -> {
             let helper: CheckedHelperRecord = helpers[helper_index];

@@ -10,8 +10,7 @@ public data IsolatedExecutionTestFn = machine() crashes? Trap reaches none;
 
 public machine run_isolated_execution_test<const Test: IsolatedExecutionTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -40,8 +38,7 @@ machine require_true(
 public machine test_captured_process_grant_and_linux_syscalls()
     satisfies IsolatedExecutionTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_X64, 0, 0);
     require_true(base.classes_mask == |ie|::CLASS_CAPTURED_BASE);
 
@@ -98,8 +95,7 @@ public machine test_captured_process_grant_and_linux_syscalls()
 public machine test_scoped_foreign_imports_and_refusals()
     satisfies IsolatedExecutionTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Sorted by (locator_digest, target): (100, WASM32_WASI), (200, WASM32_WASI), (300, WINDOWS_X64).
     mutable table: [|ie|::ScopedImportEntry; 16];
     table[0] = |ie|::ScopedImportEntry {
@@ -218,8 +214,7 @@ machine fill_unbounded_imports(
     index: u64
 )
     requires index <= 32 && table.length >= 32
-    terminates by 32 - index
-{
+    terminates by 32 - index {
     transition index < 32 {
         true -> {
             let needs_fs: u64 = match index == 31u64 {
@@ -247,8 +242,7 @@ machine fill_unbounded_leaves(
     index: u64
 )
     requires index <= 32 && leaves.length >= 32
-    terminates by 32 - index
-{
+    terminates by 32 - index {
     transition index < 32 {
         true -> {
             let mask: u64 = match index == 31u64 {
@@ -273,8 +267,7 @@ machine fill_unbounded_leaves(
 public machine test_unbounded_isolated_execution_slices()
     satisfies IsolatedExecutionTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable table: [|ie|::ScopedImportEntry; 32];
     mutable leaves: [|ie|::ClosureLeaf; 32];
     fill_unbounded_imports(@mutable table[..], 0u64);
@@ -309,8 +302,7 @@ machine fill_reverse_imports_48(
     index: u64
 )
     requires index <= 48 && src.length >= 48
-    terminates by 48 - index
-{
+    terminates by 48 - index {
     transition index < 48 {
         true -> {
             // Mix targets (WASM32_WASI, WINDOWS_X64, WINDOWS_ARM64) in reverse locator order.
@@ -339,8 +331,7 @@ machine fill_reverse_imports_48(
 public machine test_full_linux_private_syscalls_and_unsorted_import_prep()
     satisfies IsolatedExecutionTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Verify all Linux private filesystem syscall classes on x86_64 and arm64.
     let q_dup_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_DUP);
     require_true(q_dup_x64.found == 1u64 && q_dup_x64.classes_mask == |ie|::CLASS_NONE);

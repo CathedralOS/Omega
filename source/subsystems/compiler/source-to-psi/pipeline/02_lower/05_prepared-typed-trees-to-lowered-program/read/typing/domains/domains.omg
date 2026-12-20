@@ -110,8 +110,7 @@ public machine domain_set_contains_slice(
         domain_index: u64
     ) -> bool
         requires domain_count <= domains.length && domain_index <= domain_count
-        terminates by domain_count - domain_index
-    {
+        terminates by domain_count - domain_index {
         transition domain_index < domain_count {
             false -> false,
             true ->
@@ -218,8 +217,7 @@ public machine add_refinement_chain_into(
         remaining_steps: u64
     ) -> DomainSliceResult
         requires domain_count <= domains.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match remaining_steps == 0u64 {
             true -> DomainSliceResult { status: STATUS_UNSUPPORTED, count: domain_count },
             false ->
@@ -292,8 +290,7 @@ public machine check_scalar_domain_cast_slice(
     ) -> u64
         requires domain_index <= after_ids.length
         requires after_ids.length == after_is_policy.length
-        terminates by after_ids.length - domain_index
-    {
+        terminates by after_ids.length - domain_index {
         match domain_index >= after_ids.length {
             true -> STATUS_OK,
             false ->

@@ -47,8 +47,7 @@ machine claims_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     transition idx < claims.length {
         true -> {
             let ok: bool = match idx == 0u64 {
@@ -69,8 +68,7 @@ machine receipts_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= receipts.length
-    terminates by receipts.length - idx
-{
+    terminates by receipts.length - idx {
     transition idx < receipts.length {
         true -> {
             let ok: bool = match idx == 0u64 {
@@ -92,8 +90,7 @@ machine claims_equal_entry_claims(
     idx: u64
 ) -> bool
     requires sources.length == entry_claims.length && idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     transition idx < sources.length {
         true -> {
             let s: EntryClaimSpec = sources[idx];
@@ -113,8 +110,7 @@ machine check_boundary_args_loop(
     idx: u64
 ) -> bool
     requires caller_args.length == boundary_params.length && idx <= caller_args.length
-    terminates by caller_args.length - idx
-{
+    terminates by caller_args.length - idx {
     transition idx < caller_args.length {
         true -> {
             let a: BoundaryArgSpec = caller_args[idx];
@@ -138,8 +134,7 @@ machine receipts_contain(
     idx: u64
 ) -> bool
     requires idx <= receipts.length
-    terminates by receipts.length - idx
-{
+    terminates by receipts.length - idx {
     transition idx < receipts.length {
         true -> {
             let r: ReceiptSpec = receipts[idx];
@@ -166,8 +161,7 @@ machine match_sources_for_arg(
     matched: u64
 ) -> ExpectedMatch
     requires s_idx <= sources.length
-    terminates by sources.length - s_idx
-{
+    terminates by sources.length - s_idx {
     transition s_idx < sources.length {
         true -> {
             let s: EntryClaimSpec = sources[s_idx];
@@ -193,8 +187,7 @@ machine match_all_boundary_args(
     total: u64
 ) -> ExpectedMatch
     requires a_idx <= caller_args.length
-    terminates by caller_args.length - a_idx
-{
+    terminates by caller_args.length - a_idx {
     transition a_idx < caller_args.length {
         true -> {
             match a_idx <= 4294967295u64 {
@@ -280,8 +273,7 @@ machine count_matching_admitted(
     acc: u64
 ) -> u64
     requires idx <= rows.length && acc <= idx
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true -> {
             let r: AdmittedCallbackRow = rows[idx];
@@ -303,8 +295,7 @@ machine count_matching_calls(
     acc: u64
 ) -> u64
     requires idx <= calls.length && acc <= idx
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     transition idx < calls.length {
         true -> {
             let c: RegistrarCallSite = calls[idx];
@@ -335,8 +326,7 @@ machine validate_callbacks_loop(
     idx: u64
 ) -> u32
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true -> {
             let r: AdmittedCallbackRow = rows[idx];

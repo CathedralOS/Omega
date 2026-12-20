@@ -115,8 +115,7 @@ public machine cmp_structural_path_slice(
         right_len: u64
     ) -> u8
         requires index <= shared && shared <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
-        terminates by shared - index
-    {
+        terminates by shared - index {
         match index < shared {
             false -> |expression_ops|::cmp_u64(left_len, right_len),
             true -> {
@@ -148,8 +147,7 @@ public machine hash_structural_path_slice(
         count: u64
     ) -> u64
         requires index <= count && count <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
-        terminates by count - index
-    {
+        terminates by count - index {
         match index < count {
             false -> state,
             true -> scan(|expression_ops|::hash_canonical_segment(state, field_path.segments[index]), field_path, index + 1u64, count)
@@ -165,8 +163,7 @@ machine clamp_u64(
     v: u64,
     cap: u64
 ) -> u64
-    ensures result <= cap
-{
+    ensures result <= cap {
     match v <= cap {
         true -> v,
         false -> cap
@@ -179,8 +176,7 @@ machine push_prop_step_slice(
     stack_len: u64,
     step: PropWorkStep
 ) -> u64
-    ensures result <= steps.length
-{
+    ensures result <= steps.length {
     match stack_len < steps.length {
         true -> {
             steps[stack_len] = step;
@@ -288,8 +284,7 @@ public machine full_prop_cmp_into(
         remaining_steps: u64
     ) -> u8
         requires stack_len <= steps.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match $overflowed {
             true -> |expression_ops|::EXPR_CMP_ERROR,
             false ->
@@ -401,8 +396,7 @@ public machine full_prop_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length && stack_len < steps.length
-    {
+        requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length && stack_len < steps.length {
         let left_kind: u8 = left_prop_nodes[left_idx].kind;
         let right_kind: u8 = right_prop_nodes[right_idx].kind;
         let rank_ord: u8 = |expression_ops|::cmp_u64(full_prop_rank(left_kind) as u64, full_prop_rank(right_kind) as u64);
@@ -525,8 +519,7 @@ public machine full_prop_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length && stack_len < steps.length
-    {
+        requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length && stack_len < steps.length {
         match kind == |value_ids|::FULL_PROP_CONJUNCTION || kind == |value_ids|::FULL_PROP_DISJUNCTION {
             true -> {
                 let left_start: u64 = left_prop_nodes[left_idx].child_start as u64;
@@ -699,8 +692,7 @@ public machine full_prop_cmp_into(
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
         ensures result <= steps.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -751,8 +743,7 @@ public machine full_prop_cmp_into(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         overflowed: @mutable bool
     ) -> u8
-        requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length
-    {
+        requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length {
         match kind <= 11u8 {
             true ->
                 cmp_atomic_low(
@@ -1012,8 +1003,7 @@ public machine full_prop_cmp_into(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         overflowed: @mutable bool
     ) -> u8
-        requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length
-    {
+        requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length {
         match kind {
             0u8 -> |expression_ops|::EXPR_CMP_EQ,
             1u8 -> |expression_ops|::EXPR_CMP_EQ,
@@ -1238,8 +1228,7 @@ public machine full_prop_cmp_into(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         overflowed: @mutable bool
     ) -> u8
-        requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length
-    {
+        requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length {
         match kind {
             15u8 -> |expression_ops|::cmp_u64(left_prop_nodes[left_idx].identifier, right_prop_nodes[right_idx].identifier),
             16u8 -> {
@@ -1493,8 +1482,7 @@ machine push_prop_hash_slice(
     stack_len: u64,
     prop_node: u16
 ) -> u64
-    ensures result <= hash_stack.length
-{
+    ensures result <= hash_stack.length {
     match stack_len < hash_stack.length {
         true -> {
             hash_stack[stack_len] = prop_node;
@@ -1572,8 +1560,7 @@ public machine full_prop_hash_into_slice(
         remaining_steps: u64
     ) -> u64
         requires stack_len <= hash_stack.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match remaining_steps == 0u64 || stack_len == 0u64 {
             true -> state,
             false -> {
@@ -1643,8 +1630,7 @@ public machine full_prop_hash_into_slice(
         stack_len: u64,
         next_steps: u64
     ) -> u64
-        requires prop_idx < prop_nodes.length && stack_len < hash_stack.length
-    {
+        requires prop_idx < prop_nodes.length && stack_len < hash_stack.length {
         let kind: u8 = prop_nodes[prop_idx].kind;
         let with_kind: u64 = |expression_ops|::hash_mix_u8(state, kind);
         match full_prop_is_atomic(kind) {
@@ -1728,8 +1714,7 @@ public machine full_prop_hash_into_slice(
         stack_len: u64,
         next_steps: u64
     ) -> u64
-        requires prop_idx < prop_nodes.length && stack_len < hash_stack.length
-    {
+        requires prop_idx < prop_nodes.length && stack_len < hash_stack.length {
         match kind == |value_ids|::FULL_PROP_CONJUNCTION || kind == |value_ids|::FULL_PROP_DISJUNCTION {
             true -> {
                 let start: u64 = prop_nodes[prop_idx].child_start as u64;
@@ -1822,8 +1807,7 @@ public machine full_prop_hash_into_slice(
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= hash_stack.length
         ensures result <= hash_stack.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -1988,8 +1972,7 @@ public machine full_prop_hash_into_slice(
         scalar_hash_stack: @mutable [u16],
         overflowed: @mutable bool
     ) -> u64
-        requires prop_idx < prop_nodes.length
-    {
+        requires prop_idx < prop_nodes.length {
         match kind {
             0u8 -> state,
             1u8 -> state,
@@ -2307,8 +2290,7 @@ public machine full_prop_clone_into(
         count: u64
     )
         requires index <= count && count <= src.length && count <= dst.length
-        terminates by count - index
-    {
+        terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
@@ -2316,6 +2298,7 @@ public machine full_prop_clone_into(
                 copy_nodes(src, dst, index + 1u64, count)
             }
         }
+
         machine done() {
         }
     }
@@ -2327,8 +2310,7 @@ public machine full_prop_clone_into(
         count: u64
     )
         requires index <= count && count <= src.length && count <= dst.length
-        terminates by count - index
-    {
+        terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
@@ -2336,6 +2318,7 @@ public machine full_prop_clone_into(
                 copy_children(src, dst, index + 1u64, count)
             }
         }
+
         machine done() {
         }
     }
@@ -2347,8 +2330,7 @@ public machine full_prop_clone_into(
         count: u64
     )
         requires index <= count && count <= src.length && count <= dst.length
-        terminates by count - index
-    {
+        terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
@@ -2356,6 +2338,7 @@ public machine full_prop_clone_into(
                 copy_refs(src, dst, index + 1u64, count)
             }
         }
+
         machine done() {
         }
     }
@@ -2400,8 +2383,7 @@ public machine full_prop_validate_node_slice(
     math_steps: @mutable [|expression_ops|::ExprPairStep],
     scalar_steps: @mutable [|expression_ops|::ExprPairStep]
 ) -> u8
-    requires prop_index < prop_nodes.length
-{
+    requires prop_index < prop_nodes.length {
     let kind: u8 = prop_nodes[prop_index].kind;
     match kind <= 14u8 {
         true ->
@@ -2438,8 +2420,7 @@ public machine full_prop_validate_node_slice(
         math_steps: @mutable [|expression_ops|::ExprPairStep],
         scalar_steps: @mutable [|expression_ops|::ExprPairStep]
     ) -> u8
-        requires prop_index < prop_nodes.length
-    {
+        requires prop_index < prop_nodes.length {
         let left_u16: u16 = prop_nodes[prop_index].left_node;
         let right_u16: u16 = prop_nodes[prop_index].right_node;
         let left_node: u64 = left_u16 as u64;
@@ -2498,8 +2479,7 @@ public machine full_prop_validate_node_slice(
         prop_index: u64,
         kind: u8
     ) -> u8
-        requires prop_index < prop_nodes.length
-    {
+        requires prop_index < prop_nodes.length {
         let left_node: u64 = prop_nodes[prop_index].left_node as u64;
         let right_node: u64 = prop_nodes[prop_index].right_node as u64;
         match kind {
@@ -2635,8 +2615,7 @@ public machine full_prop_validate_node_slice(
         prop_nodes: @[|value_ids|::FullPropNode],
         prop_index: u64
     ) -> u8
-        requires prop_index < prop_nodes.length
-    {
+        requires prop_index < prop_nodes.length {
         match prop_nodes[prop_index].left_field_path.segment_count == 0u64 || prop_nodes[prop_index].right_field_path.segment_count == 0u64 {
             true -> FULL_PROP_ERR_EMPTY_FLOAT_FIELD_PATH,
             false ->
@@ -2661,8 +2640,7 @@ public machine full_prop_validate_node_slice(
         step_budget: u64,
         scalar_steps: @mutable [|expression_ops|::ExprPairStep]
     ) -> u8
-        requires prop_index < prop_nodes.length
-    {
+        requires prop_index < prop_nodes.length {
         let left_node: u64 = prop_nodes[prop_index].left_node as u64;
         let right_node: u64 = prop_nodes[prop_index].right_node as u64;
         match left_node < scalar_nodes.length && right_node < scalar_nodes.length {
@@ -2712,8 +2690,7 @@ public machine full_prop_validate_node_slice(
         prop_index: u64,
         source_node: u64
     ) -> u8
-        requires prop_index < prop_nodes.length
-    {
+        requires prop_index < prop_nodes.length {
         match source_node < scalar_nodes.length {
             false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
             true -> {
@@ -2753,8 +2730,7 @@ public machine full_prop_validate_node_slice(
         prop_index: u64,
         arity_err: u8
     ) -> u8
-        requires prop_index < prop_nodes.length
-    {
+        requires prop_index < prop_nodes.length {
         let start: u64 = prop_nodes[prop_index].child_start as u64;
         let count: u64 = prop_nodes[prop_index].child_len as u64;
         match count < 2u64 {
@@ -2776,8 +2752,7 @@ public machine full_prop_validate_node_slice(
         prop_index: u64
     ) -> u8
         requires position <= end && end <= prop_children.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> FULL_PROP_OK,
             true ->
@@ -2820,8 +2795,7 @@ public machine full_prop_validate_node(
     prop_index: u64,
     scratch: @mutable PropWorkScratch
 ) -> u8
-    requires prop_index < |value_ids|::MAX_FULL_PROP_NODES
-{
+    requires prop_index < |value_ids|::MAX_FULL_PROP_NODES {
     let pc: u64 = clamp_u64(props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
     let mn: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
     let sn: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
@@ -2895,8 +2869,7 @@ public machine full_prop_validate_slice(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep]
     ) -> u8
         requires prop_index <= limit && limit <= prop_nodes.length
-        terminates by limit - prop_index
-    {
+        terminates by limit - prop_index {
         match prop_index < limit {
             false -> FULL_PROP_OK,
             true -> {
@@ -3040,8 +3013,7 @@ public machine full_prop_same_commutative_into(
         remaining_steps: u64
     ) -> bool
         requires frame_len <= comm_frames.length && remaining_steps <= MAX_COMM_STEP_BUDGET
-        terminates by remaining_steps * 4u64 + 3u64
-    {
+        terminates by remaining_steps * 4u64 + 3u64 {
         match remaining_steps == 0u64 {
             true -> false,
             false -> {
@@ -3140,8 +3112,7 @@ public machine full_prop_same_commutative_into(
             && frame_len <= comm_frames.length
             && remaining_steps >= 1u64
             && remaining_steps <= MAX_COMM_STEP_BUDGET
-        terminates by remaining_steps * 4u64 + 2u64
-    {
+        terminates by remaining_steps * 4u64 + 2u64 {
         let left_kind: u8 = prop_nodes[left_idx].kind;
         let right_kind: u8 = prop_nodes[right_idx].kind;
         match left_kind == right_kind {
@@ -3360,8 +3331,7 @@ public machine full_prop_same_commutative_into(
             && frame_len <= comm_frames.length
             && remaining_steps >= 1u64
             && remaining_steps <= MAX_COMM_STEP_BUDGET
-        terminates by remaining_steps * 4u64 + 1u64
-    {
+        terminates by remaining_steps * 4u64 + 1u64 {
         let left_start: u64 = prop_nodes[left_idx].child_start as u64;
         let left_count: u64 = prop_nodes[left_idx].child_len as u64;
         let right_start: u64 = prop_nodes[right_idx].child_start as u64;
@@ -3513,8 +3483,7 @@ public machine full_prop_same_commutative_into(
         remaining_steps: u64
     ) -> bool
         requires frame_len <= comm_frames.length && remaining_steps <= MAX_COMM_STEP_BUDGET
-        terminates by remaining_steps * 4u64 + 3u64
-    {
+        terminates by remaining_steps * 4u64 + 3u64 {
         match frame_len == 0u64 {
             true -> child_matched,
             false ->
@@ -3593,8 +3562,7 @@ public machine full_prop_same_commutative_into(
         remaining_steps: u64
     ) -> bool
         requires top < frame_len && frame_len <= comm_frames.length && remaining_steps >= 1u64 && remaining_steps <= MAX_COMM_STEP_BUDGET
-        terminates by remaining_steps * 4u64 + 2u64
-    {
+        terminates by remaining_steps * 4u64 + 2u64 {
         let right_start: u64 = frame.right_start as u64;
         let right_end: u64 = frame.right_end as u64;
         let right_pos: u64 = frame.right_pos as u64;
@@ -3764,8 +3732,7 @@ public machine full_prop_same_commutative_into(
         remaining_steps: u64
     ) -> bool
         requires top < frame_len && frame_len <= comm_frames.length && remaining_steps >= 1u64 && remaining_steps <= MAX_COMM_STEP_BUDGET
-        terminates by remaining_steps * 4u64 + 2u64
-    {
+        terminates by remaining_steps * 4u64 + 2u64 {
         let right_start: u64 = frame.right_start as u64;
         let right_end: u64 = frame.right_end as u64;
         let right_pos: u64 = frame.right_pos as u64;
@@ -3875,8 +3842,7 @@ public machine full_prop_same_commutative_into(
             && right_end <= 65535u64
             && remaining_steps >= 1u64
             && remaining_steps <= MAX_COMM_STEP_BUDGET
-        terminates by remaining_steps * 4u64 + 1u64
-    {
+        terminates by remaining_steps * 4u64 + 1u64 {
         let next_unmatched: u64 = match candidate_right <= right_end {
             true -> skip_masked_right(candidate_right, right_start, right_end, mask),
             false -> right_end
@@ -3934,8 +3900,7 @@ public machine full_prop_same_commutative_into(
         mask: u64
     ) -> u64
         requires position <= right_end
-        terminates by right_end - position
-    {
+        terminates by right_end - position {
         match position < right_end {
             false -> position,
             true -> {

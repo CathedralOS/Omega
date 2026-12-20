@@ -29,8 +29,7 @@ machine require_ok(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     transition condition {
         true -> {},
         false -> {
@@ -42,8 +41,7 @@ machine require_ok(
 machine make_handle(
     slot: u64
 ) -> |rel|::PageHandle
-    requires slot < |exprs|::EXPRESSION_CAPACITY
-{
+    requires slot < |exprs|::EXPRESSION_CAPACITY {
     |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
 }
 
@@ -51,8 +49,7 @@ machine make_span(
     slot: u64,
     count: u64
 ) -> |rel|::PageHandleSpan
-    requires slot < 4096u64 && count < 4096u64
-{
+    requires slot < 4096u64 && count < 4096u64 {
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
 }
 
@@ -84,8 +81,7 @@ machine make_name_node(
 
 public machine test_const_eval_arithmetic_and_chaining()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -148,8 +144,7 @@ public machine test_const_eval_arithmetic_and_chaining()
 
 public machine test_exact_shifts_use_the_value_width_before_folding()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(|tside|::TYPE_U8, 128, |exprs|::BinaryOperator::ShiftRight, 7, true, 1);
     check(|tside|::TYPE_U8, 1, |exprs|::BinaryOperator::ShiftRight, 8, false, 0);
     check(|tside|::TYPE_U16, 1, |exprs|::BinaryOperator::ShiftRight, 16, false, 0);
@@ -167,8 +162,7 @@ public machine test_exact_shifts_use_the_value_width_before_folding()
         accepted: bool,
         expected: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable resolved: |rside|::ResolvedSyntaxSideTable;
         |rside|::init_side_table(@mutable resolved);
         mutable typed: |tside|::TypedSyntaxSideTable;
@@ -205,8 +199,7 @@ public machine test_exact_shifts_use_the_value_width_before_folding()
 
 public machine test_const_eval_refuses_div_by_zero_and_overflow()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -285,8 +278,7 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
 
 public machine test_complement_uses_the_unsigned_width()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -321,8 +313,7 @@ public machine test_complement_uses_the_unsigned_width()
 
 public machine test_signed_difference_and_named_operands()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -450,8 +441,7 @@ public machine test_signed_difference_and_named_operands()
 
 public machine test_comparison_checks_each_integer_carrier()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -499,8 +489,7 @@ public machine test_comparison_checks_each_integer_carrier()
 
 public machine test_const_eval_dependency_group_and_cycles()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -600,8 +589,7 @@ public machine test_const_eval_dependency_group_and_cycles()
 
 public machine test_const_projection_substitution_and_folding()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
 
@@ -680,8 +668,7 @@ public machine test_const_projection_substitution_and_folding()
 
 public machine test_prepare_data_layout_and_specs()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Put the second field at the final ID the resolver can issue.
     mutable resolved: |rside|::ResolvedSyntaxSideTable = zero_value::<|rside|::ResolvedSyntaxSideTable>();
     |rside|::init_side_table(@mutable resolved);
@@ -727,8 +714,7 @@ public machine test_prepare_data_layout_and_specs()
 
 public machine test_prepared_symbols_reset_and_refuse_past_the_resolved_page()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let last: u32 = |rside|::MAX_SYMBOLS as u32;
     let extra: u32 = (|rside|::MAX_SYMBOLS + 1) as u32;
     mutable prepared: |pside|::PreparedSyntaxSideTable;
@@ -758,8 +744,7 @@ public machine test_prepared_symbols_reset_and_refuse_past_the_resolved_page()
 
 public machine test_only_runtime_signatures_receive_closed_specializations()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -801,8 +786,7 @@ public machine test_only_runtime_signatures_receive_closed_specializations()
 
 public machine test_call_site_binding_arity_and_runtime_merge()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -1036,8 +1020,7 @@ public machine test_call_site_binding_arity_and_runtime_merge()
 
 public machine test_generic_specialization_copy_bounds_and_template_validation()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let copy_data_name: u32 = |rside|::intern_name(@mutable resolved.names, "CopyTag");
@@ -1194,8 +1177,7 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
 
 public machine test_callable_binder_contract_and_bound_arguments()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
 
@@ -1338,8 +1320,7 @@ public machine test_callable_binder_contract_and_bound_arguments()
 
 public machine test_conformance_and_requirement_applications()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let conf_name: u32 = |rside|::intern_name(@mutable resolved.names, "OrderedPair");
@@ -1486,8 +1467,7 @@ public machine test_conformance_and_requirement_applications()
 
 public machine test_domain_predicate_prepares_the_selected_membership()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "Bounded");
@@ -1581,8 +1561,7 @@ public machine test_domain_predicate_prepares_the_selected_membership()
 
 public machine test_indexed_scalar_entry_keeps_the_declared_bound()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
@@ -1660,8 +1639,7 @@ public machine test_indexed_scalar_entry_keeps_the_declared_bound()
 
 public machine test_selected_boundary_contract_requires_its_declared_owner()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
@@ -1784,8 +1762,7 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
         spec: u32,
         expected: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |pside|::closed_call_target(prepared, spec, 0) {
             |pside|::CallTarget::BoundaryContract { first, count,.. } -> {
                 let index: u64 = first as u64;
@@ -1802,8 +1779,7 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
 
 public machine test_generic_binders_at_page_end()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     let last: u64 = tables.generics.types.length - 1;
@@ -1832,8 +1808,7 @@ public machine test_generic_binders_at_page_end()
 
 public machine test_prepare_syntax_fail_closed_spans_and_non_const_initializers()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let const_name: u32 = |rside|::intern_name(@mutable resolved.names, "BAD_CONST");
@@ -1921,8 +1896,7 @@ public machine test_prepare_syntax_fail_closed_spans_and_non_const_initializers(
 
 public machine test_wide_array_prepares_all_siblings_before_the_parent()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     mutable typed: |tside|::TypedSyntaxSideTable;
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
@@ -1956,8 +1930,7 @@ public machine test_wide_array_prepares_all_siblings_before_the_parent()
         slot: u64
     )
         requires slot <= 1024
-        terminates by 1024 - slot
-    {
+        terminates by 1024 - slot {
         transition {
             slot >= 1024 || slot >= handles.length -> {},
             _ -> {
@@ -1970,8 +1943,7 @@ public machine test_wide_array_prepares_all_siblings_before_the_parent()
 
 public machine test_measure_selection_preserves_component_order_and_rejects_stale_handles()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
@@ -2033,8 +2005,7 @@ public machine test_measure_selection_preserves_component_order_and_rejects_stal
 
 public machine test_ranking_cast_preserves_fractional_intermediates()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -2147,8 +2118,7 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
 
 public machine test_layout_query_requires_one_closed_type()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let query_name: u32 = |rside|::intern_name(@mutable resolved.names, "size_of");
@@ -2229,8 +2199,7 @@ public machine test_layout_query_requires_one_closed_type()
 
 public machine test_const_callable_param_and_machine_static_arg()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let apply_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
@@ -2383,8 +2352,7 @@ public machine test_const_callable_param_and_machine_static_arg()
 
 public machine test_conformance_member_dispatch_and_zero_const_arg_twins()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let trait_name: u32 = |rside|::intern_name(@mutable resolved.names, "Arith");
@@ -2598,8 +2566,7 @@ public machine test_conformance_member_dispatch_and_zero_const_arg_twins()
 
 public machine test_runtime_callables_value_generics_and_const_expr_args()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let alias_name: u32 = |rside|::intern_name(@mutable resolved.names, "GuardedStep");
@@ -2846,8 +2813,7 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
 
 public machine test_boundary_generic_call_and_const_value_spec_args()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let btrait_name: u32 = |rside|::intern_name(@mutable resolved.names, "BoundedValue");
@@ -3073,8 +3039,7 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
 
 public machine test_build_prelude_machine_and_selection_preparation_twins()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     resolved.has_file_selection = true;
@@ -3257,8 +3222,7 @@ public machine test_build_prelude_machine_and_selection_preparation_twins()
 
 public machine test_kind_state_trait_requirement_and_aliased_open_callable_param()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -3489,8 +3453,7 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
 
 public machine test_boundary_inferred_generics_const_float_struct_and_nominal_data_cast_twins()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let btrait_name: u32 = |rside|::intern_name(@mutable resolved.names, "Bytes");
@@ -3662,8 +3625,7 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
 
 public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_bool_const_args()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -4133,8 +4095,7 @@ public trait SpecializationTests {
 
 public machine test_mixed_arguments_close_under_the_caller_only()
     satisfies SpecializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let caller_name: u32 = |rside|::intern_name(@mutable resolved.names, "forward");
@@ -4254,8 +4215,7 @@ public machine test_mixed_arguments_close_under_the_caller_only()
 
 public machine test_nested_machines_inherit_enclosing_generic_specializations()
     satisfies SpecializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let outer_name: u32 = |rside|::intern_name(@mutable resolved.names, "outer");
@@ -4451,8 +4411,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
 
 public machine test_applied_template_static_arguments_and_open_deferral_twins()
     satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let prov_name: u32 = |rside|::intern_name(@mutable resolved.names, "Provider");
@@ -4603,8 +4562,7 @@ data LargePrepareCapsScratch {
 
 public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
     satisfies SpecializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargePrepareCapsScratch;
     init_4200_bound_args(
         @mutable scratch.param_syms[..],
@@ -4732,8 +4690,7 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
         requires enclosing_binders.length == 2000u64
         requires copied_binders.length == 2200u64
         requires idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {
@@ -4764,8 +4721,7 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
     )
         requires groups.length == 4200u64
         requires idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {

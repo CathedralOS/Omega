@@ -15,8 +15,7 @@ public trait GenericParameterTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine check(
 
 public machine test_generic_declarations_own_distinct_ranges()
     satisfies GenericParameterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public data Row<'a, T [copy], const N: u64, some U> { value: T; } data Other<T> = T;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -79,8 +77,7 @@ public machine test_generic_declarations_own_distinct_ranges()
 
 public machine test_trait_and_machine_parameter_kinds()
     satisfies GenericParameterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use p.omg; trait T<const K: |p|::Key> { machine f<'a, T, const F: machine>(x: T); } machine g<T, N: u64>() {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -107,8 +104,7 @@ public machine test_trait_and_machine_parameter_kinds()
 
 public machine test_generic_errors_rewind_every_declaration()
     satisfies GenericParameterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine g<'a, T, const N: u64>() {} data D<T, T> {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.tables.type_references.count == 0);
@@ -127,8 +123,7 @@ public machine test_generic_errors_rewind_every_declaration()
 
 public machine test_trait_relations_keep_domain_names_order_and_result_sort()
     satisfies GenericParameterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use proof.omg; trait Reflexive<Carrier, Relation: Carrier -> Carrier -> |proof|::Type, Compare: (pivot: Carrier) -> Carrier -> Sort> { machine reflexive(value: Carrier) ensures Relation(value, value); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -156,8 +151,7 @@ public machine test_trait_relations_keep_domain_names_order_and_result_sort()
 
 public machine test_relation_family_ordinals_include_named_domains()
     satisfies GenericParameterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "trait Ordered<Element, Compare: Element -> (pivot: Element) -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Sort> {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -176,8 +170,7 @@ public machine test_relation_family_ordinals_include_named_domains()
 
 public machine test_invalid_relation_shapes_rewind_the_file_pages()
     satisfies GenericParameterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text(
         "trait Ordered<Element, Compare: Element -> Element -> Sort> requires proposition Compare(left: Element, right: Element); {}",

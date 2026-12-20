@@ -22,8 +22,7 @@ public trait TypedTreesTests {
 public data TypedTreesTestFn = machine(bufs: @mutable TypedTreesTestBufs) crashes? Trap;
 
 public machine with_typed_trees_bufs<const Test: TypedTreesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TypedTreesTestBufs;
     Test(@mutable bufs);
 }
@@ -31,17 +30,17 @@ public machine with_typed_trees_bufs<const Test: TypedTreesTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -50,8 +49,7 @@ public machine test_package_projections_tail_fast_path_and_conflicts(
     bufs: @mutable TypedTreesTestBufs
 )
     satisfies TypedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |po|::projection_table_init(@mutable bufs.proj);
     let row_1: |po|::OpenedPackageField = |po|::OpenedPackageField {
         expression: |po|::HandleKey { arena_index: 2u32, generation: 1u32 },
@@ -104,8 +102,7 @@ public machine test_symbol_rebinding_and_selection_exclusions(
     bufs: @mutable TypedTreesTestBufs
 )
     satisfies TypedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |sr|::rebinding_init(@mutable bufs.rebinding);
     require_true(|sr|::rebinding_insert_execution(@mutable bufs.rebinding, 7u64, 17u64) == |sr|::REBIND_NONE);
     require_true(|sr|::rebinding_insert_execution(@mutable bufs.rebinding, 9u64, 19u64) == |sr|::REBIND_NONE);
@@ -136,8 +133,7 @@ public machine test_plan_laid_schema_and_fixed_storage_plan_twins(
     _bufs: @mutable TypedTreesTestBufs
 )
     satisfies TypedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let field: |pls|::PlanLaidSchemaField = |pls|::PlanLaidSchemaField {
         schema_field_slot: 1u32,
         key: 10u64,
@@ -229,8 +225,7 @@ public machine test_selection_exclusions_unbounded_slices_and_heapsort_compactio
     _bufs: @mutable TypedTreesTestBufs
 )
     satisfies TypedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Bulk unsorted descending + duplicated >64 occurrences compacted via O(N log N) heapsort.
     mutable occurrences: [u64; 160];
     fill_duplicated_descending(@mutable occurrences[..], 0u64);
@@ -271,8 +266,7 @@ public machine test_selection_exclusions_unbounded_slices_and_heapsort_compactio
         idx: u64
     )
         requires dst.length == 160u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -290,8 +284,7 @@ public machine test_selection_exclusions_unbounded_slices_and_heapsort_compactio
     )
         requires vals.length == 160u64 && idx <= 80u64
         terminates by 80u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -306,8 +299,7 @@ public machine test_package_openings_unbounded_slices_and_heapsort_compaction(
     _bufs: @mutable TypedTreesTestBufs
 )
     satisfies TypedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 160 descending duplicated projections (> legacy 64 cap) compact cleanly to 80 sorted rows.
     mutable rows: [|po|::OpenedPackageField; 162];
     fill_descending_dup_projections(@mutable rows[..], 0u64);
@@ -370,8 +362,7 @@ public machine test_package_openings_unbounded_slices_and_heapsort_compaction(
         idx: u64
     )
         requires dst.length == 162u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -395,8 +386,7 @@ public machine test_package_openings_unbounded_slices_and_heapsort_compaction(
     )
         requires vals.length == 162u64 && idx <= 80u64
         terminates by 80u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -412,8 +402,7 @@ public machine test_symbol_rebinding_unbounded_slices_and_sorted_lookup(
     _bufs: @mutable TypedTreesTestBufs
 )
     satisfies TypedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 160 pairs (> legacy 64 cap): first 80 in descending source order with target = source + 1000,
     // followed by 80 duplicate overrides with target = source + 9000. First-match-wins keeps +1000
     // and preserves exact descending declaration order while building an O(log N) sorted index.
@@ -450,8 +439,7 @@ public machine test_symbol_rebinding_unbounded_slices_and_sorted_lookup(
         idx: u64
     )
         requires dst.length == 162u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -470,8 +458,7 @@ public machine test_symbol_rebinding_unbounded_slices_and_sorted_lookup(
     )
         requires vals.length == 162u64 && ord.length == 162u64 && idx <= 80u64
         terminates by 80u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 80u64 {
             false -> {},
             true -> {

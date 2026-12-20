@@ -21,8 +21,7 @@ WindowsSynchronousFileIssuance satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(|transfer|::windows_synchronous_duplicate)] })
     }
 }
@@ -37,6 +36,7 @@ boundary trait WindowsFilesystemTransferIo: |abi|::Calling<|transfer_abi|::Windo
         requires (handle as - WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295 && overlapped == 0
         reaches |authority|::FilesystemContentWrite
         blocks?;
+
     machine read_file(
         handle: i64 in WindowsSynchronousFileOrAbsent,
         bytes: @mutable [u8],
@@ -63,6 +63,7 @@ boundary trait WindowsFilesystemTransfer {
         requires (handle as - WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295 && overlapped == 0
         reaches |authority|::FilesystemContentWrite
         blocks?;
+
     machine read_file(
         handle: i64 in WindowsSynchronousFileOrAbsent,
         bytes: @mutable [u8],
@@ -83,10 +84,10 @@ WindowsX64FilesystemTransfer satisfies WindowsFilesystemTransfer {
     ) -> i32
         requires (handle as - WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295 && overlapped == 0
         reaches |authority|::FilesystemContentWrite
-        blocks?
-    {
+        blocks? {
         blocks? WindowsFilesystemTransferIo::write_file(handle, bytes, transferred, overlapped)
     }
+
     machine read_file(
         handle: i64 in WindowsSynchronousFileOrAbsent,
         bytes: @mutable [u8],
@@ -95,8 +96,7 @@ WindowsX64FilesystemTransfer satisfies WindowsFilesystemTransfer {
     ) -> i32
         requires (handle as - WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295 && overlapped == 0
         reaches |authority|::FilesystemContentRead
-        blocks?
-    {
+        blocks? {
         blocks? WindowsFilesystemTransferIo::read_file(handle, bytes, transferred, overlapped)
     }
 }
@@ -116,6 +116,7 @@ boundary trait WindowsArm64FilesystemTransferIo: |abi|::Calling<|windows_arm64_a
         requires (handle as - WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295 && overlapped == 0
         reaches |authority|::FilesystemContentWrite
         blocks?;
+
     machine read_file(
         handle: i64 in WindowsSynchronousFileOrAbsent,
         bytes: @mutable [u8],
@@ -136,10 +137,10 @@ WindowsArm64FilesystemTransfer satisfies WindowsFilesystemTransfer {
     ) -> i32
         requires (handle as - WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295 && overlapped == 0
         reaches |authority|::FilesystemContentWrite
-        blocks?
-    {
+        blocks? {
         blocks? WindowsArm64FilesystemTransferIo::write_file(handle, bytes, transferred, overlapped)
     }
+
     machine read_file(
         handle: i64 in WindowsSynchronousFileOrAbsent,
         bytes: @mutable [u8],
@@ -148,8 +149,7 @@ WindowsArm64FilesystemTransfer satisfies WindowsFilesystemTransfer {
     ) -> i32
         requires (handle as - WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295 && overlapped == 0
         reaches |authority|::FilesystemContentRead
-        blocks?
-    {
+        blocks? {
         blocks? WindowsArm64FilesystemTransferIo::read_file(handle, bytes, transferred, overlapped)
     }
 }

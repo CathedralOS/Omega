@@ -68,8 +68,7 @@ public machine empty_bounds(
     ensures result.eq_len <= 16u64
     ensures result.weak_len <= 16u64
     ensures result.strict_len <= 16u64
-    ensures result.ne_len <= 16u64
-{
+    ensures result.ne_len <= 16u64 {
     zero_value::<BoundsTable>()
 }
 
@@ -77,8 +76,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b
-{
+    ensures result <= a && result <= b {
     match a < b {
         true -> a,
         false -> b
@@ -94,8 +92,7 @@ machine pair_slice_contains_loop(
 ) -> bool
     requires len <= arr.length
     requires pair_index <= len
-    terminates by len - pair_index
-{
+    terminates by len - pair_index {
     transition (pair_index >= len) {
         true -> false,
         false -> {
@@ -124,8 +121,7 @@ public machine bounds_has_weak(
     x: Atom,
     y: Atom
 ) -> bool
-    requires b.weak_len <= 16u64
-{
+    requires b.weak_len <= 16u64 {
     pair_slice_contains_loop(@b.weak[..], b.weak_len, x, y, 0u64)
 }
 
@@ -134,8 +130,7 @@ public machine bounds_has_strict(
     x: Atom,
     y: Atom
 ) -> bool
-    requires b.strict_len <= 16u64
-{
+    requires b.strict_len <= 16u64 {
     pair_slice_contains_loop(@b.strict[..], b.strict_len, x, y, 0u64)
 }
 
@@ -148,8 +143,7 @@ machine find_eq_next_loop(
     requires len <= eqs.length
     requires edge_index <= len
     ensures result <= len
-    terminates by len - edge_index
-{
+    terminates by len - edge_index {
     transition (edge_index >= len) {
         true -> len,
         false -> {
@@ -168,8 +162,7 @@ machine representative_slice_loop(
     rem_edges: u64
 ) -> Atom
     requires len <= eqs.length
-    terminates by rem_edges
-{
+    terminates by rem_edges {
     transition (rem_edges == 0u64) {
         true -> cur,
         false -> {
@@ -197,8 +190,7 @@ public machine representative(
     b: BoundsTable,
     a: Atom
 ) -> Atom
-    requires b.eq_len <= 16u64
-{
+    requires b.eq_len <= 16u64 {
     representative_slice_loop(@b.eqs[..], b.eq_len, a, b.eq_len)
 }
 
@@ -245,8 +237,7 @@ public machine add_equal(
     ensures result.eq_len <= 16u64
     ensures result.weak_len <= 16u64
     ensures result.strict_len <= 16u64
-    ensures result.ne_len <= 16u64
-{
+    ensures result.ne_len <= 16u64 {
     mutable next_eqs: [AtomPair; 16] = b.eqs;
     mutable counts: BoundsCounts = BoundsCounts {
         eq_len: b.eq_len,
@@ -314,8 +305,7 @@ public machine add_weak(
     ensures result.eq_len <= 16u64
     ensures result.weak_len <= 16u64
     ensures result.strict_len <= 16u64
-    ensures result.ne_len <= 16u64
-{
+    ensures result.ne_len <= 16u64 {
     mutable next_eqs: [AtomPair; 16] = b.eqs;
     mutable next_weak: [AtomPair; 16] = b.weak;
     mutable counts: BoundsCounts = BoundsCounts {
@@ -394,8 +384,7 @@ public machine add_strict(
     ensures result.eq_len <= 16u64
     ensures result.weak_len <= 16u64
     ensures result.strict_len <= 16u64
-    ensures result.ne_len <= 16u64
-{
+    ensures result.ne_len <= 16u64 {
     mutable next_eqs: [AtomPair; 16] = b.eqs;
     mutable next_weak: [AtomPair; 16] = b.weak;
     mutable next_strict: [AtomPair; 16] = b.strict;
@@ -487,8 +476,7 @@ machine atoms_strictly_sorted(
     atom_index: u64
 ) -> bool
     requires count <= items.length && atom_index >= 1u64 && atom_index <= count
-    terminates by count - atom_index
-{
+    terminates by count - atom_index {
     match atom_index < count {
         false -> true,
         true ->
@@ -505,8 +493,7 @@ machine atom_heap_sift_down(
     heap_len: u64
 )
     requires heap_len <= items.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -542,8 +529,7 @@ machine atom_heap_build(
     remaining_parents: u64
 )
     requires count <= items.length && remaining_parents <= count
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -559,8 +545,7 @@ machine atom_heap_extract(
     heap_len: u64
 )
     requires heap_len <= items.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -582,8 +567,7 @@ machine dedup_sorted_atoms(
 ) -> u64
     requires count <= items.length && write_index >= 1u64 && write_index <= read_index && read_index <= count
     ensures result <= count
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     match read_index < count {
         false -> write_index,
         true -> {
@@ -604,8 +588,7 @@ machine sort_dedup_atoms(
     count: u64
 ) -> u64
     requires count <= items.length && count <= 4294967295u64
-    ensures result <= count && result <= items.length
-{
+    ensures result <= count && result <= items.length {
     match count <= 1u64 {
         true -> count,
         false ->
@@ -631,8 +614,7 @@ machine append_atoms_from_pairs(
     requires pair_index <= len
     requires atom_count <= atoms.length
     ensures result <= atoms.length
-    terminates by len - pair_index
-{
+    terminates by len - pair_index {
     transition (pair_index == len) {
         true -> atom_count,
         false -> {
@@ -666,8 +648,7 @@ machine lookup_atom_id(
     requires upper_bound <= atoms.length
     requires upper_bound <= 4294967295u64
     requires remaining_span <= upper_bound - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> low_index as u32,
         true -> {
@@ -705,8 +686,7 @@ machine term_pairs_strictly_sorted(
     pair_index: u64
 ) -> bool
     requires count <= items.length && pair_index >= 1u64 && pair_index <= count
-    terminates by count - pair_index
-{
+    terminates by count - pair_index {
     match pair_index < count {
         false -> true,
         true ->
@@ -723,8 +703,7 @@ machine term_pair_heap_sift_down(
     heap_len: u64
 )
     requires heap_len <= items.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -760,8 +739,7 @@ machine term_pair_heap_build(
     remaining_parents: u64
 )
     requires count <= items.length && remaining_parents <= count
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -777,8 +755,7 @@ machine term_pair_heap_extract(
     heap_len: u64
 )
     requires heap_len <= items.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -800,8 +777,7 @@ machine dedup_sorted_term_pairs(
 ) -> u64
     requires count <= items.length && write_index >= 1u64 && write_index <= read_index && read_index <= count
     ensures result <= count && result <= items.length
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     match read_index < count {
         false -> write_index,
         true -> {
@@ -822,8 +798,7 @@ machine sort_dedup_term_pairs(
     count: u64
 ) -> u64
     requires count <= items.length && count <= 4294967295u64
-    ensures result <= count && result <= items.length
-{
+    ensures result <= count && result <= items.length {
     match count <= 1u64 {
         true -> count,
         false ->
@@ -846,8 +821,7 @@ machine append_term_pair_compacting(
 ) -> u64
     requires cap <= pairs.length && cap <= 4294967295u64
     requires len <= cap
-    ensures result <= cap
-{
+    ensures result <= cap {
     match len < cap {
         true -> {
             pairs[len] = entry;
@@ -877,8 +851,7 @@ machine encode_atom_pairs_sorted(
     requires source_len <= encoded_out.length && source_len <= 4294967295u64
     requires term_count <= atoms.length
     requires term_count <= 4294967295u64
-    ensures result <= source_len && result <= encoded_out.length
-{
+    ensures result <= source_len && result <= encoded_out.length {
     encode_loop(source_pairs, source_len, 0u64, atoms, term_count, encoded_out);
     sort_dedup_term_pairs(encoded_out, source_len)
 
@@ -891,8 +864,7 @@ machine encode_atom_pairs_sorted(
         out_pairs: @mutable [TermPair]
     )
         requires len <= src.length && len <= out_pairs.length && pair_index <= len && atom_count <= atom_table.length && atom_count <= 4294967295u64
-        terminates by len - pair_index
-    {
+        terminates by len - pair_index {
         transition (pair_index == len) {
             true -> {},
             false -> {
@@ -912,8 +884,7 @@ machine zero_u64_slice(
 )
     requires count <= values.length
     requires slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition (slot_index == count) {
         true -> {},
         false -> {
@@ -931,8 +902,7 @@ machine build_out_offsets(
 )
     requires pair_len <= pairs.length
     requires pair_len <= 4294967295u64
-    requires term_count < offsets.length
-{
+    requires term_count < offsets.length {
     zero_u64_slice(offsets, term_count + 1u64, 0u64);
     count_out_degrees(pairs, pair_len, term_count, offsets, 0u64);
     prefix_sum_offsets(offsets, term_count, pair_len, 0u64);
@@ -948,8 +918,7 @@ machine build_out_offsets(
         requires edge_len <= 4294967295u64
         requires nodes < out_offsets.length
         requires edge_index <= edge_len
-        terminates by edge_len - edge_index
-    {
+        terminates by edge_len - edge_index {
         transition (edge_index == edge_len) {
             true -> {},
             false -> {
@@ -980,8 +949,7 @@ machine build_out_offsets(
     )
         requires nodes < out_offsets.length
         requires node_index <= nodes
-        terminates by nodes - node_index
-    {
+        terminates by nodes - node_index {
         transition (node_index == nodes) {
             true -> {},
             false -> {
@@ -1010,8 +978,7 @@ machine build_in_csr(
     requires pair_len <= pairs.length
     requires pair_len <= 4294967295u64
     requires term_count < in_offsets.length
-    requires term_count <= write_cursor.length
-{
+    requires term_count <= write_cursor.length {
     zero_u64_slice(in_offsets, term_count + 1u64, 0u64);
     count_in_degrees(pairs, pair_len, term_count, in_offsets, 0u64);
     prefix_sum_in(in_offsets, term_count, pair_len, 0u64);
@@ -1029,8 +996,7 @@ machine build_in_csr(
         requires edge_len <= 4294967295u64
         requires nodes < offsets.length
         requires edge_index <= edge_len
-        terminates by edge_len - edge_index
-    {
+        terminates by edge_len - edge_index {
         transition (edge_index == edge_len) {
             true -> {},
             false -> {
@@ -1061,8 +1027,7 @@ machine build_in_csr(
     )
         requires nodes < offsets.length
         requires node_index <= nodes
-        terminates by nodes - node_index
-    {
+        terminates by nodes - node_index {
         transition (node_index == nodes) {
             true -> {},
             false -> {
@@ -1088,8 +1053,7 @@ machine build_in_csr(
         requires nodes < offsets.length
         requires nodes <= cursors.length
         requires node_index <= nodes
-        terminates by nodes - node_index
-    {
+        terminates by nodes - node_index {
         transition (node_index == nodes) {
             true -> {},
             false -> {
@@ -1108,8 +1072,7 @@ machine build_in_csr(
     )
         requires edge_len <= edges.length
         requires edge_index <= edge_len
-        terminates by edge_len - edge_index
-    {
+        terminates by edge_len - edge_index {
         transition (edge_index == edge_len) {
             true -> {},
             false -> {
@@ -1142,8 +1105,7 @@ machine csr_contains(
     target_id: u32
 ) -> bool
     requires pair_len <= pairs.length
-    requires term_count < out_offsets.length
-{
+    requires term_count < out_offsets.length {
     let src: u64 = source_id as u64;
     transition (src < term_count) {
         false -> false,
@@ -1165,8 +1127,7 @@ machine csr_contains(
     ) -> bool
         requires low_index <= edges.length
         requires remaining_span <= edges.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             false -> false,
             true -> {
@@ -1217,8 +1178,7 @@ machine collect_weak_transitivity_for_edge(
     requires pending_weak.length <= 4294967295u64
     requires pending_len <= pending_weak.length
     ensures result <= pending_weak.length
-    terminates by scan_end - scan_index
-{
+    terminates by scan_end - scan_index {
     transition (scan_index == scan_end) {
         true -> pending_len,
         false -> {
@@ -1279,8 +1239,7 @@ machine step_weak_edge(
     requires term_count < weak_out_offsets.length
     requires pending_weak.length <= 4294967295u64
     requires pending_len <= pending_weak.length
-    ensures result <= pending_weak.length
-{
+    ensures result <= pending_weak.length {
     transition (right_slot < term_count) {
         false -> pending_len,
         true -> {
@@ -1325,8 +1284,7 @@ machine scan_weak_round(
     requires pending_weak.length <= 4294967295u64
     requires pending_len <= pending_weak.length
     ensures result.pending_len <= pending_weak.length
-    terminates by weak_len - edge_index
-{
+    terminates by weak_len - edge_index {
     transition (edge_index == weak_len) {
         true -> WeakScanOutcome { pending_len: pending_len, eq_added: eq_added },
         false -> {
@@ -1387,8 +1345,7 @@ machine collect_strict_right_weak(
     requires pending_strict.length <= 4294967295u64
     requires pending_len <= pending_strict.length
     ensures result <= pending_strict.length
-    terminates by scan_end - scan_index
-{
+    terminates by scan_end - scan_index {
     transition (scan_index == scan_end) {
         true -> pending_len,
         false -> {
@@ -1453,8 +1410,7 @@ machine collect_strict_left_weak(
     requires pending_strict.length <= 4294967295u64
     requires pending_len <= pending_strict.length
     ensures result <= pending_strict.length
-    terminates by scan_end - scan_index
-{
+    terminates by scan_end - scan_index {
     transition (scan_index == scan_end) {
         true -> pending_len,
         false -> {
@@ -1517,8 +1473,7 @@ machine step_strict_right(
     requires term_count < strict_out_offsets.length
     requires pending_strict.length <= 4294967295u64
     requires pending_len <= pending_strict.length
-    ensures result <= pending_strict.length
-{
+    ensures result <= pending_strict.length {
     transition (right_slot < term_count) {
         false -> pending_len,
         true -> {
@@ -1562,8 +1517,7 @@ machine step_strict_left(
     requires term_count < strict_out_offsets.length
     requires pending_strict.length <= 4294967295u64
     requires pending_len <= pending_strict.length
-    ensures result <= pending_strict.length
-{
+    ensures result <= pending_strict.length {
     transition (left_slot < term_count) {
         false -> pending_len,
         true -> {
@@ -1612,8 +1566,7 @@ machine scan_strict_round(
     requires pending_strict.length <= 4294967295u64
     requires pending_len <= pending_strict.length
     ensures result <= pending_strict.length
-    terminates by strict_len - edge_index
-{
+    terminates by strict_len - edge_index {
     transition (edge_index == strict_len) {
         true -> pending_len,
         false -> {
@@ -1676,8 +1629,7 @@ machine merge_pending_pairs(
     requires pending_len <= pending.length
     requires pending_index <= pending_len
     ensures result <= dest_cap
-    terminates by pending_len - pending_index
-{
+    terminates by pending_len - pending_index {
     transition (pending_index == pending_len) {
         true -> sort_dedup_term_pairs(dest, dest_len),
         false -> {
@@ -1699,8 +1651,7 @@ machine record_strict_ne_pairs_into(
     requires term_count <= atoms.length
     requires pending_len <= pending.length
     requires pending_index <= pending_len
-    terminates by pending_len - pending_index
-{
+    terminates by pending_len - pending_index {
     transition (pending_index == pending_len) {
         true -> {},
         false -> {
@@ -1731,8 +1682,7 @@ machine decode_term_pairs(
     requires len <= out_arr.length
     requires term_count <= atoms.length
     requires pair_index <= len
-    terminates by len - pair_index
-{
+    terminates by len - pair_index {
     transition (pair_index == len) {
         true -> {},
         false -> {
@@ -1783,8 +1733,7 @@ machine close_csr_rounds(
     requires pending_strict.length <= 4294967295u64
     ensures result.weak_len <= weak_cap
     ensures result.strict_len <= strict_cap
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition (!state.changed || remaining_rounds == 0u64) {
         true -> state,
         false -> {
@@ -1963,8 +1912,7 @@ public machine close_bounds(
     ensures result.eq_len <= 16u64
     ensures result.weak_len <= 16u64
     ensures result.strict_len <= 16u64
-    ensures result.ne_len <= 16u64
-{
+    ensures result.ne_len <= 16u64 {
     mutable eqs: [AtomPair; 16] = b.eqs;
     mutable weak: [AtomPair; 16] = b.weak;
     mutable strict: [AtomPair; 16] = b.strict;
@@ -2027,8 +1975,7 @@ machine ne_matches_slice_loop(
     requires eq_len <= eqs.length
     requires ne_len <= ne.length
     requires pair_index <= ne_len
-    terminates by ne_len - pair_index
-{
+    terminates by ne_len - pair_index {
     transition (pair_index >= ne_len) {
         true -> false,
         false -> {
@@ -2084,8 +2031,7 @@ public machine compare_atoms(
     requires b.eq_len <= 16u64
     requires b.weak_len <= 16u64
     requires b.strict_len <= 16u64
-    requires b.ne_len <= 16u64
-{
+    requires b.ne_len <= 16u64 {
     let counts: BoundsCounts = BoundsCounts {
         eq_len: b.eq_len,
         weak_len: b.weak_len,
@@ -2117,8 +2063,7 @@ machine dominates_loop(
     dom_index: u64
 ) -> bool
     requires dom_index <= doms.length
-    terminates by doms.length - dom_index
-{
+    terminates by doms.length - dom_index {
     transition (dom_index >= doms.length) {
         true -> false,
         false -> {
@@ -2150,8 +2095,7 @@ machine has_earlier_conflicting_move_loop(
     move_index: u64
 ) -> bool
     requires move_index <= moves.length
-    terminates by moves.length - move_index
-{
+    terminates by moves.length - move_index {
     transition (move_index >= moves.length) {
         true -> false,
         false -> {
@@ -2176,8 +2120,7 @@ machine find_second_move_loop(
     move_index: u64
 ) -> SecondMoveResult
     requires move_index <= moves.length
-    terminates by moves.length - move_index
-{
+    terminates by moves.length - move_index {
     transition (move_index >= moves.length) {
         true -> SecondMoveResult { found: false, failing_op: 0u64, place: 0u64 },
         false -> {
@@ -2218,8 +2161,7 @@ public machine bucket_block_edge_facts_csr(
     bucketed_out: @mutable [RawBlockEdgeFact]
 ) -> u64
     requires block_count <= cursors.length && block_count < offsets_out.length && raw_facts.length <= bucketed_out.length
-    ensures result <= raw_facts.length
-{
+    ensures result <= raw_facts.length {
     zero_block_counts(block_count, cursors, 0u64);
     let kept_total: u64 = count_block_facts(block_count, raw_facts, cursors, 0u64, 0u64);
     prefix_sum_fact_offsets(block_count, cursors, offsets_out, raw_facts.length, 0u64, 0u64);
@@ -2232,8 +2174,7 @@ public machine bucket_block_edge_facts_csr(
         block_index: u64
     )
         requires block_count <= counts.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -2252,8 +2193,7 @@ public machine bucket_block_edge_facts_csr(
     ) -> u64
         requires block_count <= counts.length && fact_index <= raw_facts.length && kept_count <= fact_index
         ensures result <= raw_facts.length
-        terminates by raw_facts.length - fact_index
-    {
+        terminates by raw_facts.length - fact_index {
         transition fact_index < raw_facts.length {
             false -> kept_count,
             true -> {
@@ -2284,8 +2224,7 @@ public machine bucket_block_edge_facts_csr(
         running_offset: u64
     )
         requires block_count < offsets_out.length && block_count <= cursors.length && block_index <= block_count && running_offset <= max_total
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {
                 offsets_out[block_count] = running_offset;
@@ -2311,8 +2250,7 @@ public machine bucket_block_edge_facts_csr(
         fact_index: u64
     )
         requires block_count <= cursors.length && fact_index <= raw_facts.length
-        terminates by raw_facts.length - fact_index
-    {
+        terminates by raw_facts.length - fact_index {
         transition fact_index < raw_facts.length {
             false -> {},
             true -> {
@@ -2410,8 +2348,7 @@ machine index_open_place_slot(
     remaining_probes: u64
 )
     requires entry_index < INDEX_OPEN_MAX_ENTRIES && slot_position < INDEX_OPEN_SLOT_COUNT && slots.length == INDEX_OPEN_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -2431,8 +2368,7 @@ machine value_map_find_inline(
     position: u64
 ) -> u64
     requires position <= entry_count && entry_count <= entries.length
-    terminates by entry_count - position
-{
+    terminates by entry_count - position {
     transition position == entry_count {
         true -> INDEX_OPEN_MAX_ENTRIES,
         false ->
@@ -2451,8 +2387,7 @@ machine value_map_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < INDEX_OPEN_SLOT_COUNT && slots.length == INDEX_OPEN_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> INDEX_OPEN_SLOT_COUNT,
         false -> {
@@ -2476,8 +2411,7 @@ machine value_map_promote_loop(
     entry_index: u64
 )
     requires entry_index <= map.entry_count && map.entry_count <= INDEX_OPEN_MAX_ENTRIES
-    terminates by map.entry_count - entry_index
-{
+    terminates by map.entry_count - entry_index {
     transition entry_index == map.entry_count {
         true -> {},
         false -> {
@@ -2611,8 +2545,7 @@ machine atom_rep_find_inline(
     position: u64
 ) -> u64
     requires position <= entry_count && entry_count <= hashes.length && entry_count <= entries.length
-    terminates by entry_count - position
-{
+    terminates by entry_count - position {
     transition position == entry_count {
         true -> INDEX_OPEN_MAX_ENTRIES,
         false ->
@@ -2633,8 +2566,7 @@ machine atom_rep_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < INDEX_OPEN_SLOT_COUNT && slots.length == INDEX_OPEN_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> INDEX_OPEN_SLOT_COUNT,
         false -> {
@@ -2670,8 +2602,7 @@ machine atom_rep_promote_loop(
     entry_index: u64
 )
     requires entry_index <= map.entry_count && map.entry_count <= INDEX_OPEN_MAX_ENTRIES
-    terminates by map.entry_count - entry_index
-{
+    terminates by map.entry_count - entry_index {
     transition entry_index == map.entry_count {
         true -> {},
         false -> {
@@ -2687,8 +2618,7 @@ machine atom_rep_step(
     current: Atom,
     remaining_hops: u64
 ) -> Atom
-    terminates by remaining_hops
-{
+    terminates by remaining_hops {
     transition remaining_hops == 0u64 || map.entry_count > INDEX_OPEN_MAX_ENTRIES {
         true -> current,
         false -> {
@@ -2865,8 +2795,7 @@ machine atom_pair_find_inline(
     position: u64
 ) -> u64
     requires position <= entry_count && entry_count <= hashes.length && entry_count <= entries.length
-    terminates by entry_count - position
-{
+    terminates by entry_count - position {
     transition position == entry_count {
         true -> INDEX_OPEN_MAX_ENTRIES,
         false ->
@@ -2891,8 +2820,7 @@ machine atom_pair_probe_slot(
         && slots.length == INDEX_OPEN_SLOT_COUNT
         && hashes.length == INDEX_OPEN_MAX_ENTRIES
         && entries.length == INDEX_OPEN_MAX_ENTRIES
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> INDEX_OPEN_SLOT_COUNT,
         false -> {
@@ -2927,8 +2855,7 @@ machine atom_pair_promote_loop(
     entry_index: u64
 )
     requires entry_index <= set.entry_count && set.entry_count <= INDEX_OPEN_MAX_ENTRIES
-    terminates by set.entry_count - entry_index
-{
+    terminates by set.entry_count - entry_index {
     transition entry_index == set.entry_count {
         true -> {},
         false -> {

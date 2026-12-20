@@ -124,8 +124,7 @@ public data ForeignCallResult [copy] {
 machine i32_to_le(
     v: i64
 ) -> [u8; 4]
-    requires v >= -2147483648i64 && v <= 2147483647i64
-{
+    requires v >= -2147483648i64 && v <= 2147483647i64 {
     let raw: u32 = match v >= 0i64 {
         true -> v as u32,
         _ -> (4294967296i64 + v) as u32
@@ -136,8 +135,7 @@ machine i32_to_le(
 machine i8_to_u8(
     v: i64
 ) -> u8
-    requires v >= -128i64 && v <= 127i64
-{
+    requires v >= -128i64 && v <= 127i64 {
     match v >= 0i64 {
         true -> v as u8,
         _ -> (256i64 + v) as u8
@@ -150,8 +148,7 @@ machine push1(
     b0: u8
 ) -> AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match pos < out.length {
         true -> {
             out[pos] = b0;
@@ -168,8 +165,7 @@ machine push2(
     b1: u8
 ) -> AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 2u64 && pos <= out.length - 2u64 {
         true -> {
             out[pos] = b0;
@@ -188,8 +184,7 @@ machine push3(
     b2: u8
 ) -> AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 3u64 && pos <= out.length - 3u64 {
         true -> {
             out[pos] = b0;
@@ -210,8 +205,7 @@ machine push4(
     b3: u8
 ) -> AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 4u64 && pos <= out.length - 4u64 {
         true -> {
             out[pos] = b0;
@@ -230,8 +224,7 @@ machine push_u32_le(
     v: u32
 ) -> AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
     push4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
 }
@@ -242,8 +235,7 @@ machine push_i32_le(
     v: i64
 ) -> AppendResult
     requires pos <= out.length && v >= -2147483648i64 && v <= 2147483647i64
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let b: [u8; 4] = i32_to_le(v);
     push4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
 }
@@ -256,8 +248,7 @@ public machine rex(
     x: u8,
     b: u8
 ) -> u8
-    requires r < 16u8 && x < 16u8 && b < 16u8
-{
+    requires r < 16u8 && x < 16u8 && b < 16u8 {
     let wb: u8 = match w {
         true -> 8u8,
         _ -> 0u8
@@ -270,8 +261,7 @@ public machine rex64(
     x: u8,
     b: u8
 ) -> u8
-    requires r < 16u8 && x < 16u8 && b < 16u8
-{
+    requires r < 16u8 && x < 16u8 && b < 16u8 {
     rex(true, r, x, b)
 }
 
@@ -280,8 +270,7 @@ public machine modrm(
     reg: u8,
     rm: u8
 ) -> u8
-    requires mode < 4u8 && reg < 16u8 && rm < 16u8
-{
+    requires mode < 4u8 && reg < 16u8 && rm < 16u8 {
     (mode << 6u8) | ((reg & 7u8) << 3u8) | (rm & 7u8)
 }
 
@@ -293,8 +282,7 @@ public machine append_base_displacement(
     disp: i32
 ) -> AppendResult
     requires pos <= out.length && reg < 16u8 && base < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let d: i64 = disp as i64;
     let mode: u8 = match d == 0i64 && (base & 7u8) != 5u8 {
         true -> 0u8,
@@ -339,8 +327,7 @@ public machine append_rr64(
     rm: u8
 ) -> AppendResult
     requires pos <= out.length && reg < 16u8 && rm < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     push3(out, pos, rex64(reg, 0u8, rm), opcode, modrm(3u8, reg, rm))
 }
 
@@ -350,8 +337,7 @@ public machine append_self_clear(
     reg: u8
 ) -> AppendResult
     requires pos <= out.length && reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let rb: u8 = rex(false, reg, 0u8, reg);
     match rb != 64u8 {
         true -> push3(out, pos, rb, 49u8, modrm(3u8, reg, reg)),
@@ -365,8 +351,7 @@ public machine append_inc(
     reg: u8
 ) -> AppendResult
     requires pos <= out.length && reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     push3(out, pos, rex64(0u8, 0u8, reg), 255u8, modrm(3u8, 0u8, reg))
 }
 
@@ -376,8 +361,7 @@ public machine append_self_test(
     reg: u8
 ) -> AppendResult
     requires pos <= out.length && reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     append_rr64(out, pos, 133u8, reg, reg)
 }
 
@@ -390,8 +374,7 @@ public machine append_indexed_displacement(
     offset: u32
 ) -> AppendResult
     requires pos <= out.length && reg < 16u8 && base < 16u8 && index < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let mode: u8 = match offset == 0u32 && (base & 7u8) != 5u8 {
         true -> 0u8,
         _ -> {
@@ -428,8 +411,7 @@ public machine append_indexed_byte_load(
     offset: u32
 ) -> AppendResult
     requires pos <= out.length && value < 16u8 && base < 16u8 && index < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let rb: u8 = rex(false, value, index, base);
     let r0: AppendResult = match rb != 64u8 {
         true -> push3(out, pos, rb, 15u8, 182u8),
@@ -448,8 +430,7 @@ public machine append_boolean(
     condition: u8
 ) -> AppendResult
     requires pos <= out.length && dst < 16u8 && condition < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: AppendResult = match dst >= 4u8 {
         true -> push4(out, pos, 64u8 | (dst >> 3u8), 15u8, 144u8 | condition, 192u8 | (dst & 7u8)),
         _ -> push3(out, pos, 15u8, 144u8 | condition, 192u8 | (dst & 7u8))
@@ -469,8 +450,7 @@ public machine append_boolean(
 public machine byte_literal_address_bytes(
     reg: u8
 ) -> [u8; 7]
-    requires reg < 16u8
-{
+    requires reg < 16u8 {
     [
         72u8 | ((reg >> 3u8) << 2u8),
         141u8,
@@ -493,8 +473,7 @@ public machine assemble_labeled_stream_into(
     patch_offs_scratch: @mutable [u64],
     patch_targets_scratch: @mutable [u8]
 ) -> AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     emit_loop(steps, 0u64, out, 0u64, label_ids_scratch, label_offs_scratch, 0u64, patch_offs_scratch, patch_targets_scratch, 0u64)
 
     machine find_label(
@@ -505,8 +484,7 @@ public machine assemble_labeled_stream_into(
         target: u8
     ) -> AppendResult
         requires count <= ids.length && count <= offs.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 transition ids[i] == target {
@@ -536,8 +514,7 @@ public machine assemble_labeled_stream_into(
             && patch_count <= p_targets.length
             && i <= patch_count
         ensures result.next_len <= out.length
-        terminates by patch_count - i
-    {
+        terminates by patch_count - i {
         transition i < patch_count {
             true -> {
                 let p_off: u64 = p_offs[i];
@@ -575,8 +552,7 @@ public machine assemble_labeled_stream_into(
             && p_count <= p_offs.length
             && p_count <= p_targets.length
         ensures result.next_len <= out.length
-        terminates by steps.length - idx
-    {
+        terminates by steps.length - idx {
         transition idx < steps.length {
             true -> {
                 let st: LabeledStep = steps[idx];
@@ -720,8 +696,7 @@ public machine assemble_labeled_stream(
     steps: @[LabeledStep],
     out: @mutable [u8]
 ) -> AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     mutable label_ids: [u8; 32];
     mutable label_offs: [u64; 32];
     mutable patch_offs: [u64; 32];
@@ -767,8 +742,7 @@ public machine encode_branch(
     near: bool,
     displacement: i64
 ) -> SmallForm
-    requires cc < 16u8
-{
+    requires cc < 16u8 {
     transition near {
         true -> {
             transition displacement < -2147483648i64 || displacement > 2147483647i64 {
@@ -823,8 +797,7 @@ public machine validate_branch(
     displacement: i64,
     bytes: @[u8]
 ) -> u8
-    requires cc < 16u8
-{
+    requires cc < 16u8 {
     let enc: SmallForm = encode_branch(cc, near, displacement);
     transition !enc.ok {
         true -> enc.error,
@@ -897,8 +870,7 @@ machine atomic_append_mem_modrm(
     base: u8
 ) -> AppendResult
     requires pos <= out.length && reg < 16u8 && base < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: AppendResult = push1(out, pos, modrm(2u8, reg, base));
     transition !r0.ok {
         true -> r0,
@@ -926,8 +898,7 @@ machine atomic_append_prefixes(
     base: u8
 ) -> AppendResult
     requires pos <= out.length && reg < 16u8 && base < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: AppendResult = match operand_sized && bits == 16u16 {
         true -> push1(out, pos, 102u8),
         _ -> AppendResult { ok: true, next_len: pos }
@@ -961,8 +932,7 @@ machine atomic_append_load(
     base: u8
 ) -> AppendResult
     requires pos <= out.length && dst < 16u8 && base < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: AppendResult = atomic_append_prefixes(out, pos, bits, false, false, bits != 32u16, dst, base);
     transition !r0.ok {
         true -> r0,
@@ -1029,8 +999,7 @@ machine atomic_regs_valid(
         i: u64
     ) -> bool
         requires i <= regs.length
-        terminates by regs.length - i
-    {
+        terminates by regs.length - i {
         transition i < regs.length {
             true -> {
                 transition regs[i] < 16u8 {
@@ -1049,8 +1018,7 @@ machine atomic_regs_valid(
         val: u8
     ) -> bool
         requires limit <= regs.length && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true -> {
                 transition regs[i] == val {
@@ -1091,8 +1059,7 @@ public machine encode_atomic(
     regs: @[u8],
     out: @mutable [u8]
 ) -> AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let width_ok: bool = bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16;
     transition !width_ok || !atomic_regs_valid(op, regs) {
         true -> AppendResult { ok: false, next_len: 0u64 },
@@ -1368,8 +1335,7 @@ public machine encode_hosted_write_byte(
     displacement: i64,
     out: @mutable [u8]
 ) -> AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let k: |thk|::OptHostedKernel = |thk|::hosted_kernel(target);
     transition !k.some || reg >= 16u8 || reg == 4u8 || displacement < 0i64 || displacement > 2147483647i64 || out.length < 40u64 {
         true -> AppendResult { ok: false, next_len: 0u64 },
@@ -1450,8 +1416,7 @@ public machine encode_float_bits(
     to_bits: bool,
     wide: bool
 ) -> SmallForm
-    requires float_reg < 16u8 && bits_reg < 16u8
-{
+    requires float_reg < 16u8 && bits_reg < 16u8 {
     let r_bar: u8 = match float_reg < 8u8 {
         true -> 128u8,
         _ -> 0u8
@@ -1501,8 +1466,7 @@ public machine validate_float_bits(
     wide: bool,
     bytes: @[u8]
 ) -> u8
-    requires float_reg < 16u8 && bits_reg < 16u8
-{
+    requires float_reg < 16u8 && bits_reg < 16u8 {
     let enc: SmallForm = encode_float_bits(float_reg, bits_reg, to_bits, wide);
     transition bytes.length == 0u64 || (bytes[0u64] != 196u8 && bytes[0u64] != 197u8) {
         true -> FORM_ERR_MALFORMED,
@@ -1573,8 +1537,7 @@ public machine encode_table_call(
     reg: u8,
     offset: i32
 ) -> [u8; 10]
-    requires reg < 16u8
-{
+    requires reg < 16u8 {
     let o: [u8; 4] = i32_to_le(offset as i64);
     [
         76u8 | (reg >> 3u8),
@@ -1598,8 +1561,7 @@ machine cb_shift(
     amount: u8
 ) -> AppendResult
     requires pos <= out.length && reg < 16u8 && op < 8u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match amount == 0u8 {
         true -> AppendResult { ok: true, next_len: pos },
         _ -> push4(out, pos, 72u8 | (reg >> 3u8), 193u8, 192u8 | (op << 3u8) | (reg & 7u8), amount)
@@ -1614,8 +1576,7 @@ machine cb_reg_bin(
     dst: u8
 ) -> AppendResult
     requires pos <= out.length && src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     push3(out, pos, 72u8 | ((src >> 3u8) << 2u8) | (dst >> 3u8), opcode, 192u8 | ((src & 7u8) << 3u8) | (dst & 7u8))
 }
 
@@ -1631,8 +1592,7 @@ machine cb_mem(
     offset: u32
 ) -> AppendResult
     requires pos <= out.length && reg < 16u8 && root < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let rex_b: u8 = rex(wide, reg, 0u8, root);
     let r0: AppendResult = match two_byte {
         true -> push3(out, pos, rex_b, op0, op1),
@@ -1669,8 +1629,7 @@ machine cb_load(
     count: u8
 ) -> AppendResult
     requires pos <= out.length && res_reg < 16u8 && tmp_reg < 16u8 && root < 16u8 && count > 0u8 && count <= 8u8 && offset <= 2147483639u32
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition {
         count == 1u8 -> cb_mem(out, pos, true, 15u8, 182u8, true, res_reg, root, offset),
         count == 2u8 -> cb_mem(out, pos, true, 15u8, 183u8, true, res_reg, root, offset),
@@ -1696,8 +1655,7 @@ machine cb_load(
     ) -> AppendResult
         requires pos <= out.length && res_reg < 16u8 && tmp_reg < 16u8 && root < 16u8 && rem <= 8u8 && offset <= 2147483639u32
         ensures result.next_len <= out.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u8 {
             true -> {
                 let idx: u8 = rem - 1u8;
@@ -1733,8 +1691,7 @@ machine cb_store(
     count: u8
 ) -> AppendResult
     requires pos <= out.length && src < 16u8 && root < 16u8 && count > 0u8 && count <= 8u8 && offset <= 2147483639u32
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition {
         count == 1u8 -> cb_mem(out, pos, false, 136u8, 0u8, false, src, root, offset),
         count == 2u8 -> {
@@ -1760,8 +1717,7 @@ machine cb_store(
     ) -> AppendResult
         requires pos <= out.length && src < 16u8 && root < 16u8 && count <= 8u8 && idx <= count && offset <= 2147483639u32
         ensures result.next_len <= out.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 let r0: AppendResult = cb_mem(out, pos, false, 136u8, 0u8, false, src, root, offset + (idx as u32));
@@ -1791,8 +1747,7 @@ public machine append_callback_field_fragment(
     placement: CallbackFieldPlacement
 ) -> AppendResult
     requires pos <= out.length && root < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     // Fixed scratch roles matching callback_field.rs: source=r11(11), fragment=r10(10), container=rax(0).
     let src: u8 = 11u8;
     let frag: u8 = 10u8;
@@ -1900,8 +1855,7 @@ machine append_callback_group(
     placements: @[CallbackFieldPlacement]
 ) -> AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition {
         dest.kind == CB_DEST_REGISTER -> {
             transition dest.reg_code >= 16u8 {
@@ -1983,8 +1937,7 @@ machine append_callback_group(
     ) -> AppendResult
         requires pos <= out.length && root < 16u8 && i <= slice.length
         ensures result.next_len <= out.length
-        terminates by slice.length - i
-    {
+        terminates by slice.length - i {
         transition i < slice.length {
             true -> {
                 let r: AppendResult = append_callback_field_fragment(out, pos, root, slice[i]);
@@ -2005,8 +1958,7 @@ public machine encode_normalized_foreign_call_template(
     out: @mutable [u8],
     fixups: @mutable [CallbackMatFixup]
 ) -> ForeignCallResult
-    ensures result.next_len <= out.length && result.opcode_byte_offset <= 65530u16
-{
+    ensures result.next_len <= out.length && result.opcode_byte_offset <= 65530u16 {
     let fail_res: ForeignCallResult = ForeignCallResult {
         ok: false,
         next_len: 0u64,
@@ -2030,8 +1982,7 @@ public machine encode_normalized_foreign_call_template(
     ) -> ForeignCallResult
         requires i <= dests.length && dests.length <= fixups.length && pos <= out.length
         ensures result.next_len <= out.length && result.opcode_byte_offset <= 65530u16
-        terminates by dests.length - i
-    {
+        terminates by dests.length - i {
         transition i < dests.length {
             true -> {
                 let r: AppendResult = append_callback_group(out, pos, dests[i], placements);

@@ -719,8 +719,7 @@ machine emit_zmm_load_loop(
     requires inputs.length <= 3u64
     requires operands.length >= 4u64
     requires idx <= inputs.length
-    terminates by inputs.length - idx
-{
+    terminates by inputs.length - idx {
     transition idx == inputs.length {
         true -> PF_OK,
         false -> {
@@ -764,8 +763,7 @@ machine emit_zmm_finish(
     store_key: u32
 ) -> u8
     requires op_count >= 1u64 && op_count <= 3u64
-    requires operands.length >= 4u64
-{
+    requires operands.length >= 4u64 {
     // A cached load can have later users. Give a destructive instruction a
     // single-use accumulator that the allocator can coalesce with its source.
     let copy_status: u8 = match op_count == 3u64 {
@@ -813,8 +811,7 @@ machine emit_zmm_accumulator_copy(
     insts: @mutable [|fsl|::EmittedInst],
     operands: @mutable [u32]
 ) -> u8
-    requires operands.length >= 4u64
-{
+    requires operands.length >= 4u64 {
     transition !st.keys.has_packed_copy_512_reg {
         true -> PF_ERR_INVALID,
         false -> {
@@ -1027,8 +1024,7 @@ machine resolve_all_inputs(
     ptrs_out: @mutable [ResolvedInputPtr]
 ) -> u8
     requires input_count >= 1u64 && input_count <= 3u64
-    requires ptrs_out.length >= 3u64
-{
+    requires ptrs_out.length >= 3u64 {
     mutable p0: ResolvedInputPtr = ptrs_out[0u64];
     let s0: u8 = resolve_one_input(st, vregs, insts, row.family, row.op, row.result_place, ROLE_FIRST_INPUT, in0_bytes, row.input0, @mutable p0);
     transition s0 != PF_OK {
@@ -1105,8 +1101,7 @@ machine emit_f32x8_chunks_256_loop(
     requires input_ptrs.length >= 3u64
     requires vector_bytes == 32u32 || vector_bytes == 64u32
     requires byte_offset <= vector_bytes
-    terminates by vector_bytes - byte_offset
-{
+    terminates by vector_bytes - byte_offset {
     transition byte_offset == vector_bytes {
         true -> PF_OK,
         false -> {
@@ -1149,8 +1144,7 @@ machine emit_f32x8_chunk_256(
     store256: u32,
     byte_offset: u32
 ) -> u8
-    requires input_ptrs.length >= 3u64
-{
+    requires input_ptrs.length >= 3u64 {
     match row.family == PF_FAMILY_UNARY {
         true ->
             match row.op == PF_UN_SPLAT_F32X8 {
@@ -1509,8 +1503,7 @@ machine emit_splat_128_store_loop(
     lane: u32
 ) -> u8
     requires lane <= 8u32
-    terminates by 8u32 - lane
-{
+    terminates by 8u32 - lane {
     transition lane == 8u32 {
         true -> PF_OK,
         false -> {
@@ -1542,8 +1535,7 @@ machine emit_hsum_128_load_loop(
 ) -> u8
     requires lanes.length >= 8u64
     requires lane <= 8u32
-    terminates by 8u32 - lane
-{
+    terminates by 8u32 - lane {
     transition lane == 8u32 {
         true -> PF_OK,
         false -> {
@@ -1705,8 +1697,7 @@ machine emit_convert_128_loop(
 ) -> u8
     requires vector_bytes == 32u32 || vector_bytes == 64u32
     requires half <= vector_bytes
-    terminates by vector_bytes - half
-{
+    terminates by vector_bytes - half {
     transition half == vector_bytes {
         true -> PF_OK,
         false -> {
@@ -1781,8 +1772,7 @@ machine emit_binary_128_loop(
 ) -> u8
     requires vector_bytes == 32u32 || vector_bytes == 64u32
     requires half <= vector_bytes
-    terminates by vector_bytes - half
-{
+    terminates by vector_bytes - half {
     transition half == vector_bytes {
         true -> PF_OK,
         false -> {
@@ -1864,8 +1854,7 @@ machine emit_fma_128_loop(
 ) -> u8
     requires vector_bytes == 32u32 || vector_bytes == 64u32
     requires half <= vector_bytes
-    terminates by vector_bytes - half
-{
+    terminates by vector_bytes - half {
     transition half == vector_bytes {
         true -> PF_OK,
         false -> {
@@ -1957,8 +1946,7 @@ public machine emit_f32_chunks_128(
     vector_bytes: u32
 ) -> u8
     requires input_ptrs.length >= 3u64
-    requires vector_bytes == 32u32 || vector_bytes == 64u32
-{
+    requires vector_bytes == 32u32 || vector_bytes == 64u32 {
     transition !st.keys.has_packed_load_128 || !st.keys.has_packed_store_128 || !st.keys.has_load32 {
         true -> PF_ERR_INVALID,
         false -> {
@@ -1988,8 +1976,7 @@ machine emit_f32_chunks_128_body(
     vector_bytes: u32
 ) -> u8
     requires input_ptrs.length >= 3u64
-    requires vector_bytes == 32u32 || vector_bytes == 64u32
-{
+    requires vector_bytes == 32u32 || vector_bytes == 64u32 {
     match row.family == PF_FAMILY_UNARY {
         true ->
             match row.op == PF_UN_SPLAT_F32X8 {

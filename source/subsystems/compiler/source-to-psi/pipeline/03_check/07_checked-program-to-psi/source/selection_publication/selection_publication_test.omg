@@ -8,8 +8,7 @@ public trait Stage07SelectionPublicationTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_symbol_rows_and_written_declaration()
     satisfies Stage07SelectionPublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable positions: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable rows: [|sp|::SymbolRowEntry; 4];
 
@@ -84,8 +82,7 @@ public machine test_symbol_rows_and_written_declaration()
 
 public machine test_span_probe_requirements_and_explicit_build_roots()
     satisfies Stage07SelectionPublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. O(1) dense probe + O(log N) binary search fallback for declaration spans.
     let spans: [|sp|::DeclSpanEntry; 3] = [
         |sp|::DeclSpanEntry { declaration_id: 1u64, span_start: 10u64, span_len: 4u64 },

@@ -66,8 +66,7 @@ machine assert_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -80,8 +79,7 @@ machine make_symbol(
     arena_index: u32,
     generation: u32
 ) -> |demand_types|::SymbolKey
-    reaches none
-{
+    reaches none {
     |demand_types|::SymbolKey { arena_index: arena_index, generation: generation }
 }
 
@@ -90,8 +88,7 @@ machine make_span(
     start_offset: u64,
     end_offset: u64
 ) -> |demand_types|::SourceSpan
-    reaches none
-{
+    reaches none {
     |demand_types|::SourceSpan {
         source_id: source_id,
         start_offset: start_offset,
@@ -102,8 +99,7 @@ machine make_span(
 machine demand_refusal_is_stale(
     refusal: |demand_types|::DemandRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         |demand_types|::DemandRefusal::StaleSourceDeclaration -> true,
         _ -> false
@@ -113,8 +109,7 @@ machine demand_refusal_is_stale(
 machine demand_refusal_is_lost_owner(
     refusal: |demand_types|::DemandRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         |demand_types|::DemandRefusal::LostOwningDeclaration -> true,
         _ -> false
@@ -124,8 +119,7 @@ machine demand_refusal_is_lost_owner(
 machine demand_refusal_is_invalid_subject(
     refusal: |demand_types|::DemandRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         |demand_types|::DemandRefusal::InvalidSubjectDeclaration -> true,
         _ -> false
@@ -135,8 +129,7 @@ machine demand_refusal_is_invalid_subject(
 machine demand_refusal_is_missing_source_file(
     refusal: |demand_types|::DemandRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         |demand_types|::DemandRefusal::MissingDeclarationSourceFile -> true,
         _ -> false
@@ -146,8 +139,7 @@ machine demand_refusal_is_missing_source_file(
 machine driver_refusal_is_fixed_layout_invalid(
     refusal: |invocation_driver|::DriverRefusalTag
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         |invocation_driver|::DriverRefusalTag::FixedLayoutScopeInvalid -> true,
         _ -> false
@@ -157,8 +149,7 @@ machine driver_refusal_is_fixed_layout_invalid(
 machine driver_refusal_is_invocation_failed(
     refusal: |invocation_driver|::DriverRefusalTag
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         |invocation_driver|::DriverRefusalTag::CompileTimeInvocationFailed -> true,
         _ -> false
@@ -168,8 +159,7 @@ machine driver_refusal_is_invocation_failed(
 machine driver_refusal_is_domain_plan_invalid(
     refusal: |invocation_driver|::DriverRefusalTag
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         |invocation_driver|::DriverRefusalTag::DomainAccessPlanInvalid -> true,
         _ -> false
@@ -179,8 +169,7 @@ machine driver_refusal_is_domain_plan_invalid(
 machine layout_dispatch_is_skip_closed(
     dispatch: |invocation_driver|::SpecializedLayoutDispatch
 ) -> bool
-    reaches none
-{
+    reaches none {
     match dispatch {
         |invocation_driver|::SpecializedLayoutDispatch::SkipNoMissingClosedStorage -> true,
         _ -> false
@@ -190,8 +179,7 @@ machine layout_dispatch_is_skip_closed(
 machine layout_dispatch_is_skip_targets(
     dispatch: |invocation_driver|::SpecializedLayoutDispatch
 ) -> bool
-    reaches none
-{
+    reaches none {
     match dispatch {
         |invocation_driver|::SpecializedLayoutDispatch::SkipNoMissingTargets -> true,
         _ -> false
@@ -201,8 +189,7 @@ machine layout_dispatch_is_skip_targets(
 machine layout_dispatch_is_evaluate(
     dispatch: |invocation_driver|::SpecializedLayoutDispatch
 ) -> bool
-    reaches none
-{
+    reaches none {
     match dispatch {
         |invocation_driver|::SpecializedLayoutDispatch::EvaluateMissingTargets -> true,
         _ -> false
@@ -212,8 +199,7 @@ machine layout_dispatch_is_evaluate(
 machine typed_refusal_is_invalid_requester(
     refusal: |invocation_lifecycle|::TypedInvocationRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         |invocation_lifecycle|::TypedInvocationRefusal::InvalidRequesterOrigin -> true,
         _ -> false
@@ -223,8 +209,7 @@ machine typed_refusal_is_invalid_requester(
 machine typed_refusal_is_missing_caller(
     refusal: |invocation_lifecycle|::TypedInvocationRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         |invocation_lifecycle|::TypedInvocationRefusal::MissingGeneratedCaller -> true,
         _ -> false
@@ -234,8 +219,7 @@ machine typed_refusal_is_missing_caller(
 machine typed_refusal_is_duplicate_caller(
     refusal: |invocation_lifecycle|::TypedInvocationRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         |invocation_lifecycle|::TypedInvocationRefusal::DuplicateGeneratedCaller -> true,
         _ -> false
@@ -244,8 +228,7 @@ machine typed_refusal_is_duplicate_caller(
 
 public machine test_reflect_callable_targets_positive_and_negative()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let callable_machine: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let callable_state_first: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
     let callable_state_second: |demand_types|::SymbolKey = make_symbol(12u32, 1u32);
@@ -301,8 +284,7 @@ public machine test_reflect_callable_targets_positive_and_negative()
 
 public machine test_layout_storage_candidates_positive_and_negative()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let layout_storage_symbol: |demand_types|::SymbolKey = make_symbol(100u32, 1u32);
     let closed_instance_symbol: |demand_types|::SymbolKey = make_symbol(101u32, 1u32);
     let ordinary_data_symbol: |demand_types|::SymbolKey = make_symbol(102u32, 1u32);
@@ -510,8 +492,7 @@ public machine test_layout_storage_candidates_positive_and_negative()
 
 public machine test_specialized_scopes_entry_and_provider_captures()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let template_entry: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let other_entry: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
     let closed_entry: |demand_types|::SymbolKey = make_symbol(12u32, 1u32);
@@ -693,8 +674,7 @@ public machine test_specialized_scopes_entry_and_provider_captures()
 
 public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root_symbol: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
     let empty_scopes: [|demand_types|::TargetLayoutScopeRecord; 0] = [];
     let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
@@ -970,8 +950,7 @@ public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
 
 public machine test_demands_conformance_isolation_and_supplies()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let requirement_first: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let requirement_second: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
     let machine_first: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
@@ -1152,8 +1131,7 @@ public machine test_demands_conformance_isolation_and_supplies()
 
 public machine test_demands_generic_specializations_only_described_and_subjects()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entry_symbol: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
     let requirement_template: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let closed_requirement: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
@@ -1373,8 +1351,7 @@ public machine test_demands_generic_specializations_only_described_and_subjects(
 
 public machine test_typed_invocation_lifecycle_and_refusals()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let requester_symbol: |demand_types|::SymbolKey = make_symbol(5u32, 1u32);
     let unknown_requester: |demand_types|::SymbolKey = make_symbol(6u32, 1u32);
     mutable scratch: TestInvocationScratch = TestInvocationScratch { .. };
@@ -1500,8 +1477,7 @@ public machine test_typed_invocation_lifecycle_and_refusals()
 
 public machine test_demand_order_chains_generations_diamonds_and_settle_guards()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_suppressed: [|order_engine|::EdgePolicyPair; 0] = [];
     let declaration_zero: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
     let declaration_one: |demand_types|::SymbolKey = make_symbol(2u32, 1u32);
@@ -1643,8 +1619,7 @@ public machine test_demand_order_chains_generations_diamonds_and_settle_guards()
 
 public machine test_demand_order_cycles_self_wait_rotation_and_suppression()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_suppressed: [|order_engine|::EdgePolicyPair; 0] = [];
     let declaration_zero: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
     let declaration_one: |demand_types|::SymbolKey = make_symbol(2u32, 1u32);
@@ -1804,8 +1779,7 @@ public machine test_demand_order_cycles_self_wait_rotation_and_suppression()
 
 public machine test_computation_reach_two_queue_priority()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let symbol_alpha: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
     let symbol_beta: |demand_types|::SymbolKey = make_symbol(2u32, 1u32);
     let symbol_gamma: |demand_types|::SymbolKey = make_symbol(3u32, 1u32);
@@ -1925,8 +1899,7 @@ public machine test_computation_reach_two_queue_priority()
 
 public machine test_demanded_values_settlement_sharing_caching_and_cycles()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let layout_holder: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let access_domain: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
     let argument_holder: |demand_types|::SymbolKey = make_symbol(30u32, 1u32);
@@ -2268,8 +2241,7 @@ public machine test_demanded_values_settlement_sharing_caching_and_cycles()
 
 public machine test_frontier_recorded_work_and_declared_jobs()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unevaluated_const: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let entry_backed_const: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
     let entry_machine: |demand_types|::SymbolKey = make_symbol(12u32, 1u32);
@@ -2570,8 +2542,7 @@ public machine test_frontier_recorded_work_and_declared_jobs()
 
 public machine test_frontier_defer_refresh_require_and_authority_rejoin()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let layout_symbol: |demand_types|::SymbolKey = make_symbol(70u32, 1u32);
     let owner_alpha: |demand_types|::SymbolKey = make_symbol(80u32, 1u32);
     let owner_beta: |demand_types|::SymbolKey = make_symbol(81u32, 1u32);
@@ -2869,8 +2840,7 @@ public machine test_frontier_defer_refresh_require_and_authority_rejoin()
 
 public machine test_orchestrate_demanded_values_full_pipeline()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_orchestration_capacity(2u64, 3u64, 2u64);
     check_orchestration_capacity(1u64, 3u64, 2u64);
     check_orchestration_capacity(2u64, 2u64, 2u64);
@@ -2885,8 +2855,7 @@ machine check_orchestration_capacity(
     crashes? Trap
     requires root_capacity <= 2u64
     requires holder_capacity <= 3u64
-    requires input_capacity <= 2u64
-{
+    requires input_capacity <= 2u64 {
     let entry_symbol: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
     let layout_first_holder: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let layout_second_holder: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
@@ -3109,8 +3078,7 @@ machine select_product(
     output: @mutable [|demand_types|::SymbolKey]
 ) -> |demand_types|::DeclarationSelectionOutcome
     requires slots.length <= 8
-    ensures result.selected_count <= output.length
-{
+    ensures result.selected_count <= output.length {
     let symbols: [|demand_types|::SymbolKey; 0] = [];
     let packages: [u64; 0] = [];
     let bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
@@ -3163,8 +3131,7 @@ machine select_product(
 
 public machine test_registered_subjects_defer_only_implicit_test_demands()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable subjects: [|demand_types|::SubjectDeclarationMetadata; 8] = [
         product_subject(1, |demand_types|::SubjectRole::Ordinary),
         product_subject(2, |demand_types|::SubjectRole::TestSatisfier),
@@ -3252,8 +3219,7 @@ public machine test_registered_subjects_defer_only_implicit_test_demands()
 
 public machine test_wired_all_demands_and_frontier_entrypoints()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. compile_time_invocations.omg
     assert_true(|daf_ep|::daf_driver_refusal_is_none(|invocation_driver|::DriverRefusalTag::None));
 
@@ -3285,8 +3251,7 @@ machine fill_u32_dirty(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         false -> {},
         true -> {
@@ -3306,8 +3271,7 @@ machine build_100_dag_inputs(
 )
     requires idx <= 100u64 && holder_starts.length >= 101u64 && holder_symbols.length >= 100u64
     requires read_starts.length >= 101u64 && read_symbols.length >= 100u64 && waits_for_itself.length >= 100u64
-    terminates by 100u64 - idx
-{
+    terminates by 100u64 - idx {
     transition idx < 100u64 {
         false -> {
             holder_starts[100u64] = 100u32;
@@ -3347,8 +3311,7 @@ machine settle_layer_positions(
 )
     requires count <= 100u64 && idx <= count && count <= positions.length && expected_base <= 100u64
     crashes? Trap
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -3377,8 +3340,7 @@ machine run_10_layers(
 )
     requires layer <= 10u64 && out_positions.length >= 10u64
     crashes? Trap
-    terminates by 10u64 - layer
-{
+    terminates by 10u64 - layer {
     transition layer < 10u64 {
         false -> {},
         true -> {
@@ -3422,8 +3384,7 @@ machine build_80_stem_cycle_inputs(
 )
     requires idx <= 80u64 && holder_starts.length >= 81u64 && holder_symbols.length >= 80u64
     requires read_starts.length >= 81u64 && read_symbols.length >= 80u64 && waits_for_itself.length >= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {
             holder_starts[80u64] = 80u32;
@@ -3447,8 +3408,7 @@ machine build_80_stem_cycle_inputs(
 
 public machine test_demand_order_unbounded_100_dag_and_80_cycle()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 100-value 10-layer DAG (> legacy DEMAND_ORDER_MAX_VALUES = 64) with dirty scratch.
     mutable holder_starts100: [u32; 101];
     mutable holder_syms100: [|demand_types|::SymbolKey; 100];
@@ -3630,8 +3590,7 @@ machine build_300_reach_chain(
     idx: u64
 )
     requires idx <= 300u64 && slots.length >= 300u64 && edges.length >= 300u64 && only_desc.length >= 1u64
-    terminates by 300u64 - idx
-{
+    terminates by 300u64 - idx {
     transition idx < 300u64 {
         false -> {},
         true -> {
@@ -3689,8 +3648,7 @@ machine build_80_settlement_dag(
 )
     requires idx <= 80u64 && descs.length >= 80u64 && holders.length >= 80u64 && roots.length >= 80u64
     requires dep_slots.length >= 80u64 && dep_edges.length >= 80u64 && behaviors.length >= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {},
         true -> {
@@ -3752,8 +3710,7 @@ machine build_80_settlement_dag(
 
 public machine test_demanded_values_unbounded_300_reach_and_80_settlement()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 300-symbol reach chain (> legacy 256-entry stack cap) split 150 executed + 150 described-only.
     mutable slots300: [|demand_types|::DependencySlotRow; 300];
     mutable edges300: [|demand_types|::SymbolKey; 300];
@@ -3951,8 +3908,7 @@ machine fill_20_scopes_and_base_entries(
     idx: u64
 )
     requires idx <= 20u64 && base_scopes.length >= 20u64 && base_entries.length >= 20u64
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     transition idx < 20u64 {
         false -> {},
         true -> {
@@ -3980,8 +3936,7 @@ machine fill_36_entry_applications(
     idx: u64
 )
     requires idx <= 36u64 && apps.length >= 36u64
-    terminates by 36u64 - idx
-{
+    terminates by 36u64 - idx {
     transition idx < 36u64 {
         false -> {},
         true -> {
@@ -4006,8 +3961,7 @@ machine fill_80_kind_values(
 )
     requires idx <= 80u64 && descs.length >= 80u64 && holders.length >= 80u64
     requires behaviors.length >= 80u64 && missing_flags.length >= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {},
         true -> {
@@ -4040,8 +3994,7 @@ machine fill_80_kind_values(
 
 public machine test_compile_time_invocations_unbounded_scopes_layouts_and_orchestration()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 20 scopes (> legacy 16) x 40 entries/scope (> legacy 32) = 800 slots (> legacy 512),
     // propagating 36 closed entries into scope 19 (total 37 entries in scope 19).
     mutable base_scopes: [|demand_types|::TargetLayoutScopeRecord; 20];
@@ -4512,8 +4465,7 @@ machine fill_160_unevaluated_constants(
     idx: u64
 )
     requires idx <= 160u64 && constants.length >= 160u64
-    terminates by 160u64 - idx
-{
+    terminates by 160u64 - idx {
     transition idx < 160u64 {
         false -> {},
         true -> {
@@ -4535,8 +4487,7 @@ machine fill_200_materialized_expressions(
     idx: u64
 )
     requires idx <= 200u64 && expressions.length >= 200u64 && owners.length >= 200u64 && spans.length >= 200u64
-    terminates by 200u64 - idx
-{
+    terminates by 200u64 - idx {
     transition idx < 200u64 {
         false -> {},
         true -> {
@@ -4567,8 +4518,7 @@ machine populate_80_authority_packages(
     idx: u64
 ) -> bool
     requires idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> true,
         true ->
@@ -4581,8 +4531,7 @@ machine populate_80_authority_packages(
 
 public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_packages()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 160 unevaluated constants (> legacy 128 cap) with fail-closed scratch overflow & O(log N) lookup.
     mutable consts160: [|frontier_engine|::ConstDeclarationRow; 160];
     fill_160_unevaluated_constants(@mutable consts160[..], 0u64);

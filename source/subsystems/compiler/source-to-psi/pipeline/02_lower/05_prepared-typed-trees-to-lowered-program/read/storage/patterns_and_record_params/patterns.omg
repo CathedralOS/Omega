@@ -5,66 +5,82 @@ public machine pat_ok(
 ) -> u64 {
     0u64
 }
+
 public machine pat_err_invalid_subject(
 ) -> u64 {
     1u64
 }
+
 public machine pat_err_not_place(
 ) -> u64 {
     2u64
 }
+
 public machine pat_err_not_record(
 ) -> u64 {
     3u64
 }
+
 public machine pat_err_wrong_record(
 ) -> u64 {
     4u64
 }
+
 public machine pat_err_sum_in_record_pattern(
 ) -> u64 {
     5u64
 }
+
 public machine pat_err_binds_case(
 ) -> u64 {
     6u64
 }
+
 public machine pat_err_missing_symbol(
 ) -> u64 {
     7u64
 }
+
 public machine pat_err_duplicate_field(
 ) -> u64 {
     8u64
 }
+
 public machine pat_err_missing_field(
 ) -> u64 {
     9u64
 }
+
 public machine pat_err_unknown_field(
 ) -> u64 {
     10u64
 }
+
 public machine pat_err_erased_omitted(
 ) -> u64 {
     11u64
 }
+
 public machine pat_err_proof_selectors(
 ) -> u64 {
     12u64
 }
+
 public machine pat_err_destructure_on_scalar(
 ) -> u64 {
     13u64
 }
+
 public machine pat_err_missing_condition(
 ) -> u64 {
     14u64
 }
+
 public machine pat_err_non_bool_condition(
 ) -> u64 {
     15u64
 }
+
 public machine pat_err_sum_literal_no_case(
 ) -> u64 {
     16u64
@@ -146,8 +162,7 @@ machine find_u64_4_loop(
     idx: u64
 ) -> u64
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx < count && idx < items.length {
         true ->
             match items[idx] == target {
@@ -164,8 +179,7 @@ machine any_false_4_loop(
     idx: u64
 ) -> bool
     requires idx <= flags.length
-    terminates by flags.length - idx
-{
+    terminates by flags.length - idx {
     match idx < count && idx < flags.length {
         true ->
             match flags[idx] {
@@ -251,8 +265,7 @@ machine pattern_roster_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match idx < input.roster_count && idx < 4u64 {
         true ->
             match step_pattern_roster(input, idx, seen, erased_seen, status) {
@@ -433,8 +446,7 @@ machine literal_authored_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match idx < input.authored_count && idx < 4u64 {
         true ->
             match step_literal_authored(input, idx, seen, erased_seen, written, status) {
@@ -452,8 +464,7 @@ machine fill_determined_erased_loop(
     idx: u64
 ) -> bool
     requires idx <= determined.length
-    terminates by determined.length - idx
-{
+    terminates by determined.length - idx {
     match idx < erased_count && idx < determined.length && idx < erased_seen.length {
         true -> {
             match !erased_seen[idx] && determined[idx] {
@@ -477,8 +488,7 @@ machine count_omitted_zero_loop(
     acc: u64
 ) -> u64
     requires idx <= seen.length
-    terminates by seen.length - idx
-{
+    terminates by seen.length - idx {
     match idx < field_count && idx < seen.length && idx < has_zero.length {
         true -> {
             let add_one: bool = !seen[idx] && (!mutable_omission || has_zero[idx]);

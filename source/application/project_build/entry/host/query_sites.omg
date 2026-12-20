@@ -37,8 +37,7 @@ machine mark_pairs(
     count: u64
 ) -> bool
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     let roots_count: u64 = publication.roots.count;
     let provider: u64 = index -| roots_count;
     let registration: u64 = provider -| publication.providers.count;
@@ -99,8 +98,7 @@ machine find(
     end: u64
 ) -> u64
     requires first <= end && end <= sites.length
-    terminates by end - first
-{
+    terminates by end - first {
     transition first == end {
         true -> sites.length,
         false -> {
@@ -128,8 +126,7 @@ machine scan(
     found: u64
 ) -> u64
     requires index <= sites.length
-    terminates by sites.length - index
-{
+    terminates by sites.length - index {
     transition {
         index == sites.length && cursor == rows.length -> found,
         index >= sites.length || index >= paired.length -> 0,

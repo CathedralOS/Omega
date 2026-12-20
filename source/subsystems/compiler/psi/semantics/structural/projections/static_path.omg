@@ -130,8 +130,7 @@ public machine constant_runtime_index(
         selected: u64
     ) -> u64
         requires position <= producers.length
-        terminates by producers.length - position
-    {
+        terminates by producers.length - position {
         transition {
             index == 0u64 || position == producers.length -> selected,
             _ -> {
@@ -220,8 +219,7 @@ machine same_location_step(
     requires len <= segs.length - l_start
     requires r_start <= segs.length
     requires len <= segs.length - r_start
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset == len {
         true -> true,
         false -> {
@@ -335,8 +333,7 @@ machine compare_prefix_step(
     requires offset <= common
     requires left_start <= segs.length && common <= segs.length - left_start
     requires right_start <= segs.length && common <= segs.length - right_start
-    terminates by common - offset
-{
+    terminates by common - offset {
     transition offset == common {
         true -> PREFIX_MATCHED,
         false -> {
@@ -411,8 +408,7 @@ machine all_projected_disjoint_step(
 ) -> bool
     requires idx <= proj_len
     requires proj_len <= projected.length
-    terminates by proj_len - idx
-{
+    terminates by proj_len - idx {
     transition idx == proj_len {
         true -> true,
         false -> {
@@ -432,8 +428,7 @@ public machine structural_memberships_disjoint_from_write(
     proj_len: u64,
     written: PathSpan
 ) -> bool
-    requires proj_len <= projected.length
-{
+    requires proj_len <= projected.length {
     transition has_whole_memberships {
         true -> false,
         false -> all_projected_disjoint_step(segs, projected, 0u64, proj_len, written)
@@ -448,8 +443,7 @@ machine unique_type_handle(
     selected: u64
 ) -> u64
     requires index <= types.length
-    terminates by types.length - index
-{
+    terminates by types.length - index {
     transition {
         type_id == 0u64 -> 0u64,
         index == types.length -> selected,
@@ -467,8 +461,7 @@ machine unique_field_handle(
     selected: u64
 ) -> u64
     requires index <= fields.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     transition {
         selector == 0u64 -> 0u64,
         index == fields.length -> selected,
@@ -522,8 +515,7 @@ machine unique_case_handle(
     selected: u64
 ) -> u64
     requires index <= cases.length
-    terminates by cases.length - index
-{
+    terminates by cases.length - index {
     transition {
         index == cases.length -> selected,
         cases[index].case_id != case_id -> unique_case_handle(cases, case_id, index + 1u64, selected),
@@ -543,8 +535,7 @@ machine projection_declaration(
     qualification: bool
 ) -> u64
     requires index <= path.length
-    terminates by path.length - index
-{
+    terminates by path.length - index {
     let handle: u64 = unique_type_handle(types, root, 0u64, 0u64);
     transition {
         handle == 0u64 || handle > types.length -> 0u64,

@@ -37,8 +37,7 @@ public data AlphaPhysicalModel {
 public machine alpha_register(
     view_id: u16
 ) -> AlphaRegisterLookup
-    reaches none
-{
+    reaches none {
     match view_id <= 255u16 {
         true -> AlphaRegisterLookup { found: true, register: view_id as u8 },
         false -> AlphaRegisterLookup { found: false, register: 0u8 }
@@ -48,16 +47,14 @@ public machine alpha_register(
 public machine alpha_view_is_allocatable(
     reg: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     reg >= ALPHA_ARGUMENT_FIRST && reg < |abi|::CALLEE_SAVED_END
 }
 
 public machine alpha_unit_is_fixed(
     reg: u16
 ) -> bool
-    reaches none
-{
+    reaches none {
     reg == (|abi|::FRAME as u16) || reg == (|abi|::STRIDE as u16)
 }
 
@@ -67,8 +64,7 @@ machine append_literal(
     src: @[u8]
 ) -> |rv|::SliceRange
     requires cursor <= pool.length && src.length <= pool.length - cursor
-    reaches none
-{
+    reaches none {
     copy_bytes(pool, cursor, src, 0u64);
     |rv|::SliceRange { start: cursor, end: cursor + src.length }
 
@@ -80,8 +76,7 @@ machine append_literal(
     )
         requires base <= dst.length && bytes.length <= dst.length - base && idx <= bytes.length
         terminates by bytes.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= bytes.length {
             true -> {},
             false -> {
@@ -98,8 +93,7 @@ machine append_reg_name(
     reg: u64
 ) -> |rv|::SliceRange
     requires reg <= 255u64 && cursor <= 1276u64 && pool.length == 1280u64
-    reaches none
-{
+    reaches none {
     pool[cursor] = 114u8; // 'r'
     match reg < 10u64 {
         true -> {
@@ -131,8 +125,7 @@ machine append_reg_name(
 public machine build_alpha_physical_register_model(
     out: @mutable AlphaPhysicalModel
 )
-    reaches none
-{
+    reaches none {
     let class_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 0u64, "gpr64");
     let conv_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 5u64, "alpha");
     let end_name_len: u64 = fill_regs(out, 0u64, 10u64);
@@ -171,8 +164,7 @@ public machine build_alpha_physical_register_model(
         requires idx <= ALPHA_REGISTER_COUNT
         requires name_cursor <= 10u64 + idx * 4u64
         terminates by ALPHA_REGISTER_COUNT - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ALPHA_REGISTER_COUNT {
             true -> name_cursor,
             false -> {

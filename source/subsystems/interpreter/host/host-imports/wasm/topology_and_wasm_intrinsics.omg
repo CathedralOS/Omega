@@ -35,8 +35,7 @@ public machine evaluate_darwin_sysconf(
     sysconf_name: i64,
     logical_cpu_count: i64
 ) -> i64
-    requires logical_cpu_count >= 1i64
-{
+    requires logical_cpu_count >= 1i64 {
     match sysconf_name == DARWIN_SC_NPROCESSORS_ONLN {
         true -> logical_cpu_count,
         false -> -1i64
@@ -47,8 +46,7 @@ public machine evaluate_linux_sysconf(
     sysconf_name: i64,
     logical_cpu_count: i64
 ) -> i64
-    requires logical_cpu_count >= 1i64
-{
+    requires logical_cpu_count >= 1i64 {
     match sysconf_name == LINUX_SC_NPROCESSORS_ONLN {
         true -> logical_cpu_count,
         false ->
@@ -95,8 +93,7 @@ machine zero_bytes_loop(
 )
     requires end_offset <= buffer.length
     requires byte_index <= end_offset
-    terminates by end_offset - byte_index
-{
+    terminates by end_offset - byte_index {
     match byte_index < end_offset {
         true -> {
             buffer[byte_index] = 0u8;
@@ -186,8 +183,7 @@ machine bytes_match_at_loop(
 ) -> bool
     requires hay_pos <= haystack.length
     requires needle_pos <= needle.length
-    terminates by needle.length - needle_pos
-{
+    terminates by needle.length - needle_pos {
     match needle_pos >= needle.length {
         true -> true,
         false ->
@@ -219,8 +215,7 @@ machine all_ascii_digits_range_loop(
 ) -> bool
     requires end_pos <= bytes.length
     requires cursor <= end_pos
-    terminates by end_pos - cursor
-{
+    terminates by end_pos - cursor {
     match cursor >= end_pos {
         true -> true,
         false -> {
@@ -268,8 +263,7 @@ machine find_closed_topology_slot_loop(
     requires slot_count <= slots.length
     requires cursor <= slot_count
     ensures result <= slot_count
-    terminates by slot_count - cursor
-{
+    terminates by slot_count - cursor {
     match cursor >= slot_count {
         true -> slot_count,
         false ->
@@ -481,8 +475,7 @@ machine contains_substring_loop(
 ) -> bool
     requires limit <= haystack.length
     requires start <= limit
-    terminates by limit - start
-{
+    terminates by limit - start {
     transition (start >= limit) {
         true -> false,
         false -> {
@@ -705,8 +698,7 @@ machine cstr_nul_loop(
     idx: u64
 ) -> u64
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition (idx >= bytes.length) {
         true -> bytes.length,
         false ->
@@ -760,8 +752,7 @@ machine topo_write_le_u64_loop(
     offset: u64,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || offset >= out.length) {
         true -> {},
         false -> {
@@ -777,8 +768,7 @@ machine topo_read_le_u64_loop(
     remaining: u64,
     acc: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || acc > 72057594037927935u64) {
         true -> acc,
         false -> {

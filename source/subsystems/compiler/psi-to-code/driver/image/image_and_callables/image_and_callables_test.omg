@@ -8,8 +8,7 @@ public trait NativeDriverImageAndCallablesTests {
 public data NativeDriverImageAndCallablesTestFn = machine() crashes? Trap;
 
 public machine run_image_and_callables_test<const Test: NativeDriverImageAndCallablesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -17,8 +16,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -29,8 +27,7 @@ machine require_true(
 
 public machine test_private_body_demand_closure_and_sibling_order()
     satisfies NativeDriverImageAndCallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Placements listed out of numeric order: occ[0] has placement 2, occ[1] has placement 0, occ[2] has placement 1
     let occurrences: [|image_mod|::CallbackOccurrenceRow; 3] = [
         |image_mod|::CallbackOccurrenceRow {
@@ -112,8 +109,7 @@ public machine test_private_body_demand_closure_and_sibling_order()
 
 public machine test_stack_cost_cohort_guards_and_parallel_policy()
     satisfies NativeDriverImageAndCallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|image_mod|::bridge_entry_stack_cost(false, 64u32, 16u32) == 0u64);
     require_true(|image_mod|::bridge_entry_stack_cost(true, 64u32, 16u32) == 80u64);
 
@@ -141,8 +137,7 @@ machine fill_unbounded_demand_rows(
     refs: @mutable [|image_mod|::PrivateReferenceRow]
 )
     requires idx <= count && count <= rows.length && count <= refs.length && count <= 1000u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -169,8 +164,7 @@ machine fill_unbounded_demand_rows(
 
 public machine test_private_body_demand_unbounded_48_occurrences()
     satisfies NativeDriverImageAndCallablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|image_mod|::CallbackOccurrenceRow; 48];
     mutable refs: [|image_mod|::PrivateReferenceRow; 48];
     mutable occs_out: [|image_mod|::CallbackOccurrenceRow; 48];

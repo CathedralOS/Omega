@@ -12,8 +12,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_atomic_call_selection_ordering_lattice_and_publish()
     satisfies Stage03ItemsAndAtomicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let args: [|ac|::AtomicArgRow; 9] = [
         |ac|::AtomicArgRow { expr_handle: 10u32, ordering_code: 1u8 },
         |ac|::AtomicArgRow { expr_handle: 11u32, ordering_code: 2u8 },
@@ -250,8 +248,7 @@ public machine test_atomic_call_selection_ordering_lattice_and_publish()
 
 public machine test_domain_progress_profile_cleanup_and_type_alias_items()
     satisfies Stage03ItemsAndAtomicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ProgressProfile domain validation
     require_true(|it|::validate_progress_profile_domain(|it|::DomainHeaderRow {
         classification: 1u8,
@@ -339,8 +336,7 @@ public machine test_domain_progress_profile_cleanup_and_type_alias_items()
 
 public machine test_trait_lifetime_slots_keep_repeated_and_reordered_binders()
     satisfies Stage03ItemsAndAtomicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parameters: [u32; 2] = [50, 60];
     let reordered: [u32; 3] = [60, 50, 60];
     let missing: [u32; 2] = [50, 99];
@@ -390,8 +386,7 @@ public machine test_trait_lifetime_slots_keep_repeated_and_reordered_binders()
 
 public machine test_generic_data_derivation_and_body_completion_checks()
     satisfies Stage03ItemsAndAtomicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let none_check: |mdl|::GenericDataOriginCheck = |mdl|::GenericDataOriginCheck {
         template_source_backed: false,
         template_symbol: 0u32,
@@ -474,8 +469,7 @@ public machine test_generic_data_derivation_and_body_completion_checks()
 
 public machine test_data_parameter_partitioning_and_cleanup_subject()
     satisfies Stage03ItemsAndAtomicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable indices: [u64; 5] = [99, 99, 99, 99, 99];
     let mixed: [bool; 4] = [true, false, true, false];
     let generic: |mdl|::DataParameterPartition = |mdl|::partition_data_type_parameters(@mixed[..], @mutable indices[..], false);
@@ -503,8 +497,7 @@ public machine test_data_parameter_partitioning_and_cleanup_subject()
 
 public machine test_machine_header_fast_paths_and_owned_data_cow_gate()
     satisfies Stage03ItemsAndAtomicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let top_plain: |mdl|::HeaderLoweringPlan = |mdl|::plan_machine_header_fast_paths(false, 0u32);
     require_true(!top_plain.needs_enclosing_parameters && !top_plain.needs_conformance_bounds && !top_plain.clones_implementation_witness);
 
@@ -522,8 +515,7 @@ public machine test_machine_header_fast_paths_and_owned_data_cow_gate()
 
 public machine test_state_proof_output_execution_and_scalar_selection()
     satisfies Stage03ItemsAndAtomicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Non-direct or missing target defaults to executing
     require_true(|mdl|::proof_output_call_requires_execution(false, false, false, true, 1u32, 0u32));
     require_true(|mdl|::proof_output_call_requires_execution(true, false, false, true, 1u32, 0u32));
@@ -554,8 +546,7 @@ public machine test_state_proof_output_execution_and_scalar_selection()
 
 public machine test_wired_all_items_and_atomics_entrypoints()
     satisfies Stage03ItemsAndAtomicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entry|::items_and_atomics_ordering_valid_for_load(0u8));
     require_true(!|entry|::items_and_atomics_ordering_valid_for_load(2u8));
 

@@ -11,8 +11,7 @@ public trait PsiSemanticsStructuralStoreTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine expect(
 
 public machine discardable_store_value_and_cycle_rejection_test()
     satisfies PsiSemanticsStructuralStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // T1: Primitive scalar (unrestricted/affine)
     // T2: Record containing scalar + T1 (disposable)
     // T3: Record containing T4 (cycle: T3 -> T4 -> T3, NOT disposable)
@@ -170,8 +168,7 @@ public machine discardable_store_value_and_cycle_rejection_test()
 
 public machine structural_claim_overlap_and_return_matching_test()
     satisfies PsiSemanticsStructuralStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Segs:
     // [0..1): [Field(1)]                 (unconditional)
     // [1..3): [Field(2), Case(1)]        (case-guarded)
@@ -234,8 +231,7 @@ public machine structural_claim_overlap_and_return_matching_test()
 
 public machine atomic_cell_projection_resolution_test()
     satisfies PsiSemanticsStructuralStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // T1: Record with field 10 -> Atomic(u32), field 11 -> Structural(T2), field 12 -> Atomic(addr64, unsupported)
     // T2: AtomicCell(i64)
     mutable types: [|ac|::AtomicCellTypeRow; 2];
@@ -308,8 +304,7 @@ public machine atomic_cell_projection_resolution_test()
 
 public machine test_wired_structural_store_entrypoints()
     satisfies PsiSemanticsStructuralStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_at: [|ac|::AtomicCellTypeRow; 0] = [];
     let empty_af: [|ac|::AtomicCellFieldRow; 0] = [];
     let empty_u32: [u32; 0] = [];
@@ -330,8 +325,7 @@ machine fill_dirty_store_marks(
     mark_cursor: u64
 )
     requires mark_cursor <= marks.length
-    terminates by marks.length - mark_cursor
-{
+    terminates by marks.length - mark_cursor {
     transition mark_cursor == marks.length {
         true -> {},
         false -> {
@@ -353,8 +347,7 @@ machine build_deep_store_chain(
     requires current_type_id <= 10000u32
     requires chain_len <= types.length
     requires chain_len - 1u64 <= fields.length
-    terminates by chain_len - node_cursor
-{
+    terminates by chain_len - node_cursor {
     transition node_cursor == chain_len {
         true -> {},
         false -> {
@@ -400,8 +393,7 @@ machine build_deep_store_chain(
 
 public machine structural_store_unbounded_scratch_test()
     satisfies PsiSemanticsStructuralStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 160-node chain exceeds both legacy 32-frame depth and 128-type mark caps.
     mutable chain_types: [|ss|::StructuralTypeRow; 160];
     mutable chain_fields: [|ss|::StructuralFieldRow; 159];

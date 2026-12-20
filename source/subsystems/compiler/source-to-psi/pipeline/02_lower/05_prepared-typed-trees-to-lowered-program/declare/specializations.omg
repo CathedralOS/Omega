@@ -55,8 +55,7 @@ machine eval_forwarded_calls_step(
     requires forwarded_end <= forwarded_calls.length
     requires forwarded_index <= forwarded_end
     requires owner_count <= rows.length
-    terminates by forwarded_end - forwarded_index
-{
+    terminates by forwarded_end - forwarded_index {
     transition forwarded_index == forwarded_end {
         true -> acc,
         false -> {
@@ -151,8 +150,7 @@ machine enqueue_reverse_callers_step(
     requires owner_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by caller_edge_end - caller_edge_index
-{
+    terminates by caller_edge_end - caller_edge_index {
     transition caller_edge_index == caller_edge_end {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
@@ -204,8 +202,7 @@ machine eval_single_owner(
 ) -> StagedDependencyRow
     requires owner_index < owner_count
     requires owner_count <= specs.length
-    requires owner_count <= rows.length
-{
+    requires owner_count <= rows.length {
     let spec: StagedOwnerSpec = specs[owner_index];
     let seed: StagedDependencyRow = StagedDependencyRow {
         reach_concrete_mask: spec.fixed_reach_mask,
@@ -248,8 +245,7 @@ machine initial_round_specializations_step(
     requires owner_index <= owner_count
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by owner_count - owner_index
-{
+    terminates by owner_count - owner_index {
     transition owner_index == owner_count {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
@@ -338,8 +334,7 @@ machine specializations_worklist_loop(
     requires owner_count <= rows.length
     requires owner_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 || worklist_length == 0u64 {
         true -> worklist_length,
         false -> {
@@ -424,8 +419,7 @@ machine clear_worklist_flags(
 ) -> u64
     requires owner_count <= in_worklist.length
     requires index <= owner_count
-    terminates by owner_count - index
-{
+    terminates by owner_count - index {
     transition index == owner_count {
         true -> owner_count,
         false -> {
@@ -455,8 +449,7 @@ public machine propagate_closed_specializations_worklist(
     requires owner_count + 1u64 <= reverse_offsets.length
     requires owner_count <= rows.length
     requires owner_count <= in_worklist.length
-    requires owner_count <= worklist.length
-{
+    requires owner_count <= worklist.length {
     _ = clear_worklist_flags(0u64, owner_count, in_worklist);
     let seeded: WorklistPushResult = initial_round_specializations_step(
         0u64,
@@ -553,8 +546,7 @@ machine clear_commitment_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -575,8 +567,7 @@ machine insert_slot_entry_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -607,8 +598,7 @@ machine rebuild_commitment_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> true,
         false -> {
@@ -629,8 +619,7 @@ machine find_commitment_inline_step(
 ) -> u64
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> TEMPLATE_COMMITMENT_EMPTY_SLOT,
         false ->
@@ -655,8 +644,7 @@ machine find_commitment_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> TEMPLATE_COMMITMENT_EMPTY_SLOT,
         false -> {
@@ -703,8 +691,7 @@ machine insert_commitment_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> WorklistPushResult { ok: false, len: entry_limit },
         false -> {
@@ -754,8 +741,7 @@ public machine template_commitment_insert(
     slots: @mutable [u64],
     incoming: TemplateCommitmentEntry
 ) -> bool
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,
         false -> entries.length
@@ -821,8 +807,7 @@ public machine template_commitment_lookup(
     slots: @[u64],
     template_key: TemplateCommitmentKey
 ) -> TemplateCommitmentLookup
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,
         false -> entries.length
@@ -855,7 +840,6 @@ public machine template_commitment_contains(
     slots: @[u64],
     template_key: TemplateCommitmentKey
 ) -> bool
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     template_commitment_lookup(table, entries, slots, template_key).found
 }

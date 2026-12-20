@@ -182,16 +182,14 @@ public data MachineRow [copy] {
 machine ok_write(
     pos: u64
 ) -> SummaryWriteResult
-    ensures result.written == pos
-{
+    ensures result.written == pos {
     SummaryWriteResult { ok: true, written: pos }
 }
 
 machine fail_write(
     pos: u64
 ) -> SummaryWriteResult
-    ensures result.written == pos
-{
+    ensures result.written == pos {
     SummaryWriteResult { ok: false, written: pos }
 }
 
@@ -201,8 +199,7 @@ machine append_byte(
     byte: u8
 ) -> SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match pos < out.length {
         false -> fail_write(pos),
         true -> {
@@ -219,8 +216,7 @@ machine copy_bytes_loop(
 )
     requires out.length == src.length
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx < src.length {
         false -> {},
         true -> {
@@ -236,8 +232,7 @@ machine append_bytes(
     src: @[u8]
 ) -> SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match src.length <= out.length - pos {
         false -> fail_write(pos),
         true -> {
@@ -255,8 +250,7 @@ machine count_u64_digits_loop(
     requires digits <= 20u64
     ensures result >= 1u64
     ensures result <= 20u64
-    terminates by 20u64 - digits
-{
+    terminates by 20u64 - digits {
     match value >= 10u64 && digits < 20u64 {
         false -> digits,
         true -> count_u64_digits_loop(value / 10u64, digits + 1u64)
@@ -269,8 +263,7 @@ machine write_u64_digits_rev_loop(
     remaining: u64
 )
     requires remaining <= out.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -288,8 +281,7 @@ public machine append_u64_dec(
     value: u64
 ) -> SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let n_digits: u64 = count_u64_digits_loop(value, 1u64);
     match n_digits <= out.length - pos {
         false -> fail_write(pos),
@@ -316,8 +308,7 @@ public machine append_hex_u16_4(
     value: u16
 ) -> SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match 4u64 <= out.length - pos {
         false -> fail_write(pos),
         true -> {
@@ -341,8 +332,7 @@ public machine append_hex_u8_2(
     value: u8
 ) -> SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match 2u64 <= out.length - pos {
         false -> fail_write(pos),
         true -> {
@@ -363,8 +353,7 @@ machine then_byte(
     byte: u8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> append_byte(out, prev.written, byte)
@@ -377,8 +366,7 @@ machine then_bytes(
     src: @[u8]
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> append_bytes(out, prev.written, src)
@@ -392,8 +380,7 @@ machine then_span(
     span: TextSpan
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true ->
@@ -410,8 +397,7 @@ machine then_u64(
     value: u64
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> append_u64_dec(out, prev.written, value)
@@ -424,8 +410,7 @@ machine then_bool(
     value: bool
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true ->
@@ -442,8 +427,7 @@ machine then_hex_u16_4(
     value: u16
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> append_hex_u16_4(out, prev.written, value)
@@ -456,8 +440,7 @@ machine then_hex_u8_2(
     value: u8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> append_hex_u8_2(out, prev.written, value)
@@ -473,8 +456,7 @@ machine then_identity_or(
     fallback: @[u8]
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true ->
@@ -498,8 +480,7 @@ machine find_structural_type_loop(
 ) -> u64
     requires idx <= types.length
     ensures result <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx < types.length {
         false -> types.length,
         true ->
@@ -517,8 +498,7 @@ machine find_service_loop(
 ) -> u64
     requires idx <= services.length
     ensures result <= services.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     match idx < services.length {
         false -> services.length,
         true ->
@@ -536,8 +516,7 @@ machine find_boundary_loop(
 ) -> u64
     requires idx <= boundaries.length
     ensures result <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match idx < boundaries.length {
         false -> boundaries.length,
         true ->
@@ -555,8 +534,7 @@ machine find_machine_loop(
 ) -> u64
     requires idx <= machines.length
     ensures result <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx < machines.length {
         false -> machines.length,
         true ->
@@ -577,8 +555,7 @@ machine then_structural_type_identity_or(
     fallback: @[u8]
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> {
@@ -601,8 +578,7 @@ machine then_attachment_identity(
     attachment_type_id: u64
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match has_attachment {
         false -> then_bytes(out, prev, "none"),
         true -> then_structural_type_identity_or(out, prev, identities_bytes, identities_spans, types, attachment_type_id, "none")
@@ -618,8 +594,7 @@ machine then_service_identity_or_unknown(
     service_id: u64
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> {
@@ -639,8 +614,7 @@ public machine format_type_shape(
     shape: StructuralTypeShapeRow
 ) -> SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match shape.kind {
         |diag|::TypeShapeSummaryKind::TypeParameter -> append_bytes(out, pos, "unresolved type parameter"),
         |diag|::TypeShapeSummaryKind::Opaque -> append_bytes(out, pos, "opaque"),
@@ -730,8 +704,7 @@ machine append_prefixed_id_list_loop(
     requires prev.written <= out.length
     requires idx <= items.length
     ensures result.written <= out.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match prev.ok && idx < items.length {
         false -> prev,
         true -> {
@@ -755,8 +728,7 @@ machine then_bracketed_prefixed_ids(
     prefix: @[u8]
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true ->
@@ -783,8 +755,7 @@ machine append_service_ceiling_loop(
     requires prev.written <= out.length
     requires idx <= ceiling.length
     ensures result.written <= out.length
-    terminates by ceiling.length - idx
-{
+    terminates by ceiling.length - idx {
     match prev.ok && idx < ceiling.length {
         false -> prev,
         true -> {
@@ -813,8 +784,7 @@ public machine format_service_ceiling(
     len: u64
 ) -> SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match start <= service_ids_pool.length && len <= service_ids_pool.length - start {
         false -> fail_write(pos),
         true -> {
@@ -844,8 +814,7 @@ machine then_service_ceiling(
     len: u64
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> format_service_ceiling(out, prev.written, identities_bytes, identities_spans, services, service_ids_pool, start, len)
@@ -863,8 +832,7 @@ machine append_proof_formals_loop(
     requires prev.written <= out.length
     requires idx <= formals.length
     ensures result.written <= out.length
-    terminates by formals.length - idx
-{
+    terminates by formals.length - idx {
     match prev.ok && idx < formals.length {
         false -> prev,
         true -> {
@@ -895,8 +863,7 @@ public machine format_proof_formals(
     len: u64
 ) -> SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match start <= formals_pool.length && len <= formals_pool.length - start {
         false -> fail_write(pos),
         true -> {
@@ -917,8 +884,7 @@ machine then_proof_formals(
     len: u64
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> format_proof_formals(out, prev.written, identities_bytes, identities_spans, formals_pool, start, len)
@@ -934,8 +900,7 @@ machine append_claim_transfers_loop(
     requires prev.written <= out.length
     requires idx <= transfers.length
     ensures result.written <= out.length
-    terminates by transfers.length - idx
-{
+    terminates by transfers.length - idx {
     match prev.ok && idx < transfers.length {
         false -> prev,
         true -> {
@@ -961,8 +926,7 @@ machine then_bracketed_claim_transfers(
     len: u64
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true ->
@@ -987,8 +951,7 @@ machine append_boundary_requires_loop(
     requires prev.written <= out.length
     requires idx <= requires_list.length
     ensures result.written <= out.length
-    terminates by requires_list.length - idx
-{
+    terminates by requires_list.length - idx {
     match prev.ok && idx < requires_list.length {
         false -> prev,
         true -> {
@@ -1017,8 +980,7 @@ machine then_bracketed_boundary_requires(
     len: u64
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true ->
@@ -1041,8 +1003,7 @@ machine write_operation_prefix(
     operation_id: u64
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let r1: SummaryWriteResult = then_bytes(out, prev, "operation machine=machine:");
     let r2: SummaryWriteResult = then_u64(out, r1, machine_id);
     let r3: SummaryWriteResult = then_bytes(out, r2, " block=block:");
@@ -1068,8 +1029,7 @@ machine write_operation_summary(
     op: OperationRow
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let after_struct: SummaryWriteResult = match op.has_structural_result {
         false -> prev,
         true -> {
@@ -1186,8 +1146,7 @@ machine write_block_operations_loop(
     requires prev.written <= out.length
     requires idx <= ops.length
     ensures result.written <= out.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match prev.ok && idx < ops.length {
         false -> prev,
         true -> {
@@ -1240,8 +1199,7 @@ machine write_block_params_loop(
     requires prev.written <= out.length
     requires idx <= params.length
     ensures result.written <= out.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match prev.ok && idx < params.length {
         false -> prev,
         true -> {
@@ -1283,8 +1241,7 @@ machine write_blocks_loop(
     blocks.length
     ensures result.written <= out.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match prev.ok && idx < blocks.length {
         false -> prev,
         true -> {
@@ -1394,8 +1351,7 @@ machine write_control_cycles_loop(
     requires prev.written <= out.length
     requires idx <= cycles.length
     ensures result.written <= out.length
-    terminates by cycles.length - idx
-{
+    terminates by cycles.length - idx {
     match prev.ok && idx < cycles.length {
         false -> prev,
         true -> {
@@ -1424,8 +1380,7 @@ machine write_machine_params_loop(
     requires prev.written <= out.length
     requires idx <= params.length
     ensures result.written <= out.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match prev.ok && idx < params.length {
         false -> prev,
         true -> {
@@ -1468,8 +1423,7 @@ machine write_entry_claims_loop(
     requires prev.written <= out.length
     requires idx <= claims.length
     ensures result.written <= out.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match prev.ok && idx < claims.length {
         false -> prev,
         true -> {
@@ -1510,8 +1464,7 @@ machine write_machine_summary(
     mach: MachineRow
 ) -> SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let h1: SummaryWriteResult = then_bytes(out, prev, "machine id=machine:");
     let h2: SummaryWriteResult = then_u64(out, h1, mach.id);
     let h3: SummaryWriteResult = then_bytes(out, h2, " attachment=");
@@ -1620,8 +1573,7 @@ machine write_provider_candidates_loop(
     requires prev.written <= out.length
     requires idx <= candidates.length
     ensures result.written <= out.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     match prev.ok && idx < candidates.length {
         false -> prev,
         true -> {
@@ -1652,8 +1604,7 @@ machine write_access_inputs_loop(
     requires prev.written <= out.length
     requires idx <= inputs.length
     ensures result.written <= out.length
-    terminates by inputs.length - idx
-{
+    terminates by inputs.length - idx {
     match prev.ok && idx < inputs.length {
         false -> prev,
         true -> {
@@ -1677,8 +1628,7 @@ machine write_structural_types_loop(
     requires prev.written <= out.length
     requires idx <= types.length
     ensures result.written <= out.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match prev.ok && idx < types.length {
         false -> prev,
         true -> {
@@ -1712,8 +1662,7 @@ machine write_structural_domains_loop(
     requires prev.written <= out.length
     requires idx <= domains.length
     ensures result.written <= out.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     match prev.ok && idx < domains.length {
         false -> prev,
         true -> {
@@ -1744,8 +1693,7 @@ machine write_services_loop(
     requires prev.written <= out.length
     requires idx <= services.length
     ensures result.written <= out.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     match prev.ok && idx < services.length {
         false -> prev,
         true -> {
@@ -1778,8 +1726,7 @@ machine write_boundaries_loop(
     requires prev.written <= out.length
     requires idx <= boundaries.length
     ensures result.written <= out.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match prev.ok && idx < boundaries.length {
         false -> prev,
         true -> {
@@ -1855,8 +1802,7 @@ machine write_machines_loop(
     requires prev.written <= out.length
     requires idx <= machines.length
     ensures result.written <= out.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match prev.ok && idx < machines.length {
         false -> prev,
         true -> {
@@ -1938,8 +1884,7 @@ public machine format_terminal_summary(
     arg_places_pool: @[u64],
     transfers_pool: @[ClaimTransferRow]
 ) -> SummaryWriteResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let h1: SummaryWriteResult = append_bytes(out, 0u64, "psi selected_machine=");
     let h2: SummaryWriteResult = then_bytes(out, h1, selected_machine);
     let h3: SummaryWriteResult = then_bytes(out, h2, " entry=");

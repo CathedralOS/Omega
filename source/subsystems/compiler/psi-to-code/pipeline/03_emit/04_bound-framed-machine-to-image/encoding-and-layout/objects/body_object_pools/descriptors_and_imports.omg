@@ -121,8 +121,7 @@ public machine find_object_function(
         idx: u64
     ) -> FunctionLookup
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let row: FunctionLocationRow = rows[idx];
@@ -154,8 +153,7 @@ public machine function_machines_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false -> true,
             true -> {
@@ -179,8 +177,7 @@ public machine find_object_function_index(
     target_machine_id: u64,
     is_sorted: bool
 ) -> u64
-    ensures result <= machine_ids.length
-{
+    ensures result <= machine_ids.length {
     match target_machine_id > 0u64 {
         true -> {
             let probe: u64 = target_machine_id - 1u64;
@@ -201,8 +198,7 @@ public machine find_object_function_index(
         target: u64,
         sorted: bool
     ) -> u64
-        ensures result <= ids.length
-    {
+        ensures result <= ids.length {
         match sorted {
             true -> {
                 let pos: u64 = lower_bound(ids, target, 0u64, ids.length);
@@ -227,8 +223,7 @@ public machine find_object_function_index(
     ) -> u64
         requires lo <= ids.length && len <= ids.length - lo
         ensures result <= ids.length
-        terminates by len
-    {
+        terminates by len {
         match len == 0u64 {
             true -> lo,
             false -> {
@@ -254,8 +249,7 @@ public machine find_object_function_index(
     ) -> u64
         requires idx <= ids.length
         ensures result <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false -> ids.length,
             true ->
@@ -273,8 +267,7 @@ machine sift_down_u64(
     heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -310,8 +303,7 @@ machine build_u64_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -327,8 +319,7 @@ machine drain_u64_heap(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -346,8 +337,7 @@ machine sort_u64_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -366,8 +356,7 @@ machine dedup_sorted_u64_loop(
     last: u64
 ) -> u64
     requires len <= arr.length && read_idx <= len && write_idx <= read_idx
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition read_idx < len {
         true -> {
             let cur: u64 = arr[read_idx];
@@ -388,8 +377,7 @@ public machine sort_and_dedup_descriptor_ids(
     ids: @mutable [u64],
     len: u64
 ) -> u64
-    requires len <= ids.length
-{
+    requires len <= ids.length {
     sort_u64_heapsort(ids, len);
     dedup_sorted_u64_loop(ids, len, 0u64, 0u64, false, 0u64)
 }
@@ -399,8 +387,7 @@ machine u64s_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx < values.length {
         false -> true,
         true -> {
@@ -422,8 +409,7 @@ machine descriptors_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= descriptors.length
-    terminates by descriptors.length - idx
-{
+    terminates by descriptors.length - idx {
     transition idx < descriptors.length {
         false -> true,
         true -> {
@@ -445,8 +431,7 @@ machine functions_strictly_sorted_ids(
     idx: u64
 ) -> bool
     requires idx <= functions.length
-    terminates by functions.length - idx
-{
+    terminates by functions.length - idx {
     transition idx < functions.length {
         false -> true,
         true -> {
@@ -469,8 +454,7 @@ machine functions_has_dup_from(
     idx: u64
 ) -> bool
     requires idx <= functions.length
-    terminates by functions.length - idx
-{
+    terminates by functions.length - idx {
     transition idx < functions.length {
         false -> false,
         true ->
@@ -486,8 +470,7 @@ machine functions_has_dup_ids(
     idx: u64
 ) -> bool
     requires idx <= functions.length
-    terminates by functions.length - idx
-{
+    terminates by functions.length - idx {
     transition idx < functions.length {
         false -> false,
         true ->
@@ -515,8 +498,7 @@ public machine place_code_descriptor_pool(
     has_symbol_collision: bool,
     out_descriptors: @mutable [PlacedDescriptorRow]
 ) -> DescriptorPlaceResult
-    requires sorted_descriptor_ids.length == entry_counts.length
-{
+    requires sorted_descriptor_ids.length == entry_counts.length {
     match sorted_descriptor_ids.length == 0u64 {
         true -> DescriptorPlaceResult {
                 error: BO_ERR_EMPTY_CATALOG,
@@ -564,8 +546,7 @@ public machine place_code_descriptor_pool(
         out_cap: u64
     ) -> DescriptorPlaceResult
         requires ids.length == counts.length && idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             true -> {
                 let entries: u64 = counts[idx];
@@ -609,8 +590,7 @@ public machine place_code_descriptor_pool(
         out: @mutable [PlacedDescriptorRow]
     ) -> DescriptorPlaceResult
         requires ids.length == counts.length && idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             true -> {
                 let entries: u64 = counts[idx];
@@ -670,8 +650,7 @@ machine bsearch_descriptor(
     span: u64
 ) -> u64
     requires lo <= descriptors.length && span <= descriptors.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -713,8 +692,7 @@ public machine emit_code_descriptor_relocations(
     functions: @[FunctionLocationRow],
     out_relocs: @mutable [|bop|::AddressRelocRow]
 ) -> DescriptorRelocResult
-    requires descriptors.length == slot_starts.length && descriptors.length == slot_counts.length
-{
+    requires descriptors.length == slot_starts.length && descriptors.length == slot_counts.length {
     match !descriptors_strictly_sorted(descriptors, 0u64) || !functions_unique_ids(functions) {
         true -> DescriptorRelocResult { error: BO_ERR_INVALID_INPUT, reloc_count: 0u64 },
         _ -> {
@@ -759,8 +737,7 @@ public machine emit_code_descriptor_relocations(
         out_idx: u64
     ) -> DescriptorRelocResult
         requires cursor <= targets.length && slot <= targets.length && out_idx <= out_cap
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 && cursor < targets.length && slot < targets.length {
             true -> {
                 let tgt: DescriptorSlotTarget = targets[cursor];
@@ -815,8 +792,7 @@ public machine emit_code_descriptor_relocations(
         out_idx: u64
     ) -> DescriptorRelocResult
         requires descs.length == starts.length && descs.length == counts.length && idx <= descs.length && out_idx <= out_cap
-        terminates by descs.length - idx
-    {
+        terminates by descs.length - idx {
         transition idx < descs.length {
             true -> {
                 let s: u64 = starts[idx];
@@ -852,8 +828,7 @@ public machine emit_code_descriptor_relocations(
         out_idx: u64
     ) -> DescriptorRelocResult
         requires idx <= addrs.length && out_idx <= out_cap
-        terminates by addrs.length - idx
-    {
+        terminates by addrs.length - idx {
         transition idx < addrs.length {
             true -> {
                 let a: DescriptorAddressRow = addrs[idx];
@@ -910,8 +885,7 @@ public machine emit_code_descriptor_relocations(
         out_idx: u64
     ) -> DescriptorRelocResult
         requires cursor <= targets.length && slot <= targets.length && out_idx <= out.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 && cursor < targets.length && slot < targets.length {
             true -> {
                 let tgt: DescriptorSlotTarget = targets[cursor];
@@ -974,8 +948,7 @@ public machine emit_code_descriptor_relocations(
         out_idx: u64
     ) -> DescriptorRelocResult
         requires descs.length == starts.length && descs.length == counts.length && idx <= descs.length && out_idx <= out.length
-        terminates by descs.length - idx
-    {
+        terminates by descs.length - idx {
         transition idx < descs.length {
             true -> {
                 let s: u64 = starts[idx];
@@ -1011,8 +984,7 @@ public machine emit_code_descriptor_relocations(
         out_idx: u64
     ) -> DescriptorRelocResult
         requires idx <= addrs.length && out_idx <= out.length
-        terminates by addrs.length - idx
-    {
+        terminates by addrs.length - idx {
         transition idx < addrs.length {
             true -> {
                 let a: DescriptorAddressRow = addrs[idx];
@@ -1073,8 +1045,7 @@ machine count_import_calls(
     acc: u64
 ) -> u64
     requires idx <= calls.length && acc <= idx
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     transition idx < calls.length {
         true -> {
             let next_acc: u64 = match calls[idx].has_import_locator {
@@ -1100,8 +1071,7 @@ machine find_unique_import_call(
     hit: UniqueImportHit
 ) -> UniqueImportHit
     requires idx <= calls.length && hit.count <= idx
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     transition idx < calls.length {
         true -> {
             let c: ImportCallRow = calls[idx];
@@ -1124,8 +1094,7 @@ machine field_seen_before(
     idx: u64
 ) -> bool
     requires limit <= fields.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> false,
         true -> {
@@ -1170,8 +1139,7 @@ public machine place_import_calls(
         out_cap: u64
     ) -> u8
         requires idx <= fs.length
-        terminates by fs.length - idx
-    {
+        terminates by fs.length - idx {
         transition idx < fs.length {
             false -> BO_OK,
             true -> {
@@ -1208,8 +1176,7 @@ public machine place_import_calls(
         out: @mutable [PlacedImportOut]
     ) -> PlacedImportsResult
         requires idx <= fs.length
-        terminates by fs.length - idx
-    {
+        terminates by fs.length - idx {
         transition idx < fs.length {
             true -> {
                 let f: ImportFieldRow = fs[idx];

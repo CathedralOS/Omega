@@ -184,8 +184,7 @@ machine close_module(
     metadata: @|publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
-{
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
     let keys_end: u64 = count + size;
     mutable sites: |evidence|::SiteMatches;
     sites.work = work;
@@ -331,8 +330,7 @@ public machine validate_attached_publication_with_scratch(
         remaining: u64
     )
         requires remaining <= tables.machines.length, remaining <= known.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             _ -> {
@@ -351,8 +349,7 @@ public machine validate_attached_publication_with_scratch(
     ) -> u64
         requires index <= count, count <= tables.program_entry_contracts.length, count <= ids.length
         ensures result <= ids.length
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> count,
             true -> {
@@ -372,8 +369,7 @@ public machine validate_attached_publication_with_scratch(
     ) -> u64
         requires used <= index, index <= count, count <= tables.calling_policy_requests.length, count <= ids.length
         ensures result <= ids.length
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> used,
             true ->
@@ -392,8 +388,7 @@ public machine validate_attached_publication_with_scratch(
         count: u64
     ) -> u64
         requires count <= ids.length
-        ensures result <= count
-    {
+        ensures result <= count {
         transition count <= 1u64 {
             true -> count,
             false -> {
@@ -414,8 +409,7 @@ public machine validate_attached_publication_with_scratch(
             index: u64
         ) -> bool
             requires limit <= rows.length && index >= 1u64 && index <= limit
-            terminates by limit - index
-        {
+            terminates by limit - index {
             transition index < limit {
                 false -> true,
                 true ->
@@ -432,8 +426,7 @@ public machine validate_attached_publication_with_scratch(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let tail_count: u64 = heap_size - root_index;
             transition tail_count > root_index + 1u64 {
                 true -> {
@@ -469,8 +462,7 @@ public machine validate_attached_publication_with_scratch(
             remaining_roots: u64
         )
             requires heap_size <= heap.length && remaining_roots <= heap_size
-            terminates by remaining_roots
-        {
+            terminates by remaining_roots {
             transition remaining_roots > 0u64 {
                 false -> {},
                 true -> {
@@ -486,8 +478,7 @@ public machine validate_attached_publication_with_scratch(
             heap_size: u64
         )
             requires heap_size <= heap.length
-            terminates by heap_size
-        {
+            terminates by heap_size {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -509,8 +500,7 @@ public machine validate_attached_publication_with_scratch(
         ) -> u64
             requires limit <= rows.length && write_index >= 1u64 && write_index <= read_index && read_index <= limit
             ensures result <= limit
-            terminates by limit - read_index
-        {
+            terminates by limit - read_index {
             transition read_index < limit {
                 false -> write_index,
                 true -> {

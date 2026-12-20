@@ -30,8 +30,7 @@ public data Ordering [copy] {
 }
 
 public data Duration [copy]
-    requires subsecond_nanoseconds <= 999_999_999
-{
+    requires subsecond_nanoseconds <= 999_999_999 {
     seconds: u64;
     subsecond_nanoseconds: u32;
 }
@@ -124,8 +123,7 @@ machine checked_as_scaled_total(
     seconds_bound: u64,
     subsecond_bound: u32
 ) -> TotalResult
-    requires divisor > 0
-{
+    requires divisor > 0 {
     let seconds_small: bool = duration.seconds < seconds_bound;
     let seconds_edge: bool = duration.seconds == seconds_bound;
     let subsecond_part: u32 = duration.subsecond_nanoseconds / divisor;
@@ -135,11 +133,13 @@ machine checked_as_scaled_total(
         true -> total_ok(total as - |numeric_policy|::Wrapping),
         false -> total_edge(seconds_edge, subsecond_fits, total as - |numeric_policy|::Wrapping)
     }
+
     machine total_ok(
         total: u64
     ) -> TotalResult {
         TotalResult::Ok { total: total }
     }
+
     machine total_edge(
         seconds_edge: bool,
         subsecond_fits: bool,
@@ -150,6 +150,7 @@ machine checked_as_scaled_total(
             false -> total_overflow()
         }
     }
+
     machine total_overflow(
     ) -> TotalResult {
         TotalResult::Overflow
@@ -216,6 +217,7 @@ public machine duration_checked_add(
             false -> add_carry_gate(nanoseconds_reduced as - |numeric_policy|::Wrapping, seconds_carried as - |numeric_policy|::Wrapping, carry_wrapped)
         }
     }
+
     machine add_carry_gate(
         nanoseconds_reduced: u32,
         seconds_carried: u64,
@@ -226,6 +228,7 @@ public machine duration_checked_add(
             false -> add_gate(seconds_carried, nanoseconds_reduced)
         }
     }
+
     machine add_flat(
         nanoseconds_total: u32,
         seconds_sum: u64,
@@ -236,6 +239,7 @@ public machine duration_checked_add(
             false -> add_gate(seconds_sum, nanoseconds_total)
         }
     }
+
     machine add_gate(
         seconds_final: u64,
         nanoseconds_final: u32
@@ -245,6 +249,7 @@ public machine duration_checked_add(
             false -> add_overflow()
         }
     }
+
     machine add_emit(
         seconds_final: u64,
         nanoseconds_final: u32
@@ -258,6 +263,7 @@ public machine duration_checked_add(
             }
         }
     }
+
     machine add_overflow(
     ) -> DurationResult {
         DurationResult::Overflow
@@ -303,6 +309,7 @@ public machine duration_checked_subtract(
             false -> subtract_emit(seconds_borrowed, nanoseconds_borrowed)
         }
     }
+
     machine subtract_equal_or_less(
         seconds_equal: bool,
         nanoseconds_fit: bool,
@@ -314,6 +321,7 @@ public machine duration_checked_subtract(
             false -> subtract_underflow()
         }
     }
+
     machine subtract_emit(
         seconds_final: u64,
         nanoseconds_final: u32
@@ -327,6 +335,7 @@ public machine duration_checked_subtract(
             }
         }
     }
+
     machine subtract_underflow(
     ) -> DurationResult {
         DurationResult::Overflow
@@ -365,6 +374,7 @@ public machine duration_checked_multiply(
         true -> multiply_carry_gate(product_wrapped, final_wrapped, final_seconds as - |numeric_policy|::Wrapping, nano_remainder),
         false -> multiply_overflow()
     }
+
     machine multiply_carry_gate(
         product_wrapped: bool,
         final_wrapped: bool,
@@ -376,6 +386,7 @@ public machine duration_checked_multiply(
             false -> multiply_final_gate(final_wrapped, final_seconds, nano_remainder)
         }
     }
+
     machine multiply_final_gate(
         final_wrapped: bool,
         final_seconds: u64,
@@ -386,6 +397,7 @@ public machine duration_checked_multiply(
             false -> multiply_emit(final_seconds, nano_remainder)
         }
     }
+
     machine multiply_emit(
         seconds_final: u64,
         nanoseconds_final: u32
@@ -397,6 +409,7 @@ public machine duration_checked_multiply(
             }
         }
     }
+
     machine multiply_overflow(
     ) -> DurationResult {
         DurationResult::Overflow
@@ -413,12 +426,12 @@ public machine duration_divide(
         true -> divide_by_zero(),
         false -> divide_nonzero(duration, divisor)
     }
+
     machine divide_nonzero(
         duration: @Duration,
         divisor: u32
     ) -> DurationResult
-        requires divisor > 0
-    {
+        requires divisor > 0 {
         let safe_divisor: u64 = |numeric|::widen_u32_to_u64(divisor);
         let seconds_quotient: u64 = duration.seconds / safe_divisor;
         let seconds_remainder: u64 = duration.seconds % safe_divisor;
@@ -436,6 +449,7 @@ public machine duration_divide(
             }
         }
     }
+
     machine divide_by_zero(
     ) -> DurationResult {
         DurationResult::Overflow
@@ -452,11 +466,13 @@ public machine duration_saturating_add(
         DurationResult::Ok { duration as clamped } -> saturate_add_value(clamped),
         DurationResult::Overflow -> saturate_add_max()
     }
+
     machine saturate_add_value(
         duration: Duration
     ) -> Duration {
         duration
     }
+
     machine saturate_add_max(
     ) -> Duration {
         Duration::MAX
@@ -473,11 +489,13 @@ public machine duration_saturating_subtract(
         DurationResult::Ok { duration as clamped } -> saturate_value(clamped),
         DurationResult::Overflow -> saturate_zero()
     }
+
     machine saturate_value(
         duration: Duration
     ) -> Duration {
         duration
     }
+
     machine saturate_zero(
     ) -> Duration {
         Duration::ZERO
@@ -496,6 +514,7 @@ public machine duration_compare(
         true -> compare_greater(),
         false -> compare_seconds_rest(seconds_less, nanoseconds_greater, nanoseconds_less)
     }
+
     machine compare_seconds_rest(
         seconds_less: bool,
         nanoseconds_greater: bool,
@@ -506,6 +525,7 @@ public machine duration_compare(
             false -> compare_nanoseconds(nanoseconds_greater, nanoseconds_less)
         }
     }
+
     machine compare_nanoseconds(
         nanoseconds_greater: bool,
         nanoseconds_less: bool
@@ -515,6 +535,7 @@ public machine duration_compare(
             false -> compare_nanoseconds_rest(nanoseconds_less)
         }
     }
+
     machine compare_nanoseconds_rest(
         nanoseconds_less: bool
     ) -> Ordering {
@@ -523,14 +544,17 @@ public machine duration_compare(
             false -> compare_equal()
         }
     }
+
     machine compare_less(
     ) -> Ordering {
         Ordering::Less
     }
+
     machine compare_equal(
     ) -> Ordering {
         Ordering::Equal
     }
+
     machine compare_greater(
     ) -> Ordering {
         Ordering::Greater
@@ -547,10 +571,12 @@ public machine duration_is_less_than(
         Ordering::Equal -> less_no(),
         Ordering::Greater -> less_no()
     }
+
     machine less_yes(
     ) -> bool {
         true
     }
+
     machine less_no(
     ) -> bool {
         false
@@ -567,10 +593,12 @@ public machine duration_is_greater_than(
         Ordering::Less -> greater_no(),
         Ordering::Equal -> greater_no()
     }
+
     machine greater_yes(
     ) -> bool {
         true
     }
+
     machine greater_no(
     ) -> bool {
         false
@@ -581,8 +609,7 @@ public machine duration_is_greater_than(
 // since an unspecified epoch. Only differences between two `Instant` values
 // from the same process are meaningful.
 public data Instant [copy]
-    requires subsecond_nanoseconds <= 999_999_999
-{
+    requires subsecond_nanoseconds <= 999_999_999 {
     seconds: u64;
     subsecond_nanoseconds: u32;
 }
@@ -611,6 +638,7 @@ public machine instant_checked_add(
         true -> instant_add_carried(nanoseconds_total, seconds_sum as - |numeric_policy|::Wrapping, seconds_wrapped),
         false -> instant_add_flat(nanoseconds_total, seconds_sum as - |numeric_policy|::Wrapping, seconds_wrapped)
     }
+
     machine instant_add_carried(
         nanoseconds_total: u32,
         seconds_sum: u64,
@@ -624,6 +652,7 @@ public machine instant_checked_add(
             false -> instant_add_carry_gate(nanoseconds_reduced as - |numeric_policy|::Wrapping, seconds_carried as - |numeric_policy|::Wrapping, carry_wrapped)
         }
     }
+
     machine instant_add_carry_gate(
         nanoseconds_reduced: u32,
         seconds_carried: u64,
@@ -634,6 +663,7 @@ public machine instant_checked_add(
             false -> instant_add_emit(seconds_carried, nanoseconds_reduced)
         }
     }
+
     machine instant_add_flat(
         nanoseconds_total: u32,
         seconds_sum: u64,
@@ -644,6 +674,7 @@ public machine instant_checked_add(
             false -> instant_add_emit(seconds_sum, nanoseconds_total)
         }
     }
+
     machine instant_add_emit(
         seconds_final: u64,
         nanoseconds_final: u32
@@ -655,6 +686,7 @@ public machine instant_checked_add(
             }
         }
     }
+
     machine instant_add_overflow(
     ) -> InstantResult {
         InstantResult::Overflow
@@ -684,6 +716,7 @@ public machine instant_checked_subtract(
             ),
         false -> instant_sub_equal_or_less(seconds_equal, nanoseconds_fit, seconds_direct as - |numeric_policy|::Wrapping, nanoseconds_direct)
     }
+
     machine instant_sub_bigger(
         nanoseconds_fit: bool,
         seconds_direct: u64,
@@ -696,6 +729,7 @@ public machine instant_checked_subtract(
             false -> instant_sub_emit(seconds_borrowed, nanoseconds_borrowed)
         }
     }
+
     machine instant_sub_equal_or_less(
         seconds_equal: bool,
         nanoseconds_fit: bool,
@@ -707,6 +741,7 @@ public machine instant_checked_subtract(
             false -> instant_sub_overflow()
         }
     }
+
     machine instant_sub_emit(
         seconds_final: u64,
         nanoseconds_final: u32
@@ -718,6 +753,7 @@ public machine instant_checked_subtract(
             }
         }
     }
+
     machine instant_sub_overflow(
     ) -> InstantResult {
         InstantResult::Overflow
@@ -749,6 +785,7 @@ public machine instant_checked_duration_since(
             ),
         false -> since_equal_or_less(seconds_equal, nanoseconds_fit, seconds_direct as - |numeric_policy|::Wrapping, nanoseconds_direct)
     }
+
     machine since_bigger(
         nanoseconds_fit: bool,
         seconds_direct: u64,
@@ -761,6 +798,7 @@ public machine instant_checked_duration_since(
             false -> since_emit(seconds_borrowed, nanoseconds_borrowed)
         }
     }
+
     machine since_equal_or_less(
         seconds_equal: bool,
         nanoseconds_fit: bool,
@@ -772,6 +810,7 @@ public machine instant_checked_duration_since(
             false -> since_backwards()
         }
     }
+
     machine since_emit(
         seconds_final: u64,
         nanoseconds_final: u32
@@ -783,6 +822,7 @@ public machine instant_checked_duration_since(
             }
         }
     }
+
     machine since_backwards(
     ) -> DurationResult {
         DurationResult::Overflow
@@ -799,11 +839,13 @@ public machine instant_saturating_add(
         InstantResult::Ok { instant as clamped } -> saturate_add_value(clamped),
         InstantResult::Overflow -> saturate_add_max()
     }
+
     machine saturate_add_value(
         instant: Instant
     ) -> Instant {
         instant
     }
+
     machine saturate_add_max(
     ) -> Instant {
         Instant::MAX
@@ -820,11 +862,13 @@ public machine instant_saturating_subtract(
         InstantResult::Ok { instant as clamped } -> saturate_value(clamped),
         InstantResult::Overflow -> saturate_epoch()
     }
+
     machine saturate_value(
         instant: Instant
     ) -> Instant {
         instant
     }
+
     machine saturate_epoch(
     ) -> Instant {
         Instant::EPOCH
@@ -842,11 +886,13 @@ public machine instant_duration_since(
         DurationResult::Ok { duration } -> since_value(duration),
         DurationResult::Overflow -> since_zero()
     }
+
     machine since_value(
         duration: Duration
     ) -> Duration {
         duration
     }
+
     machine since_zero(
     ) -> Duration {
         Duration::ZERO
@@ -857,8 +903,7 @@ public machine instant_duration_since(
 // pre-1970 timestamps, such as filesystem metadata) plus subsecond nanoseconds.
 // Zero-initialization produces `SystemTime::UNIX_EPOCH`.
 public data SystemTime [copy]
-    requires subsecond_nanoseconds <= 999_999_999
-{
+    requires subsecond_nanoseconds <= 999_999_999 {
     seconds_since_unix_epoch: i64;
     subsecond_nanoseconds: u32;
 }
@@ -934,6 +979,7 @@ public machine system_time_duration_since(
                 back_nanoseconds_borrowed
             )
     }
+
     machine wall_bigger(
         nanoseconds_fit: bool,
         seconds_direct: u64,
@@ -946,6 +992,7 @@ public machine system_time_duration_since(
             false -> wall_emit_ok(seconds_borrowed, nanoseconds_borrowed)
         }
     }
+
     machine wall_equal_or_less(
         seconds_equal: bool,
         nanoseconds_fit: bool,
@@ -970,6 +1017,7 @@ public machine system_time_duration_since(
                 )
         }
     }
+
     machine wall_backwards_split(
         seconds_equal: bool,
         back_nanoseconds_fit: bool,
@@ -984,6 +1032,7 @@ public machine system_time_duration_since(
             false -> wall_backwards_borrow(back_nanoseconds_fit, back_seconds_direct, back_seconds_borrowed, back_nanoseconds_direct, back_nanoseconds_borrowed)
         }
     }
+
     machine wall_backwards_borrow(
         back_nanoseconds_fit: bool,
         back_seconds_direct: u64,
@@ -996,6 +1045,7 @@ public machine system_time_duration_since(
             false -> wall_emit_backwards(back_seconds_borrowed, back_nanoseconds_borrowed)
         }
     }
+
     machine wall_emit_ok(
         seconds_final: u64,
         nanoseconds_final: u32
@@ -1007,6 +1057,7 @@ public machine system_time_duration_since(
             }
         }
     }
+
     machine wall_emit_backwards(
         seconds_final: u64,
         nanoseconds_final: u32
@@ -1044,6 +1095,7 @@ public machine system_time_checked_add(
         true -> wall_add_carried(nanoseconds_total, seconds_sum as - |numeric_policy|::Wrapping, sum_biased as - |numeric_policy|::Wrapping, add_wrapped),
         false -> wall_add_flat(nanoseconds_total, seconds_sum as - |numeric_policy|::Wrapping, add_wrapped)
     }
+
     machine wall_add_carried(
         nanoseconds_total: u32,
         seconds_sum: i64,
@@ -1059,6 +1111,7 @@ public machine system_time_checked_add(
             false -> wall_add_carry_gate(nanoseconds_reduced as - |numeric_policy|::Wrapping, seconds_carried as - |numeric_policy|::Wrapping, carry_wrapped)
         }
     }
+
     machine wall_add_carry_gate(
         nanoseconds_reduced: u32,
         seconds_carried: i64,
@@ -1069,6 +1122,7 @@ public machine system_time_checked_add(
             false -> wall_add_emit(seconds_carried, nanoseconds_reduced)
         }
     }
+
     machine wall_add_flat(
         nanoseconds_total: u32,
         seconds_sum: i64,
@@ -1079,6 +1133,7 @@ public machine system_time_checked_add(
             false -> wall_add_emit(seconds_sum, nanoseconds_total)
         }
     }
+
     machine wall_add_emit(
         seconds_final: i64,
         nanoseconds_final: u32
@@ -1090,6 +1145,7 @@ public machine system_time_checked_add(
             }
         }
     }
+
     machine wall_add_overflow(
     ) -> SystemTimeResult {
         SystemTimeResult::Overflow
@@ -1120,6 +1176,7 @@ public machine system_time_checked_subtract(
                 nanoseconds_borrowed
             )
     }
+
     machine wall_sub_flat(
         seconds_difference: i64,
         subtract_wrapped: bool,
@@ -1130,6 +1187,7 @@ public machine system_time_checked_subtract(
             false -> wall_sub_emit(seconds_difference, nanoseconds_direct)
         }
     }
+
     machine wall_sub_borrowed(
         seconds_difference: i64,
         difference_biased: u64,
@@ -1144,6 +1202,7 @@ public machine system_time_checked_subtract(
             false -> wall_sub_borrow_gate(seconds_borrowed as - |numeric_policy|::Wrapping, borrow_wrapped, nanoseconds_borrowed)
         }
     }
+
     machine wall_sub_borrow_gate(
         seconds_borrowed: i64,
         borrow_wrapped: bool,
@@ -1154,6 +1213,7 @@ public machine system_time_checked_subtract(
             false -> wall_sub_emit(seconds_borrowed, nanoseconds_borrowed)
         }
     }
+
     machine wall_sub_emit(
         seconds_final: i64,
         nanoseconds_final: u32
@@ -1165,6 +1225,7 @@ public machine system_time_checked_subtract(
             }
         }
     }
+
     machine wall_sub_overflow(
     ) -> SystemTimeResult {
         SystemTimeResult::Overflow
@@ -1181,11 +1242,13 @@ public machine system_time_saturating_add(
         SystemTimeResult::Ok { time as clamped } -> saturate_add_value(clamped),
         SystemTimeResult::Overflow -> saturate_add_max()
     }
+
     machine saturate_add_value(
         time: SystemTime
     ) -> SystemTime {
         time
     }
+
     machine saturate_add_max(
     ) -> SystemTime {
         SystemTime::MAX
@@ -1202,11 +1265,13 @@ public machine system_time_saturating_subtract(
         SystemTimeResult::Ok { time as clamped } -> saturate_value(clamped),
         SystemTimeResult::Overflow -> saturate_min()
     }
+
     machine saturate_value(
         time: SystemTime
     ) -> SystemTime {
         time
     }
+
     machine saturate_min(
     ) -> SystemTime {
         SystemTime::MIN
@@ -1222,8 +1287,7 @@ public machine system_time_saturating_subtract(
 machine nonzero_clock_frequency(
     raw: u64
 ) -> u64
-    ensures result > 0
-{
+    ensures result > 0 {
     transition raw > 0 {
         true -> raw,
         _ -> 1
@@ -1238,8 +1302,7 @@ machine nonzero_clock_frequency(
 // instead of wrapping or faulting.
 public machine instant_now(
 ) -> Instant
-    reaches |time_host|::TimeHost
-{
+    reaches |time_host|::TimeHost {
     let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
     let frequency: u64 = nonzero_clock_frequency(|time_host|::TimeHost::monotonic_ticks_per_second());
     let whole_seconds: u64 = ticks / frequency;
@@ -1259,8 +1322,7 @@ public machine instant_now(
 // exact narrowing to `i64`.
 public machine system_time_now(
 ) -> SystemTime
-    reaches |time_host|::TimeHost
-{
+    reaches |time_host|::TimeHost {
     let raw: u64 = |time_host|::TimeHost::wall_clock_raw();
     let units: u64 = nonzero_clock_frequency(|time_host|::TimeHost::wall_clock_units_per_second());
     let offset: u64 = |time_host|::TimeHost::wall_clock_epoch_offset_seconds();
@@ -1278,6 +1340,7 @@ public machine system_time_now(
         true -> wall_now_emit(unix_seconds, subsecond),
         false -> wall_now_before_epoch()
     }
+
     machine wall_now_emit(
         unix_seconds: i64,
         subsecond: u32
@@ -1287,6 +1350,7 @@ public machine system_time_now(
             subsecond_nanoseconds: subsecond % 1000000000
         }
     }
+
     machine wall_now_before_epoch(
     ) -> SystemTime {
         SystemTime::UNIX_EPOCH
@@ -1298,8 +1362,7 @@ public machine system_time_now(
 public machine elapsed_since(
     start: Instant
 ) -> Duration
-    reaches |time_host|::TimeHost
-{
+    reaches |time_host|::TimeHost {
     let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
     let frequency: u64 = nonzero_clock_frequency(|time_host|::TimeHost::monotonic_ticks_per_second());
     let now_seconds: u64 = ticks / frequency;
@@ -1327,6 +1390,7 @@ public machine elapsed_since(
             ),
         false -> elapsed_equal_or_less(seconds_equal, nanoseconds_fit, seconds_direct as - |numeric_policy|::Wrapping, nanoseconds_direct)
     }
+
     machine elapsed_bigger(
         nanoseconds_fit: bool,
         seconds_direct: u64,
@@ -1339,6 +1403,7 @@ public machine elapsed_since(
             false -> elapsed_emit(seconds_borrowed, nanoseconds_borrowed)
         }
     }
+
     machine elapsed_equal_or_less(
         seconds_equal: bool,
         nanoseconds_fit: bool,
@@ -1350,6 +1415,7 @@ public machine elapsed_since(
             false -> elapsed_backwards()
         }
     }
+
     machine elapsed_emit(
         seconds_final: u64,
         nanoseconds_final: u32
@@ -1359,6 +1425,7 @@ public machine elapsed_since(
             subsecond_nanoseconds: nanoseconds_final % 1000000000
         }
     }
+
     // Clamp to zero if `start` is ahead of now.
     machine elapsed_backwards(
     ) -> Duration {
@@ -1375,8 +1442,7 @@ public machine sleep_for(
 ) -> u32
     reaches |time_host|::TimeHost
     blocks?
-    terminates?
-{
+    terminates? {
     let seconds_scaled: u64 in |numeric_policy|::Saturating = (duration.seconds as + |numeric_policy|::Saturating) * 1000;
     let subsecond_milliseconds: u32 = duration.subsecond_nanoseconds / 1000000;
     let total: u64 in |numeric_policy|::Saturating = seconds_scaled + (|numeric|::widen_u32_to_u64(subsecond_milliseconds) as + |numeric_policy|::Saturating);

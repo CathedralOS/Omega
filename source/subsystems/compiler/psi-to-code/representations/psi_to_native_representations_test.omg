@@ -8,16 +8,14 @@ public trait PsiToNativeRepresentationsTests {
 public data PsiToNativeRepresentationsTestFn = machine() crashes? Trap;
 
 public machine run_representations_test<const Test: PsiToNativeRepresentationsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine require_ok(
 
 public machine test_psi_to_native_representations_envelope()
     satisfies PsiToNativeRepresentationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_res: |repr_mod|::PsiToNativeRepresentationsEnvelopeResult = |repr_mod|::validate_psi_to_native_representations_envelope(8u16);
     require_ok(ok_res.status == |repr_mod|::REPR_OK);
     require_ok(ok_res.alignment_valid);
@@ -51,8 +48,7 @@ public machine test_psi_to_native_representations_envelope()
 
 public machine test_psi_to_native_representations_closure_phases()
     satisfies PsiToNativeRepresentationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |repr_mod|::PsiToNativeRepresentationsClosureSpec = |repr_mod|::default_representations_closure_spec(8u16);
     let ok_res: |repr_mod|::PsiToNativeRepresentationsEnvelopeResult = |repr_mod|::admit_psi_to_native_representations_closure(base);
     require_ok(ok_res.status == |repr_mod|::REPR_OK && ok_res.checked_subpackages == 58u64);
@@ -90,8 +86,7 @@ public machine test_psi_to_native_representations_closure_phases()
 
 public machine test_wired_tbp_entry_contracts_and_queries_facades()
     satisfies PsiToNativeRepresentationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // target-bound-program + proposal facade: positive and fail-closed negative twins.
     let mods: [u64; 2] = [1u64, 2u64];
     let bad_scope: [u64; 2] = [2u64, 1u64];

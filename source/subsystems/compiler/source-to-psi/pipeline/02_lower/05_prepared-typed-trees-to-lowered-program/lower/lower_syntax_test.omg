@@ -31,8 +31,7 @@ machine require_ok(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -44,8 +43,7 @@ machine require_ok(
 machine make_handle(
     slot: u64
 ) -> |rel|::PageHandle
-    requires slot < |exprs|::EXPRESSION_CAPACITY
-{
+    requires slot < |exprs|::EXPRESSION_CAPACITY {
     |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
 }
 
@@ -53,15 +51,13 @@ machine make_span(
     slot: u64,
     count: u64
 ) -> |rel|::PageHandleSpan
-    requires slot < 4096u64 && count < 4096u64
-{
+    requires slot < 4096u64 && count < 4096u64 {
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
 }
 
 public machine test_machine_supply_precedes_instance_emission()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
@@ -95,8 +91,7 @@ public machine test_machine_supply_precedes_instance_emission()
 
 public machine test_proof_integer_is_not_a_runtime_scalar()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
@@ -137,8 +132,7 @@ public machine test_proof_integer_is_not_a_runtime_scalar()
 
 public machine test_lower_add_machine_to_ssa()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "add a b a + b";
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -290,8 +284,7 @@ public machine test_lower_add_machine_to_ssa()
 
 public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "sel f a b";
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -488,8 +481,7 @@ machine set_sym_type(
     sym_id: u32,
     type_id: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(sym_id > 0u32);
     match sym_id > 0u32 {
         true -> {
@@ -514,8 +506,7 @@ machine set_field_offset(
     field_sym: u32,
     byte_offset: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match field_sym > 0u32 {
         true -> {
             let slot: u64 = (field_sym - 1u32) as u64;
@@ -536,8 +527,7 @@ machine set_field_offset(
 
 public machine test_lower_diamond_match_policy_and_field_writes()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "demo flag pt y";
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -728,8 +718,7 @@ public machine test_lower_diamond_match_policy_and_field_writes()
 
 public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "bad p y";
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -909,8 +898,7 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
 
 public machine test_lower_terminal_boolean_dispatch()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
@@ -1093,8 +1081,7 @@ public machine test_lower_terminal_boolean_dispatch()
 
 public machine test_prepared_integer_lands_only_at_its_destination()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "result");
@@ -1196,8 +1183,7 @@ public machine test_prepared_integer_lands_only_at_its_destination()
 
 public machine test_wide_array_lowers_siblings_in_argument_order()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
@@ -1236,8 +1222,7 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
         index: u64
     )
         requires index <= 1024
-        terminates by 1024 - index
-    {
+        terminates by 1024 - index {
         transition index < 1024 {
             false -> {},
             true -> {
@@ -1252,8 +1237,7 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
 
 public machine test_nested_array_default_preserves_the_element_declaration()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
@@ -1342,8 +1326,7 @@ public machine test_nested_array_default_preserves_the_element_declaration()
 
 public machine test_declared_scalar_zero_is_a_local_store()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_zero("u64", |tside|::TYPE_U64, |lpir|::OP_CONST_UINT, true);
     check_zero("i8", |tside|::TYPE_I8, |lpir|::OP_CONST_INT, false);
     check_zero("bool", |tside|::TYPE_BOOL, |lpir|::OP_CONST_BOOL, false);
@@ -1354,8 +1337,7 @@ public machine test_declared_scalar_zero_is_a_local_store()
         constant: u8,
         writable: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable resolved: |rside|::ResolvedSyntaxSideTable;
         |rside|::init_side_table(@mutable resolved);
         let name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
@@ -1430,8 +1412,7 @@ public machine test_declared_scalar_zero_is_a_local_store()
 
 public machine test_refuses_unsupported_nodes_and_zero_handle_spans()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
@@ -1507,8 +1488,7 @@ public machine test_refuses_unsupported_nodes_and_zero_handle_spans()
 
 public machine test_deref_assignment_and_proof_output_binding()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "write slot";
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -1619,8 +1599,7 @@ public machine test_deref_assignment_and_proof_output_binding()
 
 public machine test_refuses_unchecked_parameterized_domain_entry_cast()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
@@ -1736,8 +1715,7 @@ public machine test_refuses_unchecked_parameterized_domain_entry_cast()
 
 public machine test_const_generic_callback_instance_and_plain_type_refusal()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -1818,8 +1796,7 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
 
 public machine test_policy_integer_signature_uses_runtime_carrier()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "identity");
@@ -1866,8 +1843,7 @@ public machine test_policy_integer_signature_uses_runtime_carrier()
 
 public machine test_numeric_policy_propagation_and_removal_cast()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -2022,8 +1998,7 @@ public machine test_numeric_policy_propagation_and_removal_cast()
         saw_add: @mutable bool
     )
         requires slot <= limit
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit && slot < program.insts.length {
             false -> {},
             true -> {
@@ -2048,8 +2023,7 @@ public machine test_numeric_policy_propagation_and_removal_cast()
 
 public machine test_boolean_and_domain_membership_parameter_bounds()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let m_name: u32 = |rside|::intern_name(@mutable resolved.names, "check_fn");
@@ -2196,8 +2170,7 @@ public machine test_boolean_and_domain_membership_parameter_bounds()
 
 public machine test_float_literals_zero_value_and_mutable_window_lowering()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: @[u8] = "1.25f32";
     let decoded: @[u8] = "";
 
@@ -2375,8 +2348,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
         widened: bool
     ) -> bool
         requires slot <= program.insts.length
-        terminates by program.insts.length - slot
-    {
+        terminates by program.insts.length - slot {
         transition {
             slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
             program.insts[slot].op != |lpir|::OP_INDEX_READ -> indexed_count(program, slot + 1, widened),
@@ -2399,8 +2371,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
         index: u64
     )
         requires index <= |lpir|::MAX_LOWERED_INSTS
-        terminates by |lpir|::MAX_LOWERED_INSTS - index
-    {
+        terminates by |lpir|::MAX_LOWERED_INSTS - index {
         transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS {
             true -> {
                 let inst: |lpir|::LoweredInst = program.insts[index];
@@ -2428,8 +2399,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
 
 public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: @[u8] = "size_ofstoreGlobalOrder";
     let decoded: @[u8] = "";
 
@@ -2707,8 +2677,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
         index: u64
     )
         requires index <= |lpir|::MAX_LOWERED_INSTS
-        terminates by |lpir|::MAX_LOWERED_INSTS - index
-    {
+        terminates by |lpir|::MAX_LOWERED_INSTS - index {
         transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS {
             true -> {
                 let inst: |lpir|::LoweredInst = program.insts[index];
@@ -2739,8 +2708,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
 
 public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let m_name: u32 = |rside|::intern_name(@mutable resolved.names, "check");
@@ -3064,8 +3032,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
 
 public machine test_const_value_and_conformance_spec_instances_and_plain_type_refusals()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -3205,8 +3172,7 @@ public machine test_const_value_and_conformance_spec_instances_and_plain_type_re
 
 public machine test_unqualified_size_of_and_aliased_machine_value_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: @[u8] = "main size_of add_one PureStep Plain";
     // main: 0..4, size_of: 5..12, add_one: 13..20, PureStep: 21..29, Plain: 30..35
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
@@ -3301,8 +3267,7 @@ public machine test_unqualified_size_of_and_aliased_machine_value_twins()
 
 public machine test_const_generic_param_value_lowering_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -3485,8 +3450,7 @@ public machine test_const_generic_param_value_lowering_twins()
 
 public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Source text supplying field names for BuildProduct::Application and Source::Git:
     //   0..4: "name"
     //   5..15: "repository"
@@ -3895,8 +3859,7 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
         saw_call: @mutable bool
     )
         requires index <= program.insts.length
-        terminates by program.insts.length - index
-    {
+        terminates by program.insts.length - index {
         transition index >= (program.inst_count as u64) || index >= program.insts.length {
             true -> {},
             false -> {
@@ -3947,8 +3910,7 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
 
 public machine test_builtin_atomic_ordering_and_record_pattern_marker()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "GlobalOrder UnknownOrder";
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
@@ -4072,8 +4034,7 @@ public machine test_builtin_atomic_ordering_and_record_pattern_marker()
 
 public machine test_float_bounds_and_direct_result_param_equality_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     tables.text.sources[0].generation = 1u32;
     tables.text.count = 1u64;
@@ -4368,8 +4329,7 @@ public machine test_float_bounds_and_direct_result_param_equality_twins()
 
 public machine test_compound_and_alternative_requirements_keep_all_operands()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
@@ -4448,8 +4408,7 @@ machine binary(
     left: u64,
     right: u64
 ) -> |exprs|::ExpressionNode
-    requires left < |exprs|::EXPRESSION_CAPACITY && right < |exprs|::EXPRESSION_CAPACITY
-{
+    requires left < |exprs|::EXPRESSION_CAPACITY && right < |exprs|::EXPRESSION_CAPACITY {
     |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             operator: operator,
@@ -4463,8 +4422,7 @@ machine binary(
 
 public machine test_case_type_equations_belong_to_their_own_alternative()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
@@ -4541,8 +4499,7 @@ public trait ImplementationArgumentTests {
 
 public machine test_forwarded_regions_keep_each_binder()
     satisfies ImplementationArgumentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |references|::TypeReferenceTable;
     table.nodes[0] = |references|::TypeReferenceNode::Generic { lifetime_arguments: make_span(0, 2), .. };
     table.nodes[1] = |references|::TypeReferenceNode::Generic { lifetime_arguments: make_span(2, 2), .. };
@@ -4565,8 +4522,7 @@ public machine test_forwarded_regions_keep_each_binder()
 
 public machine test_provider_index_needs_the_owning_constant()
     satisfies ImplementationArgumentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let machine_name: u32 = |rside|::intern_name(@mutable resolved.names, "forward");
@@ -4623,8 +4579,7 @@ public trait OperationRecordTests {
 
 public machine test_requirement_field_keeps_selected_machine()
     satisfies OperationRecordTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
@@ -4695,8 +4650,7 @@ public machine test_requirement_field_keeps_selected_machine()
 
 public machine test_invocation_parameter_is_local_to_its_machine()
     satisfies OperationRecordTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let owner_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
@@ -4727,8 +4681,7 @@ public machine test_invocation_parameter_is_local_to_its_machine()
 
 public machine test_closed_array_equation_requires_both_operands()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "capacity");
@@ -4777,8 +4730,7 @@ public machine test_closed_array_equation_requires_both_operands()
 
 public machine test_callable_bound_needs_the_declared_subject()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
@@ -4823,8 +4775,7 @@ public machine test_callable_bound_needs_the_declared_subject()
 
 public machine test_standalone_ranking_requires_current_unshadowed_catalog_path()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "scan");
@@ -4872,8 +4823,7 @@ public machine test_standalone_ranking_requires_current_unshadowed_catalog_path(
 
 public machine test_file_selected_bounded_distance_and_proof_only_inductive_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unqualified `Nat::BoundedDistance` is admitted even under `has_file_selection = true`
     //    when unshadowed, while qualified `|nat|::Nat::BoundedDistance` still fails closed.
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
@@ -5071,8 +5021,7 @@ public machine test_file_selected_bounded_distance_and_proof_only_inductive_twin
 
 public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     satisfies LowerSyntaxTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "transitivity a b c ZeroTail self premise kept";
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);

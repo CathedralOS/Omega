@@ -29,8 +29,7 @@ public machine is_pairwise_index_literal(
         idx: u64
     ) -> bool
         requires bs.length == 16u64 && idx <= 16u64
-        terminates by 16u64 - idx
-    {
+        terminates by 16u64 - idx {
         transition idx == 16u64 {
             true -> true,
             false -> {
@@ -156,8 +155,7 @@ public machine fold_pairwise_words(
     ) -> u64
         requires idx <= ws.length
         ensures result <= ws.length
-        terminates by ws.length - idx
-    {
+        terminates by ws.length - idx {
         transition idx == ws.length {
             true -> idx,
             false -> {
@@ -177,8 +175,7 @@ public machine fold_pairwise_words(
     ) -> u64
         requires idx <= ws.length
         ensures result <= ws.length
-        terminates by ws.length - idx
-    {
+        terminates by ws.length - idx {
         transition idx == ws.length {
             true -> idx,
             false -> {
@@ -200,8 +197,7 @@ public machine fold_pairwise_words(
         changed: bool
     ) -> bool
         requires end <= ws.length
-        terminates by end
-    {
+        terminates by end {
         transition end == 0u64 {
             true -> changed,
             false -> {

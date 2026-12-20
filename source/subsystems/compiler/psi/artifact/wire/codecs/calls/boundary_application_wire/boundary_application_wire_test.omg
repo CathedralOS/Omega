@@ -8,8 +8,7 @@ public trait BoundaryApplicationWireTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_demand_round_trip_and_canonical_order()
     satisfies BoundaryApplicationWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 128];
     mutable args: [|baw|::BoundaryArgRec; 4];
     let empty_pkg: [u8; 0] = [];
@@ -59,8 +57,7 @@ public machine test_demand_round_trip_and_canonical_order()
 
 public machine test_truncation_empty_fast_path_and_candidate_selection()
     satisfies BoundaryApplicationWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
     mutable args: [|baw|::BoundaryArgRec; 2];
 
@@ -91,8 +88,7 @@ public machine test_truncation_empty_fast_path_and_candidate_selection()
 
 public machine boundary_requirement_text_and_package()
     satisfies BoundaryApplicationWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 64];
     mutable digest: [u8; 32];
     let overload: [u8; 2] = [195u8, 169u8];
@@ -115,8 +111,7 @@ public machine boundary_requirement_text_and_package()
 
 public machine boundary_constant_text_fields()
     satisfies BoundaryApplicationWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 32];
     mutable arguments: [|baw|::BoundaryArgRec; 1];
     let invalid: [u8; 1] = [255u8];

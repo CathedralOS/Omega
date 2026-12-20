@@ -37,8 +37,7 @@ public machine collect_resolved_subst_targets_slice(
     vreg_count: u64,
     out_is_target: @mutable [bool]
 ) -> bool
-    requires vreg_count <= subst_targets.length
-{
+    requires vreg_count <= subst_targets.length {
     |ic|::collect_resolved_subst_targets_slice(subst_targets, vreg_count, out_is_target)
 }
 
@@ -55,8 +54,7 @@ public machine lower_arm_shared_defs_slice(
     out_elided_ids: @mutable [u32]
 ) -> |al|::LowerArmSharedDefsSummary
     requires inst_count <= insts.length && shared_mdefs_count <= shared_mdefs.length
-    ensures result.remap_count <= out_remaps.length
-{
+    ensures result.remap_count <= out_remaps.length {
     |al|::lower_arm_shared_defs_slice(
         insts,
         inst_count,

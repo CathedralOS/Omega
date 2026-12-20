@@ -193,8 +193,7 @@ machine finish_footprint_iter(
     floating_control: bool
 ) -> FinishFootprintOutcome
     requires model.length == unit_written.length && model.length == unit_read.length && idx <= model.length
-    terminates by model.length - idx
-{
+    terminates by model.length - idx {
     transition (idx >= model.length) {
         true ->
             FinishFootprintOutcome {
@@ -311,8 +310,7 @@ public machine finish_cpu_footprint(
     initial_used_states: u32,
     initial_clobbered_states: u32
 ) -> FinishFootprintOutcome
-    requires model.length == unit_written.length && model.length == unit_read.length
-{
+    requires model.length == unit_written.length && model.length == unit_read.length {
     finish_footprint_iter(model, unit_written, unit_read, 0u64, 0u64, 0u64, initial_used_states, initial_clobbered_states, false)
 }
 
@@ -333,8 +331,7 @@ machine finish_sorted_footprint_step(
     rem: u64
 ) -> FinishFootprintOutcome
     requires ui <= written_units.length && ri <= read_units.length
-    terminates by rem
-{
+    terminates by rem {
     match unit < model.length {
         false ->
             FinishFootprintOutcome {
@@ -504,8 +501,7 @@ machine finish_sorted_footprint_loop(
     rem: u64
 ) -> FinishFootprintOutcome
     requires ui <= written_units.length && ri <= read_units.length
-    terminates by rem
-{
+    terminates by rem {
     match ui < written_units.length || ri < read_units.length {
         false ->
             FinishFootprintOutcome {
@@ -646,8 +642,7 @@ public machine finish_sorted_cpu_footprint(
     initial_used_states: u32,
     initial_clobbered_states: u32
 ) -> FinishFootprintOutcome
-    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64
-{
+    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64 {
     let fuel: u64 = (written_units.length + read_units.length) * 2u64 + 1u64;
     finish_sorted_footprint_loop(model, written_units, read_units, 0u64, 0u64, 0u64, 0u64, initial_used_states, initial_clobbered_states, false, fuel)
 }

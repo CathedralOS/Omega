@@ -34,8 +34,7 @@ public trait WireSubpackagesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -46,8 +45,7 @@ machine assert_true(
 
 public machine test_all_35_artifact_wire_nested_subpackages()
     satisfies WireSubpackagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. boundary_application_wire
     assert_true(|sub|::wire_validate_candidate_selection(1u32, true, 4u32) == 0u32);
     assert_true(|sub|::wire_validate_candidate_selection(0u32, false, 0u32) != 0u32);
@@ -191,8 +189,7 @@ public machine test_all_35_artifact_wire_nested_subpackages()
 
 public machine test_wire_root_entrypoints_wiring()
     satisfies WireSubpackagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. interface_summary: valid machine summary passes; zero machine_id fails closed.
     mutable ms: |sec6|::MachineSummary = |sec6|::machine_summary_zero();
     assert_true(!|entry|::machine_summary_valid(ms));

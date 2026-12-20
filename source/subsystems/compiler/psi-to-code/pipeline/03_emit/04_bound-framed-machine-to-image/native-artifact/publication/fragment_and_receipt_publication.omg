@@ -167,8 +167,7 @@ machine ram_recipes_equal_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         false -> true,
         true ->
@@ -194,8 +193,7 @@ machine has_path_sep_or_nul_loop(
     idx: u64
 ) -> bool
     requires idx <= name.length
-    terminates by name.length - idx
-{
+    terminates by name.length - idx {
     transition idx < name.length {
         false -> false,
         true -> {

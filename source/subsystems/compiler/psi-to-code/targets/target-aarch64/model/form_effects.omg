@@ -206,8 +206,7 @@ public machine add_sub_immediate_field(
 public machine address_word_count(
     amount: u64
 ) -> u64
-    ensures result <= 2000000000000u64
-{
+    ensures result <= 2000000000000u64 {
     transition amount <= 4095u64 {
         true -> 1u64,
         _ -> {
@@ -314,8 +313,7 @@ machine seq_u16_4(
     start: u16,
     count: u8
 ) -> [u16; 4]
-    requires count <= 4u8 && start <= 1000u16
-{
+    requires count <= 4u8 && start <= 1000u16 {
     mutable arr: [u16; 4];
     match count >= 1u8 {
         true -> {
@@ -526,8 +524,7 @@ public machine atomic_retries_until_commit(
 public machine atomic_input_count(
     op: u8
 ) -> u8
-    ensures result <= 3u8
-{
+    ensures result <= 3u8 {
     transition op == ATOMIC_OP_LOAD {
         true -> 1u8,
         _ -> {
@@ -542,8 +539,7 @@ public machine atomic_input_count(
 public machine atomic_output_count(
     op: u8
 ) -> u8
-    ensures result <= 2u8
-{
+    ensures result <= 2u8 {
     transition op == ATOMIC_OP_STORE {
         true -> 0u8,
         _ -> {
@@ -597,8 +593,7 @@ public machine atomic_effects(
     op: u8,
     width: u8
 ) -> EncodedFormEffects
-    requires op <= 9u8 && width <= 3u8
-{
+    requires op <= 9u8 && width <= 3u8 {
     let retry: bool = atomic_retries_until_commit(op);
     let compares: bool = op == ATOMIC_OP_COMPARE_EXCHANGE || op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE;
     let in_c: u8 = atomic_input_count(op);
@@ -650,8 +645,7 @@ public machine atomic_declaration(
     width: u8,
     constraint_key: u32
 ) -> FormEffectDeclaration
-    requires op <= 9u8 && width <= 3u8
-{
+    requires op <= 9u8 && width <= 3u8 {
     FormEffectDeclaration {
         semantic_kind: SEM_ATOMIC_ACCESS,
         constraint_key: constraint_key,
@@ -737,8 +731,7 @@ public machine float_result_policy_effects(
     policy: u8,
     operand_count: u8
 ) -> EncodedFormEffects
-    requires operand_count <= 4u8
-{
+    requires operand_count <= 4u8 {
     let trapping: bool = policy == |fs|::FLOAT_POLICY_TRAPPING;
     let trap: u8 = match trapping {
         true -> TRAP_TRAPPING_INTEGER,
@@ -770,8 +763,7 @@ public machine float_result_policy_declaration(
     operand_count: u8,
     constraint_key: u32
 ) -> FormEffectDeclaration
-    requires operand_count <= 4u8
-{
+    requires operand_count <= 4u8 {
     let trapping: bool = policy == |fs|::FLOAT_POLICY_TRAPPING;
     let trap: u8 = match trapping {
         true -> TRAP_TRAPPING_INTEGER,
@@ -816,8 +808,7 @@ public machine ieee_float_effects(
     trunc_domain: u8,
     operand_count: u8
 ) -> EncodedFormEffects
-    requires operand_count <= 4u8
-{
+    requires operand_count <= 4u8 {
     let trapping: bool = ieee_float_is_trapping(op_kind, trunc_domain);
     let trap: u8 = match trapping {
         true -> TRAP_TRAPPING_INTEGER,
@@ -853,8 +844,7 @@ public machine ieee_float_declaration(
     operand_count: u8,
     constraint_key: u32
 ) -> FormEffectDeclaration
-    requires operand_count <= 4u8
-{
+    requires operand_count <= 4u8 {
     let trapping: bool = ieee_float_is_trapping(op_kind, trunc_domain);
     let trap: u8 = match trapping {
         true -> TRAP_TRAPPING_INTEGER,
@@ -880,8 +870,7 @@ public machine ieee_float_declaration(
 public machine carrier_bits(
     carrier: u8
 ) -> u8
-    ensures result >= 8u8 && result <= 64u8
-{
+    ensures result >= 8u8 && result <= 64u8 {
     match carrier {
         0u8 -> 8u8,
         1u8 -> 16u8,
@@ -903,8 +892,7 @@ public machine carrier_is_narrow(
 public machine trapping_source_count(
     op: u8
 ) -> u8
-    ensures result <= 2u8
-{
+    ensures result <= 2u8 {
     match op == TRAP_OP_CONVERT {
         true -> 1u8,
         _ -> 2u8
@@ -961,8 +949,7 @@ public machine trapping_byte_size(
         narrow: bool,
         signed: bool
     ) -> u16
-        ensures result <= 16u16
-    {
+        ensures result <= 16u16 {
         transition op == TRAP_OP_CONVERT {
             true -> {
                 let hb: OptHighBit = trapping_conversion_high_bit(source_signed, carrier);
@@ -1211,8 +1198,7 @@ public machine table_call_address(
         loc_index: u64
     ) -> bool
         requires loc_index <= locs.length
-        terminates by locs.length - loc_index
-    {
+        terminates by locs.length - loc_index {
         transition loc_index < locs.length {
             true -> {
                 transition loc_uses_table_scratch(locs[loc_index], dispatch_only) {
@@ -1230,8 +1216,7 @@ public machine table_call_address(
         loc_index: u64
     ) -> bool
         requires loc_index <= locs.length
-        terminates by locs.length - loc_index
-    {
+        terminates by locs.length - loc_index {
         transition loc_index < locs.length {
             true -> {
                 let loc: TableLoc = locs[loc_index];

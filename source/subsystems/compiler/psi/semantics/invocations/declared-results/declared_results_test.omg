@@ -8,25 +8,24 @@ public trait DeclaredResultsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_lifetime_group_validation_and_regions()
     satisfies DeclaredResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types:
     // 1: Plain scalar
     // 2: &shared 1 (Reference)
@@ -197,8 +196,7 @@ public machine test_lifetime_group_validation_and_regions()
 
 public machine test_family_path_tip_and_signature_grouping()
     satisfies DeclaredResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types:
     // 1: Plain
     // 2: &shared 1
@@ -305,8 +303,7 @@ public machine test_family_path_tip_and_signature_grouping()
 
 public machine test_monotonic_two_pointer_signature_grouping()
     satisfies DeclaredResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Inputs contain unused lifetimes (0, 3) interspersed with matched lifetimes (1, 4),
     // and results also contain lifetime 2 which has zero matching inputs.
     let sig_inputs: [|dr|::SigInputRow; 6] = [

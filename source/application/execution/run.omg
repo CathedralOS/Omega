@@ -253,8 +253,7 @@ public machine artifact_read_window(
     limit_bytes: u64,
     capacity: u64
 ) -> ArtifactReadWindow
-    ensures result.length <= capacity
-{
+    ensures result.length <= capacity {
     transition has_limit && limit_bytes <= capacity {
         true -> ArtifactReadWindow { length: limit_bytes, host_limited: true },
         false -> ArtifactReadWindow { length: capacity, host_limited: false }

@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_bitwise_prefix_image_and_or()
     satisfies AffineAndQuotientBoundsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Range [0b1010_0000 = 160, 0b1010_1100 = 172] -> common prefix 0b1010_0000 = 160, low = 0b0000_1111 = 15
     // AND with 0b1100_0101 (197):
     //   lo = 160 & 197 = 128 (0b1000_0000)
@@ -49,8 +47,7 @@ public machine test_bitwise_prefix_image_and_or()
 
 public machine test_quotient_and_remainder_implications()
     satisfies AffineAndQuotientBoundsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unconditional remainder: |d| = 7 -> -6 <= x % -7 <= 6
     require_true(|qrb|::unconditional_remainder_bound_holds(-7i64, 6i64, true, false));
     require_true(|qrb|::unconditional_remainder_bound_holds(-7i64, 7i64, true, true));
@@ -138,8 +135,7 @@ public machine test_quotient_and_remainder_implications()
 
 public machine test_wired_all_affine_and_quotient_bounds_entrypoints()
     satisfies AffineAndQuotientBoundsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let img: |bpi|::BitwisePrefixImage = |entrypoints|::affine_and_quotient_bounds_bitwise_prefix_image(0u64, 15u64, 7u64, true);
     require_true(img.valid && img.lower == 0u64 && img.upper == 7u64);
 

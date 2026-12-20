@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_privilege_exit_and_parameter_slots()
     satisfies MachineFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let two_u64: [bool; 2] = [true, true];
     let bad_op: [bool; 2] = [true, false];
     require_true(|mf|::validate_privilege_exit(true, true, 2u64, @two_u64[..], false, false, |mf|::ACCESS_OWNED) == |mf|::ERR_OK);
@@ -63,8 +61,7 @@ public machine test_privilege_exit_and_parameter_slots()
 
 public machine test_claims_completions_producers_and_discards()
     satisfies MachineFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blk_params: [|mf|::StructuralParamSpec; 1] = [|mf|::StructuralParamSpec { slot_id: 2u64, block_id: 2u64, position: 0u32, structural_type: 11u64, access: |mf|::ACCESS_OWNED, multiplicity: |mf|::MULT_AFFINE }];
     let steps: [|mf|::CompletionStepSpec; 3] = [
         |mf|::CompletionStepSpec {

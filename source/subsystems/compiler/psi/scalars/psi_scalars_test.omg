@@ -33,8 +33,7 @@ public trait PsiScalarsTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -42,8 +41,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -57,8 +55,7 @@ public machine test_scalar_applications_and_range_step_validation(
     bufs: @mutable TestBufs
 )
     satisfies PsiScalarsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sentinel insertion rejected
     let r0: |sa|::InsertAppResult = |sa|::insert_scalar_application(@mutable bufs.decls[..], 0u64, |sa|::missing_application());
     require_true(r0.err == |sa|::ERR_APP_SENTINEL && r0.new_len == 0u64);
@@ -103,8 +100,7 @@ public machine test_scalar_predicate_formation_and_evaluation(
     bufs: @mutable TestBufs
 )
     satisfies PsiScalarsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Incompatible operand kinds: Int AND Bool -> PRED_ERR_BAD_KINDS
     bufs.nodes[0u64] = |sc|::PredNode {
         kind: |sc|::PN_VAL_INT,
@@ -196,8 +192,7 @@ public machine test_folded_constant_closure_validation_and_plan_inputs(
     bufs: @mutable TestBufs
 )
     satisfies PsiScalarsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty closure with target fails; without target succeeds
     require_true(|fc|::validate_folded_constant_closure(false, 0u64, @bufs.deps[..], 0u64, @bufs.req_non_empty[..], @bufs.cands[..], 0u64) == |fc|::FC_OK);
     require_true(|fc|::validate_folded_constant_closure(true, 1u64, @bufs.deps[..], 0u64, @bufs.req_non_empty[..], @bufs.cands[..], 0u64) == |fc|::FC_ERR_TARGET_NO_DEPS);
@@ -380,8 +375,7 @@ public machine test_wired_all_psi_scalars_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies PsiScalarsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable exp_lo: [u64; 2];
     mutable exp_hi: [u64; 2];
     require_true(|entry|::psi_scalars_validate_folded_plan_inputs(

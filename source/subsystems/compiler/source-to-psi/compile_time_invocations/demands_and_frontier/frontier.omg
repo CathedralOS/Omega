@@ -184,8 +184,7 @@ public data PreCheckAuthorityHeader [copy] {
 
 public machine frontier_ok(
 ) -> FrontierError
-    reaches none
-{
+    reaches none {
     FrontierError {
         status: FRONTIER_STATUS_OK,
         refusal_kind: DRIVER_REFUSAL_NONE,
@@ -203,8 +202,7 @@ machine frontier_unsupported(
     has_span: bool,
     span: |demand_types|::SourceSpan
 ) -> FrontierError
-    reaches none
-{
+    reaches none {
     FrontierError {
         status: status,
         refusal_kind: DRIVER_REFUSAL_DEFERRED_EVALUATION_UNSUPPORTED,
@@ -217,36 +215,31 @@ machine frontier_unsupported(
 
 public machine deferred_refusal_header_empty(
 ) -> DeferredRefusalHeader
-    reaches none
-{
+    reaches none {
     DeferredRefusalHeader { row_count: 0u64 }
 }
 
 public machine deferred_refusal_table_empty(
 ) -> DeferredRefusalTable
-    reaches none
-{
+    reaches none {
     DeferredRefusalTable { row_count: 0u64, .. }
 }
 
 public machine recorded_work_summary_empty(
 ) -> RecordedWorkSummary
-    reaches none
-{
+    reaches none {
     RecordedWorkSummary { constant_recipe_count: 0u64, .. }
 }
 
 public machine declaration_authority_scope_empty(
 ) -> DeclarationAuthorityScope
-    reaches none
-{
+    reaches none {
     DeclarationAuthorityScope { package_count: 0u64, .. }
 }
 
 public machine authority_scope_header_empty(
 ) -> AuthorityScopeHeader
-    reaches none
-{
+    reaches none {
     AuthorityScopeHeader { package_count: 0u64, grant_count: 0u64 }
 }
 
@@ -256,8 +249,7 @@ machine deferred_row_key_less(
     right_declaration: |demand_types|::SymbolKey,
     right_request: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     match |demand_types|::symbol_key_equals(left_declaration, right_declaration) {
         true -> left_request < right_request,
         false -> |demand_types|::symbol_key_less(left_declaration, right_declaration)
@@ -270,8 +262,7 @@ machine deferred_row_key_equals(
     right_declaration: |demand_types|::SymbolKey,
     right_request: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     |demand_types|::symbol_key_equals(left_declaration, right_declaration) && left_request == right_request
 }
 
@@ -283,8 +274,7 @@ machine find_deferred_refusal_position_slice(
 ) -> u64
     reaches none
     requires row_count <= rows.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     search_range(rows, 0u64, row_count, row_count, declaration, request)
 
     machine search_range(
@@ -300,8 +290,7 @@ machine find_deferred_refusal_position_slice(
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -335,8 +324,7 @@ public machine deferred_refusal_table_contains_slices(
     declaration: |demand_types|::SymbolKey,
     request: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     match header.row_count <= rows.length {
         false -> false,
         true -> {
@@ -357,8 +345,7 @@ public machine deferred_refusal_table_contains(
     declaration: |demand_types|::SymbolKey,
     request: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     let header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
     deferred_refusal_table_contains_slices(@header, @table.rows[..], declaration, request)
 }
@@ -371,8 +358,7 @@ machine shift_deferred_rows_right_slice(
     reaches none
     requires insert_position <= write_index
     requires write_index < rows.length
-    terminates by write_index - insert_position
-{
+    terminates by write_index - insert_position {
     transition write_index > insert_position {
         false -> {},
         true -> {
@@ -393,8 +379,7 @@ public machine record_deferred_refusal_row_slices(
     request: u8,
     span: |demand_types|::SourceSpan
 ) -> FrontierError
-    reaches none
-{
+    reaches none {
     match header.row_count <= rows.length {
         false -> frontier_unsupported(FRONTIER_STATUS_CAPACITY_EXCEEDED, request, declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
         true -> {
@@ -437,8 +422,7 @@ public machine record_deferred_refusal_row(
     request: u8,
     span: |demand_types|::SourceSpan
 ) -> FrontierError
-    reaches none
-{
+    reaches none {
     mutable header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
     let error: FrontierError = record_deferred_refusal_row_slices(@mutable header, @mutable table.rows[..], refusal_owners, declaration, request, span);
     table.row_count = header.row_count;
@@ -449,8 +433,7 @@ machine lookup_symbol_source_span(
     symbol_spans: @[SymbolSpanRow],
     declaration: |demand_types|::SymbolKey
 ) -> |demand_types|::SourceSpan
-    reaches none
-{
+    reaches none {
     scan(symbol_spans, 0u64, declaration)
 
     machine scan(
@@ -460,8 +443,7 @@ machine lookup_symbol_source_span(
     ) -> |demand_types|::SourceSpan
         reaches none
         requires entry_index <= symbol_spans.length
-        terminates by symbol_spans.length - entry_index
-    {
+        terminates by symbol_spans.length - entry_index {
         transition entry_index < symbol_spans.length {
             false -> |demand_types|::EMPTY_SOURCE_SPAN,
             true ->
@@ -491,8 +473,7 @@ public machine require_no_unevaluated_constant_use_with_scratch(
     unevaluated_symbols_scratch: @mutable [|demand_types|::SymbolKey],
     constant_owned_scratch: @mutable [|demand_types|::SymbolKey]
 ) -> FrontierError
-    reaches none
-{
+    reaches none {
     let unevaluated_raw: ScratchCollectOutcome = collect_unevaluated(constants, 0u64, unevaluated_symbols_scratch, 0u64);
     match unevaluated_raw.overflowed {
         true ->
@@ -537,8 +518,7 @@ public machine require_no_unevaluated_constant_use_with_scratch(
         requires constant_index <= constants.length
         requires written_count <= unevaluated_symbols.length
         ensures result.count <= unevaluated_symbols.length
-        terminates by constants.length - constant_index
-    {
+        terminates by constants.length - constant_index {
         transition constant_index < constants.length {
             false -> ScratchCollectOutcome { overflowed: false, count: written_count },
             true -> {
@@ -569,8 +549,7 @@ public machine require_no_unevaluated_constant_use_with_scratch(
         requires constant_index <= constants.length
         requires written_count <= constant_owned.length
         ensures result.count <= constant_owned.length
-        terminates by constants.length - constant_index
-    {
+        terminates by constants.length - constant_index {
         transition constant_index < constants.length {
             false -> ScratchCollectOutcome { overflowed: false, count: written_count },
             true -> {
@@ -609,8 +588,7 @@ public machine require_no_unevaluated_constant_use_with_scratch(
         requires site_index <= use_sites.length
         requires unevaluated_count <= unevaluated_symbols.length
         requires owned_count <= constant_owned.length
-        terminates by use_sites.length - site_index
-    {
+        terminates by use_sites.length - site_index {
         transition site_index < use_sites.length {
             false -> frontier_ok(),
             true -> {
@@ -638,8 +616,7 @@ public machine require_no_unevaluated_constant_use(
     constants: @[ConstDeclarationRow],
     use_sites: @[ConstantUseSite]
 ) -> FrontierError
-    reaches none
-{
+    reaches none {
     mutable scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
     require_no_unevaluated_constant_use_with_scratch(constants, use_sites, @mutable scratch.unevaluated_symbols[..], @mutable scratch.constant_owned[..])
 }
@@ -653,8 +630,7 @@ public machine require_no_recorded_work_with_scratch(
     unevaluated_symbols_scratch: @mutable [|demand_types|::SymbolKey],
     constant_owned_scratch: @mutable [|demand_types|::SymbolKey]
 ) -> FrontierError
-    reaches none
-{
+    reaches none {
     let constant_use_check: FrontierError = require_no_unevaluated_constant_use_with_scratch(
         constants,
         use_sites,
@@ -728,8 +704,7 @@ public machine require_no_recorded_work_with_scratch(
     ) -> FrontierError
         reaches none
         requires argument_index <= designated_arguments.length
-        terminates by designated_arguments.length - argument_index
-    {
+        terminates by designated_arguments.length - argument_index {
         transition argument_index < designated_arguments.length {
             false -> frontier_ok(),
             true -> {
@@ -757,8 +732,7 @@ public machine require_no_recorded_work(
     use_sites: @[ConstantUseSite],
     designated_arguments: @[DesignatedTypeArgumentRow]
 ) -> FrontierError
-    reaches none
-{
+    reaches none {
     mutable scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
     require_no_recorded_work_with_scratch(
         summary,
@@ -778,8 +752,7 @@ public machine is_callable_description_call(
     expression_index: u64
 ) -> bool
     reaches none
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     match callable_target_count == 0u64 || expression_index >= expressions.length {
         true -> false,
         false -> {
@@ -798,8 +771,7 @@ public machine is_callable_description_const_expression(
     expression_index: u64
 ) -> bool
     reaches none
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     match is_callable_description_call(expressions, callable_targets, callable_target_count, expression_index) {
         true -> true,
         false ->
@@ -836,8 +808,7 @@ public machine is_callable_description_const_expression(
         reaches none
         requires callable_target_count <= callable_targets.length
         requires element_offset <= element_count
-        terminates by element_count - element_offset
-    {
+        terminates by element_count - element_offset {
         transition element_offset < element_count {
             false -> true,
             true ->
@@ -916,8 +887,7 @@ public machine collect_declared_jobs_with_scratch(
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
     requires callable_target_count <= callable_targets.length
-    ensures result.job_count <= output_jobs.length
-{
+    ensures result.job_count <= output_jobs.length {
     let expression_scan: CandidateCountOutcome = scan_expressions(expressions, 0u64, expression_candidates_scratch, 0u64);
     match expression_scan.overflowed {
         true ->
@@ -1002,8 +972,7 @@ public machine collect_declared_jobs_with_scratch(
         requires expression_index <= expressions.length
         requires candidate_count <= candidates.length
         ensures result.count <= candidates.length
-        terminates by expressions.length - expression_index
-    {
+        terminates by expressions.length - expression_index {
         transition expression_index < expressions.length {
             false -> CandidateCountOutcome { overflowed: false, count: candidate_count },
             true ->
@@ -1027,8 +996,7 @@ public machine collect_declared_jobs_with_scratch(
     machine type_reference_is_const_expression(
         kind: |demand_types|::TypeReferenceKind
     ) -> bool
-        reaches none
-    {
+        reaches none {
         match kind {
             |demand_types|::TypeReferenceKind::ConstExpression -> true,
             _ -> false
@@ -1038,8 +1006,7 @@ public machine collect_declared_jobs_with_scratch(
     machine type_reference_is_fixed_array(
         kind: |demand_types|::TypeReferenceKind
     ) -> bool
-        reaches none
-    {
+        reaches none {
         match kind {
             |demand_types|::TypeReferenceKind::FixedArray -> true,
             _ -> false
@@ -1061,8 +1028,7 @@ public machine collect_declared_jobs_with_scratch(
         reaches none
         requires layout_data_count <= layout_data_symbols.length
         requires instance_count <= instance_symbols.length
-        requires callable_target_count <= callable_targets.length
-    {
+        requires callable_target_count <= callable_targets.length {
         let matches_layout: bool = |demand_types|::layout_candidate_may_match(
             layout_data_symbols,
             layout_data_count,
@@ -1133,8 +1099,7 @@ public machine collect_declared_jobs_with_scratch(
         requires callable_target_count <= callable_targets.length
         requires candidate_count <= candidates.length
         ensures result.count <= candidates.length
-        terminates by type_candidates.length - candidate_row_index
-    {
+        terminates by type_candidates.length - candidate_row_index {
         transition candidate_row_index < type_candidates.length {
             false -> CandidateCountOutcome { overflowed: false, count: candidate_count },
             true -> {
@@ -1197,8 +1162,7 @@ public machine collect_declared_jobs_with_scratch(
         requires job_count <= output_jobs.length
         requires valid_owner_count <= job_count
         ensures result.next_job_count <= output_jobs.length
-        terminates by owner_count - owner_offset
-    {
+        terminates by owner_count - owner_offset {
         transition owner_offset < owner_count {
             false -> OwnerEmitOutcome {
                     error: frontier_ok(),
@@ -1267,8 +1231,7 @@ public machine collect_declared_jobs_with_scratch(
     ) -> bool
         reaches none
         requires owner_offset <= owner_count
-        terminates by owner_count - owner_offset
-    {
+        terminates by owner_count - owner_offset {
         transition owner_offset < owner_count {
             false -> false,
             true ->
@@ -1299,8 +1262,7 @@ public machine collect_declared_jobs_with_scratch(
         requires candidate_index <= candidate_count
         requires job_count <= output_jobs.length
         ensures result.job_count <= output_jobs.length
-        terminates by candidate_count - candidate_index
-    {
+        terminates by candidate_count - candidate_index {
         transition candidate_index < candidate_count {
             false -> DeclaredJobsOutcome { error: frontier_ok(), job_count: job_count },
             true -> {
@@ -1382,8 +1344,7 @@ public machine collect_declared_jobs_with_scratch(
         requires candidate_index <= candidate_count
         requires job_count <= output_jobs.length
         ensures result.job_count <= output_jobs.length
-        terminates by candidate_count - candidate_index
-    {
+        terminates by candidate_count - candidate_index {
         transition candidate_index < candidate_count {
             false -> DeclaredJobsOutcome { error: frontier_ok(), job_count: job_count },
             true -> {
@@ -1509,8 +1470,7 @@ public machine collect_declared_jobs(
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
     requires callable_target_count <= callable_targets.length
-    ensures result.job_count <= output_jobs.length
-{
+    ensures result.job_count <= output_jobs.length {
     mutable scratch: DeclaredJobsScratch = DeclaredJobsScratch { .. };
     collect_declared_jobs_with_scratch(
         expressions,
@@ -1541,8 +1501,7 @@ machine record_job_list_slices(
     only_layout_jobs: bool
 ) -> FrontierError
     reaches none
-    requires job_count <= jobs.length
-{
+    requires job_count <= jobs.length {
     walk(header, rows, refusal_owners, symbol_spans, jobs, job_count, 0u64, only_layout_jobs)
 
     machine walk(
@@ -1558,8 +1517,7 @@ machine record_job_list_slices(
         reaches none
         requires job_count <= jobs.length
         requires job_index <= job_count
-        terminates by job_count - job_index
-    {
+        terminates by job_count - job_index {
         transition job_index < job_count {
             false -> frontier_ok(),
             true -> {
@@ -1611,8 +1569,7 @@ public machine defer_declared_requests_slices(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     let work_check: FrontierError = require_no_recorded_work_with_scratch(
         summary,
         constants,
@@ -1674,8 +1631,7 @@ public machine defer_declared_requests(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     mutable header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
     mutable const_scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
     mutable jobs_candidates: DeclaredJobsScratch = DeclaredJobsScratch { .. };
@@ -1714,8 +1670,7 @@ public machine defer_declared_requests(
 machine is_written_request(
     request: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     request == DEFERRED_REQUEST_TYPE_EXPRESSION_EVALUATION || request == DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION
 }
 
@@ -1747,8 +1702,7 @@ public machine refresh_evaluated_requests_slices(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     let declared: DeclaredJobsOutcome = collect_declared_jobs_with_scratch(
         expressions,
         array_element_indices,
@@ -1812,8 +1766,7 @@ public machine refresh_evaluated_requests_slices(
         requires job_index <= job_count
         requires written_count <= current_written.length
         ensures result.count <= current_written.length
-        terminates by job_count - job_index
-    {
+        terminates by job_count - job_index {
         transition job_index < job_count {
             false -> ScratchCollectOutcome { overflowed: false, count: written_count },
             true -> {
@@ -1844,8 +1797,7 @@ public machine refresh_evaluated_requests_slices(
         reaches none
         requires written_count <= current_written.length
         requires entry_index <= written_count
-        terminates by written_count - entry_index
-    {
+        terminates by written_count - entry_index {
         transition entry_index < written_count {
             false -> false,
             true -> {
@@ -1872,8 +1824,7 @@ public machine refresh_evaluated_requests_slices(
         requires read_index <= old_row_count
         requires written_count <= current_written.length
         ensures result <= old_row_count
-        terminates by old_row_count - read_index
-    {
+        terminates by old_row_count - read_index {
         transition read_index < old_row_count {
             false -> write_count,
             true -> {
@@ -1920,8 +1871,7 @@ public machine refresh_evaluated_requests(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     mutable header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
     mutable jobs_candidates: DeclaredJobsScratch = DeclaredJobsScratch { .. };
     mutable scratch: RefreshScratch = RefreshScratch { .. };
@@ -1981,8 +1931,7 @@ public machine require_recorded_requests_slices(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     let work_check: FrontierError = require_no_recorded_work_with_scratch(
         summary,
         constants,
@@ -2029,8 +1978,7 @@ public machine require_recorded_requests_slices(
         reaches none
         requires job_count <= jobs.length
         requires job_index <= job_count
-        terminates by job_count - job_index
-    {
+        terminates by job_count - job_index {
         transition job_index < job_count {
             false -> frontier_ok(),
             true -> {
@@ -2069,8 +2017,7 @@ public machine require_recorded_requests(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     let header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
     mutable const_scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
     mutable jobs_candidates: DeclaredJobsScratch = DeclaredJobsScratch { .. };
@@ -2114,8 +2061,7 @@ machine find_package_slot(
     scope: @DeclarationAuthorityScope,
     package_identity: u64
 ) -> PackageSlotLookup
-    reaches none
-{
+    reaches none {
     let count: u64 = match scope.package_count <= AUTHORITY_SCOPE_MAX_PACKAGES {
         true -> scope.package_count,
         false -> AUTHORITY_SCOPE_MAX_PACKAGES
@@ -2131,8 +2077,7 @@ machine find_package_slot(
         reaches none
         requires package_count <= AUTHORITY_SCOPE_MAX_PACKAGES
         requires slot_index <= package_count
-        terminates by package_count - slot_index
-    {
+        terminates by package_count - slot_index {
         transition slot_index < package_count {
             false -> PackageSlotLookup { found: false, slot_index: 0u64 },
             true ->
@@ -2150,8 +2095,7 @@ machine scope_allows_grant(
     owner_identity: u64
 ) -> bool
     reaches none
-    requires requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
-{
+    requires requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES {
     let owner_lookup: PackageSlotLookup = find_package_slot(scope, owner_identity);
     match owner_lookup.found && owner_lookup.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES {
         false -> false,
@@ -2166,8 +2110,7 @@ public machine declaration_authority_scope_add_package(
     scope: @mutable DeclarationAuthorityScope,
     package_identity: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let existing: PackageSlotLookup = find_package_slot(scope, package_identity);
     match existing.found {
         true -> true,
@@ -2191,8 +2134,7 @@ public machine declaration_authority_scope_grant_edge(
     requester_identity: u64,
     owner_identity: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let requester_lookup: PackageSlotLookup = find_package_slot(scope, requester_identity);
     let owner_lookup: PackageSlotLookup = find_package_slot(scope, owner_identity);
     match requester_lookup.found && owner_lookup.found && requester_lookup.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES && owner_lookup.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES {
@@ -2209,8 +2151,7 @@ public machine declaration_authority_scope_equals(
     left: @DeclarationAuthorityScope,
     right: @DeclarationAuthorityScope
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.package_count != right.package_count || left.package_count > AUTHORITY_SCOPE_MAX_PACKAGES {
         true -> false,
         false -> check_packages(left, right, left.package_count, 0u64)
@@ -2229,8 +2170,7 @@ public machine declaration_authority_scope_equals(
         requires left_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
         requires right_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
         requires owner_slot <= package_count
-        terminates by package_count - owner_slot
-    {
+        terminates by package_count - owner_slot {
         transition owner_slot < package_count {
             false -> true,
             true -> {
@@ -2255,8 +2195,7 @@ public machine declaration_authority_scope_equals(
         reaches none
         requires package_count <= AUTHORITY_SCOPE_MAX_PACKAGES
         requires slot_index <= package_count
-        terminates by package_count - slot_index
-    {
+        terminates by package_count - slot_index {
         transition slot_index < package_count {
             false -> true,
             true -> {
@@ -2288,8 +2227,7 @@ machine verify_previous_grants_preserved(
     requires previous_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
     requires current_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
     requires owner_slot <= previous_package_count
-    terminates by previous_package_count - owner_slot
-{
+    terminates by previous_package_count - owner_slot {
     transition owner_slot < previous_package_count {
         false -> true,
         true -> {
@@ -2327,8 +2265,7 @@ public machine pre_check_new(
     has_declaration_scope: bool,
     declaration_scope: DeclarationAuthorityScope
 ) -> PreCheckEvaluationState
-    reaches none
-{
+    reaches none {
     PreCheckEvaluationState {
         has_declaration_scope: has_declaration_scope,
         declaration_scope: declaration_scope,
@@ -2341,8 +2278,7 @@ public machine pre_check_from_parts(
     declaration_scope: DeclarationAuthorityScope,
     needs_scope_check: bool
 ) -> PreCheckEvaluationState
-    reaches none
-{
+    reaches none {
     PreCheckEvaluationState {
         has_declaration_scope: has_declaration_scope,
         declaration_scope: declaration_scope,
@@ -2357,8 +2293,7 @@ public machine pre_check_rejoin_source_authority(
     has_current_scope: bool,
     current_scope: DeclarationAuthorityScope
 ) -> u8
-    reaches none
-{
+    reaches none {
     // Fail-closed latch: mark needs_scope_check BEFORE verifying authority.
     state.needs_scope_check = true;
     match has_current_scope {
@@ -2395,8 +2330,7 @@ public machine pre_check_rejoin_source_authority(
     ) -> u8
         reaches none
         requires file_index <= retained_files.length
-        terminates by retained_files.length - file_index
-    {
+        terminates by retained_files.length - file_index {
         transition file_index < retained_files.length {
             false -> AUTHORITY_REJOIN_OK,
             true -> {
@@ -2459,8 +2393,7 @@ public machine pre_check_same_pending_work(
     left: @PreCheckEvaluationState,
     right: @PreCheckEvaluationState
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.needs_scope_check || right.needs_scope_check {
         true -> false,
         false ->
@@ -2478,8 +2411,7 @@ public machine pre_check_same_pending_work(
 public machine pre_check_require_rejoined_authorities(
     continuations: @[PreCheckEvaluationState]
 ) -> FrontierError
-    reaches none
-{
+    reaches none {
     scan(continuations, 0u64)
 
     machine scan(
@@ -2488,8 +2420,7 @@ public machine pre_check_require_rejoined_authorities(
     ) -> FrontierError
         reaches none
         requires continuation_index <= continuations.length
-        terminates by continuations.length - continuation_index
-    {
+        terminates by continuations.length - continuation_index {
         transition continuation_index < continuations.length {
             false -> frontier_ok(),
             true ->
@@ -2516,8 +2447,7 @@ machine find_package_slot_slice(
     package_count: u64,
     package_identity: u64
 ) -> PackageSlotLookup
-    reaches none
-{
+    reaches none {
     let count: u64 = match package_count <= packages.length {
         true -> package_count,
         false -> packages.length
@@ -2533,8 +2463,7 @@ machine find_package_slot_slice(
         reaches none
         requires package_count <= packages.length
         requires slot_index <= package_count
-        terminates by package_count - slot_index
-    {
+        terminates by package_count - slot_index {
         transition slot_index < package_count {
             false -> PackageSlotLookup { found: false, slot_index: 0u64 },
             true ->
@@ -2552,8 +2481,7 @@ public machine authority_scope_allows_grant_slices(
     requester_identity: u64,
     owner_identity: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let count: u64 = match header.grant_count <= grants.length {
         true -> header.grant_count,
         false -> grants.length
@@ -2570,8 +2498,7 @@ public machine authority_scope_allows_grant_slices(
         reaches none
         requires grant_count <= grants.length
         requires grant_index <= grant_count
-        terminates by grant_count - grant_index
-    {
+        terminates by grant_count - grant_index {
         transition grant_index < grant_count {
             false -> false,
             true -> {
@@ -2591,8 +2518,7 @@ public machine authority_scope_add_package_slices(
     grants: @mutable [AuthorityGrantEdge],
     package_identity: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match header.package_count <= packages.length && header.grant_count <= grants.length {
         false -> false,
         true -> {
@@ -2628,8 +2554,7 @@ public machine authority_scope_grant_edge_slices(
     requester_identity: u64,
     owner_identity: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match header.package_count <= packages.length && header.grant_count <= grants.length {
         false -> false,
         true -> {
@@ -2667,8 +2592,7 @@ public machine authority_scope_equals_slices(
     right_packages: @[u64],
     right_grants: @[AuthorityGrantEdge]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left_header.package_count != right_header.package_count || left_header.package_count > left_packages.length || right_header.package_count > right_packages.length
             || left_header.grant_count > left_grants.length || right_header.grant_count > right_grants.length {
         true -> false,
@@ -2692,8 +2616,7 @@ public machine authority_scope_equals_slices(
         reaches none
         requires source_count <= source_packages.length
         requires slot_index <= source_count
-        terminates by source_count - slot_index
-    {
+        terminates by source_count - slot_index {
         transition slot_index < source_count {
             false -> true,
             true -> {
@@ -2716,8 +2639,7 @@ public machine authority_scope_equals_slices(
         reaches none
         requires source_count <= source_grants.length
         requires grant_index <= source_count
-        terminates by source_count - grant_index
-    {
+        terminates by source_count - grant_index {
         transition grant_index < source_count {
             false -> true,
             true -> {
@@ -2735,8 +2657,7 @@ public machine pre_check_authority_new(
     has_declaration_scope: bool,
     scope: AuthorityScopeHeader
 ) -> PreCheckAuthorityHeader
-    reaches none
-{
+    reaches none {
     PreCheckAuthorityHeader {
         has_declaration_scope: has_declaration_scope,
         scope: scope,
@@ -2749,8 +2670,7 @@ public machine pre_check_authority_from_parts(
     scope: AuthorityScopeHeader,
     needs_scope_check: bool
 ) -> PreCheckAuthorityHeader
-    reaches none
-{
+    reaches none {
     PreCheckAuthorityHeader {
         has_declaration_scope: has_declaration_scope,
         scope: scope,
@@ -2770,8 +2690,7 @@ public machine pre_check_rejoin_source_authority_slices(
     current_packages: @[u64],
     current_grants: @[AuthorityGrantEdge]
 ) -> u8
-    reaches none
-{
+    reaches none {
     // Fail-closed latch: mark needs_scope_check BEFORE verifying authority.
     state.needs_scope_check = true;
     match has_current_scope {
@@ -2827,8 +2746,7 @@ public machine pre_check_rejoin_source_authority_slices(
         reaches none
         requires previous_grant_count <= previous_grants.length
         requires grant_index <= previous_grant_count
-        terminates by previous_grant_count - grant_index
-    {
+        terminates by previous_grant_count - grant_index {
         transition grant_index < previous_grant_count {
             false -> true,
             true -> {
@@ -2875,8 +2793,7 @@ public machine pre_check_rejoin_source_authority_slices(
         reaches none
         requires previous_scope.grant_count <= previous_grants.length
         requires file_index <= retained_files.length
-        terminates by retained_files.length - file_index
-    {
+        terminates by retained_files.length - file_index {
         transition file_index < retained_files.length {
             false -> AUTHORITY_REJOIN_OK,
             true -> {
@@ -2969,8 +2886,7 @@ public machine pre_check_rejoin_source_authority_slices(
         requires count <= source.length
         requires count <= destination.length
         requires index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
@@ -2990,8 +2906,7 @@ public machine pre_check_rejoin_source_authority_slices(
         requires count <= source.length
         requires count <= destination.length
         requires index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
@@ -3010,8 +2925,7 @@ public machine pre_check_same_pending_work_slices(
     right_packages: @[u64],
     right_grants: @[AuthorityGrantEdge]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.needs_scope_check || right.needs_scope_check {
         true -> false,
         false ->
@@ -3029,8 +2943,7 @@ public machine pre_check_same_pending_work_slices(
 public machine pre_check_require_rejoined_authorities_slices(
     continuations: @[PreCheckAuthorityHeader]
 ) -> FrontierError
-    reaches none
-{
+    reaches none {
     scan(continuations, 0u64)
 
     machine scan(
@@ -3039,8 +2952,7 @@ public machine pre_check_require_rejoined_authorities_slices(
     ) -> FrontierError
         reaches none
         requires continuation_index <= continuations.length
-        terminates by continuations.length - continuation_index
-    {
+        terminates by continuations.length - continuation_index {
         transition continuation_index < continuations.length {
             false -> frontier_ok(),
             true ->

@@ -27,8 +27,7 @@ machine contains_schema(
     i: u64
 ) -> bool
     requires i <= schemas.length
-    terminates by schemas.length - i
-{
+    terminates by schemas.length - i {
     transition {
         i == schemas.length -> false,
         schemas[i].declaration == declaration && schemas[i].application == application -> true,
@@ -43,8 +42,7 @@ machine valid_schemas(
     i: u64
 ) -> bool
     requires i <= schemas.length
-    terminates by schemas.length - i
-{
+    terminates by schemas.length - i {
     transition i < schemas.length {
         true -> {
             let row: |providers|::ServiceSchemaRow = schemas[i];
@@ -71,8 +69,7 @@ machine valid_selections(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index == rows.length {
         true -> true,
         false -> {
@@ -108,8 +105,7 @@ machine valid_selections(
         next: u64
     ) -> bool
         requires next <= rows.length
-        terminates by rows.length - next
-    {
+        terminates by rows.length - next {
         transition {
             next == rows.length -> true,
             rows[next].schema_declaration == row.schema_declaration && rows[next].schema_application == row.schema_application && rows[next].target_length == row.target_length && |wire|::spans_equal_loop(bytes, row.target_start, rows[next].target_start, row.target_length) ->
@@ -124,8 +120,7 @@ machine committed(
     i: u64
 ) -> bool
     requires i <= digest.length
-    terminates by digest.length - i
-{
+    terminates by digest.length - i {
     transition {
         i == digest.length -> false,
         digest[i] != 0 -> true,
@@ -141,8 +136,7 @@ machine unique_target(
     i: u64
 ) -> bool
     requires i <= entries.length
-    terminates by entries.length - i
-{
+    terminates by entries.length - i {
     transition {
         i == entries.length -> true,
         entries[i].target_length == len && |wire|::spans_equal_loop(bytes, start, entries[i].target_start, len) -> false,
@@ -158,8 +152,7 @@ machine valid_entries(
     i: u64
 ) -> bool
     requires i <= entries.length
-    terminates by entries.length - i
-{
+    terminates by entries.length - i {
     transition i < entries.length {
         true -> {
             let entry: |providers|::ProgramEntryContractRow = entries[i];
@@ -243,8 +236,7 @@ machine select(
         selected: u64
     ) -> u64
         requires index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index == entries.length {
             true -> selected,
             false -> {

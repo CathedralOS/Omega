@@ -258,8 +258,7 @@ machine root_quals_contains_loop(
     requires start <= root_quals.length
     requires len <= root_quals.length - start
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> false,
         false ->
@@ -294,8 +293,7 @@ machine proj_quals_contains_loop(
     requires start <= proj_quals.length
     requires len <= proj_quals.length - start
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> false,
         false -> {
@@ -330,8 +328,7 @@ machine matches_any_allowed_field_loop(
     idx: u64
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     match idx == fields.length {
         true -> false,
         false -> {
@@ -359,8 +356,7 @@ machine forwarded_quals_loop(
     idx: u64
 ) -> bool
     requires idx <= output.length
-    terminates by output.length - idx
-{
+    terminates by output.length - idx {
     match idx == output.length {
         true -> true,
         false -> {
@@ -499,8 +495,7 @@ machine scan_open_lease_cases_loop(
     mismatch_idx: u64
 ) -> OpenCaseScan
     requires idx <= cases.length
-    terminates by cases.length - idx
-{
+    terminates by cases.length - idx {
     match idx == cases.length {
         true -> OpenCaseScan {
                 has_leased: has_leased,
@@ -542,8 +537,7 @@ machine scan_mismatch_fields_loop(
     requires start <= fields.length
     requires len <= fields.length - start
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> MismatchFieldScan {
                 has_owner: has_owner,

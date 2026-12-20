@@ -33,8 +33,7 @@ public machine sort_instruction_rows(
     entries: @mutable [InstAccessEntry],
     count: u64
 )
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -49,8 +48,7 @@ public machine sort_instruction_rows(
         root_index: u64
     )
         requires heap_size <= heap_entries.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -89,8 +87,7 @@ public machine sort_instruction_rows(
         remaining: u64
     )
         requires heap_size <= heap_entries.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -106,8 +103,7 @@ public machine sort_instruction_rows(
         heap_size: u64
     )
         requires heap_size <= heap_entries.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -130,8 +126,7 @@ public machine lookup_instruction_rows(
     count: u64,
     instruction_id: u32
 ) -> RowSpan
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     let sorted: bool = match count <= 1u64 {
         true -> true,
         false -> is_sorted_by_instruction_id(entries, count, 1u64)
@@ -158,8 +153,7 @@ public machine lookup_instruction_rows(
         index: u64
     ) -> bool
         requires count <= entries.length && index >= 1u64 && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> true,
             true ->
@@ -179,8 +173,7 @@ public machine lookup_instruction_rows(
     ) -> u64
         requires limit <= entries.length && lo <= limit && span <= limit - lo
         ensures result <= entries.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -209,8 +202,7 @@ public machine lookup_instruction_rows(
     ) -> u64
         requires limit <= entries.length && lo <= limit && span <= limit - lo
         ensures result <= entries.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -251,8 +243,7 @@ public machine sort_constant_carriers(
     carriers: @mutable [ConstantCarrier],
     count: u64
 )
-    requires count <= carriers.length
-{
+    requires count <= carriers.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -267,8 +258,7 @@ public machine sort_constant_carriers(
         root_index: u64
     )
         requires heap_size <= heap_carriers.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -307,8 +297,7 @@ public machine sort_constant_carriers(
         remaining: u64
     )
         requires heap_size <= heap_carriers.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -324,8 +313,7 @@ public machine sort_constant_carriers(
         heap_size: u64
     )
         requires heap_size <= heap_carriers.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -347,8 +335,7 @@ public machine lookup_unique_constant(
     count: u64,
     value_id: u32
 ) -> |cb|::OptU64
-    requires count <= carriers.length
-{
+    requires count <= carriers.length {
     let sorted: bool = match count <= 1u64 {
         true -> true,
         false -> is_sorted_by_value_id(carriers, count, 1u64)
@@ -377,8 +364,7 @@ public machine lookup_unique_constant(
         index: u64
     ) -> bool
         requires count <= carriers.length && index >= 1u64 && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> true,
             true ->
@@ -398,8 +384,7 @@ public machine lookup_unique_constant(
     ) -> u64
         requires lo <= hi && hi <= carriers.length
         ensures result <= carriers.length
-        terminates by rem
-    {
+        terminates by rem {
         transition lo < hi && rem > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -426,8 +411,7 @@ public machine constant_lookup_steps(
     ) -> u64
         requires acc <= 64u64 && rem <= 64u64 && acc + rem <= 64u64
         ensures result <= 64u64
-        terminates by rem
-    {
+        terminates by rem {
         transition v > 0u64 && rem > 0u64 {
             true -> bit_width(v / 2u64, rem - 1u64, acc + 1u64),
             _ -> acc
@@ -459,8 +443,7 @@ public machine build_csr_predecessors(
     requires block_count <= last_predecessor_scratch.length
     requires block_count + 1u64 <= predecessor_offsets_out.length
     requires block_count <= predecessor_write_scratch.length
-    requires edge_count <= predecessor_blocks_out.length
-{
+    requires edge_count <= predecessor_blocks_out.length {
     init_block_scratch(last_predecessor_scratch, predecessor_offsets_out, block_count, 0u64);
     predecessor_offsets_out[block_count] = 0u64;
     match edges_valid_and_sorted(edges, edge_count, block_count, 0u64, 0u64) {
@@ -482,8 +465,7 @@ public machine build_csr_predecessors(
         prev_source: u64
     ) -> bool
         requires edge_count <= edges.length && edge_index <= edge_count
-        terminates by edge_count - edge_index
-    {
+        terminates by edge_count - edge_index {
         transition edge_index < edge_count {
             false -> true,
             true -> {
@@ -504,8 +486,7 @@ public machine build_csr_predecessors(
         block_index: u64
     )
         requires block_count <= last_pred.length && block_count < offsets.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -522,8 +503,7 @@ public machine build_csr_predecessors(
         block_index: u64
     )
         requires block_count <= last_pred.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -545,8 +525,7 @@ public machine build_csr_predecessors(
         requires edge_count <= edges.length && edge_count <= 16384u64
         requires block_count <= 4096u64 && block_count <= last_pred.length && block_count + 1u64 <= offsets.length
         requires edge_index <= edge_count && dedup_count <= edge_index
-        terminates by edge_count - edge_index
-    {
+        terminates by edge_count - edge_index {
         transition edge_index < edge_count {
             false -> dedup_count,
             true -> {
@@ -583,8 +562,7 @@ public machine build_csr_predecessors(
     )
         requires block_count <= 4096u64 && block_count + 1u64 <= offsets.length && block_count <= write_cursor.length
         requires block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {
                 offsets[block_count] = running_sum;
@@ -614,8 +592,7 @@ public machine build_csr_predecessors(
         requires edge_count <= edges.length
         requires block_count <= last_pred.length && block_count <= write_cursor.length
         requires edge_index <= edge_count
-        terminates by edge_count - edge_index
-    {
+        terminates by edge_count - edge_index {
         transition edge_index < edge_count {
             false -> {},
             true -> {
@@ -688,8 +665,7 @@ public machine is_head_block_in_deferred_cycle(
         && block_count <= seen_scratch.length
         && head_block_index < block_count
         && deferred_count <= deferred_blocks.length
-        && deferred_count < deferred_pred_offsets.length
-{
+        && deferred_count < deferred_pred_offsets.length {
     init_u64(deferred_index_scratch, block_count, NO_DEFERRED_ENTRY, 0u64);
     init_bool(seen_scratch, block_count, false, 0u64);
     match index_deferred_entries(deferred_blocks, deferred_count, block_count, deferred_index_scratch, 0u64) {
@@ -745,8 +721,7 @@ public machine is_head_block_in_deferred_cycle(
         slot_index: u64
     )
         requires count <= buffer.length && slot_index <= count
-        terminates by count - slot_index
-    {
+        terminates by count - slot_index {
         transition slot_index < count {
             false -> {},
             true -> {
@@ -763,8 +738,7 @@ public machine is_head_block_in_deferred_cycle(
         slot_index: u64
     )
         requires count <= buffer.length && slot_index <= count
-        terminates by count - slot_index
-    {
+        terminates by count - slot_index {
         transition slot_index < count {
             false -> {},
             true -> {
@@ -782,8 +756,7 @@ public machine is_head_block_in_deferred_cycle(
         entry_index: u64
     ) -> bool
         requires deferred_count <= deferred_blocks.length && block_count <= deferred_index_out.length && entry_index <= deferred_count
-        terminates by deferred_count - entry_index
-    {
+        terminates by deferred_count - entry_index {
         transition entry_index < deferred_count {
             false -> true,
             true -> {
@@ -815,8 +788,7 @@ public machine is_head_block_in_deferred_cycle(
         stack_depth: u64
     ) -> PushPredsResult
         requires block_count <= deferred_index.length && block_count <= seen_scratch.length && stack_depth <= stack_out.length
-        ensures result.depth <= stack_out.length
-    {
+        ensures result.depth <= stack_out.length {
         match start_offset <= end_offset && end_offset <= pred_blocks.length {
             false -> PushPredsResult { hit_or_overflow: true, depth: stack_depth },
             true -> push_loop(block_count, head_block_index, pred_blocks, start_offset, end_offset, deferred_index, seen_scratch, stack_out, stack_depth)
@@ -839,8 +811,7 @@ public machine is_head_block_in_deferred_cycle(
                 && end_offset <= pred_blocks.length
                 && stack_depth <= stack_out.length
             ensures result.depth <= stack_out.length
-            terminates by end_offset - pred_cursor
-        {
+            terminates by end_offset - pred_cursor {
             transition pred_cursor < end_offset {
                 false -> PushPredsResult { hit_or_overflow: false, depth: stack_depth },
                 true -> {
@@ -904,8 +875,7 @@ public machine is_head_block_in_deferred_cycle(
             && block_count <= seen_scratch.length
             && deferred_count < deferred_pred_offsets.length
             && stack_depth <= stack_scratch.length
-        terminates by steps_left
-    {
+        terminates by steps_left {
         transition stack_depth == 0u64 {
             true -> false,
             false -> {

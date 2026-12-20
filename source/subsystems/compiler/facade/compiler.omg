@@ -311,8 +311,7 @@ public data CohortCompileOutput [copy] {
 machine orchestration_error(
     message_code: u32
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     |outcome|::diagnostic_with_refusal_kind(|outcome|::diagnostic_error(message_code), |outcome|::REFUSAL_KIND_DRIVER_COMPILER_ORCHESTRATION_FAILED)
 }
 
@@ -320,8 +319,7 @@ machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let maximum_u64: u64 = 18446744073709551615u64;
     match right <= maximum_u64 - left {
         true -> left + right,
@@ -332,8 +330,7 @@ machine saturating_add_u64(
 public machine timings_recorder_new(
     enabled: bool
 ) -> CompileTimingsRecorder
-    reaches none
-{
+    reaches none {
     CompileTimingsRecorder {
         enabled: enabled,
         source_compile_microseconds: 0u64,
@@ -349,8 +346,7 @@ public machine timings_record_source_compile(
     timings: @mutable CompileTimingsRecorder,
     duration_us: u64
 )
-    reaches none
-{
+    reaches none {
     match timings.enabled {
         false -> {},
         true -> {
@@ -364,8 +360,7 @@ public machine timings_record_prepare_target(
     timings: @mutable CompileTimingsRecorder,
     duration_us: u64
 )
-    reaches none
-{
+    reaches none {
     match timings.enabled {
         false -> {},
         true -> {
@@ -379,8 +374,7 @@ public machine timings_record_emit_target(
     timings: @mutable CompileTimingsRecorder,
     duration_us: u64
 )
-    reaches none
-{
+    reaches none {
     match timings.enabled {
         false -> {},
         true -> {
@@ -396,8 +390,7 @@ public machine search_imported_package(
     imported: @ImportedPackageTable,
     target_package: |consent|::Digest32
 ) -> PackageSearchResult
-    reaches none
-{
+    reaches none {
     let count: u64 = imported.entry_count;
     match count == 0u64 || count > MAX_IMPORTED_PACKAGES {
         true -> PackageSearchResult { found: false, slot_index: 0u64 },
@@ -437,8 +430,7 @@ public machine search_imported_package(
     ) -> PackageSearchResult
         reaches none
         requires lower_bound <= upper_bound && upper_bound < MAX_IMPORTED_PACKAGES
-        terminates by upper_bound - lower_bound
-    {
+        terminates by upper_bound - lower_bound {
         transition lower_bound < upper_bound {
             false -> PackageSearchResult { found: false, slot_index: lower_bound },
             true -> {
@@ -477,8 +469,7 @@ public machine search_imported_package(
 public machine authorize_current_compilation(
     producer_trusted: bool
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     match producer_trusted {
         true -> |outcome|::diagnostic_note(COMPILER_OK),
         false -> orchestration_error(COMPILER_ERROR_PRODUCER_AUTHORIZATION_FAILED)
@@ -491,8 +482,7 @@ public machine review_package_source(
     publication: CheckedPackageSource,
     root_package: |consent|::Digest32
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     match publication.has_subject && |consent|::digest32_equals(publication.subject, root_package) {
         true -> |outcome|::diagnostic_note(COMPILER_OK),
         false -> orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH)
@@ -511,8 +501,7 @@ public machine review_package_providers(
     provider_selection_id: u64,
     output: @mutable ReviewedPackageProviders
 )
-    reaches none
-{
+    reaches none {
     output.ok = false;
     output.provider_selection_id = 0u64;
     output.direct_imported_count = 0u64;
@@ -602,8 +591,7 @@ public machine review_package_providers(
         reaches none
         requires remaining <= source_checked.direct_supplier_count && source_checked.direct_supplier_count <= MAX_DIRECT_SUPPLIERS
         requires stack.package_count <= MAX_PENDING_PACKAGES
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining > 0u64 {
             false -> {},
             true -> {
@@ -628,8 +616,7 @@ public machine review_package_providers(
     ) -> u64
         reaches none
         requires description_index <= catalog.length
-        terminates by catalog.length - description_index
-    {
+        terminates by catalog.length - description_index {
         match description_index < catalog.length {
             false -> catalog.length,
             true ->
@@ -645,8 +632,7 @@ public machine review_package_providers(
         insert_slot: u64,
         entry: ImportedPackageEntry
     ) -> bool
-        reaches none
-    {
+        reaches none {
         let current_count: u64 = table.entry_count;
         match current_count < MAX_IMPORTED_PACKAGES && insert_slot <= current_count {
             false -> false,
@@ -665,8 +651,7 @@ public machine review_package_providers(
         )
             reaches none
             requires stop_index <= cursor && cursor < MAX_IMPORTED_PACKAGES
-            terminates by cursor - stop_index
-        {
+            terminates by cursor - stop_index {
             match cursor > stop_index {
                 false -> {},
                 true -> {
@@ -686,8 +671,7 @@ public machine review_package_providers(
     )
         reaches none
         requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= MAX_PENDING_PACKAGES
-        terminates by total_count - read_index
-    {
+        terminates by total_count - read_index {
         match read_index < total_count {
             false -> {
                 stack.package_count = write_index;
@@ -717,8 +701,7 @@ public machine review_package_providers(
         reaches none
         requires supplier_count <= MAX_DIRECT_SUPPLIERS
         requires supplier_index <= supplier_count
-        terminates by supplier_count - supplier_index
-    {
+        terminates by supplier_count - supplier_index {
         match supplier_index < supplier_count {
             false -> {
                 match added_any && stack.package_count > 1u64 && stack.package_count <= MAX_PENDING_PACKAGES {
@@ -759,8 +742,7 @@ public machine review_package_providers(
         step_budget: u64
     ) -> u32
         reaches none
-        terminates by step_budget
-    {
+        terminates by step_budget {
         match stack.package_count == 0u64 {
             true -> COMPILER_OK,
             false ->
@@ -818,8 +800,7 @@ public machine review_package_providers(
         pool: @[|consent|::ComponentAssumptionInput],
         destination: @mutable |consent|::ComponentAssumptionList
     ) -> |outcome|::DiagnosticRecord
-        reaches none
-    {
+        reaches none {
         mutable gathered: GatheredAssumptionInputs;
         gathered.row_count = 0u64;
         let gather_ok: bool = match imported_table.entry_count <= MAX_IMPORTED_PACKAGES {
@@ -843,8 +824,7 @@ public machine review_package_providers(
     ) -> bool
         reaches none
         requires entry_index <= entry_count && entry_count <= MAX_IMPORTED_PACKAGES
-        terminates by entry_count - entry_index
-    {
+        terminates by entry_count - entry_index {
         match entry_index < entry_count {
             false -> true,
             true -> {
@@ -873,8 +853,7 @@ public machine review_package_providers(
     ) -> bool
         reaches none
         requires row_offset <= slice_count
-        terminates by slice_count - row_offset
-    {
+        terminates by slice_count - row_offset {
         match row_offset < slice_count {
             false -> true,
             true ->
@@ -912,8 +891,7 @@ public machine review_package_providers(
         requires direct_count <= MAX_DIRECT_SUPPLIERS
         requires imported_index <= imported_count
         requires direct_index <= direct_count
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match imported_index < imported_count && remaining_steps > 0u64 {
             false -> {},
             true -> {
@@ -976,8 +954,7 @@ public machine review_checked_package(
     provider_selection_id: u64,
     output: @mutable ReviewedPackage
 )
-    reaches none
-{
+    reaches none {
     mutable reviewed_providers: ReviewedPackageProviders;
     review_package_providers(checked, root_package, descriptions, assumption_pool, provider_selection_id, @mutable reviewed_providers);
     output.ok = reviewed_providers.ok;
@@ -1001,8 +978,7 @@ public machine review_checked_package(
     )
         reaches none
         requires row_index <= row_count && row_count <= |consent|::MAX_COMPONENT_ASSUMPTIONS
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         match row_index < row_count {
             false -> {
                 destination.row_count = row_count;
@@ -1035,8 +1011,7 @@ public machine verify_runtime_consent(
     service_declarations: @[|consent|::RuntimeServiceDeclarationRecord],
     declaration_text_pool: @[u8]
 ) -> |consent|::ConsentComparisonResult
-    reaches none
-{
+    reaches none {
     mutable collected_assumptions: |consent|::ComponentAssumptionList;
     collected_assumptions.row_count = 0u64;
     let assumption_diagnostic: |outcome|::DiagnosticRecord = |consent|::collect_component_assumptions(component_inputs, @mutable collected_assumptions);
@@ -1074,8 +1049,7 @@ public machine verify_runtime_consent(
 public machine side_table_psi_has_no_external_providers(
     checked: @SideTableCheckedPackageSource
 ) -> bool
-    reaches none
-{
+    reaches none {
     checked.external_provider_count == 0u64
 }
 
@@ -1085,8 +1059,7 @@ public machine side_table_provider_work_ready(
     checked: @SideTableCheckedPackageSource,
     target_profile_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let work_count: u64 = checked.provider_work_count;
     match work_count <= MAX_SIDE_TABLE_PROVIDER_WORK {
         false -> false,
@@ -1101,8 +1074,7 @@ public machine side_table_provider_work_ready(
     ) -> bool
         reaches none
         requires work_index <= total_work && total_work <= MAX_SIDE_TABLE_PROVIDER_WORK
-        terminates by total_work - work_index
-    {
+        terminates by total_work - work_index {
         match work_index < total_work {
             false -> true,
             true -> {
@@ -1124,8 +1096,7 @@ public machine review_package_source_via_side_tables(
     timings: @mutable CompileTimingsRecorder,
     output: @mutable SideTableCheckedPackageSource
 )
-    reaches none
-{
+    reaches none {
     output.ok = false;
     output.subject = |consent|::digest32_zero();
     output.accepted_summary_id = 0u64;
@@ -1195,8 +1166,7 @@ public machine review_package_providers_via_side_tables(
     provider_selection_id: u64,
     output: @mutable ReviewedPackageProviders
 )
-    reaches none
-{
+    reaches none {
     output.ok = false;
     output.provider_selection_id = 0u64;
     output.direct_imported_count = 0u64;
@@ -1262,8 +1232,7 @@ public machine review_package_providers_via_side_tables(
     ) -> u32
         reaches none
         requires selection_index <= selection_count && selection_count <= MAX_SIDE_TABLE_PROVIDER_SELECTIONS
-        terminates by selection_count - selection_index
-    {
+        terminates by selection_count - selection_index {
         match selection_index < selection_count {
             false -> COMPILER_OK,
             true -> {
@@ -1298,8 +1267,7 @@ public machine review_package_providers_via_side_tables(
     )
         reaches none
         requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= MAX_DIRECT_SUPPLIERS
-        terminates by total_count - read_index
-    {
+        terminates by total_count - read_index {
         match read_index < total_count {
             false -> {
                 target_checked.direct_supplier_count = write_index;
@@ -1332,8 +1300,7 @@ public machine review_package_via_side_tables(
     timings: @mutable CompileTimingsRecorder,
     output: @mutable SideTableReviewedPackage
 )
-    reaches none
-{
+    reaches none {
     output.ok = false;
     output.provider_selection_id = 0u64;
     output.direct_imported_count = 0u64;
@@ -1380,8 +1347,7 @@ public machine review_package_via_side_tables(
     )
         reaches none
         requires row_index <= row_count && row_count <= |consent|::MAX_COMPONENT_ASSUMPTIONS
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         match row_index < row_count {
             false -> {
                 destination.row_count = row_count;
@@ -1398,8 +1364,7 @@ public machine review_package_via_side_tables(
 public machine checked_target_row_require_complete(
     row: CheckedTargetRow
 ) -> CheckedRowCompletion
-    reaches none
-{
+    reaches none {
     match row.has_missing_supplies {
         true ->
             CheckedRowCompletion {
@@ -1422,8 +1387,7 @@ public machine checked_target_row_require_complete(
 public machine checked_target_row_into_complete(
     row: CheckedTargetRow
 ) -> CheckedRowCompletion
-    reaches none
-{
+    reaches none {
     match row.has_missing_supplies {
         true ->
             CheckedRowCompletion {
@@ -1462,8 +1426,7 @@ public machine evaluate_source_consent_policy(
     consent_error: |outcome|::DiagnosticRecord,
     unaccepted_assumption_count: u64
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     match has_runtime_consent {
         true ->
             match consent_check_ok {
@@ -1483,8 +1446,7 @@ public machine check_target_program(
     program: ProgramDescriptor,
     timings: @mutable CompileTimingsRecorder
 ) -> CheckedTargetRow
-    reaches none
-{
+    reaches none {
     let prepared: CheckedTargetRow = prepare_program_internal(program, timings);
     match !prepared.ok || prepared.has_missing_supplies {
         true -> prepared,
@@ -1496,8 +1458,7 @@ machine prepare_program_internal(
     program: ProgramDescriptor,
     timings: @mutable CompileTimingsRecorder
 ) -> CheckedTargetRow
-    reaches none
-{
+    reaches none {
     match program.kind == PROGRAM_KIND_SOURCE {
         true -> {
             timings_record_source_compile(timings, program.source_compile_duration_us);
@@ -1521,8 +1482,7 @@ machine prepare_program_internal(
     machine prepare_checked_source_or_saved(
         descriptor: ProgramDescriptor
     ) -> CheckedTargetRow
-        reaches none
-    {
+        reaches none {
         let needs_authorization: bool = descriptor.kind == PROGRAM_KIND_SOURCE || descriptor.kind == PROGRAM_KIND_CHECKED_SOURCE || descriptor.kind == PROGRAM_KIND_SIDE_TABLE_CHECKED_SOURCE;
         let auth_diag: |outcome|::DiagnosticRecord = match needs_authorization {
             true -> authorize_current_compilation(descriptor.artifact_producer_trusted),
@@ -1614,8 +1574,7 @@ public machine compile_with_timings(
     timings: @mutable CompileTimingsRecorder,
     output: @mutable CompileOutput
 )
-    reaches none
-{
+    reaches none {
     output.ok = false;
     output.validation_error_kind = |outcome|::NATIVE_VALIDATION_ERROR_COMPILATION;
     output.artifact_kind = ARTIFACT_KIND_NONE;
@@ -1720,8 +1679,7 @@ public machine compile_with_timings(
     )
         reaches none
         requires target_index <= targets.length
-        terminates by targets.length - target_index
-    {
+        terminates by targets.length - target_index {
         match target_index < targets.length {
             false -> {},
             true -> {
@@ -1743,8 +1701,7 @@ public machine compile_with_timings(
     )
         reaches none
         requires request.stage_count <= 8u64 && stage_index <= request.stage_count
-        terminates by request.stage_count - stage_index
-    {
+        terminates by request.stage_count - stage_index {
         match stage_index < request.stage_count {
             false -> {},
             true -> {
@@ -1771,8 +1728,7 @@ public machine compile_with_timings(
         request: StageValidatorRequest,
         destination: @mutable CompileOutput
     )
-        reaches none
-    {
+        reaches none {
         match request.stage_count == 0u64 {
             true -> {
                 destination.ok = true;
@@ -1815,8 +1771,7 @@ public machine compile_with_timings(
     )
         reaches none
         requires request.stage_count <= 8u64 && stage_index <= request.stage_count
-        terminates by request.stage_count - stage_index
-    {
+        terminates by request.stage_count - stage_index {
         match stage_index < request.stage_count {
             false -> {},
             true -> {
@@ -1847,8 +1802,7 @@ public machine compile(
     validators: StageValidatorRequest,
     output: @mutable CompileOutput
 )
-    reaches none
-{
+    reaches none {
     mutable unused_timings: CompileTimingsRecorder = timings_recorder_new(false);
     compile_with_timings(request_kind, calling_targets, program, validators, @mutable unused_timings, output);
 }
@@ -1859,8 +1813,7 @@ public machine compile_runtime_cohort(
     cohort_entries: @[u64],
     timings: @mutable CompileTimingsRecorder
 ) -> CohortCompileOutput
-    reaches none
-{
+    reaches none {
     match program.kind == PROGRAM_KIND_CONTAINED_PSI {
         true ->
             CohortCompileOutput {
@@ -1938,8 +1891,7 @@ public machine compile_native_cohort(
     failing_callback_index: u64,
     timings: @mutable CompileTimingsRecorder
 ) -> CohortCompileOutput
-    reaches none
-{
+    reaches none {
     match program.kind == PROGRAM_KIND_CONTAINED_PSI {
         true ->
             CohortCompileOutput {
@@ -2013,8 +1965,7 @@ public machine compile_native_cohort(
     ) -> CohortCompileOutput
         reaches none
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false ->
                 CohortCompileOutput {
@@ -2173,8 +2124,7 @@ public data CanonicalCompileResult [copy] {
 
 machine zero_fingerprint32(
 ) -> [u8; 32]
-    reaches none
-{
+    reaches none {
     [
         0u8,
         0u8,
@@ -2227,8 +2177,7 @@ machine empty_closed_module_meta(
 machine outcome_for_single_diagnostic(
     diagnostic: |outcome|::DiagnosticRecord
 ) -> |outcome|::CompilerRequestOutcome
-    reaches none
-{
+    reaches none {
     let diagnostics: [|outcome|::DiagnosticRecord; 1] = [diagnostic];
     |outcome|::outcome_of_refusal(@diagnostics[0u64..1u64])
 }
@@ -2236,8 +2185,7 @@ machine outcome_for_single_diagnostic(
 machine plan_status_to_diagnostic(
     plan_status: u8
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     match {
         plan_status == |manifest_planner|::PLAN_OK -> |outcome|::diagnostic_note(COMPILER_OK),
         plan_status == |manifest_planner|::PLAN_ERR_INVALID_TARGET || plan_status == |manifest_planner|::PLAN_ERR_TARGET_NOT_REALIZABLE ->
@@ -2254,8 +2202,7 @@ machine native_status_to_diagnostic(
     failed_stage: u8,
     native_status: u32
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     match {
         failed_stage == |canonical_native|::STAGE_NONE && native_status == |canonical_native|::EMIT_OK -> |outcome|::diagnostic_note(COMPILER_OK),
         failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && native_status == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE ->
@@ -2273,8 +2220,7 @@ machine native_status_to_diagnostic(
 
 public machine runtime_consent_unrestricted(
 ) -> RuntimeConsentDecision
-    reaches none
-{
+    reaches none {
     RuntimeConsentDecision {
         has_runtime_consent: false,
         consent_result: |consent|::ConsentComparisonResult {
@@ -2290,8 +2236,7 @@ public machine runtime_consent_unrestricted(
 public machine runtime_consent_from_comparison(
     comparison: |consent|::ConsentComparisonResult
 ) -> RuntimeConsentDecision
-    reaches none
-{
+    reaches none {
     RuntimeConsentDecision {
         has_runtime_consent: true,
         consent_result: comparison,
@@ -2302,8 +2247,7 @@ public machine runtime_consent_from_comparison(
 public machine runtime_consent_with_unaccepted_assumptions(
     unaccepted_assumption_count: u64
 ) -> RuntimeConsentDecision
-    reaches none
-{
+    reaches none {
     RuntimeConsentDecision {
         has_runtime_consent: false,
         consent_result: |consent|::ConsentComparisonResult {
@@ -2319,8 +2263,7 @@ public machine runtime_consent_with_unaccepted_assumptions(
 public machine evaluate_runtime_consent_decision(
     decision: RuntimeConsentDecision
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     evaluate_source_consent_policy(
         decision.has_runtime_consent,
         decision.consent_result.ok,
@@ -2598,8 +2541,7 @@ machine failed_canonical_compile(
     native_status: u32,
     diagnostic: |outcome|::DiagnosticRecord
 ) -> CanonicalCompileResult
-    reaches none
-{
+    reaches none {
     let refusal_outcome: |outcome|::CompilerRequestOutcome = outcome_for_single_diagnostic(diagnostic);
     CanonicalCompileResult {
         ok: false,
@@ -3092,8 +3034,7 @@ public machine search_imported_package_slice(
 ) -> PackageSearchResult
     requires entry_count <= entries.length
     reaches none
-    ensures result.slot_index <= entry_count
-{
+    ensures result.slot_index <= entry_count {
     bsearch(entries, entry_count, target, 0u64, entry_count)
 
     machine bsearch(
@@ -3106,8 +3047,7 @@ public machine search_imported_package_slice(
         requires total <= table.length && low <= total && span <= total - low
         reaches none
         ensures result.slot_index <= total
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> PackageSearchResult { found: false, slot_index: low },
             false -> {
@@ -3137,8 +3077,7 @@ machine digest_heap_less(
     right: |consent|::Digest32,
     descending: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     let ord: u8 = |consent|::compare_digest32(left, right);
     match descending {
         false -> ord == |consent|::ORDERING_LESS,
@@ -3154,8 +3093,7 @@ machine sift_down_digests(
 )
     requires root_index < heap_size && heap_size <= values.length
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -3193,8 +3131,7 @@ machine digests_ordered_slice(
 ) -> bool
     requires idx >= 1u64 && idx <= count && count <= values.length
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -3211,8 +3148,7 @@ machine sort_digests_heapsort(
     descending: bool
 )
     requires count <= values.length
-    reaches none
-{
+    reaches none {
     match count > 1u64 {
         false -> {},
         true ->
@@ -3233,8 +3169,7 @@ machine sort_digests_heapsort(
     )
         requires value_count <= values.length && remaining_roots <= value_count
         reaches none
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots > 0u64 {
             false -> {},
             true -> {
@@ -3251,8 +3186,7 @@ machine sort_digests_heapsort(
     )
         requires heap_size <= values.length
         reaches none
-        terminates by heap_size
-    {
+        terminates by heap_size {
         match heap_size > 1u64 {
             false -> {},
             true -> {
@@ -3273,8 +3207,7 @@ machine dedup_sorted_digests_slice(
 ) -> u64
     requires total_count <= values.length
     reaches none
-    ensures result <= total_count
-{
+    ensures result <= total_count {
     match total_count <= 1u64 {
         true -> total_count,
         false -> dedup_loop(values, 1u64, 1u64, total_count)
@@ -3289,8 +3222,7 @@ machine dedup_sorted_digests_slice(
         requires total <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
         reaches none
         ensures result <= total
-        terminates by total - read_idx
-    {
+        terminates by total - read_idx {
         match read_idx < total {
             false -> write_idx,
             true -> {
@@ -3312,8 +3244,7 @@ machine failed_reviewed_providers_summary(
     diag: |outcome|::DiagnosticRecord
 ) -> ReviewedPackageProvidersSummary
     reaches none
-    ensures result.direct_imported_count == 0u64 && result.component_assumption_count == 0u64
-{
+    ensures result.direct_imported_count == 0u64 && result.component_assumption_count == 0u64 {
     ReviewedPackageProvidersSummary {
         ok: false,
         provider_selection_id: 0u64,
@@ -3342,8 +3273,7 @@ public machine review_package_providers_csr(
 ) -> ReviewedPackageProvidersSummary
     reaches none
     ensures result.direct_imported_count <= direct_imported_out.length
-    ensures result.component_assumption_count <= component_assumptions_out.length
-{
+    ensures result.component_assumption_count <= component_assumptions_out.length {
     match checked.has_subject && |consent|::digest32_equals(checked.subject, root_package) {
         false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH)),
         true ->
@@ -3474,8 +3404,7 @@ public machine review_package_providers_csr(
     )
         requires remaining <= suppliers.length && suppliers.length <= stack.length
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining > 0u64 {
             false -> {},
             true -> {
@@ -3508,8 +3437,7 @@ public machine review_package_providers_csr(
     machine catalog_is_strictly_ascending_csr(
         catalog: @[ExportedComponentDescriptionSlice]
     ) -> bool
-        reaches none
-    {
+        reaches none {
         match catalog.length <= 1u64 {
             true -> true,
             false -> scan_sorted(catalog, 1u64)
@@ -3521,8 +3449,7 @@ public machine review_package_providers_csr(
         ) -> bool
             requires idx >= 1u64 && idx <= entries.length
             reaches none
-            terminates by entries.length - idx
-        {
+            terminates by entries.length - idx {
             match idx < entries.length {
                 false -> true,
                 true ->
@@ -3539,8 +3466,7 @@ public machine review_package_providers_csr(
         target_package: |consent|::Digest32
     ) -> u64
         reaches none
-        ensures result <= catalog.length
-    {
+        ensures result <= catalog.length {
         bsearch_loop(catalog, target_package, 0u64, catalog.length)
 
         machine bsearch_loop(
@@ -3552,8 +3478,7 @@ public machine review_package_providers_csr(
             requires low_index <= high_index && high_index <= entries.length
             reaches none
             ensures result <= entries.length
-            terminates by high_index - low_index
-        {
+            terminates by high_index - low_index {
             transition low_index < high_index {
                 false -> entries.length,
                 true -> {
@@ -3595,8 +3520,7 @@ public machine review_package_providers_csr(
     ) -> u64
         requires desc_idx <= catalog.length
         reaches none
-        terminates by catalog.length - desc_idx
-    {
+        terminates by catalog.length - desc_idx {
         match desc_idx < catalog.length {
             false -> catalog.length,
             true ->
@@ -3613,8 +3537,7 @@ public machine review_package_providers_csr(
         insert_slot: u64,
         entry: ImportedPackageEntry
     ) -> bool
-        reaches none
-    {
+        reaches none {
         let cur: u64 = $table_count;
         match cur < table.length && insert_slot <= cur {
             false -> false,
@@ -3633,8 +3556,7 @@ public machine review_package_providers_csr(
         )
             requires stop_idx <= cursor && cursor < arr.length
             reaches none
-            terminates by cursor - stop_idx
-        {
+            terminates by cursor - stop_idx {
             match cursor > stop_idx {
                 false -> {},
                 true -> {
@@ -3661,8 +3583,7 @@ public machine review_package_providers_csr(
         requires sup_start <= sup_pool.length && sup_count <= sup_pool.length - sup_start
         requires sup_idx <= sup_count && imported_len <= imported_table.length && stack.length <= 1073741824u64
         reaches none
-        terminates by sup_count - sup_idx
-    {
+        terminates by sup_count - sup_idx {
         match sup_idx < sup_count {
             false -> {
                 let slen: u64 = $stack_count;
@@ -3750,8 +3671,7 @@ public machine review_package_providers_csr(
     ) -> u32
         requires stack.length <= 1073741824u64
         reaches none
-        terminates by step_budget
-    {
+        terminates by step_budget {
         let sc: u64 = $stack_count;
         match sc == 0u64 {
             true -> COMPILER_OK,
@@ -3863,8 +3783,7 @@ public machine review_package_providers_csr(
     ) -> bool
         requires entry_idx <= entry_count && entry_count <= imported_table.length
         reaches none
-        terminates by entry_count - entry_idx
-    {
+        terminates by entry_count - entry_idx {
         match entry_idx < entry_count {
             false -> true,
             true -> {
@@ -3901,8 +3820,7 @@ public machine review_package_providers_csr(
     ) -> bool
         requires row_offset <= slice_count
         reaches none
-        terminates by slice_count - row_offset
-    {
+        terminates by slice_count - row_offset {
         match row_offset < slice_count {
             false -> true,
             true ->
@@ -3937,8 +3855,7 @@ public machine review_package_providers_csr(
         requires imported_len <= imported_table.length && direct_len <= direct_list.length
         requires imported_idx <= imported_len && direct_idx <= direct_len
         reaches none
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match imported_idx < imported_len && remaining_steps > 0u64 {
             false -> true,
             true -> {
@@ -4022,8 +3939,7 @@ public machine review_package_providers_via_side_tables_csr(
 ) -> ReviewedPackageProvidersSummary
     reaches none
     ensures result.direct_imported_count <= direct_imported_out.length
-    ensures result.component_assumption_count <= component_assumptions_out.length
-{
+    ensures result.component_assumption_count <= component_assumptions_out.length {
     match checked.has_subject && |consent|::digest32_equals(checked.subject, root_package) {
         false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH)),
         true ->
@@ -4085,8 +4001,7 @@ public machine review_package_providers_via_side_tables_csr(
     ) -> u32
         requires sel_idx <= selections.length
         reaches none
-        terminates by selections.length - sel_idx
-    {
+        terminates by selections.length - sel_idx {
         match sel_idx < selections.length {
             false -> COMPILER_OK,
             true -> {
@@ -4140,8 +4055,7 @@ public machine verify_runtime_consent_slices(
     realized_scratch: @mutable [|consent|::RealizedPermissionRow],
     collected_permissions_scratch: @mutable [|consent|::RuntimeServicePermission]
 ) -> |consent|::ConsentComparisonResult
-    reaches none
-{
+    reaches none {
     mutable collected_assumption_count: u64 = 0u64;
     let assumption_diagnostic: |outcome|::DiagnosticRecord = |consent|::collect_component_assumptions_slice(
         component_inputs,

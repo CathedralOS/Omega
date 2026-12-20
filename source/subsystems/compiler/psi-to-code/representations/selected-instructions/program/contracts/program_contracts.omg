@@ -133,8 +133,7 @@ machine check_strictly_ordered_abis_slice(
     i: u64
 ) -> bool
     requires i <= abis.length
-    terminates by abis.length - i
-{
+    terminates by abis.length - i {
     transition abis.length >= 2u64 && i < abis.length - 1u64 {
         true -> {
             let cur: u64 = abis[i].machine_id;
@@ -155,8 +154,7 @@ machine check_publication_roster_slice(
 ) -> bool
     requires publication_machines.length == abis.length
     requires i <= abis.length
-    terminates by abis.length - i
-{
+    terminates by abis.length - i {
     transition i < abis.length {
         true -> {
             transition publication_machines[i] != abis[i].machine_id {
@@ -176,8 +174,7 @@ machine check_entry_param_codecs_slice(
 ) -> bool
     requires param_start <= params.length && param_count <= params.length - param_start
     requires i <= param_count
-    terminates by param_count - i
-{
+    terminates by param_count - i {
     transition i < param_count {
         true -> {
             let param: EntryParamContract = params[param_start + i];
@@ -203,8 +200,7 @@ machine check_entry_param_codecs(
     i: u64
 ) -> bool
     requires row.param_count <= MAX_CONTRACT_PARAMS
-    requires i <= row.param_count
-{
+    requires i <= row.param_count {
     check_entry_param_codecs_slice(@row.params[..], 0u64, row.param_count, i)
 }
 
@@ -214,8 +210,7 @@ machine validate_abi_rows_and_hash_slice(
     digest: u64
 ) -> AbiValidationResult
     requires i <= abis.length
-    terminates by abis.length - i
-{
+    terminates by abis.length - i {
     transition i < abis.length {
         true -> {
             let row: @FunctionAbiContractRow = @abis[i];
@@ -253,8 +248,7 @@ machine bsearch_abi_range(
 ) -> u64
     requires low_index <= abis.length && remaining_span <= abis.length - low_index
     ensures result <= abis.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -293,8 +287,7 @@ machine copy_abi_rows(
     count: u64
 )
     requires i <= count && count <= src.length && count <= dst.length
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             dst[i] = src[i];
@@ -386,8 +379,7 @@ public machine contracts_seal(
 ) -> u8
     requires input.function_count <= MAX_CONTRACT_FUNCTIONS
     requires input.publication_count <= MAX_CONTRACT_FUNCTIONS
-    ensures result != CONTRACT_OK || out.function_count <= MAX_CONTRACT_FUNCTIONS
-{
+    ensures result != CONTRACT_OK || out.function_count <= MAX_CONTRACT_FUNCTIONS {
     let header: ProgramContractHeader = ProgramContractHeader {
         borrowed_storage_layouts_digest: input.borrowed_storage_layouts_digest,
         has_profile: input.has_profile,
@@ -427,8 +419,7 @@ public machine contracts_seal(
 public machine contracts_init_empty(
     out: @mutable SelectedProgramContracts
 )
-    ensures out.function_count == 0u64
-{
+    ensures out.function_count == 0u64 {
     mutable empty_in: ProgramContractInput;
     let status: u8 = contracts_seal(@empty_in, out);
     transition status != CONTRACT_OK {
@@ -448,8 +439,7 @@ public machine contracts_find_function_abi_slice(
     function_abis: @[FunctionAbiContractRow],
     machine_id: u64
 ) -> u64
-    ensures result <= function_abis.length
-{
+    ensures result <= function_abis.length {
     transition check_strictly_ordered_abis_slice(function_abis, 0u64) {
         true -> bsearch_abi_range(function_abis, 0u64, function_abis.length, machine_id),
         _ -> function_abis.length
@@ -463,8 +453,7 @@ public machine contracts_find_function_abi(
     contracts: @SelectedProgramContracts,
     machine_id: u64
 ) -> u64
-    ensures result <= MAX_CONTRACT_FUNCTIONS
-{
+    ensures result <= MAX_CONTRACT_FUNCTIONS {
     let count: u64 = contracts.function_count;
     transition count <= MAX_CONTRACT_FUNCTIONS {
         true -> {
@@ -509,8 +498,7 @@ machine inlined_callee_lower_bound(
 ) -> u64
     requires low_index <= upper_bound && upper_bound <= rows.length && remaining_span <= upper_bound - low_index
     ensures result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> low_index,
         true -> {
@@ -542,8 +530,7 @@ machine shift_inlined_callees_right(
     insert_at: u64
 )
     requires insert_at <= cursor && cursor < rows.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     transition cursor > insert_at {
         false -> {},
         true -> {
@@ -672,8 +659,7 @@ machine check_strictly_ordered_abis_csr(
     i: u64
 ) -> bool
     requires i <= abis.length
-    terminates by abis.length - i
-{
+    terminates by abis.length - i {
     transition abis.length >= 2u64 && i < abis.length - 1u64 {
         true -> {
             let cur: u64 = abis[i].machine_id;
@@ -694,8 +680,7 @@ machine check_publication_roster_csr(
 ) -> bool
     requires publication_machines.length == abis.length
     requires i <= abis.length
-    terminates by abis.length - i
-{
+    terminates by abis.length - i {
     transition i < abis.length {
         true ->
             match publication_machines[i] != abis[i].machine_id {
@@ -713,8 +698,7 @@ machine validate_abi_rows_and_hash_csr(
     digest: u64
 ) -> AbiValidationResult
     requires i <= abis.length
-    terminates by abis.length - i
-{
+    terminates by abis.length - i {
     transition i < abis.length {
         false -> AbiValidationResult { status: CONTRACT_OK, digest: digest },
         true -> {
@@ -750,8 +734,7 @@ machine bsearch_abi_csr_range(
 ) -> u64
     requires low_index <= abis.length && remaining_span <= abis.length - low_index
     ensures result <= abis.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -789,8 +772,7 @@ machine copy_abi_rows_csr(
     count: u64
 )
     requires i <= count && count <= src.length && count <= dst.length
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             dst[i] = src[i];
@@ -876,8 +858,7 @@ public machine contracts_find_function_abi_csr(
     function_abis: @[FunctionAbiContractRowCsr],
     machine_id: u64
 ) -> u64
-    ensures result <= function_abis.length
-{
+    ensures result <= function_abis.length {
     match check_strictly_ordered_abis_csr(function_abis, 0u64) {
         true -> bsearch_abi_csr_range(function_abis, 0u64, function_abis.length, machine_id),
         _ -> function_abis.length

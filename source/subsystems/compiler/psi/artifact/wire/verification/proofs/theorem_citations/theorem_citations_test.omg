@@ -9,8 +9,7 @@ public trait TheoremCitationsTests {
 public data TheoremCitationsTestFn = machine() crashes? Trap;
 
 public machine run_theorem_citations_test<const Test: TheoremCitationsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -18,20 +17,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -39,8 +37,7 @@ machine require_true(
 public machine test_supply_sites_and_parameters_roster()
     satisfies TheoremCitationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable table: |tc|::TheoremModuleTable;
     table.carrier_count = 2;
     table.carriers[0] = |tc|::MathematicalCarrier {
@@ -139,8 +136,7 @@ public machine test_supply_sites_and_parameters_roster()
 public machine test_application_subjects_and_recorded_roles()
     satisfies TheoremCitationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable decls: [|tc|::ScalarDeclaration; 32];
     // Out-of-order value IDs (9 then 3) to exercise guarded sorting.
     decls[0] = |tc|::ScalarDeclaration { value_id: 9, scalar_type: 64, def_block: 1 };
@@ -226,8 +222,7 @@ public machine test_application_subjects_and_recorded_roles()
 public machine test_unbounded_theorem_citations_slices()
     satisfies TheoremCitationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. 40 machines (> MAX_MACHINES 32), 40 carriers (> MAX_CARRIERS 32),
     //    80 parameters (> MAX_PARAMETERS 64), 80 citations (> MAX_CITATIONS 64),
     //    40 applications (> MAX_APPLICATIONS 32).
@@ -313,8 +308,7 @@ public machine test_unbounded_theorem_citations_slices()
         requires carriers.length == 40u64 && machines.length == 40u64 && parameters.length == 80u64 && citations.length == 80u64
         requires applications.length == 40u64 && idx <= 40u64
         terminates by 40u64 - idx
-        reaches none
-    {
+        reaches none {
         transition idx < 40u64 {
             true -> {
                 let mid: u64 = idx + 1u64;
@@ -386,8 +380,7 @@ public machine test_unbounded_theorem_citations_slices()
     )
         requires decls.length == 40u64 && idx <= 40u64
         terminates by 40u64 - idx
-        reaches none
-    {
+        reaches none {
         transition idx < 40u64 {
             true -> {
                 let vid: u64 = 40u64 - idx;
@@ -408,8 +401,7 @@ public machine test_unbounded_theorem_citations_slices()
     )
         requires apps.length == 40u64 && idx <= 40u64
         terminates by 40u64 - idx
-        reaches none
-    {
+        reaches none {
         transition idx < 40u64 {
             true -> {
                 apps[idx].machine_id = idx + 1u64;
@@ -428,8 +420,7 @@ public machine test_unbounded_theorem_citations_slices()
 public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     satisfies TheoremCitationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Machine 20 (callee) has 20 proof formals (> MAX_PROOF_FORMALS 16).
     // Machine 10 (caller) has 20 proof formals and 40 ops (> MAX_OPERATIONS 32),
     // with op index 39 calling machine 20 and supplying all 20 citations.
@@ -542,8 +533,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     )
         requires carriers.length == 20u64 && i <= 20u64
         terminates by 20u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 20u64 {
             true -> {
                 carriers[i] = |tc|::MathematicalCarrier {
@@ -563,8 +553,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     )
         requires formals.length == 40u64 && i <= 40u64
         terminates by 40u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 40u64 {
             true -> {
                 let pos: u64 = match i < 20u64 {
@@ -588,8 +577,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     )
         requires ops.length == 40u64 && i <= 40u64
         terminates by 40u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 40u64 {
             true -> {
                 ops[i] = match i == 39u64 {
@@ -621,8 +609,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     )
         requires params.length == 40u64 && i <= 40u64
         terminates by 40u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 40u64 {
             true -> {
                 params[i] = match i < 20u64 {
@@ -641,8 +628,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     )
         requires citations.length == 20u64 && i <= 20u64
         terminates by 20u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 20u64 {
             true -> {
                 citations[i] = |tc|::TheoremCitationRow {
@@ -667,8 +653,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     )
         requires decls.length == 40u64 && i <= 40u64
         terminates by 40u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 40u64 {
             true -> {
                 decls[i] = |tc|::ScalarDeclaration { value_id: 40u64 - i, scalar_type: 64u64, def_block: 0u64 };
@@ -684,8 +669,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     )
         requires args.length == 20u64 && i <= 20u64
         terminates by 20u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 20u64 {
             true -> {
                 args[i] = |tc|::ApplicationArg { value_id: i + 1u64, scalar_type: 64u64 };

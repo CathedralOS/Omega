@@ -104,8 +104,7 @@ machine clear_words_step(
     idx: u64
 )
     requires count <= words.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             words[idx] = 0u64;
@@ -122,8 +121,7 @@ machine check_dense_ids_step(
     idx: u64
 ) -> bool
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     match idx < ids.length {
         false -> true,
         true -> {
@@ -207,8 +205,7 @@ machine check_future_uses_ordered_step(
     pressure_point: u64
 ) -> bool
     requires off <= uses.length && len <= uses.length - off && step <= len
-    terminates by len - step
-{
+    terminates by len - step {
     match step < len {
         false -> true,
         true -> {
@@ -251,8 +248,7 @@ machine has_prior_def_step(
     idx: u64
 ) -> bool
     requires idx <= occs.length
-    terminates by occs.length - idx
-{
+    terminates by occs.length - idx {
     match idx < occs.length {
         false -> false,
         true -> {
@@ -276,8 +272,7 @@ machine count_matching_operands_step(
     matched_idx: u64
 ) -> u64
     requires idx <= operands.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx < operands.length {
         false ->
             match found_one {
@@ -308,8 +303,7 @@ machine verify_future_use_operands_step(
     victim_class: u64
 ) -> bool
     requires off <= uses.length && len <= uses.length - off && step <= len
-    terminates by len - step
-{
+    terminates by len - step {
     match step < len {
         false -> true,
         true -> {
@@ -448,8 +442,7 @@ machine accumulate_work_step(
     val_steps: u64
 ) -> WorkUsage
     requires idx <= stats.length
-    terminates by stats.length - idx
-{
+    terminates by stats.length - idx {
     match idx < stats.length {
         false ->
             match applied == 0u64 {

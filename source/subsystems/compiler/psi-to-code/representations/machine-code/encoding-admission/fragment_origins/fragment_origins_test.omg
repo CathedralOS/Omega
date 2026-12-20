@@ -8,16 +8,14 @@ public trait FragmentOriginsTests {
 public data FragmentOriginsTestFn = machine() crashes? Trap;
 
 public machine run_fragment_origins_test<const Test: FragmentOriginsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -41,8 +39,7 @@ machine empty_succ(
 
 public machine test_sorted_call_lookup_and_duplicate_rejection()
     satisfies FragmentOriginsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let calls: [|fo|::CallSiteRow; 4] = [
         |fo|::CallSiteRow {
             instruction: 10u64,
@@ -127,8 +124,7 @@ public machine test_sorted_call_lookup_and_duplicate_rejection()
 
 public machine test_conditional_predicates_and_successor_work_invariant()
     satisfies FragmentOriginsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let calls: [|fo|::CallSiteRow; 1] = [|fo|::CallSiteRow { instruction: 99u64, target: 1u64, owner_kind: |fo|::OWNER_OPERATION, owner_id: 1u64 }];
     let fcalls: [|fo|::ForeignCallRow; 1] = [|fo|::ForeignCallRow { instruction: 98u64, boundary: 1u64, invocation_site: 1u64, has_import_locator: true, has_fixed_activation: false }];
     let sem_succ: |fo|::SuccessorInfo = |fo|::SuccessorInfo {

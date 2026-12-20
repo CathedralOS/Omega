@@ -90,8 +90,7 @@ machine fill_identity_order(
     requires field_count <= order.length
     requires cursor <= field_count
     requires field_count <= 4294967295u64
-    terminates by field_count - cursor
-{
+    terminates by field_count - cursor {
     transition cursor == field_count {
         true -> {},
         false -> {
@@ -129,8 +128,7 @@ machine order_non_decreasing_loop(
 ) -> bool
     requires field_count <= order.length
     requires index <= field_count
-    terminates by field_count - index
-{
+    terminates by field_count - index {
     transition index < field_count {
         false -> true,
         true -> {
@@ -150,8 +148,7 @@ machine sift_down_order_loop(
 )
     requires heap_size <= order.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -189,8 +186,7 @@ machine build_order_heap_loop(
 )
     requires field_count <= order.length
     requires next_start <= field_count
-    terminates by next_start
-{
+    terminates by next_start {
     transition next_start == 0u64 {
         true -> {},
         false -> {
@@ -207,8 +203,7 @@ machine drain_order_heap_loop(
     heap_size: u64
 )
     requires heap_size <= order.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -229,8 +224,7 @@ machine sort_order_by_alignment(
     field_count: u64
 )
     requires field_count <= order.length
-    requires cursor <= field_count
-{
+    requires cursor <= field_count {
     let _unused_cursor: u64 = cursor;
     transition field_count > 1u64 && !order_non_decreasing_loop(fields, @order[..], field_count, 1u64) {
         true -> {
@@ -247,8 +241,7 @@ public machine pack_order_size(
     field_count: u64,
     record_alignment: u32
 ) -> CheckedU32
-    requires field_count <= order.length
-{
+    requires field_count <= order.length {
     let end_offset: CheckedU32 = fold_order_offsets(fields, order, 0u64, field_count, 0u32);
     transition !end_offset.ok {
         true -> CheckedU32 { ok: false, value: 0u32 },
@@ -265,8 +258,7 @@ machine fold_order_offsets(
 ) -> CheckedU32
     requires field_count <= order.length
     requires cursor <= field_count
-    terminates by field_count - cursor
-{
+    terminates by field_count - cursor {
     transition cursor == field_count {
         true -> CheckedU32 { ok: true, value: current_offset },
         false -> {
@@ -292,8 +284,7 @@ machine clear_subset_table(
 )
     requires state_count <= best.length
     requires cursor <= state_count
-    terminates by state_count - cursor
-{
+    terminates by state_count - cursor {
     transition cursor == state_count {
         true -> {},
         false -> {
@@ -314,8 +305,7 @@ machine relax_subset_fields(
     requires field_count <= MAX_EXACT_FIELDS
     requires subset < best.length
     requires field_index <= field_count
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index == field_count {
         true -> {},
         false -> {
@@ -370,8 +360,7 @@ machine run_subset_dp(
     requires field_count <= MAX_EXACT_FIELDS
     requires state_count <= best.length
     requires subset <= state_count
-    terminates by state_count - subset
-{
+    terminates by state_count - subset {
     transition subset == state_count {
         true -> {},
         false -> {
@@ -391,8 +380,7 @@ machine backtrack_subset_order(
     requires field_count <= order.length
     requires field_count <= MAX_EXACT_FIELDS
     requires written_count <= field_count
-    terminates by field_count - written_count
-{
+    terminates by field_count - written_count {
     transition written_count == field_count {
         true -> {
             subset == 0u64
@@ -424,8 +412,7 @@ machine reverse_order_slice(
 )
     requires right <= order.length
     requires left <= right
-    terminates by right - left
-{
+    terminates by right - left {
     transition right == left {
         true -> {},
         false -> {
@@ -453,8 +440,7 @@ machine exact_small(
 ) -> CandidateOutcome
     requires field_count <= fields.length
     requires field_count <= out_order.length
-    requires field_count <= MAX_EXACT_FIELDS
-{
+    requires field_count <= MAX_EXACT_FIELDS {
     let state_count: u64 = 1u64 << field_count;
     transition state_count > 0u64 {
         false -> CandidateOutcome {
@@ -529,8 +515,7 @@ public machine candidate_ordering(
     initial_peak_bytes: u64
 ) -> CandidateOutcome
     requires field_count <= fields.length
-    requires field_count <= out_order.length
-{
+    requires field_count <= out_order.length {
     transition field_count > 4294967295u64 {
         true -> CandidateOutcome {
                 ok: false,

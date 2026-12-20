@@ -19,8 +19,7 @@ machine update_bits(
     value: u64,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> update_bit(accumulator, value, remaining),
         false -> (accumulator)
@@ -31,8 +30,7 @@ machine update_bits(
         value: u64,
         remaining: u64
     ) -> u32
-        requires remaining > 0u64
-    {
+        requires remaining > 0u64 {
         let low_bit: u32 = (value & 1u64) as u32;
         transition ((accumulator ^ low_bit) & 1u32) == 0u32 {
             true -> update_bits(accumulator >> 1u32, value >> 1u64, remaining - 1u64),

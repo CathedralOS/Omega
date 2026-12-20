@@ -96,8 +96,7 @@ machine still_held(
     lease: @Lease
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, ".", false);
     let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build", false);
     let state: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager", false);
@@ -119,8 +118,7 @@ machine observe(
 ) -> Observation
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let info: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, name, false);
     transition {
         missing(info) -> Observation { ok: true, present: false, length: 0, info: info },
@@ -144,8 +142,7 @@ machine inspect(
 ) -> |recovery|::Action
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let pending: Observation = blocks? observe(@lease.root, "build/package-manager/pending", @mutable workspace.current[..]);
     let build: Observation = blocks? observe(@lease.root, "build.omg", @mutable workspace.declaration[..]);
     let lock: Observation = blocks? observe(@lease.root, "omega.lock", @mutable workspace.lock[..]);
@@ -179,8 +176,7 @@ machine open_directory(
     requires |bytes|::no_nul(path)
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     blocks? |fs|::Filesystem::open(path as + |paths|::Path)
 }
 
@@ -192,8 +188,7 @@ machine link_valid(
     requires |bytes|::no_nul(to)
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     blocks? |fs|::Filesystem::hard_link(from as + |paths|::Path, to as + |paths|::Path)
 }
 
@@ -203,8 +198,7 @@ machine flush_directory(
 ) -> bool
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(exact) {
         false -> false,
         true -> {
@@ -227,8 +221,7 @@ machine try_link(
 ) -> bool
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(from) && |bytes|::no_nul(to) {
         false -> false,
         true -> {
@@ -245,8 +238,7 @@ machine sync_directory(
 ) -> bool
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let path: |custody|::ResolvedHostPath = |custody|::resolve_confined_path(root, name);
     transition path.status == |custody|::HOST_OK && path.length > 0 && path.length <= path.bytes.length {
         false -> false,
@@ -263,8 +255,7 @@ machine link_new(
 ) -> bool
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let original: |custody|::ResolvedHostPath = |custody|::resolve_confined_path(root, stage);
     let dest: |custody|::ResolvedHostPath = |custody|::resolve_confined_path(root, "omega.lock");
     transition original.status == |custody|::HOST_OK && dest.status == |custody|::HOST_OK && original.length <= original.bytes.length && dest.length <= dest.bytes.length {
@@ -285,8 +276,7 @@ machine preserve_mode(
 ) -> bool
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition create {
         true -> {
             let mode: |fs|::UnitResult = blocks? |fs|::Filesystem::set_file_permissions(staged, |fs|::Permissions::Posix { mode: 384 });
@@ -330,8 +320,7 @@ machine install(
 ) -> bool
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let next: |recovery|::Action = blocks? inspect(lease, workspace);
     let authorized: bool = match next {
         |recovery|::Action::ReplaceBuild { offset as begin, length as size } -> declaration && !create && begin == offset && size == length,
@@ -372,8 +361,7 @@ machine replace(
 ) -> bool
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     mutable storage: [u8; 128];
     let prefix: |wire|::WriteResult = |wire|::write_bytes(@mutable storage[..], 0, "build/package-manager/");
     let formatted: |record|::FormatNameResult = |record|::format_record_stage_name(lease.owner.identity.object_id, attempt, @mutable storage[22..]);
@@ -433,8 +421,7 @@ machine remove_record(
 ) -> bool
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let removed: |custody|::HostUnitOutcome = blocks? |custody|::remove_file(@lease.root, name);
     let synced: bool = blocks? sync_directory(@lease.root, "build/package-manager", lease.state);
     removed.status == |custody|::HOST_OK && synced
@@ -447,8 +434,7 @@ machine advance(
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let action: |recovery|::Action = blocks? inspect(lease, workspace);
     transition action {
         |recovery|::Action::DifferentCommand -> Outcome::DifferentCommand,
@@ -521,8 +507,7 @@ machine transaction_directory(
 ) -> |custody|::HostStatOutcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition directory_ok(expected) {
         false -> expected,
         true -> {
@@ -553,8 +538,7 @@ machine acquire(
 ) -> Access
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, ".", false);
     let build_dir: |custody|::HostStatOutcome = blocks? transaction_directory(root, ".", directory, "build", mode);
     let state: |custody|::HostStatOutcome = blocks? transaction_directory(root, "build", build_dir, "build/package-manager", mode);
@@ -630,8 +614,7 @@ machine discard_proposal(
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let before: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable work.proposal[..]);
     let now: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable work.check[..]);
     let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/pending", false);
@@ -660,8 +643,7 @@ machine copy_slice_bytes(
 )
     requires source.length <= destination.length
     requires index <= source.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     transition index < source.length {
         false -> {},
         true -> {
@@ -679,8 +661,7 @@ machine write_state_record(
 ) -> bool
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     mutable storage: [u8; 128];
     let prefix: |wire|::WriteResult = |wire|::write_bytes(@mutable storage[..], 0, "build/package-manager/");
     let formatted: |record|::FormatNameResult = |record|::format_record_stage_name(lease.owner.identity.object_id, attempt, @mutable storage[22..]);
@@ -729,8 +710,7 @@ machine map_requested_profiles_loop(
     requires index <= profiles.length
     requires index <= out_ids.length
     ensures result <= out_ids.length
-    terminates by profiles.length - index
-{
+    terminates by profiles.length - index {
     transition index < profiles.length && index < out_ids.length {
         false -> index,
         true -> {
@@ -752,8 +732,7 @@ machine write_pending_reviews_loop(
 ) -> bool
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition target_index < target_ids.length {
         false -> true,
         true -> {
@@ -817,8 +796,7 @@ machine collect_review_docs_loop(
 ) -> ReviewCollection
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition target_index < target_ids.length && target_index < 8u64 {
         false -> acc,
         true -> {
@@ -938,8 +916,7 @@ machine execute_resume_transaction(
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition build_len > FILE_LIMIT || lock_len > FILE_LIMIT || proposal_len == 0u64 || proposal_len > FILE_LIMIT {
         true -> Outcome::Unavailable,
         false -> {
@@ -1121,8 +1098,7 @@ machine execute_fresh_transaction(
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition build_len > FILE_LIMIT || lock_len > FILE_LIMIT || proposed_build_len > FILE_LIMIT {
         true -> Outcome::Unavailable,
         false -> {
@@ -1252,8 +1228,7 @@ machine plan_build_edit_step(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition build_len > FILE_LIMIT || lock_len > FILE_LIMIT {
         true -> Outcome::Unavailable,
         false -> {
@@ -1367,8 +1342,7 @@ machine inspect_review(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let proposal: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable work.proposal[..]);
     let build: Observation = blocks? observe(@lease.root, "build.omg", @mutable work.declaration[..]);
     let lock: Observation = blocks? observe(@lease.root, "omega.lock", @mutable work.lock[..]);
@@ -1443,8 +1417,7 @@ machine under_lock(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let mode: AccessMode = match request {
         |recovery|::Request::Discard -> AccessMode::Discard,
         _ -> AccessMode::Mutation
@@ -1496,8 +1469,7 @@ machine in_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition slots.length > 0 {
         false -> Outcome::Unavailable,
         true -> blocks? under_lock(root, request, selection, requested_profiles, arguments, @mutable slots[0], manual_proposal_out)
@@ -1516,8 +1488,7 @@ public machine complete(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let root: |custody|::CapabilityRoot = blocks? |custody|::capability_root_open(path);
     let size: u64 = size_of::<Workspace>();
     let rounded: u64 = |vm|::page_round_up_4k(size);
@@ -1563,8 +1534,7 @@ machine unchanged(
     lease: @Lease
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     transition missing(lease.state) {
         false -> blocks? still_held(lease),
         true -> {
@@ -1582,8 +1552,7 @@ machine audit_pair(
 ) -> AuditSnapshot
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let pending: Observation = blocks? observe(@lease.root, "build/package-manager/pending", buffer);
     transition {
         !pending.ok -> AuditSnapshot::Pending,
@@ -1616,8 +1585,7 @@ public machine audit_snapshot(
 ) -> AuditSnapshot
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let root: |custody|::CapabilityRoot = blocks? |custody|::capability_root_open(path);
     transition blocks? acquire(@root, AccessMode::Audit) {
         Access::ReadOnly { lease } -> blocks? audit_pair(@lease, buffer),

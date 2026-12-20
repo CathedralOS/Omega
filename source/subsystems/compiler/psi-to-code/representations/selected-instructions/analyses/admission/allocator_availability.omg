@@ -66,8 +66,7 @@ machine binary_search_u16_loop(
     needle: u16
 ) -> bool
     requires lo <= sorted.length && span <= sorted.length - lo
-    terminates by span
-{
+    terminates by span {
     transition (span > 0u64) {
         true -> {
             let span_m1: u64 = span - 1u64;
@@ -117,8 +116,7 @@ machine lookup_view_linear(
     idx: u64
 ) -> u64
     requires idx <= view_len
-    terminates by view_len - idx
-{
+    terminates by view_len - idx {
     transition (idx >= view_len || idx >= views.length) {
         true -> view_len,
         false -> {
@@ -139,8 +137,7 @@ machine slice_units_unreserved(
     reserved_len: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition (start > all_units.length || len > all_units.length - start || reserved_len > reserved.length) {
         true -> false,
         false -> {
@@ -190,8 +187,7 @@ public machine is_non_decreasing_u16(
         idx: u64
     ) -> bool
         requires len <= items.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition (len < 2u64 || idx >= len - 1u64) {
             true -> true,
             false -> {
@@ -210,8 +206,7 @@ machine is_strictly_ascending_u16(
     idx: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (len > items.length) {
         true -> false,
         false -> {
@@ -239,8 +234,7 @@ machine validate_allowlist_views_loop(
     reserved_len: u64
 ) -> AvailabilityResult
     requires idx <= allowlist_len
-    terminates by allowlist_len - idx
-{
+    terminates by allowlist_len - idx {
     transition (idx >= allowlist_len || idx >= allowlist.length) {
         true -> AvailabilityResult {
                 status: AVAIL_OK,
@@ -333,8 +327,7 @@ machine project_class_views_loop(
     out_pos: u64
 ) -> AvailabilityResult
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition (offset >= len) {
         true -> AvailabilityResult {
                 status: AVAIL_OK,
@@ -425,8 +418,7 @@ machine project_classes_loop(
     out_views_pos: u64
 ) -> AvailabilityResult
     requires idx <= class_len
-    terminates by class_len - idx
-{
+    terminates by class_len - idx {
     transition (idx >= class_len || idx >= classes.length) {
         true -> AvailabilityResult {
                 status: AVAIL_OK,
@@ -634,8 +626,7 @@ machine unconstrained_views_linear(
     idx: u64
 ) -> LookupRange
     requires idx <= row_len
-    terminates by row_len - idx
-{
+    terminates by row_len - idx {
     transition (idx >= row_len || idx >= rows.length) {
         true -> LookupRange { found: false, start: 0u64, len: 0u64 },
         false -> {

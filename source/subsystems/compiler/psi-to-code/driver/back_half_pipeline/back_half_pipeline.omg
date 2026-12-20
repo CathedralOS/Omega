@@ -61,8 +61,7 @@ machine translate_planned_slots_loop(
     workspace: @mutable BackHalfPipelineWorkspace
 ) -> bool
     requires slot_count <= 32u64 && slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index < slot_count {
         false -> true,
         true -> {
@@ -92,8 +91,7 @@ machine bind_body_instructions_loop(
 ) -> bool
     requires templates.length <= 16u64 && instruction_index <= templates.length
     requires assigned_home_count <= 32u64
-    terminates by templates.length - instruction_index
-{
+    terminates by templates.length - instruction_index {
     transition instruction_index < templates.length {
         false -> true,
         true -> {

@@ -18,8 +18,7 @@ public machine machines_core_block_index(
     block_id: u32
 ) -> u64
     requires blocks_count <=
-    blocks.length
-{
+    blocks.length {
     |mc|::machine_block_index(blocks, blocks_count, block_id)
 }
 
@@ -29,8 +28,7 @@ public machine machines_core_cycle_rank_values_valid(
     block_ranks_count: u64,
     values: |rk|::RankSpan
 ) -> bool
-    requires block_ranks_count <= block_ranks.length
-{
+    requires block_ranks_count <= block_ranks.length {
     |rk|::cycle_rank_values_valid(rank_values, block_ranks, block_ranks_count, values)
 }
 

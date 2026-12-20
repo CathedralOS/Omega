@@ -188,8 +188,7 @@ machine copy_extra_args(
     requires dst_offset <= dst.length
     requires src.length <= dst.length - dst_offset
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx == src.length {
         true -> {},
         false -> {

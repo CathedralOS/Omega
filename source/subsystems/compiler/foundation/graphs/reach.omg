@@ -86,8 +86,7 @@ public machine reach_add_row(
     ) -> bool
         requires ws.row_count < 64
         requires ws.in_fixed_len <= 512 && fixed.length <= 512 - ws.in_fixed_len
-        requires ws.in_deps_len <= 256 && deps.length <= 256 - ws.in_deps_len
-    {
+        requires ws.in_deps_len <= 256 && deps.length <= 256 - ws.in_deps_len {
         let r: u64 = ws.row_count;
         let f_start: u64 = ws.in_fixed_len;
         copy_fixed(ws, fixed, f_start, 0);
@@ -114,8 +113,7 @@ public machine reach_add_row(
         item_index: u64
     )
         requires base <= 512 && src.length <= 512 - base && item_index <= src.length
-        terminates by src.length - item_index
-    {
+        terminates by src.length - item_index {
         transition item_index < src.length {
             true -> {
                 ws.in_fixed[base + item_index] = src[item_index];
@@ -132,8 +130,7 @@ public machine reach_add_row(
         dependency_index: u64
     )
         requires base <= 256 && src.length <= 256 - base && dependency_index <= src.length
-        terminates by src.length - dependency_index
-    {
+        terminates by src.length - dependency_index {
         transition dependency_index < src.length {
             true -> {
                 ws.in_deps[base + dependency_index] = src[dependency_index];
@@ -151,8 +148,7 @@ machine is_sorted_u32_slice(
 ) -> bool
     requires value_count <= values.length
     requires value_index >= 1u64 && value_index <= value_count
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     match value_index < value_count {
         false -> true,
         true ->
@@ -170,8 +166,7 @@ machine sift_down_u32_slice(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -208,8 +203,7 @@ machine heapify_u32_slice(
 )
     requires value_count <= values.length
     requires next_cursor <= value_count
-    terminates by next_cursor
-{
+    terminates by next_cursor {
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -225,8 +219,7 @@ machine extract_u32_slice(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -244,8 +237,7 @@ machine sort_u32_slice_heapsort(
     values: @mutable [u32],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false ->
@@ -265,8 +257,7 @@ machine sort_u32_range(
     start: u64,
     end: u64
 )
-    requires start <= end && end <= arr.length
-{
+    requires start <= end && end <= arr.length {
     let count: u64 = end - start;
     match count <= 1 {
         true -> {},
@@ -281,8 +272,7 @@ machine dedup_row_deps(
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end && end <= arr.length
-{
+    requires start <= end && end <= arr.length {
     match end - start <= 1 {
         true -> end,
         _ -> {
@@ -309,8 +299,7 @@ machine dedup_row_deps(
         state: u8
     ) -> u8
         requires start < item_index && item_index <= end && end <= arr.length
-        terminates by end - item_index
-    {
+        terminates by end - item_index {
         transition item_index < end {
             false -> state,
             true -> {
@@ -338,8 +327,7 @@ machine dedup_row_deps(
         write_index: u64
     ) -> u64
         requires start < write_index && write_index <= read_index && read_index <= end && end <= arr.length
-        terminates by end - read_index
-    {
+        terminates by end - read_index {
         transition read_index < end {
             true -> {
                 let cur: u32 = arr[read_index];
@@ -399,8 +387,7 @@ public machine reach_resolve(
         row_index: u64
     )
         requires count <= 64 && row_index <= count
-        terminates by count - row_index
-    {
+        terminates by count - row_index {
         transition row_index < count {
             true -> {
                 ws.parent_offsets[row_index] = 0u32;
@@ -421,8 +408,7 @@ public machine reach_resolve(
         row_index: u64
     ) -> ReachResult
         requires count <= 64 && row_index <= count
-        terminates by count - row_index
-    {
+        terminates by count - row_index {
         transition row_index < count {
             true -> {
                 let row_result: ReachResult = prep_one(ws, count, row_index);
@@ -445,8 +431,7 @@ public machine reach_resolve(
         count: u64,
         row_index: u64
     ) -> ReachResult
-        requires count <= 64 && row_index < count
-    {
+        requires count <= 64 && row_index < count {
         let dependency_start: u64 = ws.row_dep_start[row_index] as u64;
         let dependency_end: u64 = ws.row_dep_end[row_index] as u64;
         match dependency_start <= dependency_end && dependency_end <= 256 {
@@ -497,8 +482,7 @@ public machine reach_resolve(
         end: u64
     ) -> ReachResult
         requires count <= 64 && dependency_index <= end && end <= 256
-        terminates by end - dependency_index
-    {
+        terminates by end - dependency_index {
         transition dependency_index < end {
             true -> {
                 let dependency: u64 = ws.in_deps[dependency_index] as u64;
@@ -543,8 +527,7 @@ public machine reach_resolve(
         ws: @mutable ReachWorkspace,
         count: u64
     ) -> ReachResult
-        requires count <= 64
-    {
+        requires count <= 64 {
         // Slot zero stays zero. Each degree at row_index + 1 becomes a write
         // cursor that advances from the row's start to its exclusive end.
         let total_ok: bool = prefix_sum(ws, count, 0, 0);
@@ -577,8 +560,7 @@ public machine reach_resolve(
         edge_count: u64
     ) -> bool
         requires count <= 64 && row_index <= count && edge_count <= 256
-        terminates by count - row_index
-    {
+        terminates by count - row_index {
         transition row_index < count {
             true -> {
                 let degree: u64 = ws.parent_offsets[row_index + 1] as u64;
@@ -598,8 +580,7 @@ public machine reach_resolve(
         row_index: u64
     ) -> bool
         requires count <= 64 && row_index <= count
-        terminates by count - row_index
-    {
+        terminates by count - row_index {
         transition row_index < count {
             true -> {
                 let dependency_start: u64 = ws.row_dep_start[row_index] as u64;
@@ -625,8 +606,7 @@ public machine reach_resolve(
         end: u64
     ) -> bool
         requires count <= 64 && row_index < count && dependency_index <= end && end <= 256
-        terminates by end - dependency_index
-    {
+        terminates by end - dependency_index {
         transition dependency_index < end {
             true -> {
                 let dependency: u64 = ws.in_deps[dependency_index] as u64;
@@ -661,8 +641,7 @@ public machine reach_resolve(
         head: u64
     ) -> ReachResult
         requires count <= 64 && head <= 64
-        terminates by 64u64 - head
-    {
+        terminates by 64u64 - head {
         transition head < ws.ready_len && head < 64 {
             true -> {
                 let row_index: u64 = ws.ready[head] as u64;
@@ -691,8 +670,7 @@ public machine reach_resolve(
         count: u64,
         row_index: u64
     ) -> ReachResult
-        requires count <= 64 && row_index < count
-    {
+        requires count <= 64 && row_index < count {
         // Gather fixed items and completed child sets in the shared accumulator.
         let fixed_start: u64 = ws.row_fixed_start[row_index] as u64;
         let fixed_end: u64 = ws.row_fixed_end[row_index] as u64;
@@ -761,8 +739,7 @@ public machine reach_resolve(
         acc_len: u64
     ) -> u64
         requires item_index <= end && end <= 512 && acc_len <= 512
-        terminates by end - item_index
-    {
+        terminates by end - item_index {
         transition item_index < end {
             true ->
                 match acc_len < 512 {
@@ -784,8 +761,7 @@ public machine reach_resolve(
         acc_len: u64
     ) -> u64
         requires count <= 64 && dependency_index <= dend && dend <= 256 && acc_len <= 512
-        terminates by dend - dependency_index
-    {
+        terminates by dend - dependency_index {
         transition dependency_index < dend {
             true -> {
                 let dep: u32 = ws.in_deps[dependency_index];
@@ -819,8 +795,7 @@ public machine reach_resolve(
         acc_len: u64
     ) -> u64
         requires item_index <= end && end <= 512 && acc_len <= 512
-        terminates by end - item_index
-    {
+        terminates by end - item_index {
         transition item_index < end {
             true ->
                 match acc_len < 512 {
@@ -839,8 +814,7 @@ public machine reach_resolve(
         count: u64,
         row_index: u64
     ) -> ReachResult
-        requires count <= 64 && row_index < count
-    {
+        requires count <= 64 && row_index < count {
         let parent_start: u64 = ws.parent_offsets[row_index] as u64;
         let parent_end: u64 = ws.parent_offsets[row_index + 1] as u64;
         match parent_start <= parent_end && parent_end <= 256 {
@@ -868,8 +842,7 @@ public machine reach_resolve(
         row_index: u64,
         raw_len: u64
     ) -> ReachResult
-        requires count <= 64 && row_index < count && raw_len <= 512
-    {
+        requires count <= 64 && row_index < count && raw_len <= 512 {
         sort_u32_range(@mutable ws.row_acc[..], 0, raw_len);
         let out_base: u64 = ws.out_items_len;
         match out_base <= 512 {
@@ -908,8 +881,7 @@ public machine reach_resolve(
         prev: u32
     ) -> u64
         requires raw_len <= 512 && item_index <= raw_len && out_pos <= 512
-        terminates by raw_len - item_index
-    {
+        terminates by raw_len - item_index {
         transition item_index < raw_len {
             true -> {
                 let cur: u32 = ws.row_acc[item_index];
@@ -936,8 +908,7 @@ public machine reach_resolve(
         end: u64
     )
         requires count <= 64 && edge_index <= end && end <= 256
-        terminates by end - edge_index
-    {
+        terminates by end - edge_index {
         transition edge_index < end {
             true -> {
                 let parent: u64 = ws.parent_edges[edge_index] as u64;
@@ -967,8 +938,7 @@ public machine reach_resolve(
         count: u64,
         completed: u64
     ) -> ReachResult
-        requires count <= 64
-    {
+        requires count <= 64 {
         match completed == count {
             true -> ReachResult {
                     status: REACH_OK,
@@ -995,8 +965,7 @@ public machine reach_resolve(
         out_index: u64
     ) -> u64
         requires count <= 64 && row_index <= count && out_index <= row_index
-        terminates by count - row_index
-    {
+        terminates by count - row_index {
         transition row_index < count {
             true -> {
                 let rem: u32 = ws.remaining[row_index];
@@ -1047,8 +1016,7 @@ machine csr_zero_u32_step(
     buf: @mutable [u32]
 )
     requires limit <= buf.length && cursor <= limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> {},
         false -> {
@@ -1065,8 +1033,7 @@ machine csr_insert_u32_step(
     key: u32
 )
     requires start <= pos && pos < buf.length
-    terminates by pos - start
-{
+    terminates by pos - start {
     transition pos == start {
         true -> {
             buf[start] = key;
@@ -1093,8 +1060,7 @@ machine csr_sort_range_u32_step(
     cursor: u64
 )
     requires start <= cursor && cursor <= end && end <= buf.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor == end {
         true -> {},
         false -> {
@@ -1115,8 +1081,7 @@ machine csr_dedup_deps_step(
 ) -> u64
     requires write_pos <= read_pos && read_pos <= end && end <= in_deps.length
     ensures result <= end
-    terminates by end - read_pos
-{
+    terminates by end - read_pos {
     transition read_pos < end {
         false -> write_pos,
         true -> {
@@ -1144,8 +1109,7 @@ machine csr_count_row_deps_step(
     requires row_count < 4294967295u64
     requires row_count + 1u64 <= parent_offsets.length
     requires dep_end <= in_deps.length && cursor <= dep_end
-    terminates by dep_end - cursor
-{
+    terminates by dep_end - cursor {
     transition cursor == dep_end {
         true -> CsrStepResult {
                 status: REACH_OK,
@@ -1225,8 +1189,7 @@ machine csr_prepare_rows_step(
     requires row_count <= ready.length
     requires ready_len <= row
     ensures result.ready_len <= row_count
-    terminates by row_count - row
-{
+    terminates by row_count - row {
     transition row == row_count {
         true -> CsrStepResult {
                 status: REACH_OK,
@@ -1321,8 +1284,7 @@ machine csr_prefix_parent_offsets_step(
     requires row_count < 4294967295u64
     requires slot <= row_count
     requires row_count + 1u64 <= parent_offsets.length
-    terminates by row_count - slot
-{
+    terminates by row_count - slot {
     transition slot == row_count {
         true -> CsrLenResult { ok: true, len: running },
         false -> {
@@ -1350,8 +1312,7 @@ machine csr_fill_row_parent_edges_step(
     requires row < row_count && row_count < 4294967295u64
     requires row_count + 1u64 <= parent_offsets.length
     requires dep_end <= in_deps.length && cursor <= dep_end
-    terminates by dep_end - cursor
-{
+    terminates by dep_end - cursor {
     transition cursor == dep_end {
         true -> true,
         false -> {
@@ -1400,8 +1361,7 @@ machine csr_fill_all_parent_edges_step(
     requires row_count <= row_dep_start.length
     requires row_count <= row_dep_end.length
     requires row_count + 1u64 <= parent_offsets.length
-    terminates by row_count - row
-{
+    terminates by row_count - row {
     transition row == row_count {
         true -> true,
         false -> {
@@ -1429,8 +1389,7 @@ machine csr_append_slice_step(
     requires cursor <= end && end <= src.length
     requires dst_len <= dst.length
     ensures result.len <= dst.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor == end {
         true -> CsrLenResult { ok: true, len: dst_len },
         false ->
@@ -1459,8 +1418,7 @@ machine csr_collect_child_items_step(
     requires row_count <= out_start.length && row_count <= out_end.length
     requires acc_len <= row_acc.length
     ensures result.len <= row_acc.length
-    terminates by dep_end - cursor
-{
+    terminates by dep_end - cursor {
     transition cursor == dep_end {
         true -> CsrLenResult { ok: true, len: acc_len },
         false -> {
@@ -1515,8 +1473,7 @@ machine csr_emit_dedup_step(
     requires cursor <= raw_len && raw_len <= row_acc.length
     requires out_len <= out_items.length
     ensures result.len <= out_items.length
-    terminates by raw_len - cursor
-{
+    terminates by raw_len - cursor {
     transition cursor == raw_len {
         true -> CsrLenResult { ok: true, len: out_len },
         false -> {
@@ -1549,8 +1506,7 @@ machine csr_notify_parents_step(
     requires row_count <= remaining.length && row_count <= ready.length
     requires ready_len <= row_count
     ensures result.len <= row_count
-    terminates by edge_end - cursor
-{
+    terminates by edge_end - cursor {
     transition cursor == edge_end {
         true -> CsrLenResult { ok: true, len: ready_len },
         false -> {
@@ -1593,8 +1549,7 @@ machine csr_collect_unresolved_step(
     requires row_count <= unresolved_rem.length
     requires out_count <= row
     ensures result <= row_count
-    terminates by row_count - row
-{
+    terminates by row_count - row {
     transition row == row_count {
         true -> out_count,
         false -> {
@@ -1642,8 +1597,7 @@ machine csr_kahn_step(
     requires out_items_len <= out_items.length
     requires row_count <= out_start.length && row_count <= out_end.length
     requires row_count <= unresolved_rows.length && row_count <= unresolved_rem.length
-    terminates by row_count - head
-{
+    terminates by row_count - head {
     transition head == ready_len {
         true ->
             match head == row_count {

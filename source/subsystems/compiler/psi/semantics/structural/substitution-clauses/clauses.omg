@@ -57,8 +57,7 @@ machine bind_fixed_read_step(
 ) -> FixedReadResult
     requires idx <= path.length
     requires path.length <= out.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     transition idx == path.length {
         true -> FixedReadResult { ok: true, len: path.length },
         false -> {
@@ -87,8 +86,7 @@ machine fixed_read_path_valid(
     idx: u64
 ) -> bool
     requires idx <= path.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     transition idx == path.length {
         true -> true,
         false -> {
@@ -154,8 +152,7 @@ machine copy_u32_slice(
 )
     requires src_idx <= src.length
     requires dst_idx <= dst.length
-    terminates by src.length - src_idx
-{
+    terminates by src.length - src_idx {
     transition src_idx == src.length {
         true -> {},
         false -> {

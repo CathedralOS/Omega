@@ -566,8 +566,7 @@ machine select_scratch_step(
     nv1: u64
 ) -> ScratchPairResult
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     let done: bool = cursor >= end || (has_v0 && (!need_distinct || has_v1));
     match done {
         true -> {

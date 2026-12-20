@@ -73,8 +73,7 @@ machine offset_is_excluded(
     offset: u32
 ) -> bool
     requires index <= excluded.length
-    terminates by excluded.length - index
-{
+    terminates by excluded.length - index {
     match index < excluded.length {
         false -> false,
         true ->
@@ -105,8 +104,7 @@ machine plan_proof_facts_loop(
     skipped_count: u32
 ) -> ProofFactLoweringSummary
     requires index <= fact_kinds.length
-    terminates by fact_kinds.length - index
-{
+    terminates by fact_kinds.length - index {
     match index < fact_kinds.length {
         false ->
             ProofFactLoweringSummary {

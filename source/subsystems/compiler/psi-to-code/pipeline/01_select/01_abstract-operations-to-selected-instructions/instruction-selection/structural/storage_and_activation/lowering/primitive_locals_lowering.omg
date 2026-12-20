@@ -359,8 +359,7 @@ machine pl_find_ptr_fwd(
 ) -> PrimPtrLookup
     requires count <= ptrs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> PrimPtrLookup { found: false, vreg: 0u32 },
         false -> {
@@ -381,8 +380,7 @@ machine pl_find_fragment_loop(
     idx: u64
 ) -> FragLookup
     requires idx <= frags.length
-    terminates by frags.length - idx
-{
+    terminates by frags.length - idx {
     transition idx == frags.length {
         true -> FragLookup {
                 found: false,
@@ -684,8 +682,7 @@ machine emit_frag_extract_and_finalize(
     frag: PrimTransportFragment
 ) -> |als|::VregEmitResult
     requires spec.byte_offset >= frag.byte_offset
-    requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32
-{
+    requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32 {
     let rel_bytes: u32 = spec.byte_offset - frag.byte_offset;
     let end_rel: u64 = (rel_bytes as u64) + (spec.def.shape_bytes as u64) - 1u64;
     let extract_vec128: bool = frag.is_vec128 && frag.byte_size == 16u32 && ((rel_bytes as u64) / 8u64) == (end_rel / 8u64);

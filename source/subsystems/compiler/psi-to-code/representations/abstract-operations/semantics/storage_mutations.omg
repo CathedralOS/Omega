@@ -115,8 +115,7 @@ public machine next_storage_mutation(
         index: u64
     ) -> StorageMutation
         requires index <= arguments.length
-        terminates by arguments.length - index
-    {
+        terminates by arguments.length - index {
         transition index < arguments.length {
             true -> {
                 let argument: StructuralArgumentDescriptor = arguments[index];
@@ -143,8 +142,7 @@ machine carrier_paths_may_overlap(
     left: @[CarrierSegment],
     right: @[CarrierSegment]
 ) -> bool
-    terminates by left.length
-{
+    terminates by left.length {
     transition left.length > 0u64 && right.length > 0u64 {
         true -> {
             let left_segment: CarrierSegment = left[0u64];
@@ -164,8 +162,7 @@ machine carrier_paths_may_overlap(
     machine has_referent(
         path: @[CarrierSegment]
     ) -> bool
-        terminates by path.length
-    {
+        terminates by path.length {
         transition path.length > 0u64 {
             true ->
                 match path[0u64].kind == SEGMENT_REFERENT {

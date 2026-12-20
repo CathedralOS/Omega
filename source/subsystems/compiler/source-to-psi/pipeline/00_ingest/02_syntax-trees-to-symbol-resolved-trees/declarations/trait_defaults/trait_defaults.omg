@@ -70,8 +70,7 @@ machine needs_synthesis_step(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx >= items.length {
         true -> false,
         false -> {
@@ -108,8 +107,7 @@ machine sub_lower_bound_step(
 ) -> u64
     requires limit <= rows.length && low_index <= limit && remaining_span <= limit - low_index
     ensures result <= limit
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -135,8 +133,7 @@ machine shift_sub_right_step(
     cursor: u64
 ) -> u64
     requires pos <= cursor && cursor < rows.length
-    terminates by cursor - pos
-{
+    terminates by cursor - pos {
     match cursor <= pos {
         true -> pos,
         false -> {
@@ -157,8 +154,7 @@ public machine upsert_substitution_entry(
     arg_handle: u32
 ) -> u64
     requires len <= rows.length
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     let is_tail_asc: bool = match len == 0u64 {
         true -> true,
         false -> rows[len - 1u64].param_hash < param_hash
@@ -237,8 +233,7 @@ machine heapsort_req_keys(
     keys: @mutable [RequirementKey],
     count: u64
 )
-    requires count <= keys.length
-{
+    requires count <= keys.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -253,8 +248,7 @@ machine heapsort_req_keys(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -290,8 +284,7 @@ machine heapsort_req_keys(
         remaining: u64
     )
         requires heap_size <= heap.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -307,8 +300,7 @@ machine heapsort_req_keys(
         heap_size: u64
     )
         requires heap_size <= heap.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -331,8 +323,7 @@ machine dedup_sorted_req_keys(
 ) -> u64
     requires end_idx <= keys.length && read_idx <= end_idx && write_idx <= read_idx
     ensures result <= end_idx
-    terminates by end_idx - read_idx
-{
+    terminates by end_idx - read_idx {
     transition read_idx < end_idx {
         false -> write_idx,
         true -> {
@@ -357,8 +348,7 @@ machine clear_closure_visited_step(
     idx: u64
 )
     requires idx <= visited.length
-    terminates by visited.length - idx
-{
+    terminates by visited.length - idx {
     transition idx < visited.length {
         false -> {},
         true -> {
@@ -384,8 +374,7 @@ machine append_trait_reqs_step(
 ) -> AppendReqsOutcome
     requires ordinal <= req_count && seen_len <= seen.length
     ensures result.seen_len <= seen.length
-    terminates by req_count - ordinal
-{
+    terminates by req_count - ordinal {
     transition ordinal >= req_count {
         true -> AppendReqsOutcome {
                 seen_len: seen_len,
@@ -450,8 +439,7 @@ machine push_parents_step(
 ) -> PushParentsOutcome
     requires edge_idx <= edge_end && edge_end <= edges.length && stack_len <= stack.length
     ensures result.stack_len <= stack.length
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     match edge_idx >= edge_end {
         true -> PushParentsOutcome { stack_len: stack_len, overflowed: overflowed },
         false -> {
@@ -497,8 +485,7 @@ machine closure_worklist_step(
 ) -> AppendReqsOutcome
     requires stack_len <= stack.length && seen_len <= seen.length
     ensures result.seen_len <= seen.length
-    terminates by budget
-{
+    terminates by budget {
     match stack_len == 0u64 {
         true -> AppendReqsOutcome {
                 seen_len: seen_len,
@@ -570,8 +557,7 @@ public machine collect_requirement_closure_checked(
     visited: @mutable [bool],
     seen: @mutable [RequirementKey]
 ) -> ClosureCollectResult
-    ensures result.count <= seen.length
-{
+    ensures result.count <= seen.length {
     match traits.length > 1000000u64 || root_idx >= traits.length || visited.length < traits.length || stack.length == 0u64 {
         true -> ClosureCollectResult { ok: false, count: 0u64 },
         false -> {
@@ -614,8 +600,7 @@ machine find_unique_req_step(
     matched_ordinal: u32
 ) -> RefinementSelectResult
     requires idx <= signature_name_hashes.length
-    terminates by signature_name_hashes.length - idx
-{
+    terminates by signature_name_hashes.length - idx {
     match idx >= signature_name_hashes.length {
         true -> {
             match match_count == 1u64 {
@@ -722,8 +707,7 @@ machine has_impl_param_step(
     idx: u64
 ) -> bool
     requires idx <= roles.length
-    terminates by roles.length - idx
-{
+    terminates by roles.length - idx {
     match idx >= roles.length {
         true -> false,
         false -> {

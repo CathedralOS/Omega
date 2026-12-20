@@ -13,8 +13,7 @@ public machine is_normalized_lifetime_partition(
         idx: u64
     ) -> bool
         requires idx <= partition.length
-        terminates by partition.length - idx
-    {
+        terminates by partition.length - idx {
         transition idx < partition.length {
             false -> true,
             true -> {
@@ -41,8 +40,7 @@ machine is_strictly_sorted_u32(
     idx: u64
 ) -> bool
     requires idx <= xs.length
-    terminates by xs.length - idx
-{
+    terminates by xs.length - idx {
     match xs.length <= 1u64 {
         true -> true,
         false ->
@@ -74,8 +72,7 @@ public machine sorted_subset_u32(
     ) -> bool
         requires sub_idx <= subset.length
         requires sup_idx <= superset.length
-        terminates by superset.length - sup_idx
-    {
+        terminates by superset.length - sup_idx {
         transition sub_idx < subset.length {
             false -> true,
             true ->
@@ -125,8 +122,7 @@ public machine validate_demand_group(
         requires calling_ids.length == demand_opaques.length
         requires calling_ids.length == expected_opaques.length
         requires idx <= calling_ids.length
-        terminates by calling_ids.length - idx
-    {
+        terminates by calling_ids.length - idx {
         transition idx < calling_ids.length {
             false -> 0u8,
             true ->

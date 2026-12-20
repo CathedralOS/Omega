@@ -101,8 +101,7 @@ machine find_unique_decl_loop(
     found_one: bool
 ) -> UniqueDeclLookup
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     transition idx < decls.length {
         false -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
         true ->
@@ -123,8 +122,7 @@ machine validate_float_ops_loop(
     idx: u64
 ) -> u8
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition idx < ops.length {
         false -> ERR_OK,
         true -> {
@@ -153,8 +151,7 @@ machine decls_nondecreasing_loop(
     idx: u64
 ) -> bool
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     transition idx < decls.length {
         false -> true,
         true ->
@@ -176,8 +173,7 @@ machine bsearch_decl_lower_bound(
     len: u64
 ) -> u64
     requires lo <= decls.length && len <= decls.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len == 0u64 {
         true -> lo,
         false -> {
@@ -226,8 +222,7 @@ machine validate_float_ops_presorted_loop(
     idx: u64
 ) -> u8
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition idx < ops.length {
         false -> ERR_OK,
         true -> {
@@ -331,7 +326,9 @@ public machine validate_boundary_origin_call(
 
 public data InterruptOpRow [copy] {
     op_kind: u8;
+
     machine: u64;
+
     psi_operation: u64;
     boundary_id: u64;
     helper_valid: bool;
@@ -345,6 +342,7 @@ public data InterruptOpRow [copy] {
 
 public data AdmittedScopeRow [copy] {
     machine: u64;
+
     operation: u64;
     boundary_id: u64;
     validator_callee: u64;
@@ -360,8 +358,7 @@ machine find_unique_scope_loop(
     found_one: bool
 ) -> UniqueDeclLookup
     requires remaining <= scopes.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
         false -> {
@@ -384,8 +381,7 @@ machine authorize_interrupt_ops_loop(
     idx: u64
 ) -> u8
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition idx < ops.length {
         false -> ERR_OK,
         true -> {
@@ -431,8 +427,7 @@ machine scopes_nondecreasing_loop(
     idx: u64
 ) -> bool
     requires idx <= scopes.length
-    terminates by scopes.length - idx
-{
+    terminates by scopes.length - idx {
     transition idx < scopes.length {
         false -> true,
         true ->
@@ -451,8 +446,7 @@ machine bsearch_scope_lower_bound(
     len: u64
 ) -> u64
     requires lo <= scopes.length && len <= scopes.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len == 0u64 {
         true -> lo,
         false -> {
@@ -502,8 +496,7 @@ machine authorize_interrupt_ops_presorted_loop(
     idx: u64
 ) -> u8
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition idx < ops.length {
         false -> ERR_OK,
         true -> {
@@ -607,8 +600,7 @@ public machine route_aggregate_borrow_argument(
     spec: @AggregateBorrowSpec
 ) -> u8 {
     let borrow_access: bool = spec.decl_access == ACCESS_SHARED_BORROW || spec.decl_access == ACCESS_MUTABLE_BORROW || spec.decl_access == ACCESS_WRITE_ONLY_BORROW;
-    let ingress_is_borrow: bool = spec.ingress_access == ACCESS_SHARED_BORROW || spec.ingress_access == ACCESS_MUTABLE_BORROW
-        || spec.ingress_access == ACCESS_WRITE_ONLY_BORROW;
+    let ingress_is_borrow: bool = spec.ingress_access == ACCESS_SHARED_BORROW || spec.ingress_access == ACCESS_MUTABLE_BORROW || spec.ingress_access == ACCESS_WRITE_ONLY_BORROW;
     match (!borrow_access || spec.decl_mult != MULT_UNRESTRICTED || !spec.decl_is_aggregate || spec.arg_access != spec.decl_access) {
         true -> ROUTE_INVALID,
         _ ->

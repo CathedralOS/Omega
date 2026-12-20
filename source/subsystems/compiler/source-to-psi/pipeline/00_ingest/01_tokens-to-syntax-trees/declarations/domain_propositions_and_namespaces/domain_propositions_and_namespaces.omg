@@ -123,8 +123,7 @@ public machine is_legacy_authored_route(
         has_member: bool
     ) -> bool
         terminates by cursor.end - cursor.pos
-        requires cursor.pos <= cursor.end
-    {
+        requires cursor.pos <= cursor.end {
         let code: u8 = |input|::cursor_code(stream, cursor);
         transition {
             code == |input|::PUNCT_SEMICOLON -> has_member,

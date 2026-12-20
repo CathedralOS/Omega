@@ -484,8 +484,7 @@ machine operator_choices(
 ) -> u64
     requires used <= out.length, index <= |semantics|::OP_COUNT
     ensures result <= out.length
-    terminates by |semantics|::OP_COUNT - index
-{
+    terminates by |semantics|::OP_COUNT - index {
     transition index == |semantics|::OP_COUNT {
         true -> used,
         false -> {
@@ -681,8 +680,7 @@ machine append_expected(
     reason: Reason
 ) -> u64
     requires used <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition reason {
         Reason::Token { code } -> {
             let kind: |tokens|::TokenKind = |tokens|::compact_decode(code);
@@ -709,8 +707,7 @@ machine expected_token(
     error: ParseError,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition {
         error.found == |tokens|::TAG_INVALID && (error.reason in Reason::Assembly || error.reason in Reason::Declaration) -> {
             let prefix: u64 = |src|::append_bytes(out, 0, "expected ");
@@ -744,8 +741,7 @@ machine property_message(
     issue: |props|::PropertyError,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition issue {
         |props|::PropertyError::Unknown { word } -> {
             let a: u64 = |src|::append_bytes(out, 0, "unknown type property `");
@@ -789,8 +785,7 @@ machine generic_message(
     issue: |generics|::Issue,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition issue {
         |generics|::Issue::LeadingBounds ->
             |src|::append_bytes(out, 0, "property brackets attach to the name they follow: write the bounds after the type parameter, like `T [copy]`"),
@@ -884,8 +879,7 @@ machine append_bound(
     out: @mutable [u8]
 ) -> u64
     requires used <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match bound.start < bound.end {
         true -> append_name(source, bound, used, out),
         false -> |src|::append_bytes(out, used, "Trait<...>")
@@ -899,8 +893,7 @@ machine append_name(
     out: @mutable [u8]
 ) -> u64
     requires used <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match name.start <= name.end && name.end <= source.length {
         true -> |src|::append_bytes(out, used, @source[name.start..name.end]),
         false -> used
@@ -912,8 +905,7 @@ machine data_message(
     issue: DataError,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition issue {
         DataError::Property { property_error } -> property_message(source, property_error, out),
         DataError::QuotientLifetimes ->
@@ -1004,8 +996,7 @@ machine duplicate_pattern_name(
     issue: |expressions|::ExpressionError,
     name: |tokens|::TokenSpan
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let prefix: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
     let label: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
     match issue {
@@ -1019,8 +1010,7 @@ public machine error_message(
     error: ParseError,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition error.reason {
         Reason::Declaration -> expected_token(source, error, out),
         Reason::Token { code } -> expected_token(source, error, out),
@@ -1453,8 +1443,7 @@ machine contract_message(
     issue: |requirements|::Issue,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition issue {
         |requirements|::Issue::Qualified ->
             |src|::append_bytes(
@@ -1476,13 +1465,13 @@ machine contract_message(
         }
     }
 }
+
 machine clause_message(
     source: @[u8],
     issue: |clauses|::Issue,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition issue {
         |clauses|::Issue::Contract { detail } -> contract_message(source, detail, out),
         |clauses|::Issue::NamedRequires -> |src|::append_bytes(out, 0, "named requires evidence is retired; supply a theorem parameter or constrained data"),
@@ -1681,8 +1670,7 @@ machine pattern_message(
     issue: |fields|::Issue,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition issue {
         |fields|::Issue::Duplicate { name } -> {
             let a: u64 = |src|::append_bytes(out, 0, "pattern binding `");
@@ -1753,8 +1741,7 @@ machine clause_found(
     prefix: u64
 ) -> u64
     requires prefix <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition |tokens|::compact_decode(found) {
         |tokens|::TokenKind::Punctuation { punctuation } -> {
             let opening: u64 = |src|::append_bytes(out, prefix, "punctuation `");

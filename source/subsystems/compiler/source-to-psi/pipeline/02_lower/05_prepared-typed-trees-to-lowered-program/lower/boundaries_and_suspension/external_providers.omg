@@ -34,8 +34,7 @@ machine publish_rows_loop(
     published: @mutable u64
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match (idx < row_count) && (idx < rows.length) {
         false -> 0u64,
         true -> {

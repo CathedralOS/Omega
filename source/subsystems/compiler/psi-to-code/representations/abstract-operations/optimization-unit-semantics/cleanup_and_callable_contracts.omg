@@ -88,8 +88,7 @@ public machine validate_owned_cleanup_contract(
     cleanup: OwnedCleanupActionSummary,
     callees: @[CleanupCalleeSummary]
 ) -> u64
-    reaches none
-{
+    reaches none {
     match !cleanup.has_nominal_cleanup {
         true -> CLEANUP_ERR_NO_NOMINAL_CLEANUP,
         false ->
@@ -125,8 +124,7 @@ public machine validate_owned_cleanup_contract(
         requires candidate_index <= candidates.length
         requires !has_match || matched_index < candidates.length
         reaches none
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         transition candidate_index < candidates.length {
             true ->
                 match candidates[candidate_index].machine_id == action.cleanup_machine_id {
@@ -163,8 +161,7 @@ public machine resolve_structural_source_contract(
     block_nodes: @[BlockNodeSourceRow],
     target_place_id: u64
 ) -> ResolvedSourceContract
-    reaches none
-{
+    reaches none {
     let param_result: ResolvedSourceContract = scan_arrival_parameters(arrival_parameters, target_place_id, 0u64);
     match param_result.found {
         true -> param_result,
@@ -178,8 +175,7 @@ public machine resolve_structural_source_contract(
     ) -> ResolvedSourceContract
         requires parameter_index <= parameters.length
         reaches none
-        terminates by parameters.length - parameter_index
-    {
+        terminates by parameters.length - parameter_index {
         transition parameter_index < parameters.length {
             false -> ResolvedSourceContract {
                     found: false,
@@ -212,8 +208,7 @@ public machine resolve_structural_source_contract(
     ) -> ResolvedSourceContract
         requires node_index <= nodes.length
         reaches none
-        terminates by nodes.length - node_index
-    {
+        terminates by nodes.length - node_index {
         transition node_index < nodes.length {
             false ->
                 match has_trivial_affine {
@@ -277,8 +272,7 @@ public machine classify_callable_definition_kind(
     has_primary_invocation: bool,
     has_stored_definition: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match is_select_machine {
         true -> CALLABLE_DEF_CONSTRUCTED,
         false ->
@@ -301,8 +295,7 @@ public machine classify_callable_invocation_site(
     is_invoke_no_normal: bool,
     is_external_completion: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match is_invoke_no_normal {
         true -> INVOCATION_SITE_INVOKE_NO_NORMAL,
         false ->

@@ -9,8 +9,7 @@ public trait NativeDriverCompileBodyAndObservationsTests {
 public data NativeDriverCompileBodyAndObservationsTestFn = machine() crashes? Trap;
 
 public machine run_compile_body_and_observations_test<const Test: NativeDriverCompileBodyAndObservationsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -18,8 +17,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -30,8 +28,7 @@ machine require_true(
 
 public machine test_replay_custody_invariants_and_error_routing()
     satisfies NativeDriverCompileBodyAndObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|body_mod|::validate_target_replay_custody(false, false, false) == |body_mod|::CUSTODY_OK_NONE);
     require_true(|body_mod|::validate_target_replay_custody(true, true, true) == |body_mod|::CUSTODY_OK_RETAINED);
     require_true(|body_mod|::validate_target_replay_custody(true, false, true) == |body_mod|::CUSTODY_REFUSE_MISMATCH);
@@ -70,8 +67,7 @@ public machine test_replay_custody_invariants_and_error_routing()
 
 public machine test_pipeline_observation_counters()
     satisfies NativeDriverCompileBodyAndObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable obs: |body_mod|::NativeObservationRecord;
     |body_mod|::observation_reset(@mutable obs, |body_mod|::UNIT_CALLABLE);
     require_true(obs.unit_kind == |body_mod|::UNIT_CALLABLE && !obs.completed);
@@ -99,8 +95,7 @@ machine mk_row(
 
 public machine test_frontier_chains_and_fallback()
     satisfies NativeDriverCompileBodyAndObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. extended_chain_must_improve_the_actual_incumbent
     let baseline: |fr|::FrontierMeasurement = mk_row(0u64, 100u64, 120u64);
     mutable cands: [|fr|::FrontierMeasurement; 2];
@@ -168,8 +163,7 @@ public machine test_frontier_chains_and_fallback()
 
 public machine test_frontier_probes_winners_and_ties()
     satisfies NativeDriverCompileBodyAndObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 4. joint_measures_only_the_complete_nonempty_veto & singles/exhaustive masks
     let j0: |fr|::ProbeMaskList = |fr|::probe_masks(|fr|::PROBE_JOINT, 0u64);
     let j1: |fr|::ProbeMaskList = |fr|::probe_masks(|fr|::PROBE_JOINT, 1u64);
@@ -279,8 +273,7 @@ public machine test_frontier_probes_winners_and_ties()
 
 public machine test_compile_body_and_observations_entrypoints()
     satisfies NativeDriverCompileBodyAndObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // compile_body_and_observations
     require_true(|body_mod|::validate_target_replay_custody(false, false, false) == |body_mod|::CUSTODY_OK_NONE);
     require_true(|body_mod|::validate_target_replay_custody(true, false, false) == |body_mod|::CUSTODY_REFUSE_MISMATCH);

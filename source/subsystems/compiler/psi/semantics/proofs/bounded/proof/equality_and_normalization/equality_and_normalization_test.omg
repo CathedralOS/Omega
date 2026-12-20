@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_content_conservation_and_projection_substitutions()
     satisfies EqualityAndNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // ContentConservation transitivity through reversed orientation:
     // (10 == 20) and (5 == 20) => canonical (5 == 10)
     let c1: |et|::ContentConservationEq = |et|::ContentConservationEq { algebra_id: 1u32, left_term: 10u64, right_term: 20u64 };
@@ -70,8 +68,7 @@ public machine test_content_conservation_and_projection_substitutions()
 
 public machine test_fixed_and_math_relation_normalization()
     satisfies EqualityAndNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fixed_eq: |mrn|::RelationRow = |mrn|::RelationRow {
         domain: |mrn|::RelationDomain::Fixed,
         op: |mrn|::RelationOp::Equal,
@@ -117,8 +114,7 @@ public machine test_fixed_and_math_relation_normalization()
 
 public machine test_wired_all_equality_and_normalization_entrypoints()
     satisfies EqualityAndNormalizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let eq_v: |et|::EqualityVerdict = |entrypoints|::equality_and_normalization_check_math_transitivity(1u64, 2u64, 2u64, 3u64, 1u64, 3u64);
     let is_valid: bool = match eq_v {
         |et|::EqualityVerdict::Valid -> true,

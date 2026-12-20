@@ -113,8 +113,7 @@ machine filter_header_rows(
     requires position <= rows.length, enqueued <= requests.length
     requires closed <= position, ineligible <= position
     ensures result.enqueued_count <= requests.length
-    terminates by rows.length - position
-{
+    terminates by rows.length - position {
     transition position < rows.length {
         false -> HeaderPrefilterResult {
                 enqueued_count: enqueued,
@@ -142,8 +141,7 @@ public machine filter_open_header_requests_before_alloc(
     rows: @[ConformanceRowDecl],
     requests: @mutable [HeaderRequest]
 ) -> HeaderPrefilterResult
-    ensures result.enqueued_count <= requests.length
-{
+    ensures result.enqueued_count <= requests.length {
     filter_header_rows(owner, rows, requests, 0u64, 0u64, 0u64, 0u64)
 }
 
@@ -154,8 +152,7 @@ machine realization_is_demanded(
     position: u64
 ) -> bool
     requires position <= rows.length
-    terminates by rows.length - position
-{
+    terminates by rows.length - position {
     transition position < rows.length {
         false -> false,
         true ->
@@ -172,8 +169,7 @@ machine append_root(
     symbol: u32
 ) -> u64
     requires count <= roots.length
-    ensures result <= roots.length
-{
+    ensures result <= roots.length {
     match symbol != 0u32 && count < roots.length {
         true -> {
             roots[count] = symbol;
@@ -190,8 +186,7 @@ machine append_refined_bounds(
     count: u64
 ) -> u64
     requires count <= roots.length
-    ensures result <= roots.length
-{
+    ensures result <= roots.length {
     match span.start > 0u32 && span.count > 0u32 && count < roots.length {
         false -> count,
         true -> {
@@ -212,8 +207,7 @@ machine append_conformance_requests(
     count: u64
 ) -> u64
     requires count <= requests.length
-    ensures result <= requests.length
-{
+    ensures result <= requests.length {
     let filtered: HeaderPrefilterResult = filter_header_rows(owner, members, requests, 0u64, count, 0u64, 0u64);
     filtered.enqueued_count
 }
@@ -234,8 +228,7 @@ machine scan_conformance_headers(
     requires position <= conformances.length
     requires request_count <= requests.length, root_count <= roots.length
     ensures result.request_count <= requests.length, result.root_count <= roots.length
-    terminates by conformances.length - position
-{
+    terminates by conformances.length - position {
     transition position < conformances.length {
         false -> HeaderPlanResult { request_count: request_count, root_count: root_count },
         true -> {
@@ -282,8 +275,7 @@ machine push_machine_edge_requests(
 ) -> u64
     requires position <= edges.length, count <= requests.length
     ensures result <= requests.length
-    terminates by edges.length - position
-{
+    terminates by edges.length - position {
     transition position < edges.length && count < requests.length {
         false -> count,
         true -> {
@@ -317,8 +309,7 @@ machine scan_machine_headers(
     requires position <= machines.length
     requires request_count <= requests.length, root_count <= roots.length
     ensures result.request_count <= requests.length, result.root_count <= roots.length
-    terminates by machines.length - position
-{
+    terminates by machines.length - position {
     transition position < machines.length {
         false -> HeaderPlanResult { request_count: request_count, root_count: root_count },
         true -> {
@@ -347,8 +338,7 @@ machine append_roots(
 ) -> u64
     requires position <= bounds.length, count <= roots.length
     ensures result <= roots.length
-    terminates by bounds.length - position
-{
+    terminates by bounds.length - position {
     transition position < bounds.length && count < roots.length {
         false -> count,
         true -> {
@@ -369,8 +359,7 @@ machine append_specialization_bounds(
 ) -> u64
     requires position <= specialization_bounds.length, count <= roots.length
     ensures result <= roots.length
-    terminates by specialization_bounds.length - position
-{
+    terminates by specialization_bounds.length - position {
     transition position < specialization_bounds.length && count < roots.length {
         false -> count,
         true -> {
@@ -397,8 +386,7 @@ public machine plan_conformance_headers(
     requests: @mutable [HeaderRequest],
     roots: @mutable [u32]
 ) -> HeaderPlanResult
-    ensures result.request_count <= requests.length, result.root_count <= roots.length
-{
+    ensures result.request_count <= requests.length, result.root_count <= roots.length {
     let after_conformances: HeaderPlanResult = scan_conformance_headers(
         conformances,
         rows,
@@ -530,8 +518,7 @@ machine record_expression_site(
     site_count: |output|::OutputCounts
 ) -> |output|::OutputCounts
     requires site_count.written_count <= sites.length
-    ensures result.written_count <= sites.length
-{
+    ensures result.written_count <= sites.length {
     let position: u64 = handle as u64;
     match position < expressions.length {
         false -> site_count,
@@ -578,8 +565,7 @@ machine scan_statement_sites(
     requires statements.length <= 4294967295u64
     requires position <= statements.length, site_count.written_count <= sites.length
     ensures result.written_count <= sites.length
-    terminates by statements.length - position
-{
+    terminates by statements.length - position {
     transition position < statements.length {
         false -> site_count,
         true -> {
@@ -625,8 +611,7 @@ machine scan_clause_sites_pass(
     out_len: |output|::OutputCounts
 ) -> |output|::OutputCounts
     requires out_len.written_count <= out.length
-    ensures result.written_count <= out.length
-{
+    ensures result.written_count <= out.length {
     walk(exprs, symbols, machine_summaries, clauses, 0u64, out, out_len)
 
     machine walk(
@@ -640,8 +625,7 @@ machine scan_clause_sites_pass(
     ) -> |output|::OutputCounts
         requires ci <= clauses.length && out_len.written_count <= out.length
         ensures result.written_count <= out.length
-        terminates by clauses.length - ci
-    {
+        terminates by clauses.length - ci {
         transition ci < clauses.length {
             true -> {
                 let cl: ClauseExprRow = clauses[ci];
@@ -704,8 +688,7 @@ public machine collect_machine_call_sites(
     sites: @mutable [DiscoveredSite]
 ) -> |output|::OutputCounts
     requires statements.length <= 4294967295u64
-    ensures result.written_count <= sites.length
-{
+    ensures result.written_count <= sites.length {
     let after_statements: |output|::OutputCounts = scan_statement_sites(
         statements,
         expressions,
@@ -730,8 +713,7 @@ public machine plan_runtime_argument_prefix(
     prefix: @mutable [u32]
 ) -> RuntimeArgPlan
     requires binding_kinds.length == binding_expressions.length
-    ensures result.promoted_count <= prefix.length
-{
+    ensures result.promoted_count <= prefix.length {
     let required_count: u64 = match prefix.length < binding_kinds.length {
         true -> count_runtime_bindings(binding_kinds, 0u64, 0u64),
         false -> 0u64
@@ -748,8 +730,7 @@ public machine plan_runtime_argument_prefix(
     ) -> u64
         requires position <= binding_kinds.length, count <= position
         ensures result <= binding_kinds.length
-        terminates by binding_kinds.length - position
-    {
+        terminates by binding_kinds.length - position {
         transition position < binding_kinds.length {
             false -> count,
             true -> {
@@ -771,8 +752,7 @@ public machine plan_runtime_argument_prefix(
     ) -> RuntimeArgPlan
         requires binding_kinds.length == binding_expressions.length && position <= binding_kinds.length && count <= prefix.length
         ensures result.promoted_count <= prefix.length
-        terminates by binding_kinds.length - position
-    {
+        terminates by binding_kinds.length - position {
         transition position < binding_kinds.length {
             true -> {
                 let next_count: u64 = match binding_kinds[position] == BINDING_RUNTIME_VALUE && count < prefix.length {
@@ -853,8 +833,7 @@ public machine classify_application_site(
         has_open_operand: bool
     ) -> u8
         requires parameter_kinds.length == binding_kinds.length, position <= parameter_kinds.length
-        terminates by parameter_kinds.length - position
-    {
+        terminates by parameter_kinds.length - position {
         transition {
             position < parameter_kinds.length -> {
                 let proof: bool = parameter_kinds[position] == PARAM_KIND_PROOF;
@@ -917,8 +896,7 @@ public machine lookup_reflection_target(
         symbol: u32
     ) -> u8
         requires idx <= targets.length
-        terminates by targets.length - idx
-    {
+        terminates by targets.length - idx {
         transition idx < targets.length {
             true ->
                 match targets[idx].symbol == symbol {
@@ -943,8 +921,7 @@ public machine find_reflection_site(
         idx: u64
     ) -> ReflectionSiteMatch
         requires idx <= stmts.length
-        terminates by stmts.length - idx
-    {
+        terminates by stmts.length - idx {
         transition idx < stmts.length {
             true -> {
                 let st: StmtNodeRow = stmts[idx];
@@ -990,8 +967,7 @@ public machine plan_record_field_expansion(
     members: @[ReflectedFieldSpec],
     included_fields_out: @mutable [u32]
 ) -> RecordExpansionPlan
-    ensures result.included_field_count <= included_fields_out.length
-{
+    ensures result.included_field_count <= included_fields_out.length {
     match is_applied_or_quotient {
         true -> RecordExpansionPlan {
                 err_kind: REFLECT_ERR_APPLIED_OR_QUOTIENT,
@@ -1046,8 +1022,7 @@ public machine plan_record_field_expansion(
     ) -> RecordExpansionPlan
         requires idx <= members.length && out_len <= included_fields_out.length
         ensures result.included_field_count <= included_fields_out.length
-        terminates by members.length - idx
-    {
+        terminates by members.length - idx {
         transition idx < members.length {
             true -> {
                 let m: ReflectedFieldSpec = members[idx];

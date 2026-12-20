@@ -78,8 +78,7 @@ machine lower_bound_u64_loop(
     requires low_index <= sorted.length
     requires span <= sorted.length - low_index
     ensures result <= sorted.length
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> low_index,
         true -> {
@@ -103,8 +102,7 @@ public machine lower_bound_u64(
     sorted: @[u64],
     target: u64
 ) -> u64
-    ensures result <= sorted.length
-{
+    ensures result <= sorted.length {
     lower_bound_u64_loop(sorted, 0u64, sorted.length, target)
 }
 
@@ -124,8 +122,7 @@ machine u64_slice_non_decreasing_loop(
     idx: u64
 ) -> bool
     requires idx <= sorted.length
-    terminates by sorted.length - idx
-{
+    terminates by sorted.length - idx {
     match idx >= sorted.length {
         true -> true,
         false ->
@@ -141,8 +138,7 @@ machine deferred_strictly_ascending_loop(
     idx: u64
 ) -> bool
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     match idx >= entries.length {
         true -> true,
         false ->
@@ -188,8 +184,7 @@ machine find_deferred_loop(
     requires low_index <= entries.length
     requires remaining_span <= entries.length - low_index
     ensures !result.found || result.value < entries.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span > 0u64 {
         false -> OptionalU64 { found: false, value: 0u64 },
         true -> {
@@ -290,8 +285,7 @@ public machine is_direct_fragment_scalar_read_lane_ok(
     byte_size: u64
 ) -> bool
     requires byte_offset <= 1073741824u64
-    requires byte_size <= 1073741824u64
-{
+    requires byte_size <= 1073741824u64 {
     match byte_size > 0u64 {
         false -> false,
         true -> {
@@ -307,8 +301,7 @@ machine byte_range_mask_loop(
     acc: u64
 ) -> u64
     requires pos <= end && end <= 16u64
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos < end {
         false -> acc,
         true -> byte_range_mask_loop(pos + 1u64, end, acc | (1u64 << pos))
@@ -323,8 +316,7 @@ machine call_arg_locations_ok_loop(
 ) -> bool
     requires idx <= locations.length
     requires total_bytes > 0u64 && total_bytes <= 16u64
-    terminates by locations.length - idx
-{
+    terminates by locations.length - idx {
     match idx < locations.length {
         false -> covered_mask == byte_range_mask_loop(0u64, total_bytes, 0u64),
         true ->
@@ -382,8 +374,7 @@ machine return_locations_ok_loop(
 ) -> bool
     requires idx <= locations.length
     requires total_bytes > 0u64 && total_bytes <= 16u64
-    terminates by locations.length - idx
-{
+    terminates by locations.length - idx {
     match idx < locations.length {
         false -> seen_low && (total_bytes <= 8u64 || seen_high),
         true -> {
@@ -476,8 +467,7 @@ machine unique_pointer_loop(
 ) -> OptionalU64
     requires idx <= pointers.length
     requires found_count <= idx
-    terminates by pointers.length - idx
-{
+    terminates by pointers.length - idx {
     match idx < pointers.length {
         false ->
             match found_count == 1u64 {
@@ -515,8 +505,7 @@ public machine can_alias_immutable_copy(
     has_elements: bool
 ) -> bool
     requires byte_offset <= 1073741824u64
-    requires copy_bytes <= 1073741824u64
-{
+    requires copy_bytes <= 1073741824u64 {
     match copy_bytes == 0u64 || copy_align == 0u64 || src_align < copy_align {
         true -> false,
         false ->
@@ -540,8 +529,7 @@ machine validate_contiguous_fragments_loop(
     requires idx <= sorted_fragments.length
     requires start_offset <= cursor && cursor <= end_offset
     requires end_offset <= 1073741824u64
-    terminates by sorted_fragments.length - idx
-{
+    terminates by sorted_fragments.length - idx {
     match idx < sorted_fragments.length {
         false -> cursor == end_offset,
         true ->
@@ -611,8 +599,7 @@ public machine validate_contiguous_fragment_coverage(
     total_bytes: u64
 ) -> bool
     requires start_offset <= 536870912u64
-    requires total_bytes <= 536870912u64
-{
+    requires total_bytes <= 536870912u64 {
     match total_bytes == 0u64 {
         true -> false,
         false -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, start_offset, start_offset, start_offset + total_bytes, false, 0u64, 0u64)
@@ -728,8 +715,7 @@ machine all_strides_aligned_loop(
 ) -> bool
     requires required_alignment > 0u64
     requires stride_index <= strides.length
-    terminates by strides.length - stride_index
-{
+    terminates by strides.length - stride_index {
     match stride_index == strides.length {
         true -> true,
         false ->
@@ -801,8 +787,7 @@ machine fragments_need_offset_sort_loop(
     previous_offset: u64
 ) -> bool
     requires fragment_index <= fragments.length
-    terminates by fragments.length - fragment_index
-{
+    terminates by fragments.length - fragment_index {
     match fragment_index == fragments.length {
         true -> false,
         false -> {

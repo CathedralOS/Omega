@@ -13,8 +13,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_true(
 
 public machine test_is_family_and_theorem_classifiers()
     satisfies Stage05TypingFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let tparams: [|decl|::DataParamRow; 3] = [
         |decl|::DataParamRow { symbol: 10u64, kind: |decl|::TPARAM_VALUE },
         |decl|::DataParamRow { symbol: 11u64, kind: |decl|::TPARAM_TYPE },
@@ -94,8 +91,7 @@ public machine test_is_family_and_theorem_classifiers()
 
 public machine test_written_index_every_name_and_evidence_lowering()
     satisfies Stage05TypingFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: Name(100), Node 1: Literal(1), Node 2: Add(0, 1), Node 3: Name(999)
     let nodes: [|decl|::IndexNodeRow; 4] = [
         |decl|::IndexNodeRow {
@@ -194,8 +190,7 @@ public machine test_written_index_every_name_and_evidence_lowering()
 
 public machine test_holds_evidence_and_held_evidence_fast_paths()
     satisfies Stage05TypingFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let tparams: [|decl|::DataParamRow; 1] = [|decl|::DataParamRow { symbol: 10u64, kind: |decl|::TPARAM_VALUE }];
     let fields: [|ef|::DataFieldRow; 2] = [
         |ef|::DataFieldRow {
@@ -271,8 +266,7 @@ public machine test_holds_evidence_and_held_evidence_fast_paths()
 
 public machine test_collect_index_operators_root_fast_path_and_nested_const_exprs()
     satisfies Stage05TypingFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // TypeRefs: 0=Plain, 1=ConstExpr(expr 0), 2=ConstExpr(expr 3 leaf), 3=Generic(args=[1, 2])
     let type_refs: [|ef|::TypeRefOpRow; 4] = [
         |ef|::TypeRefOpRow {
@@ -346,8 +340,7 @@ public machine test_collect_index_operators_root_fast_path_and_nested_const_expr
 
 public machine test_families_entrypoints_wiring()
     satisfies Stage05TypingFamiliesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let meta: |decl|::DataDeclMeta = |decl|::DataDeclMeta {
         symbol: 1u64,
         has_quotient: false,

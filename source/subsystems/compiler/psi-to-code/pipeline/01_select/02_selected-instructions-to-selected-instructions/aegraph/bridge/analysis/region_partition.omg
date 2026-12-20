@@ -65,8 +65,7 @@ machine live_implicit_rev_loop(
 ) -> u64
     requires idx_plus1 <= insts.length
     requires idx_plus1 <= live_after.length
-    terminates by idx_plus1
-{
+    terminates by idx_plus1 {
     transition idx_plus1 == 0u64 {
         true -> live_units,
         false -> {
@@ -88,8 +87,7 @@ public machine compute_live_implicit_units_masks(
     live_after: @mutable [u64]
 ) -> u64
     requires len <= insts.length
-    requires len <= live_after.length
-{
+    requires len <= live_after.length {
     live_implicit_rev_loop(insts, len, term_implicit_use_mask, live_after)
 }
 
@@ -102,8 +100,7 @@ public machine collect_region_live_unit_mask(
 ) -> u64
     requires start_index <= end_index
     requires end_index <= insts.length
-    requires end_index <= live_after.length
-{
+    requires end_index <= live_after.length {
     accumulate_region_live_mask(insts, live_after, start_index, end_index, 0u64)
 
     machine accumulate_region_live_mask(
@@ -116,8 +113,7 @@ public machine collect_region_live_unit_mask(
         requires inst_index <= end_index
         requires end_index <= insts.length
         requires end_index <= live_after.length
-        terminates by end_index - inst_index
-    {
+        terminates by end_index - inst_index {
         transition inst_index < end_index {
             false -> union_mask,
             true -> {
@@ -252,8 +248,7 @@ machine grow_pure_region_loop(
     requires i <= len
     ensures result.end >= i
     ensures result.end <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i >= len {
         true -> RegionGrow { end: i, has_select: has_select, live_mask: live_mask },
         false -> {
@@ -311,8 +306,7 @@ machine partition_loop(
     requires len <= insts.length
     requires len <= live_after.length
     requires i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i >= len {
         true -> out_count,
         false -> {
@@ -353,8 +347,7 @@ machine resolve_region_flags(
     known_const_valid: @[u8],
     def_count: @[u32]
 ) -> FlagOutcome
-    requires start <= insts.length
-{
+    requires start <= insts.length {
     transition has_select && start > 0u64 {
         true -> known_flag_outcome_from_compare(insts[start - 1u64], known_consts, known_const_valid, def_count),
         false -> FlagOutcome { known: false, lhs: 0u64, rhs: 0u64 }
@@ -372,8 +365,7 @@ public machine partition_block_pure_regions(
     out_regions: @mutable [RegionSpan]
 ) -> u64
     requires len <= insts.length
-    requires len <= live_after.length
-{
+    requires len <= live_after.length {
     _ = compute_live_implicit_units_masks(insts, len, term_implicit_use_mask, live_after);
     partition_loop(insts, live_after, known_consts, known_const_valid, def_count, 0u64, len, out_regions, 0u64)
 }

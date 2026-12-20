@@ -31,8 +31,7 @@ machine push_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
@@ -93,8 +92,7 @@ public machine emit_coro_mark_parked(
     park_id: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 3u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -112,8 +110,7 @@ machine emit_lease_ptr_store(
     spec: CoroParkHeaderSpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.ctrl_ptr_local));
     match r1.ok {
         false -> r1,
@@ -157,8 +154,7 @@ public machine emit_coro_park_header_writes(
     spec: CoroParkHeaderSpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.ctrl_ptr_local));
     match r1.ok {
         false -> r1,
@@ -243,8 +239,7 @@ machine copy_coro_u64_hdr(
     hdr_offset: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 4u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -268,8 +263,7 @@ public machine emit_nested_coro_yield_forward(
     park_id: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = copy_coro_u64_hdr(out_ops, start_cursor, ctrl_ptr_local, sub_ctrl_local, |lact|::ANCHOR_OFFSET);
     match r1.ok {
         false -> r1,
@@ -321,8 +315,7 @@ machine emit_ptr_plus_off(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ptr_local));
     match r1.ok {
         false -> r1,
@@ -354,8 +347,7 @@ public machine emit_nested_coro_resume_reply_copy(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = emit_ptr_plus_off(out_ops, start_cursor, sub_ctrl_local, sub_reply_offset, is_memory64);
     match r1.ok {
         false -> r1,
@@ -466,8 +458,7 @@ machine emit_local_spill_loop(
         && extra_local_types.length <= MAX_SPILL_LOCALS
         && index <= extra_local_types.length
     ensures result.count <= out_ops.length
-    terminates by extra_local_types.length - index
-{
+    terminates by extra_local_types.length - index {
     transition index < extra_local_types.length {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
@@ -503,8 +494,7 @@ public machine emit_local_spill_insns(
     extra_local_types: @[u8]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition locals_offset <= MAX_SPILL_BASE_OFFSET && extra_local_types.length <= MAX_SPILL_LOCALS {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> emit_local_spill_loop(out_ops, start_cursor, ctrl_ptr_local, locals_offset, extra_local_types, 0u64)
@@ -524,8 +514,7 @@ machine emit_local_restore_loop(
         && extra_local_types.length <= MAX_SPILL_LOCALS
         && index <= extra_local_types.length
     ensures result.count <= out_ops.length
-    terminates by extra_local_types.length - index
-{
+    terminates by extra_local_types.length - index {
     transition index < extra_local_types.length {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
@@ -561,8 +550,7 @@ public machine emit_local_restore_insns(
     extra_local_types: @[u8]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition locals_offset <= MAX_SPILL_BASE_OFFSET && extra_local_types.length <= MAX_SPILL_LOCALS {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> emit_local_restore_loop(out_ops, start_cursor, ctrl_ptr_local, locals_offset, extra_local_types, 0u64)
@@ -600,8 +588,7 @@ public machine emit_load_owner_ctrl_ptr(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 2u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -621,8 +608,7 @@ machine emit_copy_coro_u64_to_addr_field(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, sret_ptr_local));
     match r1.ok {
         false -> r1,
@@ -664,8 +650,7 @@ public machine emit_store_retained_slice_direct(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && dst_slice_offset <= 0xFFFFFFFFFFFFFFF7u64
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let ptr_sz: u64 = match is_memory64 {
         true -> 8u64,
         _ -> 4u64
@@ -706,8 +691,7 @@ public machine emit_lease_get_direct(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, sret_ptr_local));
     match r1.ok {
         false -> r1,
@@ -749,8 +733,7 @@ machine emit_ctrl_nonzero_if_i32(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
     match r1.ok {
         false -> r1,
@@ -780,8 +763,7 @@ machine emit_parked_and_anchor_checks(
     permit_anchor_local: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 9u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -813,8 +795,7 @@ public machine emit_open_lease_guard(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_if: |am|::EmitStreamResult = emit_ctrl_nonzero_if_i32(out_ops, start_cursor, ctrl_ptr_local, is_memory64);
     match r_if.ok {
         false -> r_if,
@@ -866,8 +847,7 @@ public machine emit_resume_guard(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_if: |am|::EmitStreamResult = emit_ctrl_nonzero_if_i32(out_ops, start_cursor, ctrl_ptr_local, is_memory64);
     match r_if.ok {
         false -> r_if,
@@ -923,8 +903,7 @@ public machine emit_step_exec_buffer_stores(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
     match r1.ok {
         false -> r1,

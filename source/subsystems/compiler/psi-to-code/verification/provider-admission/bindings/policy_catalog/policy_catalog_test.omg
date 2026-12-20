@@ -8,16 +8,14 @@ public trait PolicyCatalogTests {
 public data PolicyCatalogTestFn = machine() crashes? Trap;
 
 public machine run_policy_catalog_test<const Test: PolicyCatalogTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_intrinsic_classification_and_policy_rows()
     satisfies PolicyCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_STATIC_INT_INSTALL) == |pc|::CLASS_MACHINE_CONTROL);
     assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_STATIC_INT_HELPER) == |pc|::CLASS_NONE);
     assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_HOSTED_EXIT) == |pc|::CLASS_PROCESS_TERMINATION);
@@ -54,8 +51,7 @@ public machine test_intrinsic_classification_and_policy_rows()
 
 public machine test_host_cohorts_and_builtin_catalog()
     satisfies PolicyCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let create_f: |pc|::FacetLookup = |pc|::permitted_filesystem_facets(|pc|::FS_OP_CREATE);
     assert_true(create_f.known && create_f.facets == (|pc|::FACET_CONTENT_WRITE | |pc|::FACET_NAMESPACE_MUTATE | |pc|::FACET_META_MUTATE));
 

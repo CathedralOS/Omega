@@ -21,8 +21,7 @@ machine append_vex_sequence(
     requires spec_index <= spec_count
     requires spec_count <= specs.length
     ensures result.next_len <= output.length
-    terminates by spec_count - spec_index
-{
+    terminates by spec_count - spec_index {
     transition spec_index < spec_count {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
@@ -72,8 +71,7 @@ machine append_pair_to_xmm01(
     right_xmm: u8
 ) -> |sfe|::AppendResult
     requires position <= output.length && left_xmm < 16u8 && right_xmm < 16u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition {
         left_xmm == 1u8 && right_xmm == 0u8 -> {
             let swap_specs: [|ps|::VexSpec; 3] = [
@@ -141,8 +139,7 @@ public machine encode_clmul_xor_u64x2_reg(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_xmm < 16u8 && right_xmm < 16u8 && xor_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -167,8 +164,7 @@ public machine encode_bit_select_i16x8_reg(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition mask_xmm < 16u8 && if_true_xmm < 16u8 && if_false_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -191,8 +187,7 @@ public machine encode_bit_select_f32x4_reg(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition mask_xmm < 16u8 && if_true_xmm < 16u8 && if_false_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -244,8 +239,7 @@ machine append_shuffle_general_i16x8_lanes(
     requires position <= output.length && lanes.length == 8u64 && lane_index <= 8u64
     requires first_input_xmm < 16u8 && second_input_xmm < 16u8 && destination_xmm < 16u8
     ensures result.next_len <= output.length
-    terminates by 8u64 - lane_index
-{
+    terminates by 8u64 - lane_index {
     transition lane_index < 8u64 {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
@@ -289,8 +283,7 @@ public machine encode_shuffle_general_i16x8_reg(
     lanes: @[u8],
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let valid_inputs: bool = first_input_xmm < 16u8 && second_input_xmm < 16u8 && destination_xmm < 16u8 && lanes.length == 8u64 && destination_xmm != first_input_xmm
         && destination_xmm != second_input_xmm;
     transition valid_inputs {
@@ -318,8 +311,7 @@ public machine encode_packed_vector_memory_128(
     displacement: i32,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let valid_width: bool = byte_count == 4u8 || byte_count == 8u8 || byte_count == 16u8;
     transition base_gpr < 16u8 && vector_xmm < 16u8 && valid_width {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
@@ -351,8 +343,7 @@ public machine encode_packed_broadcast_gpr_128(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let valid_form: bool = source_gpr < 16u8 && destination_xmm < 16u8 && (lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || (lane_bytes == 8u8
         && !half_width));
     transition valid_form {
@@ -413,8 +404,7 @@ public machine encode_table_lookup_u8x16_reg(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let distinct: bool = destination_xmm != indices_xmm && (!apply_shuffle || destination_xmm != table_xmm);
     transition table_xmm < 16u8 && indices_xmm < 16u8 && destination_xmm < 16u8 && distinct {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
@@ -456,8 +446,7 @@ public machine encode_fma_128_reg(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition a_xmm < 16u8 && b_xmm < 16u8 && c_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -499,8 +488,7 @@ public machine encode_rounding_shift_narrow_u16x8_to_u8x8(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition source_xmm < 16u8 && destination_xmm < 16u8 && shift_count <= 8u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -559,8 +547,7 @@ public machine encode_unsigned_word_compare_or_halving(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -629,8 +616,7 @@ machine append_reduce_u8x16_steps(
 ) -> |sfe|::AppendResult
     requires position <= output.length && step_index <= 4u64
     ensures result.next_len <= output.length
-    terminates by 4u64 - step_index
-{
+    terminates by 4u64 - step_index {
     transition step_index < 4u64 {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
@@ -661,8 +647,7 @@ machine append_reduce_i16x8_steps(
 ) -> |sfe|::AppendResult
     requires position <= output.length && step_index <= 3u64
     ensures result.next_len <= output.length
-    terminates by 3u64 - step_index
-{
+    terminates by 3u64 - step_index {
     transition step_index < 3u64 {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
@@ -718,8 +703,7 @@ machine append_reduce_i32x4_steps(
 ) -> |sfe|::AppendResult
     requires position <= output.length && step_index <= 2u64
     ensures result.next_len <= output.length
-    terminates by 2u64 - step_index
-{
+    terminates by 2u64 - step_index {
     transition step_index < 2u64 {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
@@ -775,8 +759,7 @@ public machine encode_packed_reduce_int_reg(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition source_xmm < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -941,8 +924,7 @@ public machine encode_packed_reduce_float_reg(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition source_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -1025,8 +1007,7 @@ public machine encode_minmax_128_reg(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {

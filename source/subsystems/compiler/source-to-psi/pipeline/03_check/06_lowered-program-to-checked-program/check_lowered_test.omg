@@ -15,8 +15,7 @@ public trait CheckLoweredTests {
 
 public machine test_refused_lowering_clears_the_previous_verdict()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -36,8 +35,7 @@ public machine test_refused_lowering_clears_the_previous_verdict()
 
 public machine test_literal_qualification_checks_the_decoded_bytes()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
@@ -98,8 +96,7 @@ public machine test_literal_qualification_checks_the_decoded_bytes()
 machine require_ok(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -110,8 +107,7 @@ machine require_ok(
 
 public machine test_record_construction_proves_each_declared_field_bound()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let inner: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 2, 0, 0);
@@ -177,8 +173,7 @@ public machine test_record_construction_proves_each_declared_field_bound()
 
 public machine test_admits_valid_div_and_discharges_bounds()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
 
@@ -212,8 +207,7 @@ public machine test_admits_valid_div_and_discharges_bounds()
 
 public machine test_quotient_and_remainder_share_the_operand_ranges()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -262,8 +256,7 @@ public machine test_quotient_and_remainder_share_the_operand_ranges()
 
 public machine test_subtraction_needs_operand_order()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -302,8 +295,7 @@ public machine test_subtraction_needs_operand_order()
 
 public machine test_unknown_words_keep_their_carrier_width()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -331,8 +323,7 @@ public machine test_unknown_words_keep_their_carrier_width()
 
 public machine test_full_width_product_as_divisor()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
 
@@ -382,8 +373,7 @@ public machine test_full_width_product_as_divisor()
 
 public machine test_refuses_missing_terminator_ssa_use_immutable_store_and_div_zero()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
@@ -453,8 +443,7 @@ public machine test_refuses_missing_terminator_ssa_use_immutable_store_and_div_z
 
 public machine test_check_multiblock_cfg_positive_and_negative()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
@@ -530,8 +519,7 @@ public machine test_check_multiblock_cfg_positive_and_negative()
 
 public machine test_wide_locals_reach_the_last_exit_row()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
@@ -579,8 +567,7 @@ public machine test_wide_locals_reach_the_last_exit_row()
         program: @mutable |lpir|::LoweredProgram,
         remaining: u32
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             false -> {},
             true -> {
@@ -595,8 +582,7 @@ public machine test_wide_locals_reach_the_last_exit_row()
         prior: u32,
         remaining: u32
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             false -> prior,
             true -> {
@@ -610,8 +596,7 @@ public machine test_wide_locals_reach_the_last_exit_row()
 
 public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let array_type: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 4 });
@@ -751,8 +736,7 @@ public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
 
 public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let array_type: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 4 });
@@ -1032,8 +1016,7 @@ machine finish_write_test(
 
 public machine test_reference_field_write_preserves_binding_and_loan_checks()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10, 0, 0);
@@ -1100,8 +1083,7 @@ public machine test_reference_field_write_preserves_binding_and_loan_checks()
 
 public machine test_length_guard_is_retained_at_the_index_read()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
@@ -1164,8 +1146,7 @@ public machine test_length_guard_is_retained_at_the_index_read()
 
 public machine test_suffix_keeps_only_a_strict_start_bound_for_its_first_element()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
@@ -1223,8 +1204,7 @@ public machine test_suffix_keeps_only_a_strict_start_bound_for_its_first_element
 
 public machine test_indexed_record_retains_the_parent_place()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10, 0, 0);
@@ -1276,8 +1256,7 @@ machine require_exact_index(
     expected: u64,
     extent: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match refusal.evidence {
         |cverdict|::RefusalEvidence::ExactIndex { index, length } -> require_ok(index == expected && length == extent),
         _ -> {
@@ -1288,8 +1267,7 @@ machine require_exact_index(
 
 public machine test_reference_index_write_preserves_bounds()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 3 });
@@ -1352,8 +1330,7 @@ public trait ReferenceFlowTests {
 
 public machine test_returned_reference_invalidates_only_the_selected_index()
     satisfies ReferenceFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0);
@@ -1446,8 +1423,7 @@ public machine test_returned_reference_invalidates_only_the_selected_index()
 
 public machine test_closed_callable_refuses_an_aborting_target_at_assignment()
     satisfies ReferenceFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
@@ -1504,8 +1480,7 @@ public machine test_closed_callable_refuses_an_aborting_target_at_assignment()
 
 public machine test_join_carries_exclusive_loan_to_successor()
     satisfies ReferenceFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0);
@@ -1546,8 +1521,7 @@ public machine test_join_carries_exclusive_loan_to_successor()
 
 public machine test_exclusive_alias_holds_parent_loan_and_array_extent()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10, 0, 0);
@@ -1587,8 +1561,7 @@ public machine test_exclusive_alias_holds_parent_loan_and_array_extent()
 
 public machine test_requires_unconditional_same_cause_coverage_for_explicit_exits()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -1633,8 +1606,7 @@ public machine test_requires_unconditional_same_cause_coverage_for_explicit_exit
 
 public machine test_only_disjoint_integer_ranges_exclude_an_equality_crash()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -1691,8 +1663,7 @@ public machine test_only_disjoint_integer_ranges_exclude_an_equality_crash()
 
 public machine test_checked_singleton_equality_excludes_only_the_unreachable_crash()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -1753,8 +1724,7 @@ public machine test_checked_singleton_equality_excludes_only_the_unreachable_cra
 
 public machine test_fail_closed_opcodes_terminators_cross_machine_locals_and_calls()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
@@ -1879,10 +1849,10 @@ public machine test_fail_closed_opcodes_terminators_cross_machine_locals_and_cal
     |checker|::check_lowered_program(@prog_call, @typed, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 }
+
 public machine test_boundary_target_keeps_its_exact_signature()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let at: u32 = typed.pool.args_count;
@@ -1939,8 +1909,7 @@ public machine test_boundary_target_keeps_its_exact_signature()
 
 public machine test_operation_safety_is_required_for_admission()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -1983,8 +1952,7 @@ public machine test_operation_safety_is_required_for_admission()
 
 public machine test_signed_exact_arithmetic_boundaries()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
 
@@ -2044,8 +2012,7 @@ public machine test_signed_exact_arithmetic_boundaries()
 
 public machine test_comparison_bounds_belong_to_edges_and_merge_at_the_join()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -2093,8 +2060,7 @@ public machine test_comparison_bounds_belong_to_edges_and_merge_at_the_join()
 
 public machine test_literal_bytes_belong_to_the_module_and_match_the_destination()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
@@ -2139,8 +2105,7 @@ public machine test_literal_bytes_belong_to_the_module_and_match_the_destination
 
 public machine test_signed_quotient_overflow_governs_both_results()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -2183,8 +2148,7 @@ public machine test_signed_quotient_overflow_governs_both_results()
 
 public machine test_ssa_dominance_across_the_block_page()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -2220,8 +2184,7 @@ public machine test_ssa_dominance_across_the_block_page()
         previous: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> previous,
             false -> {
@@ -2235,8 +2198,7 @@ public machine test_ssa_dominance_across_the_block_page()
 
 public machine test_comparison_outcomes_in_distinct_block_words()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let value: |bounds|::Operand = |bounds|::Operand { local: 1, range: |bounds|::carrier(64, false), .. };
     let zero: |bounds|::Operand = |bounds|::zero();
     mutable branches: [|bounds|::Branch; 129];
@@ -2254,8 +2216,7 @@ public machine test_comparison_outcomes_in_distinct_block_words()
 
 public machine test_affine_local_binding_consumes_one_live_resident()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 51, 0, 0);
@@ -2337,8 +2298,7 @@ public machine test_affine_local_binding_consumes_one_live_resident()
 
 public machine test_affine_call_moves_consume_the_actual_and_its_local()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 51, 0, 0);
@@ -2425,8 +2385,7 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
 
 public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -2496,8 +2455,7 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
 
 public machine test_projected_payload_requires_the_tested_value_and_a_stable_root()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -2542,8 +2500,7 @@ public machine test_projected_payload_requires_the_tested_value_and_a_stable_roo
 
 public machine test_reversed_guard_protects_only_its_original_operands()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // If count > length, return zero. Only the opposite edge can use
     // length - count, and only while both reloads name the guarded values.
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -2629,8 +2586,7 @@ public machine test_reversed_guard_protects_only_its_original_operands()
 
 public machine test_write_only_places_cannot_supply_values_or_hide_indexed_debt()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let owner: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1, 0, 0);
@@ -2693,8 +2649,7 @@ public machine test_write_only_places_cannot_supply_values_or_hide_indexed_debt(
 
 public machine test_sibling_call_loans_end_together_only_on_first_use()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let pair: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1, 0, 0);
@@ -2779,8 +2734,7 @@ public machine test_sibling_call_loans_end_together_only_on_first_use()
 
 public machine test_shared_call_temporary_expires_without_closing_sibling_loans()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10, 0, 0);
@@ -2918,8 +2872,7 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
 
 public machine test_call_borrow_beside_an_immutable_byte_literal()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10, 0, 0);
@@ -2980,8 +2933,7 @@ public machine test_call_borrow_beside_an_immutable_byte_literal()
 
 public machine test_inline_bitmask_fast_path_and_spill_over_64()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable left_set: |bitmasks|::InlineBitmaskSet = |bitmasks|::bitmask_empty();
     mutable left_spill: [u64; 4];
     mutable right_set: |bitmasks|::InlineBitmaskSet = |bitmasks|::bitmask_empty();
@@ -3032,8 +2984,7 @@ public machine test_inline_bitmask_fast_path_and_spill_over_64()
 
 public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -3089,8 +3040,7 @@ public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
 
 public machine test_deadlock_graph_machine_activation_and_reuse()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sync: |deadlock|::MachineSync;
     require_ok(sync.state in |deadlock|::SyncState::Idle);
     require_ok(|deadlock|::finish_machine(@mutable sync) == |deadlock|::DEADLOCK_OK);
@@ -3112,8 +3062,7 @@ public machine test_deadlock_graph_machine_activation_and_reuse()
 
 public machine test_deadlock_graph_gated_skip_cycles_and_csr_spill()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable graph: |deadlock|::DeadlockGraph;
     // O(1) gated skip when !has_sync_ops.
     require_ok(!graph.has_sync_ops);
@@ -3190,8 +3139,7 @@ public machine test_deadlock_graph_gated_skip_cycles_and_csr_spill()
 
 public machine test_tarjan_scc_csr_over_64_nodes_and_dirty_multi_machine_reset()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Direct zero-cap iterative 2-state Tarjan SCC over 70 nodes (>64):
     // 3-node SCC {65, 66, 67} and 2-node SCC {2, 3}.
     mutable head: [u64; 70];
@@ -3328,8 +3276,7 @@ public machine test_tarjan_scc_csr_over_64_nodes_and_dirty_multi_machine_reset()
 
 public machine test_const_bool_and_log_not_prove_and_refuse_postconditions()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -3362,8 +3309,7 @@ public machine test_const_bool_and_log_not_prove_and_refuse_postconditions()
 
 public machine test_op_param_preserves_entry_range_and_refuses_overflow()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -3400,8 +3346,7 @@ public machine test_op_param_preserves_entry_range_and_refuses_overflow()
 
 public machine test_field_read_applies_declared_field_bounds_fail_closed()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let rec_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 2u32, 0u32, 0u32);
@@ -3442,8 +3387,7 @@ public machine test_field_read_applies_declared_field_bounds_fail_closed()
 
 public machine test_borrow_and_deref_preserve_scalar_range()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let shared_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U8, |tside|::REF_ACCESS_SHARED, 0u32);
@@ -3479,8 +3423,7 @@ public machine test_borrow_and_deref_preserve_scalar_range()
 
 public machine test_slice_index_at_length_minus_one_admits_and_length_minus_zero_refuses()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -3523,8 +3466,7 @@ public machine test_slice_index_at_length_minus_one_admits_and_length_minus_zero
 
 public machine test_saved_length_only_bounds_indices_of_the_measured_slice()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
@@ -3580,8 +3522,7 @@ public machine test_saved_length_only_bounds_indices_of_the_measured_slice()
 
 public machine test_parameter_carrier_discharges_exactly_the_indices_it_covers()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(|tside|::TYPE_U8, 256, true);
     check(|tside|::TYPE_U8, 255, false);
     check(|tside|::TYPE_I8, 256, false);
@@ -3592,8 +3533,7 @@ public machine test_parameter_carrier_discharges_exactly_the_indices_it_covers()
         length: u64,
         safe: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: length });
@@ -3626,8 +3566,7 @@ public machine test_parameter_carrier_discharges_exactly_the_indices_it_covers()
 
 public machine test_array_init_index_read_propagates_element_union_range()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let arr_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U8, 2u32, 0u32);
@@ -3671,8 +3610,7 @@ public machine test_array_init_index_read_propagates_element_union_range()
 
 public machine test_bool_param_entry_range_and_comparison_intervals_fail_closed()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -3717,8 +3655,7 @@ public machine test_bool_param_entry_range_and_comparison_intervals_fail_closed(
 
 public machine test_immutable_local_array_and_length_alias_discharge_soundly()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let arr_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U8, 2u32, 0u32);
@@ -3764,8 +3701,7 @@ public machine test_immutable_local_array_and_length_alias_discharge_soundly()
 
 public machine test_signed_bitwise_and_interval_seeding_and_refusal()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -3803,8 +3739,7 @@ public machine test_signed_bitwise_and_interval_seeding_and_refusal()
 
 public machine test_shift_image_intervals_positive_negative_and_refusal()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -3854,8 +3789,7 @@ public machine test_shift_image_intervals_positive_negative_and_refusal()
 
 public machine test_wrapping_and_saturating_arithmetic_intervals_and_refusal()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -3906,8 +3840,7 @@ public machine test_wrapping_and_saturating_arithmetic_intervals_and_refusal()
 
 public machine test_nested_record_constructor_and_multilevel_field_bounds_and_refusal()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let inner_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10u32, 0u32, 0u32);
@@ -3978,8 +3911,7 @@ public machine test_nested_record_constructor_and_multilevel_field_bounds_and_re
 
 public machine test_immutable_alias_inherits_branch_narrowing_and_mutable_refuses()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -4026,8 +3958,7 @@ public machine test_immutable_alias_inherits_branch_narrowing_and_mutable_refuse
 
 public machine test_zero_remainder_survives_exact_arithmetic_and_record_projection()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let raw: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1, 0, 0);
@@ -4093,8 +4024,7 @@ public machine test_zero_remainder_survives_exact_arithmetic_and_record_projecti
 
 public machine test_divisibility_is_rechecked_on_field_writes()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1, 0, 0);
@@ -4134,8 +4064,7 @@ public machine test_divisibility_is_rechecked_on_field_writes()
 
 public machine test_multiple_parameter_is_checked_on_both_sides_of_call()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1, 0, 0);
@@ -4194,8 +4123,7 @@ public machine test_multiple_parameter_is_checked_on_both_sides_of_call()
 
 public machine test_sibling_equality_requires_both_writes_and_the_scalar_bound()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let counter: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1, 0, 0);
@@ -4264,8 +4192,7 @@ public machine test_sibling_equality_requires_both_writes_and_the_scalar_bound()
 
 public machine test_nested_write_restores_every_enclosing_owner()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let cell: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1, 0, 0);
@@ -4321,8 +4248,7 @@ public machine test_nested_write_restores_every_enclosing_owner()
 
 public machine test_signed_field_bound_restoration_admits_negative_and_refuses_violation()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let rec_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 20u32, 0u32, 0u32);
@@ -4373,8 +4299,7 @@ public machine test_signed_field_bound_restoration_admits_negative_and_refuses_v
 
 public machine test_deref_store_through_immutable_write_ref_local_and_refusals()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let write_i32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_I32, 2u32, 0u32);
@@ -4427,8 +4352,7 @@ public machine test_deref_store_through_immutable_write_ref_local_and_refusals()
 
 public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let first: u32 = typed.pool.args_count;
@@ -4482,8 +4406,7 @@ public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
 
 public machine test_boundary_call_enforces_scalar_field_and_unproved_preconditions()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     typed.pool.args[0] = |tside|::TYPE_U64;
@@ -4540,8 +4463,7 @@ public machine test_boundary_call_enforces_scalar_field_and_unproved_preconditio
 
 public machine test_policy_shift_and_trapping_normal_intervals_and_refusal()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let ty_u8: u32 = |tside|::TYPE_U8;
@@ -4623,8 +4545,7 @@ public machine test_policy_shift_and_trapping_normal_intervals_and_refusal()
 // length. Check both sides of the contract, before and after indexing.
 public machine test_narrow_index_preserves_the_measured_slice()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let inner: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
@@ -4704,8 +4625,7 @@ public machine test_narrow_index_preserves_the_measured_slice()
 
 public machine test_slice_length_parameter_comparison_window_and_refusal()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice_inner: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -4797,8 +4717,7 @@ public machine test_slice_length_parameter_comparison_window_and_refusal()
 
 public machine test_embedded_call_result_and_dead_branch_join_pruning()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part A: OP_CALL propagates checked actual range through result_embeddings.
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
@@ -4949,8 +4868,7 @@ public machine test_embedded_call_result_and_dead_branch_join_pruning()
 
 public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_value()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part A: Disjoint @Source field read preserves Source's invariant while @mutable Counter has pending debt.
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
@@ -5107,8 +5025,7 @@ public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_
 
 public machine test_const_float_ieee_ordering_nan_and_arithmetic_fail_closed()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -5238,8 +5155,7 @@ public machine test_const_float_ieee_ordering_nan_and_arithmetic_fail_closed()
 
 public machine test_deep_field_bounds_beyond_four_levels()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let rec_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 20u32, 0u32, 0u32);
@@ -5283,8 +5199,7 @@ public machine test_deep_field_bounds_beyond_four_levels()
 
 public machine test_deref_projection_bounds_and_store_invalidation()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let mut_u64_ref: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0u32);
@@ -5345,8 +5260,7 @@ public machine test_deref_projection_bounds_and_store_invalidation()
 
 public machine test_param_binding_domain_seeding()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
@@ -5387,8 +5301,7 @@ public machine test_param_binding_domain_seeding()
 
 public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fail_closed()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 60u32, 0u32, 0u32);
@@ -5524,8 +5437,7 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
 
 public machine test_parameter_field_bound_callee_and_caller_precondition_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let header_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 30u32, 0u32, 0u32);
@@ -5649,8 +5561,7 @@ public machine test_parameter_field_bound_callee_and_caller_precondition_twins()
 
 public machine test_mutable_window_borrowed_case_test_and_nested_zero_structural()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let inner_arr: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 2 });
@@ -5726,8 +5637,7 @@ public machine test_mutable_window_borrowed_case_test_and_nested_zero_structural
 
 public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let mut_u64_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0u32);
@@ -5807,8 +5717,7 @@ public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
 
 public machine test_known_taken_branch_preserves_local_init_in_second_machine()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -5876,8 +5785,7 @@ public machine test_known_taken_branch_preserves_local_init_in_second_machine()
 
 public machine test_build_prelude_checked_program_admits_valid_and_refuses_mismatched_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Symbols:
     //  1 = build (root machine)
     //  2 = builder (@mutable BuildPlan param)
@@ -6047,8 +5955,7 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
 
 public machine test_parameter_indexed_array_field_bound_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 4u64 });
@@ -6185,8 +6092,7 @@ public machine test_parameter_indexed_array_field_bound_twins()
 
 public machine test_record_domain_alias_copy_and_mutable_ref_param_bounds()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let player_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10u32, 0u32, 0u32);
@@ -6330,8 +6236,7 @@ public machine test_record_domain_alias_copy_and_mutable_ref_param_bounds()
 
 public machine test_boundary_call_result_ensures_propagation_and_fail_closed_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let at: u32 = typed.pool.args_count;
@@ -6393,8 +6298,7 @@ public machine test_boundary_call_result_ensures_propagation_and_fail_closed_twi
 
 public machine test_float_branch_narrowing_nan_safety_and_dead_join_exclusion_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part A: IEEE-754 float branch narrowing + NaN-safe negative-edge refusal.
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
@@ -6571,8 +6475,7 @@ public machine test_float_branch_narrowing_nan_safety_and_dead_join_exclusion_tw
 
 public machine test_affine_guard_at_call_and_recomputed_index()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -6682,8 +6585,7 @@ public machine test_affine_guard_at_call_and_recomputed_index()
 
 public machine test_constructor_establishes_only_its_own_payload_equality()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let interval: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 6, 0, 0);
@@ -6729,8 +6631,7 @@ public machine test_constructor_establishes_only_its_own_payload_equality()
 
 public machine test_length_bound_tracks_both_fields()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U64, 0, 0);
@@ -6810,8 +6711,7 @@ machine provider_program(
 
 public machine test_boundary_limits_the_reach_of_an_uncalled_implementation()
     satisfies ProviderCeilingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -6847,8 +6747,7 @@ public machine test_boundary_limits_the_reach_of_an_uncalled_implementation()
 
 public machine test_provider_crash_ceiling_refuses_excess_abort_and_admits_matching_requirement()
     satisfies ProviderCeilingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -6882,8 +6781,7 @@ public machine test_provider_crash_ceiling_refuses_excess_abort_and_admits_match
 
 public machine test_shared_result_lifetime_binder_refuses_unrelated_input_and_admits_bound_or_static()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -6945,8 +6843,7 @@ public machine test_shared_result_lifetime_binder_refuses_unrelated_input_and_ad
 
 public machine test_case_type_equations_prune_infeasible_arms_and_refuse_mismatched_join()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let owner: u32 = 20u32;
@@ -7023,8 +6920,7 @@ public machine test_case_type_equations_prune_infeasible_arms_and_refuse_mismatc
 
 public machine test_selected_boundary_provider_edge_refuses_unranked_cycle_and_admits_acyclic()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let boundary_req: u32 = 30u32;
@@ -7129,8 +7025,7 @@ public machine test_selected_boundary_provider_edge_refuses_unranked_cycle_and_a
 
 public machine test_sparse_definitions_across_shrinking_and_growing_machines()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     mutable program: |lpir|::LoweredProgram;
@@ -7199,8 +7094,7 @@ public machine test_sparse_definitions_across_shrinking_and_growing_machines()
 
 public machine test_param_comparison_strict_upper_bound_proves_exact_increment_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -7262,8 +7156,7 @@ public machine test_param_comparison_strict_upper_bound_proves_exact_increment_t
 
 public machine test_composite_record_and_case_layout_query_geometry_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     // Data symbols: 1 = Inner { a: u64, b: u64 }, 2 = Outer { inner: Inner, tag: u64 },
@@ -7345,8 +7238,7 @@ public machine test_composite_record_and_case_layout_query_geometry_twins()
 
 public machine test_policy_integer_cast_and_wrapping_mul_interval_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let ty_wrap_i64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I64, 77u32, 0u32);
@@ -7419,8 +7311,7 @@ public machine test_policy_integer_cast_and_wrapping_mul_interval_twins()
 
 public machine test_block_param_slice_collection_length_join_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let slice_i64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_I64, 0u32, 0u32);
@@ -7492,8 +7383,7 @@ public machine test_block_param_slice_collection_length_join_twins()
 
 public machine test_ensures_comparison_transitivity_and_domain_element_bounds_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let arr_u16_4: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U16, |tside|::FixedArrayLength::Literal { value: 4u64 });
@@ -7641,8 +7531,7 @@ public machine test_ensures_comparison_transitivity_and_domain_element_bounds_tw
 
 public machine test_ensures_field_bounds_result_and_mutable_param_twins()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let receipt_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 30u32, 0u32, 0u32);
@@ -7731,8 +7620,7 @@ public machine test_ensures_field_bounds_result_and_mutable_param_twins()
 
 public machine test_affine_offset_length_guard_discharges_windowed_reads_and_writes()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_case(false, 0u64, 0u64, true);
     check_case(false, 3u64, 0u64, true);
     check_case(true, 3u64, 0u64, true);
@@ -7747,8 +7635,7 @@ public machine test_affine_offset_length_guard_discharges_windowed_reads_and_wri
         add_policy: u64,
         expect_admitted: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -7831,8 +7718,7 @@ public machine test_affine_offset_length_guard_discharges_windowed_reads_and_wri
 
 public machine test_difference_form_branch_bounds_and_peer_slice_windows()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `pos <= buf.length` then `buf.length - pos >= 4` (and `false` edge of `< 4`):
     //    proves `pos + 3` fits in u64 and `buf[pos + 3]` is in bounds; `buf[pos + 4]` fails closed.
     check_diff_guard(false, 3u64, true);
@@ -7855,8 +7741,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
         stride_offset: u64,
         expect_admitted: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -7931,8 +7816,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
     machine check_branch_sum_window(
         with_guard: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -8004,8 +7888,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
     machine check_peer_length_window(
         with_equal_lengths: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -8083,8 +7966,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
 
 public machine test_temporary_window_loan_retirement_and_refusal()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Positive: two sequential mutable slice calls on @mutable buf[..] followed by local element write.
     run_sequential_window_calls(false);
     // 2. Negative twin: storing @mutable buf[..] into a local before calling refuses subsequent write to buf.
@@ -8097,8 +7979,7 @@ public machine test_temporary_window_loan_retirement_and_refusal()
     machine run_sequential_window_calls(
         bind_window_to_local: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 4u64 });
@@ -8180,8 +8061,7 @@ public machine test_temporary_window_loan_retirement_and_refusal()
     machine run_window_beside_sibling(
         value_storage_sibling: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 4u64 });
@@ -8257,8 +8137,7 @@ public machine test_temporary_window_loan_retirement_and_refusal()
 
 public machine test_guarded_field_read_and_peer_slice_length_bounds()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Positive: cursor.offset < encoded.length guards let p = cursor.offset; encoded[p].
     run_guarded_field_read(false);
     // 2. Negative twin: mutating cursor.offset before reading invalidates the branch guard.
@@ -8271,8 +8150,7 @@ public machine test_guarded_field_read_and_peer_slice_length_bounds()
     machine run_guarded_field_read(
         overwrite_before_read: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -8349,8 +8227,7 @@ public machine test_guarded_field_read_and_peer_slice_length_bounds()
     machine run_peer_slice_read(
         with_equal_lengths: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -8421,8 +8298,7 @@ public machine test_guarded_field_read_and_peer_slice_length_bounds()
 
 public machine test_symbolic_subslice_window_length_relations()
     satisfies CheckLoweredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Positive: codec_bytes::write_bytes shape — copy_loop(@mutable out[pos..pos + src.length], src)
     //    satisfies `requires dst.length == src.length`.
     run_range_window_eq(0u8);
@@ -8438,8 +8314,7 @@ public machine test_symbolic_subslice_window_length_relations()
     machine run_range_window_eq(
         mode: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
@@ -8557,8 +8432,7 @@ public machine test_symbolic_subslice_window_length_relations()
     machine run_prefix_window_eq(
         matching_length: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
         let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);

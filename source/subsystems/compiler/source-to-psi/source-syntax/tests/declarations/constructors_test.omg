@@ -16,8 +16,7 @@ public trait ConstructorTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine check(
 
 public machine test_nested_constructor_fields_and_spans()
     satisfies ConstructorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() { a = T::C { x: 1, y: U { n: 2, .. }, z: 3 }; T {} }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -70,8 +68,7 @@ public machine test_nested_constructor_fields_and_spans()
 
 public machine test_constructor_paths_share_qualified_spelling()
     satisfies ConstructorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() { |dep|::settings::Value {} }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -107,8 +104,7 @@ public machine test_constructor_paths_share_qualified_spelling()
 
 public machine test_constructor_qualifiers_operators_and_members()
     satisfies ConstructorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() { T { | lib | :: Foo::x: b.c, Foo::n: 1 + 2 }.x }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -126,8 +122,7 @@ public machine test_constructor_qualifiers_operators_and_members()
 
 public machine test_constructor_refusal_rewinds_nested_fields()
     satisfies ConstructorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { T { a: U { x: 1 }, .., y: 2 } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.field_count == 0);
@@ -142,8 +137,7 @@ public machine test_constructor_refusal_rewinds_nested_fields()
 
 public machine test_arrays_and_constructors_use_independent_pending_lists()
     satisfies ConstructorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() { T { a: [U { x: 1 }, U { x: 2 }], b: 3 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -160,8 +154,7 @@ public machine test_arrays_and_constructors_use_independent_pending_lists()
 
 public machine test_nested_constructor_near_the_end_of_the_field_table()
     satisfies ConstructorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine first() {}", @mutable file) in |syntax|::ParseResult::Complete);
     let source: @[u8] = "T::C { x: 1, y: U { n: 2 }, z: 3 }; }";
@@ -192,8 +185,7 @@ public machine test_nested_constructor_near_the_end_of_the_field_table()
 // expressions/constructors.rs::an_applied_constructor_keeps_the_arguments_on_each_named_owner
 public machine test_applied_constructor_keeps_each_owner()
     satisfies ConstructorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "const V: T = Envelope::<u32>::Body::<bool>::Value { value: true };";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -240,8 +232,7 @@ machine segment(
     handle: |spans|::PageHandle,
     start: u64
 ) -> |values|::StaticSymbolApplication
-    crashes? Trap
-{
+    crashes? Trap {
     let index: u64 = handle.arena_index as u64;
     transition handle.generation == 1 && index > 0 && index <= (table.static_count as u64) && index <= table.static_arguments.length {
         false -> {

@@ -52,8 +52,7 @@ machine count_distinct_u64_step(
 ) -> u64
     requires idx <= rows.length
     requires acc <= idx
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx == rows.length {
         true -> acc,
         false -> {
@@ -75,8 +74,7 @@ machine u64_non_decreasing_step(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition rows.length <= 1u64 {
         true -> true,
         false -> {
@@ -100,8 +98,7 @@ machine scan_sorted_alts_step(
 ) -> u64
     requires idx <= values.length
     requires distinct <= idx
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx == values.length {
         true -> distinct,
         false -> {
@@ -240,8 +237,7 @@ machine combine_conjunction_step(
 ) -> CombinedGoalResult
     requires idx <= parts.length
     requires atoms <= idx
-    terminates by parts.length - idx
-{
+    terminates by parts.length - idx {
     transition idx == parts.length {
         true -> {
             transition atoms == 0u64 {

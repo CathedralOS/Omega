@@ -63,8 +63,7 @@ public data PayloadQueryDecision [copy] {
 public machine call_argument_consumes_carrier(
     spec: CallArgumentConsumeSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     spec.argument_access == ACCESS_OWNED && spec.parameter_access == ACCESS_OWNED && (spec.parameter_multiplicity != MULTIPLICITY_UNRESTRICTED
         || spec.parameter_contains_reference)
 }
@@ -78,8 +77,7 @@ machine collect_consumed_call_arguments_loop(
     requires argument_index <= specs.length && consumed_count <= consumed_indices.length
     ensures result <= consumed_indices.length
     reaches none
-    terminates by specs.length - argument_index
-{
+    terminates by specs.length - argument_index {
     match argument_index < specs.length {
         true -> {
             match call_argument_consumes_carrier(specs[argument_index]) {
@@ -105,8 +103,7 @@ public machine consume_call_arguments(
     consumed_indices: @mutable [u64]
 ) -> CallConsumptionOutcome
     ensures result.consumed_count <= consumed_indices.length
-    reaches none
-{
+    reaches none {
     match specs.length == parameter_count {
         true -> {
             let consumed_count: u64 = collect_consumed_call_arguments_loop(specs, 0u64, consumed_indices, 0u64);
@@ -131,8 +128,7 @@ public machine classify_storage_use_flow(
     value_is_root: bool,
     source_is_root_owned: bool
 ) -> StorageUseFlowDecision
-    reaches none
-{
+    reaches none {
     let exposes_projection: bool = operation_kind != OP_STORAGE_ADDRESS && has_selected_location;
     let value_only: bool = (operation_kind == OP_STORE_STRUCTURAL_FIELD && destination_is_root && !value_is_root) || (operation_kind == OP_MOVE_STRUCTURAL_VALUE
         && source_is_root_owned) || operation_kind == OP_PRIMITIVE_SCALAR_READ;
@@ -151,8 +147,7 @@ machine tail_contains_non_inline_loop(
 ) -> bool
     requires step_index <= inline_steps.length
     reaches none
-    terminates by inline_steps.length - step_index
-{
+    terminates by inline_steps.length - step_index {
     match step_index < inline_steps.length {
         true -> {
             match !inline_steps[step_index] {
@@ -175,8 +170,7 @@ public machine classify_payload_query_shape(
     selected_is_element_view: bool,
     selected_is_byte_sequence_descriptor: bool
 ) -> PayloadQueryDecision
-    reaches none
-{
+    reaches none {
     match has_runtime_index && runtime_prefix_is_fixed_array {
         true -> {
             let escapes_array: bool = match !has_inline_steps || first_runtime_index > inline_steps.length {
@@ -219,8 +213,7 @@ public machine classify_call_argument_invalidation(
     argument_access: u8,
     shared_mutation_kind: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match shared_mutation_kind == SHARED_MUTATION_UNBOUNDED {
         true -> INVALIDATION_OPAQUE,
         _ -> {

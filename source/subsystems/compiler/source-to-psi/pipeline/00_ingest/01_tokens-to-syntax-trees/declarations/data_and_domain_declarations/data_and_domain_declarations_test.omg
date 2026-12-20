@@ -17,8 +17,7 @@ public trait Stage01DataAndDomainDeclarationsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_true(
 
 public machine test_data_member_introducer_classification()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|data_identity_and_members|::classify_data_member_introducer(
         |data_identity_and_members|::MEMBER_WORD_PUBLIC,
         |data_identity_and_members|::MEMBER_NEXT_DATA,
@@ -88,8 +86,7 @@ public machine test_data_member_introducer_classification()
 
 public machine test_data_identity_mode_validation()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |trees|::SyntaxTreeTables;
     let field: |data_identity_and_members|::Scope = |data_identity_and_members|::Scope { fields: true, .. };
     let plain: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, field, |numbers|::OptU64 { .. }, false, 0);
@@ -111,8 +108,7 @@ public machine test_data_identity_mode_validation()
 
 public machine test_domain_fact_boundaries()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name: [u8; 2] = [|tokens|::KIND_COMMENT_BLOCK, |tokens|::KIND_IDENTIFIER];
     let declaration: [u8; 1] = [|tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC)];
     let body: [u8; 1] = [|delimiters|::LEFT_BRACE];
@@ -136,8 +132,7 @@ public machine test_domain_fact_boundaries()
 
 public machine test_domain_access_policy()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name: [u8; 1] = [|tokens|::KIND_IDENTIFIER];
     let declaration: [u8; 1] = [|tokens|::compact_encode_keyword(|keywords|::KW_MACHINE)];
     let semicolon: [u8; 1] = [|tokens|::compact_encode_punctuation(|punctuation|::PUNCT_SEMICOLON)];
@@ -155,8 +150,7 @@ public machine test_domain_access_policy()
 
 public machine test_capability_contract_and_state_boundaries()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let identifier: u8 = |tokens|::KIND_IDENTIFIER;
     let name: [u8; 2] = [|tokens|::KIND_WHITESPACE, identifier];
     let member: [u8; 1] = [|tokens|::compact_encode_keyword(|keywords|::KW_STATE)];
@@ -185,8 +179,7 @@ public machine test_capability_contract_and_state_boundaries()
 
 public machine test_import_packed_contracts()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let relative: @[u8] = "language/core/hardware/assembly_packed_integer.omg";
     assert_true(|imports|::is_packed_contract_import_path("omega", relative));
     assert_true(|imports|::is_packed_contract_import_path("", "omega/language/core/hardware/assembly_packed_integer.omg"));
@@ -202,8 +195,7 @@ public machine test_import_packed_contracts()
 
 public machine test_file_aliases_follow_spelling_then_source_order()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "use z.omg; use other.omg as z;\nuse a.omg; use ab.omg; use last.omg as a; use a.omg;";
     let starts: [u64; 6] = [4, 28, 35, 46, 70, 77];
     let lengths: [u64; 6] = [1, 1, 1, 2, 1, 1];
@@ -216,8 +208,7 @@ public machine test_file_aliases_follow_spelling_then_source_order()
 
 public machine test_file_aliases_use_the_entire_file_slice()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "abcdefghijkla";
     let starts: [u64; 13] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     let lengths: [u64; 13] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
@@ -230,8 +221,7 @@ public machine test_file_aliases_use_the_entire_file_slice()
 
 public machine test_wired_all_data_and_domain_declarations_entrypoints()
     satisfies Stage01DataAndDomainDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // data_identity_and_members through facade
     assert_true(|ep|::classify_data_member_introducer(|data_identity_and_members|::MEMBER_WORD_DATA, |data_identity_and_members|::MEMBER_NEXT_NAME, true) == |data_identity_and_members|::MEMBER_ACTION_NESTED_DATA);
     assert_true(|ep|::classify_data_member_introducer(|data_identity_and_members|::MEMBER_WORD_PUBLIC, |data_identity_and_members|::MEMBER_NEXT_DATA, false) == |data_identity_and_members|::MEMBER_ACTION_REFUSE_PUBLIC_NESTED_DATA);

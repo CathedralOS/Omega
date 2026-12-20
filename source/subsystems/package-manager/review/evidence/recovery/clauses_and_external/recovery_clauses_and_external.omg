@@ -82,8 +82,7 @@ public machine cursor_new(
 ) -> ByteCursor
     requires len <= MAX_INPUT
     ensures result.len <= MAX_INPUT
-    ensures result.pos <= result.len
-{
+    ensures result.pos <= result.len {
     ByteCursor { bytes: bytes, len: len, pos: 0u64 }
 }
 
@@ -112,8 +111,7 @@ machine read_u8_slice(
     out: @mutable u8
 ) -> u8
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     transition $pos >= bytes.length {
         true -> REC_UNEXPECTED_END,
         false -> {
@@ -131,8 +129,7 @@ machine read_bool_slice(
     out: @mutable bool
 ) -> u8
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     mutable raw: u8 = 0u8;
     let st: u8 = read_u8_slice(bytes, pos, @mutable raw);
     match st != REC_OK {
@@ -158,8 +155,7 @@ machine read_u64_le_slice(
     out: @mutable u64
 ) -> u8
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     transition bytes.length < 8u64 || $pos > bytes.length - 8u64 {
         true -> REC_UNEXPECTED_END,
         false -> {
@@ -179,8 +175,7 @@ public machine decode_primitive_type_slice(
     pos: @mutable u64
 ) -> PrimitiveDecodeResult
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     let err_zero: PrimitiveDecodeResult = PrimitiveDecodeResult {
         status: REC_INVALID_TAG,
         tag: 0u8,
@@ -271,8 +266,7 @@ public machine decode_primitive_type(
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
-{
+    ensures c.pos <= c.len {
     let len: u64 = c.len;
     mutable pos: u64 = c.pos;
     let res: PrimitiveDecodeResult = decode_primitive_type_slice(@c.bytes[0u64..len], @mutable pos);
@@ -286,8 +280,7 @@ public machine decode_integer_binary_tag_slice(
     pos: @mutable u64
 ) -> TagDecodeResult
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
@@ -307,8 +300,7 @@ public machine decode_integer_binary_tag(
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
-{
+    ensures c.pos <= c.len {
     let len: u64 = c.len;
     mutable pos: u64 = c.pos;
     let res: TagDecodeResult = decode_integer_binary_tag_slice(@c.bytes[0u64..len], @mutable pos);
@@ -322,8 +314,7 @@ public machine decode_external_binding_tag_slice(
     pos: @mutable u64
 ) -> TagDecodeResult
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
@@ -346,8 +337,7 @@ public machine decode_external_binding_tag(
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
-{
+    ensures c.pos <= c.len {
     let len: u64 = c.len;
     mutable pos: u64 = c.pos;
     let res: TagDecodeResult = decode_external_binding_tag_slice(@c.bytes[0u64..len], @mutable pos);
@@ -361,8 +351,7 @@ public machine decode_foreign_locator_tag_slice(
     pos: @mutable u64
 ) -> TagDecodeResult
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
@@ -382,8 +371,7 @@ public machine decode_foreign_locator_tag(
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
-{
+    ensures c.pos <= c.len {
     let len: u64 = c.len;
     mutable pos: u64 = c.pos;
     let res: TagDecodeResult = decode_foreign_locator_tag_slice(@c.bytes[0u64..len], @mutable pos);
@@ -431,8 +419,7 @@ public machine decode_contract_fact_tag_slice(
     pos: @mutable u64
 ) -> TagDecodeResult
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
@@ -456,8 +443,7 @@ public machine decode_contract_fact_tag(
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
-{
+    ensures c.pos <= c.len {
     let len: u64 = c.len;
     mutable pos: u64 = c.pos;
     let res: TagDecodeResult = decode_contract_fact_tag_slice(@c.bytes[0u64..len], @mutable pos);
@@ -471,8 +457,7 @@ public machine decode_binder_argument_tags_slice(
     pos: @mutable u64
 ) -> BinderArgResult
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     mutable kind: u8 = 0u8;
     let s1: u8 = read_u8_slice(bytes, pos, @mutable kind);
     match s1 != REC_OK {
@@ -507,8 +492,7 @@ public machine decode_binder_argument_tags(
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
-{
+    ensures c.pos <= c.len {
     let len: u64 = c.len;
     mutable pos: u64 = c.pos;
     let res: BinderArgResult = decode_binder_argument_tags_slice(@c.bytes[0u64..len], @mutable pos);
@@ -522,8 +506,7 @@ public machine decode_proposition_body_tag_slice(
     pos: @mutable u64
 ) -> TagDecodeResult
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
@@ -545,8 +528,7 @@ public machine decode_proposition_body_tag(
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
-{
+    ensures c.pos <= c.len {
     let len: u64 = c.len;
     mutable pos: u64 = c.pos;
     let res: TagDecodeResult = decode_proposition_body_tag_slice(@c.bytes[0u64..len], @mutable pos);
@@ -559,8 +541,7 @@ public machine decode_operator_spelling_tag_slice(
     pos: @mutable u64
 ) -> TagDecodeResult
     requires $pos <= bytes.length
-    ensures $pos <= bytes.length
-{
+    ensures $pos <= bytes.length {
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
@@ -579,8 +560,7 @@ public machine decode_operator_spelling_tag(
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
-{
+    ensures c.pos <= c.len {
     let len: u64 = c.len;
     mutable pos: u64 = c.pos;
     let res: TagDecodeResult = decode_operator_spelling_tag_slice(@c.bytes[0u64..len], @mutable pos);

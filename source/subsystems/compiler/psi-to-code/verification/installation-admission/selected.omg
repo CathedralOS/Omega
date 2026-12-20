@@ -57,8 +57,7 @@ public data BlockTerminationCheckRecord [copy] {
 public machine bit_for_block(
     block_idx: u64
 ) -> u64
-    requires block_idx < 64u64
-{
+    requires block_idx < 64u64 {
     1u64 << block_idx
 }
 
@@ -70,8 +69,7 @@ machine verify_blocks_and_succs_inner_iter(
     count: u64
 ) -> bool
     requires start <= succs.length && len <= succs.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     transition (off >= len) {
         true -> true,
         false -> {
@@ -92,8 +90,7 @@ machine verify_blocks_iter(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition (idx >= blocks.length) {
         true -> SEL_OK,
         false -> {
@@ -133,8 +130,7 @@ machine expand_reachable_succs_iter(
     mask: u64
 ) -> u64
     requires start <= succs.length && len <= succs.length - start && off <= len && count <= 64u64
-    terminates by len - off
-{
+    terminates by len - off {
     transition (off >= len) {
         true -> mask,
         false -> {
@@ -162,8 +158,7 @@ machine reach_pass_iter(
     blocks.length <= 64u64 && idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition (idx >= blocks.length) {
         true -> mask,
         false -> {
@@ -200,8 +195,7 @@ machine compute_reachable_iter(
 ) -> u64
     requires
     blocks.length <= 64u64 && round <= 64u64
-    terminates by 64u64 - round
-{
+    terminates by 64u64 - round {
     transition (round >= 64u64) {
         true -> mask,
         false -> {
@@ -222,8 +216,7 @@ machine init_doms_iter(
     idx: u64
 )
     requires count <= 64u64 && count <= doms.length && entry < count && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -245,8 +238,7 @@ machine block_has_succ_iter(
     off: u64
 ) -> bool
     requires start <= succs.length && len <= succs.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     transition (off >= len) {
         true -> false,
         false -> {
@@ -272,8 +264,7 @@ machine intersect_preds_iter(
     blocks.length <= doms.length && pred_idx <=
     blocks.length
     terminates by
-    blocks.length - pred_idx
-{
+    blocks.length - pred_idx {
     transition (pred_idx >= blocks.length) {
         true -> acc,
         false -> {
@@ -322,8 +313,7 @@ machine dom_pass_iter(
     blocks.length <= doms.length && idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition (idx >= blocks.length) {
         true -> changed,
         false -> {
@@ -353,8 +343,7 @@ machine dom_fixpoint_iter(
     requires
     blocks.length <= 64u64 &&
     blocks.length <= doms.length && round <= 64u64
-    terminates by 64u64 - round
-{
+    terminates by 64u64 - round {
     transition (round >= 64u64) {
         true -> false,
         false -> {
@@ -433,8 +422,7 @@ machine has_dup_owner_inner_iter(
     idx: u64
 ) -> bool
     requires idx <= owners.length
-    terminates by owners.length - idx
-{
+    terminates by owners.length - idx {
     transition (idx >= owners.length) {
         true -> false,
         false -> {
@@ -451,8 +439,7 @@ machine has_dup_owner_iter(
     idx: u64
 ) -> bool
     requires idx <= owners.length
-    terminates by owners.length - idx
-{
+    terminates by owners.length - idx {
     transition (idx >= owners.length) {
         true -> false,
         false -> {
@@ -472,8 +459,7 @@ machine find_owner_bsearch(
     span: u64
 ) -> u64
     requires low <= owners.length && span <= owners.length - low
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> 18446744073709551615u64,
         false -> {
@@ -505,8 +491,7 @@ machine find_owner_iter(
     idx: u64
 ) -> u64
     requires idx <= owners.length
-    terminates by owners.length - idx
-{
+    terminates by owners.length - idx {
     transition (idx >= owners.length) {
         true -> 18446744073709551615u64,
         false -> {
@@ -524,8 +509,7 @@ machine clear_bools_iter(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {},
         false -> {
@@ -544,8 +528,7 @@ machine correlate_phys_iter(
     matched_count: u64
 ) -> u32
     requires selected.length <= seen.length && idx <= physical.length && matched_count <= idx
-    terminates by physical.length - idx
-{
+    terminates by physical.length - idx {
     transition (idx >= physical.length) {
         true -> {
             transition (matched_count != selected.length) {
@@ -586,8 +569,7 @@ machine is_owners_strictly_ascending(
     owner_index: u64
 ) -> bool
     requires owners.length >= 1u64 && owner_index >= 1u64 && owner_index <= owners.length
-    terminates by owners.length - owner_index
-{
+    terminates by owners.length - owner_index {
     transition (owner_index < owners.length) {
         true -> {
             transition (owner_lt(owners[owner_index - 1u64], owners[owner_index])) {
@@ -605,8 +587,7 @@ machine owners_equal_iter(
     owner_index: u64
 ) -> bool
     requires selected.length == physical.length && owner_index <= selected.length
-    terminates by selected.length - owner_index
-{
+    terminates by selected.length - owner_index {
     transition (owner_index < selected.length) {
         true -> {
             transition (owner_eq(selected[owner_index], physical[owner_index])) {
@@ -660,8 +641,7 @@ machine verify_blocks_term_iter(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition (idx >= blocks.length) {
         true -> SEL_OK,
         false -> {

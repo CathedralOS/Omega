@@ -84,8 +84,7 @@ public machine classify_named_requirement_contract_eligibility(
         cursor: u64
     ) -> bool
         requires cursor <= kinds.length
-        terminates by kinds.length - cursor
-    {
+        terminates by kinds.length - cursor {
         transition cursor >= kinds.length {
             true -> true,
             false -> {
@@ -150,8 +149,7 @@ public machine check_finite_callable_family_parameters(
     ) -> u32
         requires machine_index <= machine_parameters.length
         requires family_index <= family_parameters.length
-        terminates by family_parameters.length - family_index
-    {
+        terminates by family_parameters.length - family_index {
         transition family_index >= family_parameters.length {
             true -> FAMILY_CHECK_OK,
             false -> {
@@ -194,8 +192,7 @@ public machine peel_runtime_callee_contract(
         steps: u64
     ) -> CalleeContractPeelOutcome
         requires steps <= nodes.length
-        terminates by nodes.length - steps
-    {
+        terminates by nodes.length - steps {
         transition steps >= nodes.length || (current as u64) >= nodes.length {
             true -> CalleeContractPeelOutcome {
                     status: CALLEE_PEEL_STALE_OR_CYCLIC,
@@ -255,8 +252,7 @@ public machine operator_parameter_modes_equal(
     ) -> bool
         requires earlier.length == later.length
         requires cursor <= earlier.length
-        terminates by earlier.length - cursor
-    {
+        terminates by earlier.length - cursor {
         transition cursor >= earlier.length {
             true -> true,
             false -> {

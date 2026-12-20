@@ -88,8 +88,7 @@ machine index_in_bounds(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit
-{
+    ensures result <= limit {
     match start <= limit {
         true ->
             match offset < limit - start {
@@ -119,8 +118,7 @@ machine any_row_writes_reg_loop(
     row_index: u64
 ) -> bool
     requires row_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         true -> {
             let row: ShiftRegionRow = rows[row_index];
@@ -141,8 +139,7 @@ machine find_last_single_writer_loop(
 ) -> u64
     requires limit <= rows.length && remaining <= limit
     ensures result <= limit
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let idx: u64 = remaining - 1u64;
@@ -163,8 +160,7 @@ machine resolve_external_walk_loop(
     prefix_limit: u64
 ) -> ExternalSourceResult
     requires prefix_limit <= rows.length
-    terminates by prefix_limit
-{
+    terminates by prefix_limit {
     let none_res: ExternalSourceResult = ExternalSourceResult { found: false, source_reg: 0u64 };
     match !is_typed_scalar_single_def(registers, source_reg) {
         true -> none_res,
@@ -267,8 +263,7 @@ machine scan_class_inputs_loop(
     state: InputClassScan
 ) -> InputClassScan
     requires offset <= alen
-    terminates by alen - offset
-{
+    terminates by alen - offset {
     transition offset < alen && state.ok {
         true -> {
             let pos: u64 = index_in_bounds(astart, offset, actions.length);
@@ -366,8 +361,7 @@ machine find_input_class_loop(
     state: InputClassScan
 ) -> InputClassScan
     requires class_count <= classes.length && class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count && state.ok {
         true -> {
             let span: ShiftGraphClassSpan = classes[class_index];
@@ -393,8 +387,7 @@ machine clear_shift_reachable_loop(
     idx: u64
 )
     requires count <= reachable.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             reachable[idx] = false;
@@ -411,8 +404,7 @@ machine seed_shift_roots_loop(
     root_index: u64
 ) -> bool
     requires root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     match root_index < roots.length {
         false -> true,
         true -> {
@@ -438,8 +430,7 @@ machine push_class_children_loop(
     offset: u64
 ) -> bool
     requires offset <= alen
-    terminates by alen - offset
-{
+    terminates by alen - offset {
     match offset < alen {
         false -> true,
         true -> {
@@ -501,8 +492,7 @@ machine mark_reachable_dfs_loop(
     steps_left: u64
 ) -> bool
     requires class_count <= classes.length && class_count <= reachable.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     let cur_len: u64 = $stack_len;
     match cur_len == 0u64 {
         true -> true,
@@ -555,8 +545,7 @@ machine scan_class_pair_loop(
     acc: ClassPairCount
 ) -> ClassPairCount
     requires offset <= alen
-    terminates by alen - offset
-{
+    terminates by alen - offset {
     transition offset < alen {
         true -> {
             let pos: u64 = index_in_bounds(astart, offset, actions.length);
@@ -622,8 +611,7 @@ machine verify_pair_classes_loop(
     found_pair: bool
 ) -> u8
     requires class_count <= classes.length && class_count <= reachable.length && class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             let span: ShiftGraphClassSpan = classes[class_index];
@@ -820,8 +808,7 @@ machine find_mask_in_class_loop(
     acc: MaskActionFind
 ) -> MaskActionFind
     requires offset <= alen
-    terminates by alen - offset
-{
+    terminates by alen - offset {
     transition offset < alen {
         true -> {
             let pos: u64 = index_in_bounds(astart, offset, actions.length);
@@ -856,8 +843,7 @@ machine find_mask_action_loop(
     acc: MaskActionFind
 ) -> MaskActionFind
     requires class_count <= classes.length && class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             let span: ShiftGraphClassSpan = classes[class_index];
@@ -986,8 +972,7 @@ machine find_block_containing_row_loop(
 ) -> u64
     requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64 && blk_index <= block_count
     ensures result <= block_count
-    terminates by block_count - blk_index
-{
+    terminates by block_count - blk_index {
     transition blk_index < block_count {
         true ->
             match row_pos >= block_starts[blk_index] && row_pos < block_starts[blk_index + 1u64] {
@@ -1016,8 +1001,7 @@ machine call_literal_walk_loop(
     requires block_count <=
     blocks.length && block_starts.length > 0u64 && block_count <= block_starts.length - 1u64
     requires block_count <= seen.length && block_count <= dfs_stack.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     let none_res: CallLiteralResult = CallLiteralResult { found: false, literal_value: 0u64, crossed_block: false };
     transition steps_left > 0u64 {
         true ->

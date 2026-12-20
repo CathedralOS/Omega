@@ -120,8 +120,7 @@ public machine record_view_validate(
     ) -> SchemaValidationResult
         requires descriptor_index <= descriptor_table.length
         requires copied_field_count <= descriptor_index
-        terminates by descriptor_table.length - descriptor_index
-    {
+        terminates by descriptor_table.length - descriptor_index {
         transition descriptor_index < descriptor_table.length {
             true -> {
                 let entry: FieldViewDescriptor = descriptor_table[descriptor_index];
@@ -175,8 +174,7 @@ public machine record_view_count_by_kind(
     ) -> u64
         requires descriptor_index <= descriptor_table.length
         requires matched_count <= descriptor_index
-        terminates by descriptor_table.length - descriptor_index
-    {
+        terminates by descriptor_table.length - descriptor_index {
         transition descriptor_index < descriptor_table.length {
             true -> {
                 let next_count: u64 = match descriptor_table[descriptor_index].accessor_kind == expected_kind {
@@ -208,8 +206,7 @@ machine span_matches_bytes(
     ) -> bool
         requires byte_index <= target_bytes.length
         requires base_offset <= source_bytes.length && target_bytes.length <= source_bytes.length - base_offset
-        terminates by target_bytes.length - byte_index
-    {
+        terminates by target_bytes.length - byte_index {
         transition byte_index < target_bytes.length {
             true ->
                 match source_bytes[base_offset + byte_index] == target_bytes[byte_index] {
@@ -235,8 +232,7 @@ public machine record_view_find_field(
         descriptor_index: u64
     ) -> FieldLookupResult
         requires descriptor_index <= descriptor_table.length
-        terminates by descriptor_table.length - descriptor_index
-    {
+        terminates by descriptor_table.length - descriptor_index {
         transition descriptor_index < descriptor_table.length {
             true -> {
                 let entry: FieldViewDescriptor = descriptor_table[descriptor_index];
@@ -376,8 +372,7 @@ public machine view_copy_slice(
         requires byte_index <= byte_count
         requires base_offset <= source_bytes.length && byte_count <= source_bytes.length - base_offset
         requires byte_count <= target_bytes.length
-        terminates by byte_count - byte_index
-    {
+        terminates by byte_count - byte_index {
         transition byte_index < byte_count {
             true -> {
                 target_bytes[byte_index] = source_bytes[base_offset + byte_index];
@@ -385,6 +380,7 @@ public machine view_copy_slice(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }

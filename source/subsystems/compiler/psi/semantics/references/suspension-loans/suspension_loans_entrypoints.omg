@@ -6,8 +6,7 @@ public machine finalize_surviving_entries(
     len: u64
 ) -> u64
     requires len <= entries.length
-    ensures result <= len
-{
+    ensures result <= len {
     |si|::finalize_surviving_entries(entries, len)
 }
 

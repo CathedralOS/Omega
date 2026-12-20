@@ -71,8 +71,7 @@ public machine project_owned_entry(
     workspace: @mutable |candidates|::Workspace,
     surface: @mutable LocalSurface
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     clear(surface);
     let selected: |candidates|::Selection = |candidates|::select_owned_entry(profile, schema, input, files, generation, workspace);
     let index: u64 = workspace.file_index;
@@ -192,8 +191,7 @@ machine collect(
     ordinal: u32
 ) -> bool
     requires ordinal <= parents.count
-    terminates by parents.count - ordinal
-{
+    terminates by parents.count - ordinal {
     let first: u64 = parents.start.arena_index as u64;
     let slot: u64 = first + (ordinal as u64);
     transition {
@@ -285,8 +283,7 @@ machine index_scopes(
     generation: u32,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         remaining > surface.scopes.length -> false,
@@ -312,8 +309,7 @@ machine index_requirements(
     index: u32
 ) -> bool
     requires index <= signatures.count
-    terminates by signatures.count - index
-{
+    terminates by signatures.count - index {
     let position: u64 = surface.requirement_count;
     let id: u64 = (signatures.start.arena_index as u64) + (index as u64);
     transition {
@@ -372,8 +368,7 @@ machine type_signatures(
     index: u64
 ) -> bool
     requires index <= surface.requirements.length
-    terminates by surface.requirements.length - index
-{
+    terminates by surface.requirements.length - index {
     transition {
         index == surface.requirement_count -> |typed|::is_ok(@surface.types),
         index >= surface.requirements.length -> false,

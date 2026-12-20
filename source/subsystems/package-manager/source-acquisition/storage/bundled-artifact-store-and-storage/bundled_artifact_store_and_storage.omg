@@ -124,8 +124,7 @@ machine skip_leading_ws_slice(
 ) -> u64
     requires idx <= bytes.length
     ensures result <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition (idx >= bytes.length) {
         true -> idx,
         false -> {
@@ -144,8 +143,7 @@ machine trim_trailing_ws_slice(
 ) -> u64
     requires start <= end && end <= bytes.length
     ensures result >= start && result <= end
-    terminates by end - start
-{
+    terminates by end - start {
     transition (end <= start) {
         true -> end,
         false -> {
@@ -165,8 +163,7 @@ machine parse_decimal_slice_loop(
     acc: u64
 ) -> u64
     requires idx <= end && end <= bytes.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx >= end) {
         true -> acc,
         false -> {
@@ -237,8 +234,7 @@ machine format_hex_slice_loop(
     requires digest.length <= 9223372036854775807u64
     requires idx <= digest.length
     requires out.length >= digest.length * 2u64
-    terminates by digest.length - idx
-{
+    terminates by digest.length - idx {
     transition (idx >= digest.length) {
         true -> {},
         false -> {
@@ -456,8 +452,7 @@ machine clear_evicted_flags(
     entry_cursor: u64
 )
     requires entry_count <= evicted_flags.length && entry_cursor <= entry_count
-    terminates by entry_count - entry_cursor
-{
+    terminates by entry_count - entry_cursor {
     transition (entry_cursor < entry_count) {
         false -> {},
         true -> {
@@ -480,8 +475,7 @@ machine collect_candidates_slice_loop(
     requires entry_cursor <= entry_count
     requires cand_len <= entry_cursor
     ensures result.cand_len <= entry_count
-    terminates by entry_count - entry_cursor
-{
+    terminates by entry_count - entry_cursor {
     transition (entry_cursor >= entry_count) {
         true -> CollectSummary { cand_len: cand_len, total_bytes: total_bytes },
         false -> {
@@ -516,8 +510,7 @@ machine sift_down_candidate(
 )
     requires heap_size <= candidates.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -554,8 +547,7 @@ machine build_candidate_heap(
 )
     requires heap_size <= candidates.length
     requires next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root == 0u64 {
         true -> {},
         false -> {
@@ -571,8 +563,7 @@ machine extract_candidate_heap(
     heap_size: u64
 )
     requires heap_size <= candidates.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -590,8 +581,7 @@ machine sort_candidates_heapsort(
     candidates: @mutable [LruCandidate],
     cand_len: u64
 )
-    requires cand_len <= candidates.length
-{
+    requires cand_len <= candidates.length {
     transition (cand_len <= 1u64) {
         true -> {},
         false -> {
@@ -617,8 +607,7 @@ machine evict_candidates_slice_loop(
     requires cand_cursor <= cand_len
     requires entry_count <= evicted_flags_out.length
     requires evicted_count <= cand_cursor
-    terminates by cand_len - cand_cursor
-{
+    terminates by cand_len - cand_cursor {
     transition (cand_cursor >= cand_len || remaining_bytes <= target_bytes) {
         true ->
             LruEvictionPlan {

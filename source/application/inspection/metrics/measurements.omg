@@ -111,8 +111,7 @@ machine fail_cmp(
     err: MeasurementErrorKind,
     line_no: u64
 ) -> MeasurementCompareResult
-    ensures result.written == 0u64
-{
+    ensures result.written == 0u64 {
     MeasurementCompareResult {
         ok: false,
         error: err,
@@ -149,8 +148,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     match idx < a.length {
         false -> true,
         true ->
@@ -189,8 +187,7 @@ machine find_byte_loop(
     requires idx <= buf.length
     ensures result >= idx
     ensures result <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> buf.length,
         true ->
@@ -209,8 +206,7 @@ machine next_line(
     ensures result.line_start <= result.line_end
     ensures result.line_end <= text.length
     ensures result.next_offset <= text.length
-    ensures !result.has_line || result.next_offset > offset
-{
+    ensures !result.has_line || result.next_offset > offset {
     match offset < text.length {
         false -> LineCursor {
                 has_line: false,
@@ -247,8 +243,7 @@ machine next_tab_field(
     requires offset <= line.length
     ensures result.field_start <= result.field_end
     ensures result.field_end <= line.length
-    ensures result.next_offset <= line.length
-{
+    ensures result.next_offset <= line.length {
     match offset < line.length {
         true -> {
             let tab: u64 = find_byte_loop(line, 9u8, offset);
@@ -285,8 +280,7 @@ machine field_had_tab(
     line: @[u8],
     fc: FieldCursor
 ) -> bool
-    requires fc.field_end <= line.length
-{
+    requires fc.field_end <= line.length {
     fc.field_end < line.length && line[fc.field_end] == 9u8
 }
 
@@ -295,8 +289,7 @@ machine any_control_loop(
     idx: u64
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> false,
         true ->
@@ -312,8 +305,7 @@ machine all_whitespace_loop(
     idx: u64
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> true,
         true ->
@@ -330,8 +322,7 @@ machine check_hex_digest_loop(
     all_zero: bool
 ) -> u64
     requires idx <= digest.length
-    terminates by digest.length - idx
-{
+    terminates by digest.length - idx {
     // Returns: 0 = valid non-zero, 1 = invalid hex, 2 = all zero.
     match idx < digest.length {
         false ->
@@ -471,8 +462,7 @@ machine parse_u64_loop(
     acc: u64
 ) -> ParsedU64
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> ParsedU64 { ok: true, value: acc },
         true -> {
@@ -522,8 +512,7 @@ machine parse_decimal_scaled_loop(
     requires idx <= bytes.length
     requires int_part <= 1000000000000u64
     requires frac_part < DECIMAL_SCALE
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false ->
             match seen_digit {
@@ -601,8 +590,7 @@ machine parse_10_values_loop(
     requires out_values.length >= 10u64
     requires slot <= 10u64
     ensures result.next_offset <= line.length
-    terminates by 10u64 - slot
-{
+    terminates by 10u64 - slot {
     match slot < 10u64 {
         false -> FieldCursor {
                 has_field: !had_tab && offset == line.length,
@@ -645,8 +633,7 @@ machine any_zero_10_loop(
 ) -> bool
     requires values.length >= 10u64
     requires idx <= 10u64
-    terminates by 10u64 - idx
-{
+    terminates by 10u64 - idx {
     match idx < 10u64 {
         false -> false,
         true ->
@@ -664,8 +651,7 @@ machine ratio_to_percent_hundredths(
 ) -> PercentResult
     requires den > 0u128
     requires num <= 100000000000000000000000000000000u128
-    requires den <= 100000000000000000000000000000000u128
-{
+    requires den <= 100000000000000000000000000000000u128 {
     let negative: bool = num < den;
     let delta: u128 = match negative {
         true -> den - num,
@@ -693,8 +679,7 @@ machine copy_bytes_loop(
 )
     requires out.length == src.length
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx < src.length {
         false -> {},
         true -> {
@@ -710,8 +695,7 @@ machine append_bytes_raw(
     src: @[u8]
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match src.length <= out.length - pos {
         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
         true -> {
@@ -727,8 +711,7 @@ machine append_byte_raw(
     byte: u8
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match pos < out.length {
         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
         true -> {
@@ -744,8 +727,7 @@ machine then_bytes(
     src: @[u8]
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> append_bytes_raw(out, prev.written, src)
@@ -758,8 +740,7 @@ machine then_byte(
     byte: u8
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> append_byte_raw(out, prev.written, byte)
@@ -772,8 +753,7 @@ machine then_u64(
     value: u64
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
         true -> |sum|::append_u64_dec(out, prev.written, value)
@@ -786,8 +766,7 @@ machine then_signed_percent_2dp(
     pct: PercentResult
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let sign_byte: u8 = match pct.negative {
         true -> 45u8,
         false -> 43u8
@@ -813,8 +792,7 @@ machine seen_case_duplicate_loop(
 ) -> bool
     requires seen_count <= seen.length
     requires idx <= seen_count
-    terminates by seen_count - idx
-{
+    terminates by seen_count - idx {
     match idx < seen_count {
         false -> false,
         true -> {
@@ -832,8 +810,7 @@ machine ratio_at_least_105(
     den: u128
 ) -> bool
     requires num <= 100000000000000000000000000000000u128
-    requires den <= 100000000000000000000000000000000u128
-{
+    requires den <= 100000000000000000000000000000000u128 {
     num * 20u128 >= den * 21u128
 }
 
@@ -842,8 +819,7 @@ machine ratio_at_most_95(
     den: u128
 ) -> bool
     requires num <= 100000000000000000000000000000000u128
-    requires den <= 100000000000000000000000000000000u128
-{
+    requires den <= 100000000000000000000000000000000u128 {
     num * 20u128 <= den * 19u128
 }
 
@@ -852,8 +828,7 @@ machine mul_bounded_u128(
     y: u128
 ) -> u128
     requires x <= 2000000000000000u128
-    requires y <= 1000000000000000u128
-{
+    requires y <= 1000000000000000u128 {
     x * y
 }
 
@@ -874,8 +849,7 @@ machine format_nonzero_measurement_row(
 ) -> NonZeroRowOutcome
     requires written <= out.length
     requires values.length >= 10u64
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let a1: u64 = values[0u64];
     let b1: u64 = values[1u64];
     let b2: u64 = values[2u64];
@@ -1000,8 +974,7 @@ machine process_one_measurement_row(
     requires line_end <= text.length
     requires written <= out.length
     requires case_count <= seen_cases.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let line: @[u8] = @text[offset..line_end];
     let f_case: FieldCursor = next_tab_field(line, 0u64, true);
     let case_slice: @[u8] = @line[f_case.field_start..f_case.field_end];
@@ -1117,8 +1090,7 @@ machine process_measurement_rows_loop(
     requires written <= out.length
     requires case_count <= seen_cases.length
     ensures result.written <= out.length
-    terminates by seen_cases.length - case_count
-{
+    terminates by seen_cases.length - case_count {
     match offset < text.length {
         false ->
             match case_count == 0u64 {
@@ -1208,8 +1180,7 @@ public machine compare_measurements(
     out: @mutable [u8],
     seen_cases_scratch: @mutable [|sum|::TextSpan]
 ) -> MeasurementCompareResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match text.length > MAX_MEASUREMENT_BYTES {
         true -> fail_cmp(MeasurementErrorKind::FileTooLarge, 0u64),
         false -> {

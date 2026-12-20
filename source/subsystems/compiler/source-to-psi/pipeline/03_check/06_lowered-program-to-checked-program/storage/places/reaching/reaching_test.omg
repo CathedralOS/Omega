@@ -14,8 +14,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 
 public machine test_reached_and_boundary_lattices_and_case_selection()
     satisfies StorageReachingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cyc: |lat|::Reached = |lat|::reached_cycle();
     let v7: |lat|::Reached = |lat|::reached_value(7u64);
     let v9: |lat|::Reached = |lat|::reached_value(9u64);
@@ -68,8 +66,7 @@ public machine test_reached_and_boundary_lattices_and_case_selection()
 
 public machine test_reaching_equation_fixed_point_cycles_and_entry_fallbacks()
     satisfies StorageReachingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable eqs: [|lat|::ReachingEquation; 4] = [
         |lat|::empty_equation(),
         |lat|::empty_equation(),
@@ -241,8 +238,7 @@ public machine test_reaching_equation_fixed_point_cycles_and_entry_fallbacks()
 
 public machine test_asked_ended_by_storage_effects_and_window_restoration()
     satisfies StorageReachingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let q_contents: |lat|::AskedQuery = |lat|::AskedQuery {
         kind: |lat|::ASKED_CONTENTS,
         has_excluded_case: false,
@@ -352,8 +348,7 @@ public machine test_asked_ended_by_storage_effects_and_window_restoration()
 
 public machine test_provenance_named_case_index_disjointness_suffix_and_window_cover()
     satisfies StorageReachingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let names: [|prov|::CaseNameEntry; 3] = [
         |prov|::CaseNameEntry { place_id: 10u64, case_id: 1u64 },
         |prov|::CaseNameEntry { place_id: 25u64, case_id: 2u64 },
@@ -444,8 +439,7 @@ public machine test_provenance_named_case_index_disjointness_suffix_and_window_c
 
 public machine test_solve_equations_fails_closed_to_unknown_on_budget_and_bad_csr()
     satisfies StorageReachingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable eqs: [|lat|::ReachingEquation; 2] = [|lat|::empty_equation(), |lat|::empty_equation()];
     _ = |lat|::add_seed_supply(@mutable eqs[..], 0u64, |lat|::supply_direct(|lat|::reached_value(42u64)), |lat|::INIT_NOT_ASKED);
     let good_edges: [|lat|::TransferEdge; 1] = [|lat|::TransferEdge { source: 0u64, destination: 1u64, depth: 0u64, loses_identity: false }];
@@ -497,8 +491,7 @@ public machine test_solve_equations_fails_closed_to_unknown_on_budget_and_bad_cs
 
 public machine test_build_transfer_csr_and_seed_retirement_fail_closed()
     satisfies StorageReachingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_fb: [|lat|::EntryFallback; 1] = [|lat|::EntryFallback { upstream: 0u64, destination: 0u64, value_id: 0u64 }];
     let empty_sel: [u64; 1] = [0u64];
     let value_owners: [u64; 1] = [0u64];
@@ -632,8 +625,7 @@ public machine test_build_transfer_csr_and_seed_retirement_fail_closed()
 
 public machine test_solved_initialization_table_and_unwritten_parameter_fast_path()
     satisfies StorageReachingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |lat|::SolvedInitEntry = |lat|::empty_solved_init_entry();
     mutable slots: [|lat|::SolvedInitEntry; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
 
@@ -802,8 +794,7 @@ public machine test_solved_initialization_table_and_unwritten_parameter_fast_pat
 
 public machine test_reaching_entrypoints_wiring()
     satisfies StorageReachingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r_eq: |lat|::Reached = |ep|::reaching_reached_merge(|lat|::reached_value(9u64), |lat|::reached_value(9u64));
     assert_true(r_eq.kind == |lat|::REACHED_VALUE && r_eq.primary == 9u64);
     let r_diff: |lat|::Reached = |ep|::reaching_reached_merge(|lat|::reached_value(9u64), |lat|::reached_value(10u64));

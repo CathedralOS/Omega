@@ -10,8 +10,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -116,8 +115,7 @@ machine valid_body_input(
 
 public machine test_projection_header_and_contract_projection_classification()
     satisfies Stage05ContentProjectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable empty_lts: [u64; 1];
     let base: |cp|::ProjectionHeaderInput = valid_header_input();
 
@@ -182,8 +180,7 @@ public machine test_projection_header_and_contract_projection_classification()
 
 public machine test_closed_projection_body_admission_and_interval_collapse()
     satisfies Stage05ContentProjectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let qty_hdr: |cp|::ProjectionHeaderResult = |cp|::ProjectionHeaderResult {
         status: |cp|::CP_OK,
         algebra_kind: |cp|::ALGEBRA_COUNTED_QUANTITY,
@@ -269,8 +266,7 @@ public machine test_closed_projection_body_admission_and_interval_collapse()
 
 public machine test_content_natural_peano_and_cast_embed_validation()
     satisfies Stage05ContentProjectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable exprs: [|nat|::NatExprNode; 12];
     // 0: Nat::Zero
     exprs[0u64] = |nat|::NatExprNode {
@@ -410,8 +406,7 @@ public machine test_content_natural_peano_and_cast_embed_validation()
 
 public machine test_nonnegative_content_term_lowering_and_refusals()
     satisfies Stage05ContentProjectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable carrier_fields: [|nat|::CarrierFieldRow; 2];
     // Record 1 field 1 -> nested Record 2 ("inner")
     carrier_fields[0u64] = |nat|::CarrierFieldRow {
@@ -543,8 +538,7 @@ public machine test_nonnegative_content_term_lowering_and_refusals()
 
 public machine test_content_projections_entrypoints_wiring()
     satisfies Stage05ContentProjectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cp|::content_algebra_kind(|cp|::VOCAB_INTERVAL_SET) == |cp|::ALGEBRA_INTERVAL_SET);
     assert_true(|cp|::content_algebra_kind(|cp|::VOCAB_NONE) == |cp|::ALGEBRA_NONE);
     assert_true(|nat|::is_supported_embed_integer(|nat|::INT_CARRIER_U64));
@@ -553,8 +547,7 @@ public machine test_content_projections_entrypoints_wiring()
 
 public machine test_naturals_unbounded_cast_peano_and_arena_slices()
     satisfies Stage05ContentProjectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80-deep binary cast value expression (> 32 pending stack and > 128 steps).
     mutable cast_exprs: [|nat|::NatExprNode; 81];
     fill_binary_cast_80(@mutable cast_exprs[..], 0u64);
@@ -638,8 +631,7 @@ public machine test_naturals_unbounded_cast_peano_and_arena_slices()
         idx: u64
     )
         requires out.length == 81u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -660,8 +652,7 @@ public machine test_naturals_unbounded_cast_peano_and_arena_slices()
         idx: u64
     )
         requires out.length == 81u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -682,8 +673,7 @@ public machine test_naturals_unbounded_cast_peano_and_arena_slices()
         idx: u64
     )
         requires out.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {

@@ -8,8 +8,7 @@ public machine mm_clmul_fold_si128(
     accumulator: @|reg|::M128i,
     constants: @|reg|::M128i
 ) -> |reg|::M128i
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Pclmulqdq)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Pclmulqdq) {
     mutable output: [u8; 16];
     vclmul_step(@write output, accumulator, constants);
     |reg|::M128i { bytes: output }
@@ -20,8 +19,7 @@ asm machine vclmul_step(
     left: @|reg|::M128i,
     right: @|reg|::M128i
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::Pclmulqdq)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Pclmulqdq) {
     vclmul_step $destination, left.bytes, right.bytes;
     ret;
 }

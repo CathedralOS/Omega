@@ -45,8 +45,7 @@ machine copy_slice_loop(
     idx: u64
 )
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length && idx < dst.length {
         false -> {},
         true -> {
@@ -98,8 +97,7 @@ machine slice_contains_nul(
     idx: u64
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx < bytes.length {
         false -> false,
         true -> {
@@ -123,8 +121,7 @@ machine measure_args(
     acc: u64
 ) -> MeasureArgsResult
     requires idx <= spans.length
-    terminates by spans.length - idx
-{
+    terminates by spans.length - idx {
     transition idx < spans.length {
         false -> MeasureArgsResult { err: ELF_ARGS_OK, strings_bytes: acc },
         true -> {
@@ -167,8 +164,7 @@ machine write_args_into_stack(
     string_offset: u64
 ) -> u8
     requires idx <= spans.length
-    terminates by spans.length - idx
-{
+    terminates by spans.length - idx {
     transition idx < spans.length {
         false -> ELF_ARGS_OK,
         true -> {
@@ -274,8 +270,7 @@ machine find_nul_from(
     pos: u64
 ) -> u64
     requires pos <= bytes.length
-    terminates by bytes.length - pos
-{
+    terminates by bytes.length - pos {
     transition pos < bytes.length {
         false -> bytes.length,
         true -> {
@@ -295,8 +290,7 @@ machine scan_all_arguments(
     idx: u64
 ) -> u8
     requires idx <= argc
-    terminates by argc - idx
-{
+    terminates by argc - idx {
     transition idx < argc {
         false -> ELF_ARGS_OK,
         true -> {

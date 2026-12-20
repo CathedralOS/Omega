@@ -186,8 +186,7 @@ public machine evaluator_check_term_size(
         remaining_steps: u64
     ) -> bool
         requires sp <= stack.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition sp == 0u64 {
             true -> true,
             _ -> {
@@ -224,8 +223,7 @@ public machine evaluator_check_term_size(
         node_index: u64,
         next_depth: u64
     ) -> SizeStepRes
-        requires sp <= stack.length
-    {
+        requires sp <= stack.length {
         transition node_index < maths.length {
             true -> {
                 let math_node: |bud|::MathNode = maths[node_index];
@@ -267,8 +265,7 @@ public machine evaluator_check_term_size(
         node_index: u64,
         next_depth: u64
     ) -> SizeStepRes
-        requires sp <= stack.length
-    {
+        requires sp <= stack.length {
         transition node_index < scalars.length {
             true -> {
                 let scalar_node: |bud|::ScalarNode = scalars[node_index];
@@ -493,8 +490,7 @@ machine run_eval_machine(
         remaining_steps: u64
     ) -> EvalValueResult
         requires fp <= frames.length, vp <= vals.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition fp == 0u64 {
             true -> {
                 transition vp == 1u64 {
@@ -534,8 +530,7 @@ machine run_eval_machine(
         vp: u64,
         id: u32
     ) -> EvalStepState
-        requires fp <= frames.length, vp <= vals.length
-    {
+        requires fp <= frames.length, vp <= vals.length {
         let node_index: u64 = id as u64;
         transition node_index < maths.length {
             true -> {
@@ -594,8 +589,7 @@ machine run_eval_machine(
         vp: u64,
         id: u32
     ) -> EvalStepState
-        requires vp <= vals.length
-    {
+        requires vp <= vals.length {
         let node_index: u64 = id as u64;
         transition node_index < maths.length && vp >= 2u64 {
             true -> {
@@ -620,8 +614,7 @@ machine run_eval_machine(
         vals: @[|bn|::BigInt],
         vp: u64
     ) -> EvalStepState
-        requires vp <= vals.length
-    {
+        requires vp <= vals.length {
         transition vp >= 1u64 {
             true -> {
                 let value: |bn|::BigInt = vals[vp - 1u64];
@@ -646,8 +639,7 @@ machine run_eval_machine(
         vp: u64,
         id: u32
     ) -> EvalStepState
-        requires fp <= frames.length, vp <= vals.length
-    {
+        requires fp <= frames.length, vp <= vals.length {
         let node_index: u64 = id as u64;
         transition node_index < scalars.length {
             true -> {
@@ -704,8 +696,7 @@ machine run_eval_machine(
         vp: u64,
         id: u32
     ) -> EvalStepState
-        requires vp <= vals.length
-    {
+        requires vp <= vals.length {
         let node_index: u64 = id as u64;
         transition node_index < scalars.length && vp >= 2u64 {
             true -> {

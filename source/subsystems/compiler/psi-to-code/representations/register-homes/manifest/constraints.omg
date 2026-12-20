@@ -124,8 +124,7 @@ machine feed_u16_slice(
         i: u64
     )
         requires i <= values.length
-        terminates by values.length - i
-    {
+        terminates by values.length - i {
         transition i < values.length {
             true -> {
                 |dde|::dde_u16(enc, values[i]);
@@ -165,8 +164,7 @@ machine feed_classes_slice(
         i: u64
     )
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 |dde|::dde_u16(enc, rows[i].class_id);
@@ -192,8 +190,7 @@ machine all_class_ranges_valid(
     i: u64
 ) -> bool
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i < rows.length {
         true ->
             match |rv|::range_valid(rows[i].unconstrained_views, view_pool_len) {
@@ -250,6 +247,7 @@ public machine allocator_availability_identity(
 
 public data FunctionAllocationLegality [copy] {
     machine: u64;
+
     virtual_registers: |rv|::SliceRange;
 }
 
@@ -262,6 +260,7 @@ public data AllocationLegalityPlan [copy] {
 
 public data FunctionFixedPrecoloredIntervals [copy] {
     machine: u64;
+
     intervals: |rv|::SliceRange;
 }
 
@@ -279,6 +278,7 @@ public data FixedPrecoloredIntervalPlan [copy] {
 
 public data FunctionFixedPrecoloredSplitRequirements [copy] {
     machine: u64;
+
     registers: |rv|::SliceRange;
 }
 
@@ -314,8 +314,7 @@ public machine count_legality_virtual_registers(
         acc: u64
     ) -> u64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let r: |rv|::SliceRange = rows[i].virtual_registers;

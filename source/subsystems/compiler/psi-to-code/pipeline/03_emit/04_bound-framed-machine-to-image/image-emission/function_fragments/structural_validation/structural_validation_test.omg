@@ -8,16 +8,14 @@ public trait StructuralValidationTests {
 public data StructuralValidationTestFn = machine() crashes? Trap;
 
 public machine run_structural_validation_test<const Test: StructuralValidationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_incoming_owned_and_borrowed_homes()
     satisfies StructuralValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owned_reg_ok: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
         access: |sv|::ACCESS_OWNED,
         indirect: true,
@@ -146,8 +143,7 @@ public machine test_incoming_owned_and_borrowed_homes()
 
 public machine test_unit_stack_envelope_with_normal_and_tail_calls()
     satisfies StructuralValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let calls: [|sv|::CallStackEdgeRow; 2] = [
         |sv|::CallStackEdgeRow {
             owner_id: 10u32,
@@ -222,8 +218,7 @@ public machine test_unit_stack_envelope_with_normal_and_tail_calls()
 
 public machine test_scalar_stack_envelope_aarch64_and_overflow_refusal()
     satisfies StructuralValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let calls: [|sv|::CallStackEdgeRow; 1] = [|sv|::CallStackEdgeRow { owner_id: 20u32, callee_id: 4u32, section_offset: 128u64, tail_call: false }];
     let recorded_scalar: [|sv|::RecordedCallStackRow; 1] = [|sv|::RecordedCallStackRow { owner_id: 20u32, target_id: 4u32, text_offset: 128u64, caller_live_bytes: 32u32, has_decomposition: false, active_frame_bytes: 0u32, transient_bytes: 0u32 }];
     let empty_unit: [|sv|::RecordedCallStackRow; 0] = [];
@@ -265,8 +260,7 @@ public machine test_scalar_stack_envelope_aarch64_and_overflow_refusal()
 
 public machine test_site_row_lookup_soa()
     satisfies StructuralValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted (kind, id) table with Operation(10), Operation(20), Operation(20) [dup], Edge(3), Edge(9).
     let s_kinds: [u8; 5] = [0u8, 0u8, 0u8, 1u8, 1u8];
     let s_ids: [u64; 5] = [10u64, 20u64, 20u64, 3u64, 9u64];

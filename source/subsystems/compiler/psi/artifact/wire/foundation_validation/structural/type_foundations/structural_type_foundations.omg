@@ -190,8 +190,7 @@ machine contains_u64_sorted(
         hi: u64
     ) -> bool
         requires lo <= hi
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo >= hi {
             true -> false,
             false -> {
@@ -236,8 +235,7 @@ public machine validate_field_storage_envelope(
         idx: u64
     ) -> bool
         requires idx <= fields.length
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         match idx >= fields.length {
             true -> false,
             false ->
@@ -255,8 +253,7 @@ public machine has_conflicting_bit_ranges(
     ranges: @[BitRangeSpec],
     count: u64
 ) -> bool
-    requires count <= ranges.length
-{
+    requires count <= ranges.length {
     match count <= 1u64 {
         true -> false,
         false -> outer(ranges, count, 0u64)
@@ -269,8 +266,7 @@ public machine has_conflicting_bit_ranges(
     ) -> bool
         requires count <= ranges.length
         requires i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         match i >= count {
             true -> false,
             false ->
@@ -290,8 +286,7 @@ public machine has_conflicting_bit_ranges(
         requires count <= ranges.length
         requires i < count
         requires j <= count
-        terminates by count - j
-    {
+        terminates by count - j {
         match j >= count {
             true -> false,
             false -> {
@@ -318,8 +313,7 @@ public machine low_byte_transfer_bit_range(
 ) -> BitRangeSpec
     requires container_width_bytes >= 1u64
     requires container_byte_offset <= 1000000u64
-    requires container_width_bytes <= 16u64
-{
+    requires container_width_bytes <= 16u64 {
     let byte_pos: u64 = match little_endian {
         true -> container_byte_offset,
         false -> container_byte_offset + (container_width_bytes - 1u64)
@@ -500,8 +494,7 @@ public machine validate_catalog_type_shape(
         requires start <= idx
         requires idx <= end
         requires end <= fields.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> true,
             false -> {
@@ -522,8 +515,7 @@ public machine validate_catalog_type_shape(
     ) -> bool
         requires idx <= limit
         requires limit <= fields.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx >= limit {
             true -> false,
             false ->
@@ -539,8 +531,7 @@ public machine validate_catalog_type_shape(
         idx: u64
     ) -> bool
         requires idx <= cases.length
-        terminates by cases.length - idx
-    {
+        terminates by cases.length - idx {
         match idx >= cases.length {
             true -> true,
             false -> {
@@ -561,8 +552,7 @@ public machine validate_catalog_type_shape(
     ) -> bool
         requires idx <= limit
         requires limit <= cases.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx >= limit {
             true -> false,
             false ->
@@ -677,8 +667,7 @@ public machine validate_catalog_type_shape(
     ) -> u32
         requires dest_count.length >= 1u64
         requires idx <= fields.length
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         match idx >= fields.length {
             true -> ERR_OK,
             false -> {
@@ -775,8 +764,7 @@ public machine validate_catalog_type_shape(
         idx: u64
     ) -> u32
         requires idx <= cases.length
-        terminates by cases.length - idx
-    {
+        terminates by cases.length - idx {
         match idx >= cases.length {
             true -> ERR_OK,
             false -> {
@@ -799,8 +787,7 @@ public machine validate_catalog_type_shape(
         idx: u64
     ) -> u32
         requires idx <= fields.length
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         match idx >= fields.length {
             true -> ERR_OK,
             false -> {

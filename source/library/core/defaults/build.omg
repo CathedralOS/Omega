@@ -1,2 +1,5 @@
 // The first Build for a source file without an authored Build entry.
-machine build(builder: @mutable BuildPlan) {}
+machine build(
+    builder: @mutable BuildPlan
+) {
+}

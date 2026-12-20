@@ -402,8 +402,7 @@ public machine classify_boundary_value_with_scratch(
         remaining_steps: u64
     ) -> u8
         requires stack_depth <= stack_frames.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition {
             stack_depth == 0u64 -> BV_OK,
             remaining_steps == 0u64 -> BV_ERR_NESTING_LIMIT,

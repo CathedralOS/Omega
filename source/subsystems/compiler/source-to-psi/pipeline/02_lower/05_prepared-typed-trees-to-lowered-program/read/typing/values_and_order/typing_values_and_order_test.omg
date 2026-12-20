@@ -12,8 +12,7 @@ public trait Stage05TypingValuesAndOrderTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine test_declared_value_shape_and_storage_carrier()
     satisfies Stage05TypingValuesAndOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_sym: |vt|::SymbolRow = |vt|::SymbolRow {
         valid: true,
         kind: |vt|::SYM_OTHER,
@@ -208,8 +206,7 @@ public machine test_declared_value_shape_and_storage_carrier()
 
 public machine test_scalar_type_and_type_qualification()
     satisfies Stage05TypingValuesAndOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_sym: |vt|::SymbolRow = |vt|::SymbolRow {
         valid: true,
         kind: |vt|::SYM_OTHER,
@@ -422,8 +419,7 @@ public machine test_scalar_type_and_type_qualification()
 
 public machine test_natural_order_recognition_and_suffix_match()
     satisfies Stage05TypingValuesAndOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let target: [u8; 8] = [115u8, 117u8, 98u8, 95u8, 115u8, 101u8, 108u8, 102u8];
     let qualified: [u8; 13] = [
         110u8,
@@ -543,8 +539,7 @@ public machine test_natural_order_recognition_and_suffix_match()
 
 public machine test_inhabitant_and_within_ranking()
     satisfies Stage05TypingValuesAndOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shapes: [|no|::DataShapeRow; 2] = [
         |no|::DataShapeRow {
             case_count: 2u64,
@@ -740,8 +735,7 @@ public machine test_inhabitant_and_within_ranking()
 
 public machine test_wired_all_typing_values_and_order_entrypoints()
     satisfies Stage05TypingValuesAndOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // natural_order.omg through facade
     assert_true(|ep|::match_qualified_suffix("foo::bar", "bar"));
     assert_true(!|ep|::match_qualified_suffix("foo::bar", "baz"));
@@ -756,8 +750,7 @@ public machine test_wired_all_typing_values_and_order_entrypoints()
 
 public machine test_storage_carrier_into_beyond_16_hops()
     satisfies Stage05TypingValuesAndOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 constrained wrappers above leaf 0 (>16 legacy cap).
     mutable refs: [|vt|::TypeRefRow; 25];
     refs[0u64] = |vt|::TypeRefRow {
@@ -802,8 +795,7 @@ public machine test_storage_carrier_into_beyond_16_hops()
         count: u64
     )
         requires idx >= 1u64 && idx <= count && count <= buf.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count {
             true -> {},
             false -> {
@@ -831,8 +823,7 @@ public machine test_storage_carrier_into_beyond_16_hops()
         count: u64
     )
         requires idx <= count && count <= buf.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count {
             true -> {},
             false -> {

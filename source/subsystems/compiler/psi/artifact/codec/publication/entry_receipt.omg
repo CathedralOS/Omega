@@ -81,8 +81,7 @@ public machine is_uefi_physical_image_schema(
         i: u64
     ) -> bool
         requires a.length == b.length && i <= a.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match a[i] == b[i] {
@@ -272,8 +271,7 @@ public machine attach_application_roots_into(
         write_position: u64
     ) -> u64
         requires callback_index <= callbacks.length && write_position <= out_roots.length
-        terminates by callbacks.length - callback_index
-    {
+        terminates by callbacks.length - callback_index {
         transition callback_index < callbacks.length && write_position < out_roots.length {
             true -> {
                 out_roots[write_position] = callbacks[callback_index];

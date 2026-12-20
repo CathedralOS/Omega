@@ -21,8 +21,7 @@ public data EmitTestWorkspace {
 public data EmitTestFn = machine(test_state: @mutable EmitTestWorkspace) crashes? Trap;
 
 public machine with_emit_workspace<const Test: EmitTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable test_state: EmitTestWorkspace;
     Test(@mutable test_state);
 }
@@ -37,8 +36,7 @@ public trait EmitImageTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -52,8 +50,7 @@ machine byte_at(
     base_offset: u64,
     relative_offset: u64
 ) -> u8
-    crashes? Trap
-{
+    crashes? Trap {
     match relative_offset <= buffer.length && base_offset <= buffer.length - relative_offset {
         false -> {
             crash Trap;
@@ -136,8 +133,7 @@ machine sealed_bound_body(
 public machine test_stage04_emits_elf64_pe32_and_macho_images(
     test_state: @mutable EmitTestWorkspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let model_id: [u8; 32] = sample_digest(0x11u8);
     let empty_activations: [|bound_entries|::BoundFixedActivationCall; 0] = [];
     let empty_homes: [|structural_validation|::IncomingHomeRow; 0] = [];
@@ -349,8 +345,7 @@ public machine test_stage04_emits_elf64_pe32_and_macho_images(
 public machine test_stage04_negative_twins_fail_closed(
     test_state: @mutable EmitTestWorkspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let model_id: [u8; 32] = sample_digest(0x22u8);
     let wrong_model_id: [u8; 32] = sample_digest(0x99u8);
     let empty_activations: [|bound_entries|::BoundFixedActivationCall; 0] = [];
@@ -598,8 +593,7 @@ public machine test_stage04_negative_twins_fail_closed(
 public machine test_stage04_aarch64_probed_multipage_frame(
     test_state: @mutable EmitTestWorkspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let model_id: [u8; 32] = sample_digest(0x33u8);
     let empty_activations: [|bound_entries|::BoundFixedActivationCall; 0] = [];
     let empty_homes: [|structural_validation|::IncomingHomeRow; 0] = [];
@@ -706,8 +700,7 @@ public machine test_stage04_aarch64_probed_multipage_frame(
 public machine test_stage04_unbounded_slice_emission_above_caps(
     test_state: @mutable EmitTestWorkspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let model_id: [u8; 32] = sample_digest(0x41u8);
     let empty_activations: [|bound_entries|::BoundFixedActivationCall; 0] = [];
     let empty_homes: [|structural_validation|::IncomingHomeRow; 0] = [];
@@ -824,8 +817,7 @@ public machine test_stage04_unbounded_slice_emission_above_caps(
         idx: u64
     )
         requires insts.length == 121u64 && idx <= 121u64
-        terminates by 121u64 - idx
-    {
+        terminates by 121u64 - idx {
         transition idx < 121u64 {
             false -> {},
             true -> {
@@ -851,8 +843,7 @@ public machine test_stage04_unbounded_slice_emission_above_caps(
 machine test_stage04_pe32_with_dll_imports_and_iat_calls(
     test_state: @mutable EmitTestWorkspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let model_id: [u8; 32] = sample_digest(0x41u8);
     let empty_activations: [|bound_entries|::BoundFixedActivationCall; 0] = [];
     let empty_homes: [|structural_validation|::IncomingHomeRow; 0] = [];
@@ -1147,8 +1138,7 @@ public machine test_emit_image_cases(
     test_state: @mutable EmitTestWorkspace
 )
     satisfies EmitImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_stage04_emits_elf64_pe32_and_macho_images(test_state);
     with_emit_workspace::<test_stage04_negative_twins_fail_closed>();
     with_emit_workspace::<test_stage04_aarch64_probed_multipage_frame>();

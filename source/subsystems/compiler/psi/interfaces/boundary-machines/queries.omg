@@ -17,6 +17,7 @@ public data CallbackApplicationRow [copy] {
 
 public data InstalledInterruptRow [copy] {
     machine: u64;
+
     installer: u64;
     service: u64;
     callbacks_start: u64;
@@ -55,8 +56,7 @@ machine bsearch_callback_step(
 ) -> u64
     requires low <= high
     requires high <= rows.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> not_found,
         false -> {
@@ -93,8 +93,7 @@ machine callbacks_strictly_ascending(
 ) -> bool
     requires idx <= high
     requires high <= rows.length
-    terminates by high - idx
-{
+    terminates by high - idx {
     transition idx >= high {
         true -> true,
         false -> {
@@ -123,8 +122,7 @@ machine linear_find_unique_callback(
 ) -> u64
     requires idx <= high
     requires high <= rows.length
-    terminates by high - idx
-{
+    terminates by high - idx {
     transition idx == high {
         true -> {
             transition found_count == 1u64 {
@@ -154,8 +152,7 @@ machine find_callback_in_range(
     not_found: u64
 ) -> u64
     requires low <= high
-    requires high <= rows.length
-{
+    requires high <= rows.length {
     match low < high {
         false -> not_found,
         true ->
@@ -196,8 +193,7 @@ machine scan_interrupt_callbacks_step(
 ) -> u64
     requires interrupt_index <= len
     requires len <= interrupts.length
-    terminates by len - interrupt_index
-{
+    terminates by len - interrupt_index {
     transition interrupt_index == len {
         true -> interrupt_callbacks.length,
         false -> {
@@ -234,8 +230,7 @@ machine find_direct_callback_position(
     len: u64,
     target_index: u32
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len == 0u64 {
         true -> 0u64,
         false ->
@@ -291,8 +286,7 @@ public machine find_callback_application(
     target_index: u32
 ) -> CallbackLookup
     requires direct_len <= direct_callbacks.length
-    requires interrupts_len <= interrupts.length
-{
+    requires interrupts_len <= interrupts.length {
     let direct_hit: u64 = find_direct_callback_position(direct_callbacks, direct_len, target_index);
     transition direct_hit < direct_len {
         true -> CallbackLookup { found: true, from_interrupt: false, index: direct_hit },
@@ -315,8 +309,7 @@ machine bsearch_calling_abi_step(
 ) -> u64
     requires low <= high
     requires high <= rows.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> not_found,
         false -> {
@@ -353,8 +346,7 @@ machine calling_abis_strictly_ascending(
 ) -> bool
     requires idx <= len
     requires len <= rows.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false -> {
@@ -382,8 +374,7 @@ machine linear_find_unique_calling_abi(
 ) -> u64
     requires idx <= len
     requires len <= rows.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {
             transition found_count == 1u64 {
@@ -411,8 +402,7 @@ public machine find_calling_abi_signature(
     len: u64,
     target_id: u64
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len == 0u64 {
         true -> 0u64,
         false ->
@@ -467,8 +457,7 @@ machine bsearch_calling_sig_step(
 ) -> u64
     requires low <= high
     requires high <= rows.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> not_found,
         false -> {
@@ -503,8 +492,7 @@ machine has_duplicate_prev(
     pos: u64,
     boundary: u64
 ) -> bool
-    requires pos < sigs.length
-{
+    requires pos < sigs.length {
     transition pos > 0u64 {
         true -> {
             let prev_row: CallingSignatureRow = sigs[pos - 1u64];
@@ -521,8 +509,7 @@ machine has_duplicate_next(
     boundary: u64
 ) -> bool
     requires sigs_len <= sigs.length
-    requires pos < sigs_len
-{
+    requires pos < sigs_len {
     let next_pos: u64 = pos + 1u64;
     transition next_pos < sigs_len {
         true -> {
@@ -540,8 +527,7 @@ machine calling_sigs_nondecreasing(
 ) -> bool
     requires idx <= sigs_len
     requires sigs_len <= sigs.length
-    terminates by sigs_len - idx
-{
+    terminates by sigs_len - idx {
     transition idx >= sigs_len {
         true -> true,
         false -> {
@@ -569,8 +555,7 @@ machine linear_find_unique_calling_sig(
 ) -> u64
     requires idx <= sigs_len
     requires sigs_len <= sigs.length
-    terminates by sigs_len - idx
-{
+    terminates by sigs_len - idx {
     transition idx == sigs_len {
         true -> {
             transition found_count == 1u64 {
@@ -597,8 +582,7 @@ machine find_calling_sig_position(
     sigs_len: u64,
     boundary: u64
 ) -> u64
-    requires sigs_len <= sigs.length
-{
+    requires sigs_len <= sigs.length {
     match sigs_len == 0u64 {
         true -> 0u64,
         false -> {
@@ -645,8 +629,7 @@ machine find_unique_calling_sig_position(
     sigs_len: u64,
     boundary: u64
 ) -> u64
-    requires sigs_len <= sigs.length
-{
+    requires sigs_len <= sigs.length {
     transition calling_sigs_nondecreasing(sigs, 0u64, sigs_len) {
         false -> linear_find_unique_calling_sig(sigs, 0u64, sigs_len, boundary, 0u64, sigs_len),
         true -> {
@@ -675,8 +658,7 @@ public machine boundary_calling_abi(
     boundary: u64
 ) -> BoundaryAbiLookup
     requires sigs_len <= sigs.length
-    requires abis_len <= abis.length
-{
+    requires abis_len <= abis.length {
     let unique_pos: u64 = find_unique_calling_sig_position(sigs, sigs_len, boundary);
     transition unique_pos < sigs_len {
         false -> BoundaryAbiLookup { status: ABI_LOOKUP_MISSING_OR_DUPLICATE, abi_index: 0u64 },
@@ -706,8 +688,7 @@ machine find_service_unique_step(
 ) -> u64
     requires service_index <= len
     requires len <= services.length
-    terminates by len - service_index
-{
+    terminates by len - service_index {
     transition service_index == len {
         true -> {
             transition found_count == 1u64 {
@@ -735,8 +716,7 @@ public machine find_service(
     len: u64,
     target_id: u64
 ) -> u64
-    requires len <= services.length
-{
+    requires len <= services.length {
     find_service_unique_step(services, 0u64, len, target_id, 0u64, len)
 }
 
@@ -750,8 +730,7 @@ machine installation_reach_step(
     requires declaration_index <= len
     requires len <= decls.length
     requires output_len <= output.length
-    terminates by len - declaration_index
-{
+    terminates by len - declaration_index {
     transition declaration_index == len {
         true -> output_len,
         false -> {
@@ -778,7 +757,6 @@ public machine collect_installation_reach_requirements(
     len: u64,
     output: @mutable [u64]
 ) -> u64
-    requires len <= decls.length
-{
+    requires len <= decls.length {
     installation_reach_step(decls, 0u64, len, output, 0u64)
 }

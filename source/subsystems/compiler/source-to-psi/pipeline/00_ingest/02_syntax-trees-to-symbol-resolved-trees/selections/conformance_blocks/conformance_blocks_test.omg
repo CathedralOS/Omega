@@ -24,8 +24,7 @@ public trait ConformanceBlocksTests {
 public data ConformanceBlocksTestFunction = machine(workspace: @mutable ConformanceBlocksWorkspace) crashes? Trap;
 
 public machine with_conformance_blocks_workspace<const Test: ConformanceBlocksTestFunction>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: ConformanceBlocksWorkspace;
     Test(@mutable workspace);
 }
@@ -33,8 +32,7 @@ public machine with_conformance_blocks_workspace<const Test: ConformanceBlocksTe
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         _ -> {
@@ -47,8 +45,7 @@ machine make_symbol(
     arena_index: u32,
     generation: u32
 ) -> |symbol_map|::SymbolHandle
-    reaches none
-{
+    reaches none {
     |symbol_map|::SymbolHandle { arena_index: arena_index, generation: generation }
 }
 
@@ -56,8 +53,7 @@ public machine test_flat_symbol_map_insert_lookup_and_keep_first(
     workspace: @mutable ConformanceBlocksWorkspace
 )
     satisfies ConformanceBlocksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cleared_count: u64 = |symbol_map|::flat_symbol_map_clear(@mutable workspace.trait_buckets[..]);
 
     let symbol_a: |symbol_map|::SymbolHandle = make_symbol(10u32, 1u32);
@@ -152,8 +148,7 @@ public machine test_trait_catalog_diamond_and_cycle_closure_and_hidden_names(
     workspace: @mutable ConformanceBlocksWorkspace
 )
     satisfies ConformanceBlocksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Inheritance diamond with a back-edge cycle:
     // Base (req 10, name 1, params 1) -> Leaf (cycle guard)
     // Left (req 20, name 2, params 2) -> Base
@@ -313,8 +308,7 @@ public machine test_conformance_plan_binding_and_named_requirement_resolution(
     workspace: @mutable ConformanceBlocksWorkspace
 )
     satisfies ConformanceBlocksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req_compare: |symbol_map|::SymbolHandle = make_symbol(100u32, 1u32);
     let state_compare: |symbol_map|::SymbolHandle = make_symbol(200u32, 1u32);
     let req_other: |symbol_map|::SymbolHandle = make_symbol(101u32, 1u32);
@@ -393,8 +387,7 @@ public machine test_conformance_overload_shape_matching_and_completeness(
     workspace: @mutable ConformanceBlocksWorkspace
 )
     satisfies ConformanceBlocksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|norm|::realizations_are_complete_for_shape_filter(true, false, true, 3u64));
     require_true(|norm|::realizations_are_complete_for_shape_filter(false, true, true, 3u64));
     require_true(|norm|::realizations_are_complete_for_shape_filter(false, false, false, 3u64));
@@ -440,8 +433,7 @@ public machine test_conformance_duplicate_missing_and_binding_fast_path(
     workspace: @mutable ConformanceBlocksWorkspace
 )
     satisfies ConformanceBlocksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let existing: [|norm|::NormalizedRowKey; 2] = [
         |norm|::NormalizedRowKey { declaring_trait_id: 10u32, requirement_id: 100u32 },
         |norm|::NormalizedRowKey { declaring_trait_id: 20u32, requirement_id: 200u32 }
@@ -466,8 +458,7 @@ public machine test_in_place_inherited_qualifier_filter(
     workspace: @mutable ConformanceBlocksWorkspace
 )
     satisfies ConformanceBlocksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let closure: [u32; 2] = [10u32, 20u32];
 
     // Mixed external + inherited qualifiers compact in place to inherited only.
@@ -495,8 +486,7 @@ public machine test_retarget_gate_and_overload_signature_precheck(
     workspace: @mutable ConformanceBlocksWorkspace
 )
     satisfies ConformanceBlocksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // No conformance rows skips retargeting even when headers were rewalked.
     require_true(!|norm|::should_retarget_named_implementation_calls(0u64, true, 4u64, true));
     // Rows present with no work skips retargeting.
@@ -526,8 +516,7 @@ public machine test_wired_conformance_blocks_entrypoints(
     workspace: @mutable ConformanceBlocksWorkspace
 )
     satisfies ConformanceBlocksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entrypoints|::realizations_are_complete_for_shape_filter(false, true, true, 2u64));
     require_true(!|entrypoints|::realizations_are_complete_for_shape_filter(false, false, true, 2u64));
 
@@ -552,8 +541,7 @@ machine fill_flat_symbol_prime_loop(
     requires entry_count <= entries.length && entry_count <= next_index && next_index <= limit && limit <= 100u64
     ensures result <= entries.length
     crashes? Trap
-    terminates by limit - next_index
-{
+    terminates by limit - next_index {
     match next_index < limit {
         false -> entry_count,
         true -> {
@@ -584,8 +572,7 @@ machine verify_flat_symbol_prime_loop(
 )
     requires entry_count <= entries.length && next_index <= limit && limit <= 100u64
     crashes? Trap
-    terminates by limit - next_index
-{
+    terminates by limit - next_index {
     match next_index < limit {
         false -> {},
         true -> {
@@ -601,8 +588,7 @@ public machine test_flat_symbol_map_prime_capacity_full_load_and_wired_entrypoin
     workspace: @mutable ConformanceBlocksWorkspace
 )
     satisfies ConformanceBlocksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Prime non-power-of-two bucket count (11) filled to 100% load.
     let zero_count: u64 = |entrypoints|::flat_symbol_map_clear(@mutable workspace.trait_buckets[0u64..11u64]);
     let filled_count: u64 = fill_flat_symbol_prime_loop(

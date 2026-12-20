@@ -341,8 +341,7 @@ public machine build_dedup_predecessor_csr(
         && block_count <= counts_and_cursors.length
         && block_count < offsets_out.length
         && edges.length <= predecessors_out.length
-        && edges.length <= 1048576u64
-{
+        && edges.length <= 1048576u64 {
     let grouped: bool = match edges.length <= 1u64 {
         true -> true,
         false -> edges_grouped_by_pred(edges, 1u64)
@@ -359,8 +358,7 @@ public machine build_dedup_predecessor_csr(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> true,
             true -> {
@@ -380,8 +378,7 @@ public machine build_dedup_predecessor_csr(
         succ: u32
     ) -> bool
         requires scan_index <= limit_index && limit_index <= edges.length
-        terminates by limit_index - scan_index
-    {
+        terminates by limit_index - scan_index {
         transition scan_index < limit_index {
             false -> false,
             true -> {
@@ -401,8 +398,7 @@ public machine build_dedup_predecessor_csr(
         block_index: u64
     )
         requires block_count <= last_seen.length && block_count <= counts.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -419,8 +415,7 @@ public machine build_dedup_predecessor_csr(
         block_index: u64
     )
         requires block_count <= last_seen.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -444,8 +439,7 @@ public machine build_dedup_predecessor_csr(
             && edge_index <= edges.length
             && edges.length <= 1048576u64
             && unique_count <= edge_index
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> unique_count,
             true -> {
@@ -486,8 +480,7 @@ public machine build_dedup_predecessor_csr(
         running_offset: u64
     )
         requires block_count < offsets_out.length && block_count <= cursors.length && block_index <= block_count && running_offset <= 1048576u64
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {
                 offsets_out[block_count] = running_offset;
@@ -515,8 +508,7 @@ public machine build_dedup_predecessor_csr(
         edge_index: u64
     )
         requires block_count <= last_seen.length && block_count <= cursors.length && edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> {},
             true -> {
@@ -660,8 +652,7 @@ public machine admit_establish_record_fields(
         scan: u64
     ) -> bool
         requires limit <= fields.length && scan <= limit
-        terminates by limit - scan
-    {
+        terminates by limit - scan {
         transition scan < limit {
             false -> false,
             true -> {
@@ -678,8 +669,7 @@ public machine admit_establish_record_fields(
         idx: u64
     ) -> bool
         requires idx <= fields.length
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         transition idx < fields.length {
             false -> true,
             true -> {

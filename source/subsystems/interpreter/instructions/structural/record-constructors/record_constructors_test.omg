@@ -15,8 +15,7 @@ public trait RecordConstructorsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_true(
 
 public machine test_owned_value_range_custody()
     satisfies RecordConstructorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r0: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 2u64, path_tag: 1u64, overlaps_source: true };
     let r1: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 5u64, path_tag: 1u64, overlaps_source: false };
     let r2: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 5u64, path_tag: 2u64, overlaps_source: true };
@@ -57,8 +55,7 @@ public machine test_owned_value_range_custody()
 
 public machine test_record_establishment()
     satisfies RecordConstructorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let d0: |rec|::RecordDeclField = |rec|::RecordDeclField { field_id: 1u64, is_erased: false, expected_type: 10u64 };
     let d1: |rec|::RecordDeclField = |rec|::RecordDeclField { field_id: 2u64, is_erased: true, expected_type: 99u64 };
     let d2: |rec|::RecordDeclField = |rec|::RecordDeclField { field_id: 3u64, is_erased: false, expected_type: 20u64 };
@@ -91,8 +88,7 @@ public machine test_record_establishment()
 
 public machine test_structural_array_establishment()
     satisfies RecordConstructorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|arr|::validate_immutable_seq_header(false, false, false, true, true) == |arr|::ARR_OK);
     assert_true(|arr|::validate_immutable_seq_header(false, false, true, true, true) == |arr|::ARR_MALFORMED);
 
@@ -134,8 +130,7 @@ public machine test_structural_array_establishment()
 
 public machine test_unified_record_constructors_entrypoints()
     satisfies RecordConstructorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // owned_value_staging: owned unrestricted value stages cleanly; live loan is refused.
     let frow: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 0u64, path_tag: 0u64, overlaps_source: false };
     let frontier: [|ov|::OwnedFrontierRow; 8] = [frow, frow, frow, frow, frow, frow, frow, frow];
@@ -171,8 +166,7 @@ machine populate_frontier_16(
     requires row_index <= row_count
     requires row_count == 16u64
     requires rows.length >= 16u64
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> {},
         true -> {
@@ -196,8 +190,7 @@ machine populate_record_12(
     requires field_count == 12u64
     requires decls.length >= 14u64
     requires inits.length >= 12u64
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index < field_count {
         false -> {},
         true -> {
@@ -231,8 +224,7 @@ machine populate_array_12(
     requires element_index <= element_count
     requires element_count == 12u64
     requires elements.length >= 12u64
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition element_index < element_count {
         false -> {},
         true -> {
@@ -258,8 +250,7 @@ machine populate_array_12(
 
 public machine test_record_constructors_unbounded_slices()
     satisfies RecordConstructorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Owned-value staging over 16 sorted frontier rows (> legacy MAX_OWNED_FRONTIER = 8).
     mutable frontier_16: [|ov|::OwnedFrontierRow; 16];
     populate_frontier_16(@mutable frontier_16[..], 0u64, 16u64);

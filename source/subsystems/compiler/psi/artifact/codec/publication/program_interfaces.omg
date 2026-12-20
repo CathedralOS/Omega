@@ -174,8 +174,7 @@ public machine validate_programs_slice(
         count: u64
     ) -> bool
         requires count <= entries.length
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             !valid_program_slice(entries, entry_count, count - 1, entries[count - 1].policy, limit) -> false,
@@ -189,8 +188,7 @@ public machine validate_programs(
     limit: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         count > interfaces.entries.length -> false,
@@ -260,8 +258,7 @@ public machine policy_entry_slice(
         count: u64
     ) -> u64
         requires count <= entries.length
-        terminates by count
-    {
+        terminates by count {
         transition {
             machine_id == 0 || count == 0 -> entries.length,
             entries[count - 1].policy.selected == machine_id -> count - 1,
@@ -275,8 +272,7 @@ public machine policy_entry(
     machine_id: u64,
     count: u64
 ) -> u64
-    terminates by count
-{
+    terminates by count {
     transition {
         machine_id == 0 || count == 0 || count > interfaces.entries.length -> interfaces.entry_count,
         interfaces.entries[count - 1].policy.selected == machine_id -> count - 1,
@@ -298,8 +294,7 @@ public machine policy_member_slice(
         count: u64
     ) -> bool
         requires count <= entries.length
-        terminates by count
-    {
+        terminates by count {
         transition count == 0 {
             true -> false,
             false -> {
@@ -344,8 +339,7 @@ public machine insert_schema_key_slice(
         i: u64
     ) -> bool
         requires i <= previous.length
-        terminates by previous.length - i
-    {
+        terminates by previous.length - i {
         transition {
             i == previous.length -> true,
             previous[i].declaration == key.declaration && previous[i].application == key.application -> false,
@@ -453,8 +447,7 @@ machine write_schemas(
     i: u64
 ) -> |bytes|::WriteResult
     requires i <= rows.length && keys.length == rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition {
         !cursor.ok || i == rows.length -> cursor,
         _ -> {
@@ -488,8 +481,7 @@ machine write_entries(
     i: u64
 ) -> |bytes|::WriteResult
     requires i <= entries.length
-    terminates by entries.length - i
-{
+    terminates by entries.length - i {
     transition {
         !cursor.ok || i == entries.length -> cursor,
         _ -> {
@@ -523,8 +515,7 @@ machine write_entries(
         j: u64
     ) -> bool
         requires j <= previous.length
-        terminates by previous.length - j
-    {
+        terminates by previous.length - j {
         transition {
             j == previous.length -> true,
             previous[j].target.len == target.len && |wire|::spans_equal_loop(text, previous[j].target.start, target.start, target.len) -> false,
@@ -559,8 +550,7 @@ public machine write_owners(
         remaining: u64
     ) -> bool
         requires remaining <= interfaces.entries.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -581,8 +571,7 @@ public machine write_owners(
         remaining: u64
     ) -> bool
         requires remaining <= rows.requests.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             _ -> {
@@ -646,8 +635,7 @@ public machine write_owners(
         i: u64
     ) -> u64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition {
             i == rows.length || rows[i].declaration == declaration -> i,
             _ -> lookup(rows, declaration, i + 1)
@@ -660,8 +648,7 @@ public machine write_owners(
         i: u64
     ) -> bool
         requires i <= 32
-        terminates by 32 - i
-    {
+        terminates by 32 - i {
         transition {
             i == 32 -> true,
             a[i] != b[i] -> false,

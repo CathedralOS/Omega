@@ -54,8 +54,7 @@ public machine select_entry_slot(
     selected_profile: |targets|::SourceTargetProfile,
     all_targets: @[|targets|::SourceTargetProfile]
 ) -> EntrySlotSelectionResult
-    reaches none
-{
+    reaches none {
     match bindings.length == 0u64 {
         true -> EntrySlotSelectionResult {
                 status: ENTRY_SLOT_NONE,
@@ -81,8 +80,7 @@ public machine select_entry_slot(
         requires binding_index <= bindings.length
         requires error_count <= bindings.length
         requires matched_count <= binding_index
-        terminates by bindings.length - binding_index
-    {
+        terminates by bindings.length - binding_index {
         match binding_index == bindings.length {
             true ->
                 match error_count > 0u64 {
@@ -248,8 +246,7 @@ public machine select_entry_contract_schema(
     source_files: @[|targets|::EntryContractSourceFile],
     trait_candidates: @[BoundaryTraitCandidate]
 ) -> SchemaSelectionResult
-    reaches none
-{
+    reaches none {
     match !profile.has_entry_contract {
         true -> SchemaSelectionResult { status: SCHEMA_SELECT_NO_CONTRACT, schema_symbol_id: 0u64 },
         false -> {
@@ -280,8 +277,7 @@ public machine select_entry_contract_schema(
     ) -> SchemaSelectionResult
         reaches none
         requires file_index <= source_files.length
-        terminates by source_files.length - file_index
-    {
+        terminates by source_files.length - file_index {
         match file_index == source_files.length {
             true ->
                 match match_count == 1u64 {
@@ -328,8 +324,7 @@ public machine select_entry_contract_schema(
     ) -> SchemaSelectionResult
         reaches none
         requires candidate_index <= trait_candidates.length
-        terminates by trait_candidates.length - candidate_index
-    {
+        terminates by trait_candidates.length - candidate_index {
         match candidate_index == trait_candidates.length {
             true ->
                 match match_count == 1u64 {

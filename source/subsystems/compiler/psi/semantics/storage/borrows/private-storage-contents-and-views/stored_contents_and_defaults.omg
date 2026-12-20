@@ -106,8 +106,7 @@ machine contains_tag_loop(
     target: u64
 ) -> bool
     requires idx <= tags.length
-    terminates by tags.length - idx
-{
+    terminates by tags.length - idx {
     transition (idx < tags.length) {
         false -> false,
         true -> {
@@ -134,8 +133,7 @@ machine all_alts_equal_loop(
     expected: u64
 ) -> bool
     requires idx <= alts.length
-    terminates by alts.length - idx
-{
+    terminates by alts.length - idx {
     transition (idx < alts.length) {
         false -> true,
         true -> {
@@ -185,8 +183,7 @@ machine count_compatible_alts(
 ) -> u64
     requires idx <= alts.length
     requires acc <= idx
-    terminates by alts.length - idx
-{
+    terminates by alts.length - idx {
     transition (idx < alts.length) {
         false -> acc,
         true -> {

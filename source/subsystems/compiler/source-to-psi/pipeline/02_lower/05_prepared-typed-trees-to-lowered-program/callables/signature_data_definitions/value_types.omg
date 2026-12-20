@@ -180,8 +180,7 @@ machine find_earlier_field_loop(
     target_symbol: u64
 ) -> u64
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     match idx < limit && idx < fields.length {
         true ->
             match fields[idx].symbol == target_symbol {
@@ -209,8 +208,7 @@ machine check_product_fields_loop(
     max_level: u64
 ) -> ProductResult
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     match idx < field_count && idx < fields.length {
         true -> {
             let f: ProductFieldInput = fields[idx];

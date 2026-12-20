@@ -148,8 +148,7 @@ public machine format_text_slices(
         verify_tokens: @mutable [|st|::CodeToken],
         verify_comments: @mutable [|st|::Comment]
     ) -> FormatResult
-        requires out_len <= out.length
-    {
+        requires out_len <= out.length {
         transition |st|::spans_eq(src, 0u64, src.length, out, 0u64, out_len) {
             true -> FormatResult {
                     out_len: out_len,

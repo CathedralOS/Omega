@@ -258,8 +258,7 @@ machine slice_span(
 ) -> @[u8]
     requires offset <= pool.length
     requires length <= pool.length - offset
-    ensures result.length == length
-{
+    ensures result.length == length {
     let tail: @[u8] = @pool[offset..pool.length];
     @tail[0u64..length]
 }
@@ -271,8 +270,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true ->
@@ -302,8 +300,7 @@ machine copy_bytes_at(
     requires offset <= output.length
     requires source.length <= output.length - offset
     requires source_index <= source.length
-    terminates by source.length - source_index
-{
+    terminates by source.length - source_index {
     transition source_index < source.length {
         false -> {},
         true -> {
@@ -320,8 +317,7 @@ machine append_slice(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     transition !cursor.ok || bytes.length > output.length - cursor.pos || cursor.pos > max_bytes || bytes.length > max_bytes - cursor.pos {
         true -> WriteCursor { ok: false, pos: cursor.pos },
         false -> {
@@ -339,8 +335,7 @@ machine count_decimal_digits_loop(
     requires digits <= 20u64
     ensures result >= 1u64
     ensures result <= 20u64
-    terminates by value
-{
+    terminates by value {
     transition value >= 10u64 && digits < 20u64 {
         false -> digits,
         true -> count_decimal_digits_loop(value / 10u64, digits + 1u64)
@@ -353,8 +348,7 @@ machine write_decimal_rev_loop(
     val: u64
 )
     requires pos < 20u64
-    terminates by pos
-{
+    terminates by pos {
     buf[pos] = ((val % 10u64) as u8) + ASCII_ZERO;
     transition pos > 0u64 {
         false -> {},
@@ -369,8 +363,7 @@ machine append_u64_decimal(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     let digits: u64 = count_decimal_digits_loop(value, 1u64);
     mutable buf: [u8; 20] = zero_value::<[u8; 20]>();
     write_decimal_rev_loop(@mutable buf, digits - 1u64, value);
@@ -385,8 +378,7 @@ machine append_row_str(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     let c1: WriteCursor = append_slice(output, cursor, label, max_bytes);
     let c2: WriteCursor = append_slice(output, c1, " ", max_bytes);
     let c3: WriteCursor = append_slice(output, c2, value, max_bytes);
@@ -401,8 +393,7 @@ machine append_row_u64(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     let c1: WriteCursor = append_slice(output, cursor, label, max_bytes);
     let c2: WriteCursor = append_slice(output, c1, " ", max_bytes);
     let c3: WriteCursor = append_u64_decimal(output, c2, value, max_bytes);
@@ -417,8 +408,7 @@ machine append_framed_section(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     let c1: WriteCursor = append_row_u64(output, cursor, label, payload.length, max_bytes);
     append_slice(output, c1, payload, max_bytes)
 }
@@ -438,8 +428,7 @@ machine encode_occurrences_loop(
     requires occ_count <= occurrences.length - base_offset
     requires rel_index <= occ_count
     ensures result.pos <= output.length
-    terminates by occ_count - rel_index
-{
+    terminates by occ_count - rel_index {
     transition rel_index < occ_count && cursor.ok {
         false -> cursor,
         true -> {
@@ -490,8 +479,7 @@ machine encode_targets_loop(
     requires target_count <= targets.length
     requires target_index <= target_count
     ensures result.pos <= output.length
-    terminates by target_count - target_index
-{
+    terminates by target_count - target_index {
     transition target_index < target_count && cursor.ok {
         false -> cursor,
         true -> {
@@ -528,8 +516,7 @@ machine check_targets_order_loop(
 ) -> u64
     requires target_count <= targets.length
     requires target_index <= target_count
-    terminates by target_count - target_index
-{
+    terminates by target_count - target_index {
     transition target_index < target_count {
         false -> LOCK_WIRE_OK,
         true -> {
@@ -561,8 +548,7 @@ public machine encode_omega_lock_v4(
     limits: LockWireLimits,
     output: @mutable [u8]
 ) -> LockWireEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     transition target_count == 0u64 {
         true -> LockWireEncodeResult { status: LOCK_WIRE_ERR_EMPTY_TARGETS, written: 0u64 },
         false -> {
@@ -603,8 +589,7 @@ machine find_lf_loop(
     ensures result.line_end <= text.length
     ensures result.next_offset >= result.line_end
     ensures result.next_offset <= text.length
-    terminates by text.length - offset
-{
+    terminates by text.length - offset {
     transition offset < text.length {
         false -> LineSplit { found: false, line_end: offset, next_offset: offset },
         true -> {
@@ -623,8 +608,7 @@ machine find_space_loop(
     requires offset <= line.length
     ensures result.space_pos >= offset
     ensures result.space_pos <= line.length
-    terminates by line.length - offset
-{
+    terminates by line.length - offset {
     transition offset < line.length {
         false -> SpaceSplit { found: false, space_pos: offset },
         true -> {
@@ -642,8 +626,7 @@ machine parse_u64_loop(
     acc: u64
 ) -> U64ParseResult
     requires digit_index <= digits.length
-    terminates by digits.length - digit_index
-{
+    terminates by digits.length - digit_index {
     transition digit_index < digits.length {
         false -> U64ParseResult { ok: true, value: acc },
         true -> {
@@ -684,8 +667,7 @@ machine parse_labeled_field(
     requires offset <= text.length
     ensures result.line_end >= offset
     ensures result.line_end <= text.length
-    ensures result.next_offset <= text.length
-{
+    ensures result.next_offset <= text.length {
     let split: LineSplit = find_lf_loop(text, offset);
     transition !split.found {
         true -> LineSplit { found: false, line_end: offset, next_offset: offset },
@@ -714,8 +696,7 @@ machine slice_after_label(
     line_slice: @[u8],
     label_len: u64
 ) -> @[u8]
-    requires label_len < line_slice.length
-{
+    requires label_len < line_slice.length {
     let value_start: u64 = label_len + 1u64;
     @line_slice[value_start..line_slice.length]
 }
@@ -728,8 +709,7 @@ machine field_value_slice(
 ) -> @[u8]
     requires line_start <= line_end
     requires line_end <= text.length
-    requires label_len < line_end - line_start
-{
+    requires label_len < line_end - line_start {
     let line_slice: @[u8] = slice_span(text, line_start, line_end - line_start);
     slice_after_label(line_slice, label_len)
 }
@@ -743,8 +723,7 @@ machine read_framed_section(
     requires offset <= text.length
     ensures result.payload_offset <= text.length
     ensures result.payload_length <= text.length - result.payload_offset
-    ensures result.next_offset <= text.length
-{
+    ensures result.next_offset <= text.length {
     let line: LineSplit = parse_labeled_field(text, offset, label);
     transition line.found && label.length < line.line_end - offset {
         false -> SectionReadResult {
@@ -883,8 +862,7 @@ machine recover_occurrences_loop(
     requires occ_used <= occurrences_out.length
     ensures result.next_offset <= text.length
     ensures result.occ_used <= occurrences_out.length
-    terminates by occ_count - rel_index
-{
+    terminates by occ_count - rel_index {
     transition rel_index < occ_count {
         false -> OccLoopResult {
                 status: LOCK_WIRE_OK,
@@ -980,8 +958,7 @@ machine recover_targets_loop(
     requires occ_used <= occurrences_out.length
     ensures result.next_offset <= text.length
     ensures result.occ_used <= occurrences_out.length
-    terminates by target_count - target_index
-{
+    terminates by target_count - target_index {
     transition target_index < target_count {
         false -> TargetLoopResult {
                 status: LOCK_WIRE_OK,
@@ -1157,8 +1134,7 @@ machine wire_recovery_err(
     status: u64
 ) -> LockWireRecoveryResult
     ensures result.target_count == 0u64
-    ensures result.occurrence_count == 0u64
-{
+    ensures result.occurrence_count == 0u64 {
     LockWireRecoveryResult { status: status, target_count: 0u64, occurrence_count: 0u64 }
 }
 
@@ -1171,8 +1147,7 @@ public machine recover_omega_lock_v4(
     occurrences_out: @mutable [LockOccurrenceWireRecord]
 ) -> LockWireRecoveryResult
     ensures result.target_count <= targets_out.length
-    ensures result.occurrence_count <= occurrences_out.length
-{
+    ensures result.occurrence_count <= occurrences_out.length {
     transition text.length > limits.maximum_bytes {
         true -> wire_recovery_err(LOCK_WIRE_ERR_BYTE_LIMIT),
         false -> {
@@ -1363,8 +1338,7 @@ machine source_verify_err(
     status: u64,
     detail_code: u64
 ) -> LockSourceVerifyResult
-    ensures result.pool_used == 0u64
-{
+    ensures result.pool_used == 0u64 {
     LockSourceVerifyResult {
         status: status,
         detail_code: detail_code,
@@ -1377,8 +1351,7 @@ machine source_catalog_verify_err(
     status: u64,
     detail_code: u64
 ) -> LockSourceCatalogVerifyResult
-    ensures result.pool_used == 0u64
-{
+    ensures result.pool_used == 0u64 {
     LockSourceCatalogVerifyResult {
         status: status,
         detail_code: detail_code,
@@ -1406,8 +1379,7 @@ public machine verify_recovered_target_source_with_catalog(
     catalogs_out: @mutable [|scw|::WireCatalogDependency],
     pool_out: @mutable [u8]
 ) -> LockSourceCatalogVerifyResult
-    ensures result.pool_used <= pool_out.length
-{
+    ensures result.pool_used <= pool_out.length {
     let src_off: u64 = target_record.source_offset;
     let src_len: u64 = target_record.source_length;
     transition src_off <= lock_text.length && src_len <= lock_text.length - src_off {
@@ -1471,8 +1443,7 @@ public machine verify_recovered_target_source_section(
     edges_out: @mutable [|scw|::WireEdgeEntry],
     pool_out: @mutable [u8]
 ) -> LockSourceVerifyResult
-    ensures result.pool_used <= pool_out.length
-{
+    ensures result.pool_used <= pool_out.length {
     mutable no_catalogs: [|scw|::WireCatalogDependency; 0] = [];
     let res: LockSourceCatalogVerifyResult = verify_recovered_target_source_with_catalog(
         lock_text,
@@ -1518,8 +1489,7 @@ machine verify_targets_same_source_graph_loop(
 ) -> u64
     requires target_count <= targets.length
     requires target_index <= target_count
-    terminates by target_count - target_index
-{
+    terminates by target_count - target_index {
     transition target_index < target_count {
         false -> LOCK_WIRE_OK,
         true -> {

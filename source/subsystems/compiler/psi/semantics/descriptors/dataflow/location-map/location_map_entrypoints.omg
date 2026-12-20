@@ -12,8 +12,7 @@ public machine roots_per_page(
 public machine page_for_root(
     root: u64
 ) -> u64
-    requires root >= 1u64
-{
+    requires root >= 1u64 {
     |pc|::page_for_root(root)
 }
 
@@ -21,8 +20,7 @@ public machine plan_split_chunks(
     total: u64
 ) -> |pc|::ChunkPlan
     requires total <= 1000000u64
-    ensures result.base_size <= 1000000u64
-{
+    ensures result.base_size <= 1000000u64 {
     |pc|::plan_split_chunks(total)
 }
 
@@ -30,8 +28,7 @@ public machine chunk_len_at(
     plan: |pc|::ChunkPlan,
     idx: u64
 ) -> u64
-    requires plan.base_size <= 1000000u64
-{
+    requires plan.base_size <= 1000000u64 {
     |pc|::chunk_len_at(plan, idx)
 }
 
@@ -62,8 +59,7 @@ public machine roots_are_strictly_sorted(
     roots: [u64; 8],
     len: u64
 ) -> bool
-    requires len <= 8u64
-{
+    requires len <= 8u64 {
     |smr|::roots_are_strictly_sorted(roots, len)
 }
 
@@ -94,7 +90,6 @@ public machine diff_directory_trees_with_scratch(
     right_scratch: @mutable [|smr|::DirectoryPageEntry],
     out: @mutable [|smr|::DirectoryPageDiff]
 ) -> |smr|::DirectoryDiffResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     |smr|::diff_directory_trees_with_scratch(nodes, pages, left_root, right_root, wk_kind, wk_a, wk_b, wk_c, collect_stack, left_scratch, right_scratch, out)
 }

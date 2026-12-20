@@ -46,8 +46,7 @@ public data Stage01TargetLoweringSpec [copy] {
 public machine default_stage01_target_lowering_spec(
     op_count: u64
 ) -> Stage01TargetLoweringSpec
-    ensures result.op_count == op_count
-{
+    ensures result.op_count == op_count {
     Stage01TargetLoweringSpec {
         op_count: op_count,
         accessor_has_suspension_crossing: false,
@@ -148,8 +147,7 @@ machine check_phase3_preparation_and_roots(
 public machine admit_stage01_target_lowering_closure(
     spec: Stage01TargetLoweringSpec
 ) -> Stage01TargetLoweringEnvelopeResult
-    requires spec.op_count <= 16u64
-{
+    requires spec.op_count <= 16u64 {
     let zero_ops: [|tl_oib|::FloatOpRow; 16];
     let zero_decls: [|tl_oib|::BoundaryDeclRow; 1];
     let q_err: u8 = |tl_oib|::validate_qualified_numeric_ops(@zero_ops[0u64..spec.op_count], @zero_decls[0u64..0u64]);
@@ -211,8 +209,7 @@ public machine admit_stage01_target_lowering_closure(
 public machine validate_stage01_target_lowering_envelope(
     op_count: u64
 ) -> Stage01TargetLoweringEnvelopeResult
-    requires op_count <= 16u64
-{
+    requires op_count <= 16u64 {
     admit_stage01_target_lowering_closure(default_stage01_target_lowering_spec(op_count))
 }
 
@@ -368,8 +365,7 @@ public machine stage01_compute_repetition_coverage(
     out: @mutable [|tl_dc|::ByteInterval]
 ) -> |tl_dc|::CoverageResult
     requires len <= rows.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     |tl_dc|::compute_repetition_coverage(rows, len, scratch, out)
 }
 
@@ -380,8 +376,7 @@ public machine stage01_merge_reference_arrivals(
     right_count: u64,
     out: @mutable [|tl_rst|::RefStorageRow]
 ) -> |tl_rst|::TableOpResult
-    requires left_count <= left.length && right_count <= right.length
-{
+    requires left_count <= left.length && right_count <= right.length {
     |tl_rst|::merge_reference_arrivals(left, left_count, right, right_count, out)
 }
 
@@ -392,8 +387,7 @@ public machine stage01_remove_moved_leaves(
     moved_paths: @[u64],
     out: @mutable [|tl_rst|::RefStorageRow]
 ) -> |tl_rst|::TableOpResult
-    requires count <= rows.length && moved_places.length == moved_paths.length
-{
+    requires count <= rows.length && moved_places.length == moved_paths.length {
     |tl_rst|::remove_moved_leaves(rows, count, moved_places, moved_paths, out)
 }
 
@@ -401,8 +395,7 @@ public machine stage01_destinations_are_disjoint(
     places: @[u32],
     paths: @[u64]
 ) -> bool
-    requires places.length == paths.length
-{
+    requires places.length == paths.length {
     |tl_rst|::destinations_are_disjoint(places, paths)
 }
 
@@ -454,8 +447,7 @@ public machine stage01_lower_and_validate_function_body(
     requires left_ref_count <= left_refs.length
     requires right_ref_count <= right_refs.length
     requires dest_places.length == dest_paths.length
-    requires rep_len <= rep_rows.length
-{
+    requires rep_len <= rep_rows.length {
     let dom: |tl_dt|::DomTreeSummary = stage01_build_dominator_tree(
         block_count,
         entry,

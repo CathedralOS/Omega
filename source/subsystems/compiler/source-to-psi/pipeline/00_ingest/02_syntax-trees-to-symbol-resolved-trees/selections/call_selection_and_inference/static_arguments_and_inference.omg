@@ -128,8 +128,7 @@ public machine lookup_conformance_member(
         remaining_span: u64
     ) -> ConformanceMemberLookupResult
         requires low_index <= rows.length && remaining_span <= rows.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true ->
                 ConformanceMemberLookupResult {
@@ -214,8 +213,7 @@ public machine bind_static_operand_chain(
         word_index: u64
     )
         requires word_index <= bitmap.length
-        terminates by bitmap.length - word_index
-    {
+        terminates by bitmap.length - word_index {
         transition word_index < bitmap.length {
             false -> {},
             true -> {
@@ -234,8 +232,7 @@ public machine bind_static_operand_chain(
         resolved_count: u64,
         remaining_hops: u64
     ) -> StaticArgumentBindResult
-        terminates by remaining_hops
-    {
+        terminates by remaining_hops {
         let current_slot: u64 = current_index as u64;
         transition current_index == STATIC_SELECTION_ABSENT {
             true ->
@@ -411,8 +408,7 @@ public machine infer_callable_parameters(
         word_index: u64
     )
         requires word_index <= bitmap.length
-        terminates by bitmap.length - word_index
-    {
+        terminates by bitmap.length - word_index {
         transition word_index < bitmap.length {
             false -> {},
             true -> {
@@ -432,8 +428,7 @@ public machine infer_callable_parameters(
         requires nested_index <= nested_end && nested_end <= nested.length
         requires stack_depth <= stack.length
         ensures result.depth <= stack.length
-        terminates by nested_end - nested_index
-    {
+        terminates by nested_end - nested_index {
         transition nested_index < nested_end {
             false -> PushNestedOutcome { ok: true, depth: stack_depth },
             true ->
@@ -473,8 +468,7 @@ public machine infer_callable_parameters(
             remaining_steps: u64
         ) -> bool
             requires stack_depth <= work.length
-            terminates by remaining_steps
-        {
+            terminates by remaining_steps {
             match stack_depth == 0u64 {
                 true -> false,
                 false ->
@@ -547,8 +541,7 @@ public machine infer_callable_parameters(
     ) -> PassOutcome
         requires use_index <= use_table.length
         requires resolved_in_pass <= use_index
-        terminates by use_table.length - use_index
-    {
+        terminates by use_table.length - use_index {
         transition use_index < use_table.length {
             false -> PassOutcome {
                     outcome_kind: INFERENCE_OK,
@@ -638,8 +631,7 @@ public machine infer_callable_parameters(
         parameter_index: u64
     ) -> u32
         requires parameter_index <= parameter_table.length
-        terminates by parameter_table.length - parameter_index
-    {
+        terminates by parameter_table.length - parameter_index {
         transition parameter_index < parameter_table.length {
             false -> STATIC_SELECTION_ABSENT,
             true -> {
@@ -662,8 +654,7 @@ public machine infer_callable_parameters(
         total_resolved: u64
     ) -> CallableInferenceSummary
         requires round_index <= round_limit
-        terminates by round_limit - round_index
-    {
+        terminates by round_limit - round_index {
         transition round_index < round_limit {
             false -> {
                 let remaining: u32 = find_remaining_inferred(parameter_table, 0u64);

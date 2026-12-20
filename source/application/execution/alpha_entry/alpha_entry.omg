@@ -91,8 +91,7 @@ machine read_le_u32(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-    reaches none
-{
+    reaches none {
     let byte0: u32 = bytes[offset] as u32;
     let byte1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
     let byte2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
@@ -107,8 +106,7 @@ machine skip_length_prefixed_bytes(
 ) -> u64
     requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit
     ensures result <= limit
-    reaches none
-{
+    reaches none {
     transition limit >= 4u64 && cursor <= limit - 4u64 {
         false -> limit,
         true -> {
@@ -129,8 +127,7 @@ machine bytes_equal(
 ) -> bool
     requires byte_index <= left.length
     reaches none
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition {
         left.length != right.length -> false,
         byte_index == left.length -> true,
@@ -142,8 +139,7 @@ machine bytes_equal(
 machine is_alpha_bootstrap_target_name(
     target_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition target_bytes.length == ALPHA_TARGET_NAME_LENGTH {
         false -> false,
         true ->
@@ -157,8 +153,7 @@ machine is_alpha_bootstrap_target_name(
 machine is_main_omg_path(
     path_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition path_bytes.length == 8u64 {
         false -> false,
         true ->
@@ -170,8 +165,7 @@ machine is_main_omg_path(
 machine is_build_manifest_path(
     path_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let exact_build: bool = match path_bytes.length == 9u64 {
         false -> false,
         true ->
@@ -190,8 +184,7 @@ machine is_build_manifest_path(
 machine is_omega_source_path(
     path_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let length: u64 = path_bytes.length;
     transition length >= 5u64 {
         false -> false,
@@ -206,24 +199,21 @@ machine is_omega_source_path(
 machine is_ident_start_byte(
     byte_value: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || byte_value == 95u8
 }
 
 machine is_ident_continue_byte(
     byte_value: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     is_ident_start_byte(byte_value) || (byte_value >= 48u8 && byte_value <= 57u8)
 }
 
 machine is_valid_omega_identifier(
     ident_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         ident_bytes.length == 0u64 -> false,
         !is_ident_start_byte(ident_bytes[0u64]) -> false,
@@ -236,8 +226,7 @@ machine is_valid_omega_identifier(
     ) -> bool
         requires byte_index <= ident_bytes.length
         reaches none
-        terminates by ident_bytes.length - byte_index
-    {
+        terminates by ident_bytes.length - byte_index {
         transition {
             byte_index == ident_bytes.length -> true,
             is_ident_continue_byte(ident_bytes[byte_index]) -> check_rest(ident_bytes, byte_index + 1u64),
@@ -256,8 +245,7 @@ machine has_duplicate_product_alias(
 ) -> bool
     requires recorded_count <= product_edges.length && edge_index <= recorded_count
     reaches none
-    terminates by recorded_count - edge_index
-{
+    terminates by recorded_count - edge_index {
     transition edge_index == recorded_count {
         true -> false,
         false -> {
@@ -290,8 +278,7 @@ machine collect_package_snapshots(
     requires file_count <= catalog_files.length
     ensures result.cursor <= limit && result.file_count <= catalog_files.length
     reaches none
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     transition remaining_rows == 0u64 {
         true ->
             SnapshotCollectResult {
@@ -552,8 +539,7 @@ machine collect_all_packages(
     requires file_count <= catalog_files.length
     ensures result.cursor <= limit && result.file_count <= catalog_files.length
     reaches none
-    terminates by package_count - package_index
-{
+    terminates by package_count - package_index {
     transition package_index == package_count {
         true ->
             SnapshotCollectResult {
@@ -715,8 +701,7 @@ machine collect_product_edges(
     requires edge_count <= product_edges.length
     ensures result.cursor <= limit && result.edge_count <= product_edges.length
     reaches none
-    terminates by remaining_edges
-{
+    terminates by remaining_edges {
     transition remaining_edges == 0u64 {
         true -> EdgeCollectResult {
                 status: EXTRACT_OK,
@@ -820,8 +805,7 @@ machine extract_ocreq_subject(
     product_edges: @mutable [|multi_file|::MultiFileProductEdge]
 ) -> SubjectExtraction
     ensures result.file_count <= catalog_files.length && result.edge_count <= product_edges.length
-    reaches none
-{
+    reaches none {
     let envelope: |standalone|::RequestEnvelope = |standalone|::frame_ocreq(request_bytes);
     let subject_start: u64 = envelope.subject_start;
     let subject_limit: u64 = envelope.subject_end;
@@ -943,8 +927,7 @@ machine compile_extracted_subject_to_alpha(
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     let psiart_result: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file_scaled_to_canonical_psiart_v4(
         request_bytes,
         @workspace.catalog_files[..file_count],
@@ -1060,8 +1043,7 @@ public machine handle_standalone_request_with_workspace(
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     transition truncated || request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
         true -> {
             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
@@ -1226,8 +1208,7 @@ public machine handle_standalone_request(
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
     reaches none
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: AlphaCompileWorkspace;
     handle_standalone_request_with_workspace(request_bytes, truncated, @mutable workspace, response_output)
 }
@@ -1238,8 +1219,7 @@ machine dispatch_result(
     capacity: u64
 ) -> StandaloneDispatchOutcome
     ensures result.response_length <= capacity
-    reaches none
-{
+    reaches none {
     transition encoded.encoded && encoded.length <= capacity {
         true -> StandaloneDispatchOutcome {
                 encoded: true,
@@ -1263,8 +1243,7 @@ machine read_request_stream(
     ensures result.bytes_read <= buffer.length
     reaches |process|::StandardInput
     blocks?
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> RequestReadOutcome { ok: true, truncated: true, bytes_read: filled },
         false -> {
@@ -1291,8 +1270,7 @@ machine write_response_and_exit(
     response: @[u8],
     exit_code: i32
 )
-    reaches |process|::StandardOutput + |process_exit|::ProcessExit
-{
+    reaches |process|::StandardOutput + |process_exit|::ProcessExit {
     match response.length > 0u64 {
         true -> {
             _ = |console|::Console::write_stdout_bytes(response);
@@ -1307,8 +1285,7 @@ public machine run()
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates?
-{
+    terminates? {
     mutable request_buffer: [u8; ALPHA_REQUEST_STAGING_CAPACITY];
     mutable response_buffer: [u8; ALPHA_RESPONSE_CAPACITY];
     mutable compile_workspace: AlphaCompileWorkspace;

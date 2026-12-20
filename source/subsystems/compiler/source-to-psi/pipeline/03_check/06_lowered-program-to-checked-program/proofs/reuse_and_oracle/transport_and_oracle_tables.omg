@@ -75,8 +75,7 @@ machine clear_table_buckets_loop(
 )
     requires bucket_index <= buckets.length
     reaches none
-    terminates by buckets.length - bucket_index
-{
+    terminates by buckets.length - bucket_index {
     match bucket_index < buckets.length {
         true -> {
             buckets[bucket_index] = EMPTY_TABLE_BUCKET;
@@ -90,8 +89,7 @@ public machine table_clear_buckets(
     buckets: @mutable [u32]
 ) -> u64
     ensures result == 0u64
-    reaches none
-{
+    reaches none {
     clear_table_buckets_loop(buckets, 0u64);
     0u64
 }
@@ -99,8 +97,7 @@ public machine table_clear_buckets(
 public machine hash_node_address(
     node_address: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let mixed: u64 = node_address *% 11400714819323198485u64;
     mixed ^ (mixed >> 32u64)
 }
@@ -109,8 +106,7 @@ public machine relation_keys_equal(
     left_key: RelationTableKey,
     right_key: RelationTableKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_key.program_point.block_index == right_key.program_point.block_index && left_key.program_point.step_index == right_key.program_point.step_index
         && left_key.relation_kind == right_key.relation_kind && left_key.left_selector.selector_kind == right_key.left_selector.selector_kind
         && left_key.left_selector.selector_value == right_key.left_selector.selector_value && left_key.right_selector.selector_kind == right_key.right_selector.selector_kind
@@ -120,8 +116,7 @@ public machine relation_keys_equal(
 public machine hash_relation_key(
     key: RelationTableKey
 ) -> u64
-    reaches none
-{
+    reaches none {
     let point_packed: u64 = (key.program_point.block_index as u64) | ((key.program_point.step_index as u64) << 32u64);
     let kinds_packed: u64 = (key.relation_kind as u64) | ((key.left_selector.selector_kind as u64) << 8u64) | ((key.right_selector.selector_kind as u64) << 16u64);
     let mix_one: u64 = (point_packed *% 11400714819323198485u64) ^ (kinds_packed *% 14029467366897019727u64);
@@ -133,8 +128,7 @@ public machine fixed_index_keys_equal(
     left_key: FixedIndexTableKey,
     right_key: FixedIndexTableKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_key.program_point.block_index == right_key.program_point.block_index && left_key.program_point.step_index == right_key.program_point.step_index
         && left_key.value_id == right_key.value_id
 }
@@ -142,8 +136,7 @@ public machine fixed_index_keys_equal(
 public machine hash_fixed_index_key(
     key: FixedIndexTableKey
 ) -> u64
-    reaches none
-{
+    reaches none {
     let point_packed: u64 = (key.program_point.block_index as u64) | ((key.program_point.step_index as u64) << 32u64);
     let mixed: u64 = (point_packed *% 11400714819323198485u64) ^ ((key.value_id as u64) *% 14029467366897019727u64);
     mixed ^ (mixed >> 32u64)
@@ -159,8 +152,7 @@ machine probe_transport_lookup_loop(
 ) -> TransportedProofLookup
     requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = buckets[bucket_index];
@@ -198,8 +190,7 @@ public machine transported_proof_index_get(
     source_node_address: u64
 ) -> TransportedProofLookup
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     let bucket_capacity: u64 = buckets.length;
     match entry_count == 0u64 || bucket_capacity == 0u64 {
         true -> TransportedProofLookup { found: false, transported_node_id: 0u32 },
@@ -222,8 +213,7 @@ machine probe_transport_insert_loop(
     requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     ensures result.entry_count <= entries.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = buckets[bucket_index];
@@ -285,8 +275,7 @@ public machine transported_proof_index_insert(
 ) -> TableInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     let bucket_capacity: u64 = buckets.length;
     match bucket_capacity == 0u64 {
         true -> TableInsertOutcome { inserted: false, entry_count: entry_count },
@@ -307,8 +296,7 @@ machine probe_relation_lookup_loop(
 ) -> RelationTableLookup
     requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = buckets[bucket_index];
@@ -346,8 +334,7 @@ public machine oracle_relation_table_get(
     target_key: RelationTableKey
 ) -> RelationTableLookup
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     let bucket_capacity: u64 = buckets.length;
     match entry_count == 0u64 || bucket_capacity == 0u64 {
         true -> RelationTableLookup { found: false, proved: false },
@@ -370,8 +357,7 @@ machine probe_relation_insert_loop(
     requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     ensures result.entry_count <= entries.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = buckets[bucket_index];
@@ -422,8 +408,7 @@ public machine oracle_relation_table_insert(
 ) -> TableInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     let bucket_capacity: u64 = buckets.length;
     match bucket_capacity == 0u64 {
         true -> TableInsertOutcome { inserted: false, entry_count: entry_count },
@@ -445,8 +430,7 @@ machine probe_fixed_index_lookup_loop(
 ) -> FixedIndexTableLookup
     requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = buckets[bucket_index];
@@ -498,8 +482,7 @@ public machine oracle_fixed_index_table_get(
     extent: u64
 ) -> FixedIndexTableLookup
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     match extent == 0u64 {
         true -> FixedIndexTableLookup { cached: true, within_extent: false, constant_index: 0u64 },
         _ -> {
@@ -528,8 +511,7 @@ machine probe_fixed_index_insert_loop(
     requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     ensures result.entry_count <= entries.length
     reaches none
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes > 0u64 {
         true -> {
             let entry_slot: u32 = buckets[bucket_index];
@@ -595,8 +577,7 @@ public machine oracle_fixed_index_table_insert(
 ) -> TableInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     let bucket_capacity: u64 = buckets.length;
     match bucket_capacity == 0u64 {
         true -> TableInsertOutcome { inserted: false, entry_count: entry_count },

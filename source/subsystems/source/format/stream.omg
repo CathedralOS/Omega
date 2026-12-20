@@ -256,8 +256,7 @@ machine scan_line_comment(
     byte_position: u64
 ) -> u64
     requires byte_position <= source_bytes.length
-    terminates by source_bytes.length - byte_position
-{
+    terminates by source_bytes.length - byte_position {
     transition byte_position < source_bytes.length {
         true -> {
             transition source_bytes[byte_position] == 10 {
@@ -276,8 +275,7 @@ machine scan_block_comment(
     depth: u64
 ) -> ScanStep
     requires byte_position <= source_bytes.length
-    terminates by source_bytes.length - byte_position
-{
+    terminates by source_bytes.length - byte_position {
     transition byte_position < source_bytes.length {
         true -> {
             let current_byte: u8 = source_bytes[byte_position];
@@ -318,8 +316,7 @@ machine scan_string(
     byte_position: u64
 ) -> ScanStep
     requires byte_position <= source_bytes.length
-    terminates by source_bytes.length - byte_position
-{
+    terminates by source_bytes.length - byte_position {
     transition byte_position < source_bytes.length {
         true -> {
             let current_byte: u8 = source_bytes[byte_position];
@@ -362,8 +359,7 @@ machine is_raw_quote_start(
     byte_position: u64
 ) -> bool
     requires byte_position <= source_bytes.length
-    terminates by source_bytes.length - byte_position
-{
+    terminates by source_bytes.length - byte_position {
     transition byte_position < source_bytes.length {
         true -> {
             let hash_byte: u8 = source_bytes[byte_position];
@@ -382,8 +378,7 @@ machine scan_punctuation(
     start: u64,
     first_byte: u8
 ) -> ScanStep
-    requires start < source_bytes.length
-{
+    requires start < source_bytes.length {
     let has_second_byte: bool = start + 1 < source_bytes.length;
     let second_byte: u8 = match has_second_byte {
         true -> peek_next_byte(source_bytes, start + 1),
@@ -505,12 +500,12 @@ machine scan_punctuation(
         126 -> ok_step(start + 1, FK_TILDE),
         _ -> fail_step(start)
     }
+
     machine peek_next_byte(
         source_bytes: @[u8],
         byte_index: u64
     ) -> u8
-        requires byte_index < source_bytes.length
-    {
+        requires byte_index < source_bytes.length {
         source_bytes[byte_index]
     }
 }
@@ -553,8 +548,7 @@ machine scan_whitespace(
     newline_count: u64
 ) -> WsScan
     requires byte_position <= source_bytes.length
-    terminates by source_bytes.length - byte_position
-{
+    terminates by source_bytes.length - byte_position {
     transition byte_position < source_bytes.length {
         true -> {
             let current_byte: u8 = source_bytes[byte_position];
@@ -665,8 +659,7 @@ public machine build_token_model(
         model_state: ModelState
     ) -> TokenModelMeta
         requires model_state.pos <= source_bytes.length
-        terminates by source_bytes.length - model_state.pos
-    {
+        terminates by source_bytes.length - model_state.pos {
         transition model_state.pos < source_bytes.length {
             true -> {
                 let next_state: ModelState = dispatch(source_bytes, tokens, comments, model_state);
@@ -691,8 +684,7 @@ public machine build_token_model(
         comments: @mutable [Comment],
         model_state: ModelState
     ) -> ModelState
-        requires model_state.pos < source_bytes.length
-    {
+        requires model_state.pos < source_bytes.length {
         let byte_position: u64 = model_state.pos;
         let first_byte: u8 = source_bytes[byte_position];
         let has_second_byte: bool = byte_position + 1 < source_bytes.length;
@@ -770,8 +762,7 @@ public machine build_token_model(
         source_bytes: @[u8],
         byte_index: u64
     ) -> u8
-        requires byte_index < source_bytes.length
-    {
+        requires byte_index < source_bytes.length {
         source_bytes[byte_index]
     }
 
@@ -818,8 +809,7 @@ public machine build_token_model(
         comment_kind: u8,
         model_state: ModelState
     ) -> ModelState
-        requires model_state.cmt_cnt < comments.length, model_state.cmt_cnt < 4294967294u64, model_state.pend_lead_len < 65535u32, model_state.pend_inl_len < 65535u32, comment_start <= 4294967295u64, stored_end >= comment_start, stored_end - comment_start <= 4294967295u64
-    {
+        requires model_state.cmt_cnt < comments.length, model_state.cmt_cnt < 4294967294u64, model_state.pend_lead_len < 65535u32, model_state.pend_inl_len < 65535u32, comment_start <= 4294967295u64, stored_end >= comment_start, stored_end - comment_start <= 4294967295u64 {
         let token_count: u64 = model_state.tok_cnt;
         let comment_count: u64 = model_state.cmt_cnt;
         let can_attach_trailing: bool = model_state.nl_prev_code == 0 && token_count > 0 && token_count <= tokens.length && comment_kind == COMMENT_LINE
@@ -914,8 +904,7 @@ public machine build_token_model(
         tokens: @[CodeToken],
         token_index: u64
     ) -> bool
-        requires token_index < tokens.length
-    {
+        requires token_index < tokens.length {
         tokens[token_index].trailing_idx == 0
     }
 
@@ -924,8 +913,7 @@ public machine build_token_model(
         token_index: u64,
         cmt_id1: u32
     )
-        requires token_index < tokens.length
-    {
+        requires token_index < tokens.length {
         let previous_token: CodeToken = tokens[token_index];
         tokens[token_index] = CodeToken {
             kind: previous_token.kind,
@@ -962,8 +950,7 @@ public machine build_token_model(
         token_kind: u8,
         model_state: ModelState
     ) -> ModelState
-        requires model_state.tok_cnt < tokens.length, model_state.pend_lead_len <= 65535u32, model_state.pend_inl_len <= 65535u32, token_start <= 4294967295u64, token_end >= token_start, token_end - token_start <= 4294967295u64
-    {
+        requires model_state.tok_cnt < tokens.length, model_state.pend_lead_len <= 65535u32, model_state.pend_inl_len <= 65535u32, token_start <= 4294967295u64, token_end >= token_start, token_end - token_start <= 4294967295u64 {
         let token_count: u64 = model_state.tok_cnt;
         let touched: bool = token_count > 0 && !model_state.saw_trivia;
         let blank_before: bool = match model_state.pend_lead_len == 0 {
@@ -1023,8 +1010,7 @@ public machine build_token_model(
         tokens: @mutable [CodeToken],
         token_index: u64
     )
-        requires token_index < tokens.length
-    {
+        requires token_index < tokens.length {
         let previous_token: CodeToken = tokens[token_index];
         tokens[token_index] = CodeToken {
             kind: previous_token.kind,

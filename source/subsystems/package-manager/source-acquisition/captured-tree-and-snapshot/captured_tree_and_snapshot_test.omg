@@ -10,8 +10,7 @@ public trait CapturedTreeAndSnapshotTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -72,8 +71,7 @@ machine p32_from(
 
 public machine test_entry_path_validation_and_sorted_insert_fast_path()
     satisfies CapturedTreeAndSnapshotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid canonical paths
     let dir_a: |ct|::Path32 = p32_from(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
     let file_ab: |ct|::Path32 = p32_from(97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
@@ -161,8 +159,7 @@ public machine test_entry_path_validation_and_sorted_insert_fast_path()
 
 public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()
     satisfies CapturedTreeAndSnapshotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nested file without explicit parent dir fails tree_verify_parents.
     let nested: |ct|::Path32 = p32_from(100u8, 47u8, 102u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
     mutable missing_parent: |ct|::CapturedTree = |ct|::tree_new();
@@ -215,8 +212,7 @@ public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()
 
 public machine test_snapshot_metadata_codec_and_retained_storage_custody()
     satisfies CapturedTreeAndSnapshotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id64: [u8; 64] = [
         48u8,
         49u8,
@@ -339,8 +335,7 @@ public machine test_snapshot_metadata_codec_and_retained_storage_custody()
 
 public machine test_cached_utf8_views_share_entry_across_direct_and_symlink_reads()
     satisfies CapturedTreeAndSnapshotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Tree entries in sorted order:
     //   slot 0: "a" (dir)
     //   slot 1: "a/f.omg" (file, valid UTF-8 including multi-byte "é" = 0xC3 0xA9)
@@ -413,8 +408,7 @@ public machine test_cached_utf8_views_share_entry_across_direct_and_symlink_read
 
 public machine test_wired_captured_tree_and_snapshot_entrypoints()
     satisfies CapturedTreeAndSnapshotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let invalid_utf8: [u8; 2] = [192u8, 128u8];
     assert_true(|ep|::captured_tree_bytes_are_valid_utf8("valid"));
     assert_true(!|ep|::captured_tree_bytes_are_valid_utf8(@invalid_utf8[..]));
@@ -437,8 +431,7 @@ machine fill_long_entry_path_48_loop(
     idx: u64
 )
     requires buf.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition (idx >= 48u64) {
         true -> {},
         false -> {
@@ -457,8 +450,7 @@ machine fill_deep_dir_pool_loop(
     idx: u64
 )
     requires pool.length == 512u64 && idx <= 39u64
-    terminates by 39u64 - idx
-{
+    terminates by 39u64 - idx {
     transition (idx >= 39u64) {
         true -> {},
         false -> {
@@ -479,8 +471,7 @@ machine insert_20_nested_dirs_loop(
     level: u64
 )
     requires pool.length == 512u64 && level <= 20u64
-    terminates by 20u64 - level
-{
+    terminates by 20u64 - level {
     transition (level >= 20u64) {
         true -> {},
         false -> {
@@ -510,8 +501,7 @@ machine insert_26_files_under_root_dir_loop(
     file_idx: u64
 )
     requires pool.length == 512u64 && file_idx <= 26u64
-    terminates by 26u64 - file_idx
-{
+    terminates by 26u64 - file_idx {
     transition (file_idx >= 26u64) {
         true -> {},
         false -> {
@@ -549,8 +539,7 @@ machine fill_hex64_loop(
     idx: u64
 )
     requires buf.length == 64u64 && idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition (idx >= 64u64) {
         true -> {},
         false -> {
@@ -562,8 +551,7 @@ machine fill_hex64_loop(
 
 public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
     satisfies CapturedTreeAndSnapshotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 48-byte entry path validation (>32-byte Path32 cap).
     mutable long_path: [u8; 48];
     fill_long_entry_path_48_loop(@mutable long_path[..], 0u64);
@@ -714,8 +702,7 @@ public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
 
 public machine test_captured_tree_heapsort_builder_and_trusted_cached_reads()
     satisfies CapturedTreeAndSnapshotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build 32 reverse-ordered paths ("f31" .. "f00") into a 128-byte pool (4 bytes/slot).
     mutable pool: [u8; 128] = zero_value::<[u8; 128]>();
     mutable entries: [|ct|::TreeSpanEntry; 32] = zero_value::<[|ct|::TreeSpanEntry; 32]>();
@@ -782,8 +769,7 @@ public machine test_captured_tree_heapsort_builder_and_trusted_cached_reads()
         n: u64
     )
         requires n <= 32u64 && i <= n && p.length >= 128u64 && e.length >= 32u64
-        terminates by n - i
-    {
+        terminates by n - i {
         transition (i < n) {
             false -> {},
             true -> {
@@ -814,8 +800,7 @@ public machine test_captured_tree_heapsort_builder_and_trusted_cached_reads()
     )
         requires n <= 32u64 && i <= n && p.length >= 128u64 && e.length >= 32u64
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition (i < n) {
             false -> {},
             true -> {

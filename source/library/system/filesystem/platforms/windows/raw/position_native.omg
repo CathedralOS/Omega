@@ -28,6 +28,7 @@ boundary trait WindowsFilesystemPositionIo {
         reaches none
         requires information_class == 0 && size == 56
         blocks?;
+
     machine reopen_read(
         handle: i64,
         desired_access: u32,
@@ -37,6 +38,7 @@ boundary trait WindowsFilesystemPositionIo {
         requires desired_access == 1048577 && sharing == 7 && flags == 0
         reaches |authority|::FilesystemContentRead
         blocks?;
+
     machine reopen_write(
         handle: i64,
         desired_access: u32,

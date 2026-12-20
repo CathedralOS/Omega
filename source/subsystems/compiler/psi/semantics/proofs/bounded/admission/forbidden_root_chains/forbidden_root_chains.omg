@@ -57,8 +57,7 @@ machine count_evidence_slice_loop(
     acc: u64
 ) -> EvidenceLenResult
     requires idx <= has_literal.length
-    terminates by has_literal.length - idx
-{
+    terminates by has_literal.length - idx {
     transition idx == has_literal.length {
         true -> EvidenceLenResult { ok: true, len: acc },
         false -> {
@@ -132,8 +131,7 @@ machine solve_divisor_slice_loop(
     val: i64
 ) -> SolveResult
     requires rev_ops.length == rev_lits.length && idx <= rev_ops.length
-    terminates by rev_ops.length - idx
-{
+    terminates by rev_ops.length - idx {
     transition idx == rev_ops.length {
         true -> SolveResult { kind: SOLVE_ROOT, root_val: val },
         false -> {
@@ -212,8 +210,7 @@ machine eval_dividend_slice_loop(
     val: i64
 ) -> EvalResult
     requires ops.length == lits.length && idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition idx == ops.length {
         true -> EvalResult { ok: true, value: val },
         false -> {

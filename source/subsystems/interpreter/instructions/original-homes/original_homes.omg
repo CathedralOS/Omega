@@ -45,8 +45,7 @@ public machine translate_guest_descriptor(
     guest_fd: i32,
     allow_at_fdcwd: bool
 ) -> DescriptorTranslateResult
-    requires len <= slots.length
-{
+    requires len <= slots.length {
     transition (guest_fd >= 0i32 && guest_fd <= 2i32) {
         true -> DescriptorTranslateResult { status: FD_TRANS_STD_REFUSED, native_fd: -1i32 },
         false -> {
@@ -86,8 +85,7 @@ machine find_empty_fd_slot(
     len: u64
 ) -> u64
     requires idx <= len && len <= slots.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> len,
         false -> {
@@ -105,8 +103,7 @@ public machine acquire_guest_descriptor(
     native_fd: i32
 ) -> DescriptorAcquireResult
     requires len <= slots.length && slots.length <= 1048576u64
-    ensures result.new_len <= slots.length
-{
+    ensures result.new_len <= slots.length {
     let free_idx: u64 = find_empty_fd_slot(@slots[..], 0u64, len);
     transition (free_idx < len) {
         true -> {
@@ -131,8 +128,7 @@ public machine close_guest_descriptor(
     guest_fd: i32,
     succeeded: bool
 )
-    requires len <= slots.length
-{
+    requires len <= slots.length {
     transition (guest_fd < 3i32) {
         true -> {},
         false -> {
@@ -220,8 +216,7 @@ machine bsearch_homes(
     requires count <= homes.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> IndexLookup { found: false, index: lo },
         false -> {
@@ -252,8 +247,7 @@ public machine lookup_original_home(
     namespace: u64,
     allocation: u64
 ) -> IndexLookup
-    requires count <= homes.length
-{
+    requires count <= homes.length {
     match count == 0u64 {
         true -> IndexLookup { found: false, index: 0u64 },
         false -> {
@@ -298,8 +292,7 @@ machine shift_homes_right(
     stop_idx: u64
 )
     requires stop_idx <= dst_idx && dst_idx < homes.length
-    terminates by dst_idx
-{
+    terminates by dst_idx {
     transition (dst_idx == stop_idx) {
         true -> {},
         false -> {
@@ -320,8 +313,7 @@ public machine ensure_original_home(
     alignment: u64
 ) -> HomeInsertResult
     requires count <= homes.length
-    ensures result.new_count <= homes.length
-{
+    ensures result.new_count <= homes.length {
     let lookup: IndexLookup = match count > 0u64 {
         false -> IndexLookup { found: false, index: 0u64 },
         true -> {
@@ -396,8 +388,7 @@ machine cmp_u64_slices(
     idx: u64
 ) -> i32
     requires idx <= a.length && idx <= b.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition (idx == a.length || idx == b.length) {
         true -> {
             transition (a.length < b.length) {
@@ -437,8 +428,7 @@ machine bsearch_path_slots(
     requires count <= entries.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> IndexLookup { found: false, index: lo },
         false -> {
@@ -476,8 +466,7 @@ public machine lookup_path_slot(
     pool: @[u64],
     path: @[u64]
 ) -> IndexLookup
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     match count == 0u64 {
         true -> IndexLookup { found: false, index: 0u64 },
         false -> {
@@ -532,8 +521,7 @@ machine shift_path_slots_right(
     stop_idx: u64
 )
     requires stop_idx <= dst_idx && dst_idx < entries.length
-    terminates by dst_idx
-{
+    terminates by dst_idx {
     transition (dst_idx == stop_idx) {
         true -> {},
         false -> {
@@ -551,8 +539,7 @@ machine copy_u64_path(
     idx: u64
 )
     requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx == src.length) {
         true -> {},
         false -> {
@@ -571,8 +558,7 @@ public machine ensure_reference_slot(
     byte_offset: u64
 ) -> PathSlotEnsureResult
     requires count <= entries.length && pool_used <= pool.length
-    ensures result.new_count <= entries.length && result.new_pool_used <= pool.length
-{
+    ensures result.new_count <= entries.length && result.new_pool_used <= pool.length {
     let lookup: IndexLookup = match count > 0u64 {
         false -> IndexLookup { found: false, index: 0u64 },
         true -> {

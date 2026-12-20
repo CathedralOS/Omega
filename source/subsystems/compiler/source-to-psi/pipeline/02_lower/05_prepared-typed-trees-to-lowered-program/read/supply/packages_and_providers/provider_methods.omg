@@ -235,8 +235,7 @@ machine is_sorted_headers(
     idx: u64
 ) -> bool
     requires len <= headers.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true ->
@@ -254,8 +253,7 @@ machine sift_down_pairs(
     end: u64
 )
     requires root_index < end && end <= headers.length && end <= bodies.length
-    terminates by end - root_index
-{
+    terminates by end - root_index {
     let remaining_after_root: u64 = (end - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -295,8 +293,7 @@ machine heapify_pairs(
     remaining: u64
 )
     requires len <= headers.length && len <= bodies.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -313,8 +310,7 @@ machine drain_heap_pairs(
     end: u64
 )
     requires end <= headers.length && end <= bodies.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> {},
         true -> {
@@ -336,8 +332,7 @@ machine sort_header_body_pairs(
     bodies: @mutable [|pkg|::SymbolKey],
     len: u64
 )
-    requires len <= headers.length && len <= bodies.length
-{
+    requires len <= headers.length && len <= bodies.length {
     match len <= 1u64 || is_sorted_headers(@headers[..], len, 1u64) {
         true -> {},
         false -> {
@@ -353,8 +348,7 @@ machine has_dup_headers_loop(
     count: u64
 ) -> bool
     requires idx <= headers.length
-    terminates by headers.length - idx
-{
+    terminates by headers.length - idx {
     match headers.length > 1u64 && idx < headers.length - 1u64 && count > 1u64 && idx < count - 1u64 {
         true ->
             match |pkg|::sym_key_eq(headers[idx], headers[idx + 1u64]) {
@@ -378,8 +372,7 @@ machine collect_method_bodies_loop(
     requires idx <= receipts.length
     requires out_count <= headers.length && out_count <= bodies.length
     ensures result.count <= headers.length && result.count <= bodies.length
-    terminates by receipts.length - idx
-{
+    terminates by receipts.length - idx {
     match idx < receipt_count && idx < receipts.length {
         true -> {
             let r: SpecializationReceipt = receipts[idx];
@@ -471,8 +464,7 @@ public machine conformance_method_bodies_into(
     out_headers: @mutable [|pkg|::SymbolKey],
     out_bodies: @mutable [|pkg|::SymbolKey]
 ) -> MethodBodiesSliceResult
-    ensures result.count <= out_headers.length && result.count <= out_bodies.length
-{
+    ensures result.count <= out_headers.length && result.count <= out_bodies.length {
     match !required_is_generic {
         true ->
             match has_prepared_header {
@@ -599,8 +591,7 @@ machine has_relevant_param_loop(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < count && idx < params.length {
         true -> {
             let k: u64 = params[idx].kind;
@@ -624,8 +615,7 @@ machine bind_type_and_value_params_loop(
     source_bindings: @mutable u64
 ) -> u64
     requires idx <= pub_params.length
-    terminates by pub_params.length - idx
-{
+    terminates by pub_params.length - idx {
     match idx < count && idx < pub_params.length && idx < priv_params.length {
         true -> {
             let pu: StaticParam = pub_params[idx];
@@ -700,8 +690,7 @@ machine check_callbacks_and_impls_loop(
     conformances_emitted: @mutable u64
 ) -> u64
     requires idx <= pub_params.length
-    terminates by pub_params.length - idx
-{
+    terminates by pub_params.length - idx {
     match idx < count && idx < pub_params.length && idx < priv_params.length {
         true -> {
             let pu: StaticParam = pub_params[idx];
@@ -844,8 +833,7 @@ machine select_member_loop(
     selected: |pkg|::SymbolKey
 ) -> SelectedMemberResult
     requires idx <= receipts.length
-    terminates by receipts.length - idx
-{
+    terminates by receipts.length - idx {
     match idx < receipt_count && idx < receipts.length {
         true -> {
             let r: SpecializationReceipt = receipts[idx];

@@ -292,8 +292,7 @@ public machine build_base_relocations(
     count: u64,
     out: @mutable [u8]
 ) -> RelocEmitResult
-    requires count <= rvas.length
-{
+    requires count <= rvas.length {
     transition count == 0u64 {
         true -> RelocEmitResult { ok: true, written: 0u64 },
         _ -> {
@@ -308,8 +307,7 @@ public machine build_base_relocations(
         rva_index: u64
     ) -> bool
         requires len <= rvas.length && rva_index >= 1u64 && rva_index <= len
-        terminates by len - rva_index
-    {
+        terminates by len - rva_index {
         match rva_index < len {
             false -> true,
             true ->
@@ -326,8 +324,7 @@ public machine build_base_relocations(
         heap_len: u64
     )
         requires heap_len <= rvas.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -363,8 +360,7 @@ public machine build_base_relocations(
         remaining_parents: u64
     )
         requires len <= rvas.length && remaining_parents <= len
-        terminates by remaining_parents
-    {
+        terminates by remaining_parents {
         match remaining_parents == 0u64 {
             true -> {},
             false -> {
@@ -380,8 +376,7 @@ public machine build_base_relocations(
         heap_len: u64
     )
         requires heap_len <= rvas.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             false -> {
@@ -399,8 +394,7 @@ public machine build_base_relocations(
         rvas: @mutable [u32],
         len: u64
     )
-        requires len <= rvas.length
-    {
+        requires len <= rvas.length {
         match len <= 1u64 {
             true -> {},
             false ->
@@ -427,8 +421,7 @@ public machine build_base_relocations(
         page: u32
     ) -> u64
         requires rva_index <= len && len <= rvas.length
-        terminates by len - rva_index
-    {
+        terminates by len - rva_index {
         transition rva_index < len {
             true -> {
                 transition page_of(rvas[rva_index]) == page {
@@ -448,8 +441,7 @@ public machine build_base_relocations(
         pos: u64
     ) -> RelocEmitResult
         requires rva_index <= end && end <= rvas.length
-        terminates by end - rva_index
-    {
+        terminates by end - rva_index {
         transition rva_index < end {
             true -> {
                 let off12: u16 = (rvas[rva_index] & 4095u32) as u16;
@@ -472,8 +464,7 @@ public machine build_base_relocations(
         pos: u64
     ) -> RelocEmitResult
         requires rva_index <= len && len <= rvas.length
-        terminates by len - rva_index
-    {
+        terminates by len - rva_index {
         transition rva_index < len {
             true -> {
                 let page: u32 = page_of(rvas[rva_index]);
@@ -516,8 +507,7 @@ public machine build_base_relocations(
         out: @mutable [u8],
         pos: u64
     ) -> RelocEmitResult
-        requires rva_index <= block_end && block_end <= len && len <= rvas.length && entry_count <= 1073741820u64
-    {
+        requires rva_index <= block_end && block_end <= len && len <= rvas.length && entry_count <= 1073741820u64 {
         let entry_plus_one: u64 = entry_count + 1u64;
         let word_count: u64 = match odd {
             true -> entry_plus_one,

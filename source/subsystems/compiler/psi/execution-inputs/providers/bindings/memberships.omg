@@ -112,8 +112,7 @@ machine clear_u8_slice(
     n: u64
 )
     requires i <= n && n <= buf.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             buf[i] = 0u8;
@@ -129,8 +128,7 @@ machine find_required_domain_slice(
     carrier: u32,
     semantic_domain: u32
 ) -> FindResult
-    requires domain_count <= domains.length
-{
+    requires domain_count <= domains.length {
     scan(domains, domain_count, carrier, semantic_domain, 0u64, false, 0u64)
 
     machine scan(
@@ -143,8 +141,7 @@ machine find_required_domain_slice(
         found_idx: u64
     ) -> FindResult
         requires count <= domains.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let row: StructuralDomainEntry = domains[i];
@@ -177,8 +174,7 @@ public machine has_valid_required_closure_slice(
         && root_idx < domain_count
         && domain_count <= visited.length
         && domain_count <= stack_idx.length
-        && domain_count <= stack_child.length
-{
+        && domain_count <= stack_child.length {
     let root: StructuralDomainEntry = domains[root_idx];
     match !root.has_required_memberships || root.required_count > MAX_REQUIRED_PARENTS {
         true -> false,
@@ -206,8 +202,7 @@ public machine has_valid_required_closure_slice(
             && domain_count <= stack_child.length
             && top <= stack_idx.length
             && top <= stack_child.length
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition top > 0u64 {
             true ->
                 match steps_remaining == 0u64 {
@@ -282,8 +277,7 @@ public machine has_valid_required_closure(
     module: @DomainModuleView,
     root_idx: u64
 ) -> bool
-    requires root_idx < MAX_DOMAINS
-{
+    requires root_idx < MAX_DOMAINS {
     let domain_count: u64 = match module.domain_count <= MAX_DOMAINS {
         true -> module.domain_count,
         _ -> MAX_DOMAINS
@@ -370,8 +364,7 @@ machine same_establishment_routes(
         i: u64
     ) -> bool
         requires source.route_count <= MAX_ROUTES && target.route_count == source.route_count && i <= source.route_count && used.length >= MAX_ROUTES
-        terminates by source.route_count - i
-    {
+        terminates by source.route_count - i {
         transition i < source.route_count {
             true -> {
                 let s_route: EstablishmentRouteEntry = source.routes[i];
@@ -397,8 +390,7 @@ machine same_establishment_routes(
         j: u64
     ) -> bool
         requires target.route_count <= MAX_ROUTES && j <= target.route_count && used.length >= MAX_ROUTES
-        terminates by target.route_count - j
-    {
+        terminates by target.route_count - j {
         transition j < target.route_count {
             true -> {
                 let t_route: EstablishmentRouteEntry = target.routes[j];
@@ -479,8 +471,7 @@ public machine same_domain_slice(
         && right_count <= stack_idx_scratch.length
         && left_count <= stack_child_scratch.length
         && right_count <= stack_child_scratch.length
-        && pending_scratch.length > 0u64
-{
+        && pending_scratch.length > 0u64 {
     let s_root: StructuralDomainEntry = left_domains[source_idx];
     let t_root: StructuralDomainEntry = right_domains[target_idx];
     match !same_domain_definition_slice(left_ids, s_root, right_ids, t_root) {
@@ -514,8 +505,7 @@ public machine same_domain_slice(
         found_exact: bool
     ) -> u8
         requires paired_count <= paired.length && i <= paired_count
-        terminates by paired_count - i
-    {
+        terminates by paired_count - i {
         transition i < paired_count {
             true -> {
                 let p: DomainPair = paired[i];
@@ -548,8 +538,7 @@ public machine same_domain_slice(
         found_idx: u64
     ) -> FindResult
         requires right_count <= right_domains.length && target.required_count <= MAX_REQUIRED_PARENTS && j <= target.required_count
-        terminates by target.required_count - j
-    {
+        terminates by target.required_count - j {
         transition j < target.required_count {
             true -> {
                 let cand: FindResult = find_required_domain_slice(right_domains, right_count, target.carrier, target.required_semantic_domains[j]);
@@ -603,8 +592,7 @@ public machine same_domain_slice(
             && target.required_count == source.required_count
             && p <= source.required_count
             && pending_count <= pending.length
-        terminates by source.required_count - p
-    {
+        terminates by source.required_count - p {
         transition p < source.required_count {
             true -> {
                 let sp: FindResult = find_required_domain_slice(left_domains, left_count, source.carrier, source.required_semantic_domains[p]);
@@ -663,8 +651,7 @@ public machine same_domain_slice(
         steps_remaining: u64
     ) -> bool
         requires left_count <= left_domains.length && right_count <= right_domains.length && pending_count <= pending.length && paired_count <= paired.length
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition pending_count > 0u64 {
             true ->
                 match steps_remaining == 0u64 {
@@ -758,8 +745,7 @@ public machine same_domain(
     right: @DomainModuleView,
     target_idx: u64
 ) -> bool
-    requires source_idx < MAX_DOMAINS && target_idx < MAX_DOMAINS
-{
+    requires source_idx < MAX_DOMAINS && target_idx < MAX_DOMAINS {
     let left_count: u64 = match left.domain_count <= MAX_DOMAINS {
         true -> left.domain_count,
         _ -> MAX_DOMAINS
@@ -818,8 +804,7 @@ public machine admit_memberships_slice(
     paired_scratch: @mutable [DomainPair],
     max_steps: u64
 ) -> AdmitMembershipsResult
-    requires out_offset <= out.length
-{
+    requires out_offset <= out.length {
     match source_domain_count > source_domains.length || target_domain_count > target_domains.length || source_domain_count > visited_scratch.length
             || target_domain_count > visited_scratch.length || source_domain_count > stack_idx_scratch.length || target_domain_count > stack_idx_scratch.length
             || source_domain_count > stack_child_scratch.length || target_domain_count > stack_child_scratch.length || pending_scratch.length == 0u64
@@ -904,8 +889,7 @@ public machine admit_memberships_slice(
             && dst_count <= stack_child_scratch.length
             && pending_scratch.length > 0u64
             && j <= dst_count
-        terminates by dst_count - j
-    {
+        terminates by dst_count - j {
         transition j < dst_count {
             true -> {
                 let row: StructuralDomainEntry = target_domains[j];
@@ -1007,8 +991,7 @@ public machine admit_memberships_slice(
             && i <= src_count
             && written <= dst.length
         ensures result.binding_count <= dst.length
-        terminates by src_count - i
-    {
+        terminates by src_count - i {
         transition i < src_count {
             true -> {
                 let src_row: StructuralDomainEntry = source_domains[i];
@@ -1125,8 +1108,7 @@ public machine admit_memberships_slice(
         i: u64
     ) -> |comp|::OptDomainId
         requires i <= bindings.length
-        terminates by bindings.length - i
-    {
+        terminates by bindings.length - i {
         transition i < bindings.length {
             true ->
                 match bindings[i].source_domain == source_domain {
@@ -1144,8 +1126,7 @@ public machine admit_memberships_slice(
         i: u64
     ) -> bool
         requires source_required.length <= mapped.length && i <= source_required.length
-        terminates by source_required.length - i
-    {
+        terminates by source_required.length - i {
         transition i < source_required.length {
             true -> {
                 let hit: |comp|::OptDomainId = lookup_binding(bindings, source_required[i], 0u64);
@@ -1167,8 +1148,7 @@ public machine admit_memberships_slice(
         i: u64
     ) -> bool
         requires n <= xs.length && i >= 1u64 && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match xs[i - 1u64] > xs[i] {
@@ -1186,8 +1166,7 @@ public machine admit_memberships_slice(
     )
         requires heap_count <= values.length
         requires root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -1224,8 +1203,7 @@ public machine admit_memberships_slice(
     )
         requires value_count <= values.length
         requires next_cursor <= value_count
-        terminates by next_cursor
-    {
+        terminates by next_cursor {
         match next_cursor == 0u64 {
             true -> {},
             false -> {
@@ -1241,8 +1219,7 @@ public machine admit_memberships_slice(
         heap_count: u64
     )
         requires heap_count <= values.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -1260,8 +1237,7 @@ public machine admit_memberships_slice(
         values: @mutable [u32],
         value_count: u64
     )
-        requires value_count <= values.length
-    {
+        requires value_count <= values.length {
         match value_count <= 1u64 {
             true -> {},
             false -> {
@@ -1277,8 +1253,7 @@ public machine admit_memberships_slice(
         i: u64
     ) -> bool
         requires i <= a.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         match a.length != b.length {
             true -> false,
             _ -> {
@@ -1306,8 +1281,7 @@ public machine admit_memberships(
     out: @mutable [|comp|::MembershipMapEntry],
     out_offset: u64
 ) -> AdmitMembershipsResult
-    requires out_offset <= out.length && source_required.length <= MAX_QUALIFICATIONS
-{
+    requires out_offset <= out.length && source_required.length <= MAX_QUALIFICATIONS {
     mutable mapped_scratch: [u32; 8];
     mutable visited_scratch: [u8; 16];
     mutable stack_idx_scratch: [u64; 16];
@@ -1360,8 +1334,7 @@ public machine admit_input_memberships(
         total: u64
     ) -> AdmitMembershipsResult
         requires required_params.length == supplied_params.length && idx <= required_params.length && total <= out.length
-        terminates by required_params.length - idx
-    {
+        terminates by required_params.length - idx {
         transition idx < required_params.length {
             true -> {
                 let left: StructuralParamSpec = required_params[idx];

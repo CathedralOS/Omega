@@ -168,8 +168,7 @@ public machine pull_cursor_drain_count(
         remaining_steps: u64,
         count: u64
     ) -> u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 {
             true -> count,
             false -> {
@@ -188,8 +187,7 @@ machine fill_ring_to(
     cursor: @mutable PullLexerCursor,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && cursor.buffered_count < PULL_RING_CAPACITY && cursor.error_status == PULL_STATUS_OK {
         false -> {},
         true -> {
@@ -218,8 +216,7 @@ machine skip_whitespace(
 ) -> u64
     requires position <= limit, limit <= source.length
     ensures result >= position, result <= limit
-    terminates by limit - position
-{
+    terminates by limit - position {
     transition position < limit && is_whitespace_byte(source[position]) {
         true -> skip_whitespace(source, position + 1u64, limit),
         false -> position
@@ -233,8 +230,7 @@ machine find_line_end(
 ) -> u64
     requires position <= limit, limit <= source.length
     ensures result >= position, result <= limit
-    terminates by limit - position
-{
+    terminates by limit - position {
     transition position < limit && source[position] != 10u8 {
         true -> find_line_end(source, position + 1u64, limit),
         false -> position
@@ -246,8 +242,7 @@ machine scan_block_comment_end(
     position: u64,
     limit: u64
 ) -> u64
-    requires position >= 2u64, position <= limit, limit <= source.length, limit <= 4294967295u64
-{
+    requires position >= 2u64, position <= limit, limit <= source.length, limit <= 4294967295u64 {
     nested_comment(source, position, limit, 1u64)
 
     machine nested_comment(
@@ -257,8 +252,7 @@ machine scan_block_comment_end(
         depth: u64
     ) -> u64
         requires position <= limit, limit <= source.length, limit <= 4294967295u64, depth > 0u64, depth <= position
-        terminates by limit - position
-    {
+        terminates by limit - position {
         transition position < limit && position + 1u64 < limit {
             false -> 0u64,
             true -> {
@@ -299,8 +293,7 @@ machine scan_next_semantic(
         limit: u64
     ) -> PullTokenEntry
         requires position <= limit, limit <= source.length, limit <= 4294967295u64
-        terminates by limit - position
-    {
+        terminates by limit - position {
         transition position < limit {
             false -> {
                 cursor.position = limit;

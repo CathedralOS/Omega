@@ -28,8 +28,7 @@ machine scan_has_assembly_loop(
     index: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || index >= stmt_kinds.length {
         true -> false,
         false ->
@@ -53,8 +52,7 @@ machine any_true_loop(
     index: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || index >= flags.length {
         true -> false,
         false ->

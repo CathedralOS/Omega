@@ -33,8 +33,7 @@ machine require_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -48,8 +47,7 @@ machine put_u8(
     target: @mutable [u8],
     value: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_u8(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -58,8 +56,7 @@ machine put_bool(
     target: @mutable [u8],
     value: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -68,8 +65,7 @@ machine put_u32(
     target: @mutable [u8],
     value: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_u32(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -78,8 +74,7 @@ machine put_id(
     target: @mutable [u8],
     value: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_id(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -88,8 +83,7 @@ machine put_bytes(
     target: @mutable [u8],
     raw: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_bytes(writer, target, raw) == |codec|::CODEC_OK);
 }
 
@@ -99,8 +93,7 @@ machine put_zero_u32_list(
     remaining_lists: u64
 )
     terminates by remaining_lists
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining_lists == 0u64 {
         true -> {},
         false -> {
@@ -114,8 +107,7 @@ machine put_empty_prelude(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1..5: theorem_parameters, theorem_applications, theorem_citations,
     //       indexed_theorems, mathematical_carriers
     put_zero_u32_list(writer, target, 5u64);
@@ -144,8 +136,7 @@ machine put_minimal_machine_contract(
     target: @mutable [u8],
     contract_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, contract_id); // 1. id
     put_bool(writer, target, false); // 2. declaration
     put_bool(writer, target, false); // 3. selected_application
@@ -175,8 +166,7 @@ machine put_two_operation_header(
     target: @mutable [u8],
     machine_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, machine_id);
     // Remaining 67 bytes of machine header + BlockRow header (from Rust `tick`)
     put_bytes(
@@ -193,8 +183,7 @@ machine put_rust_tick_machine_body(
     target: @mutable [u8],
     machine_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_two_operation_header(writer, target, machine_id);
     // IntegerConstant operation (50 bytes)
     put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
@@ -207,8 +196,7 @@ machine put_return_four(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Return terminator + absent AssemblyExit (22 bytes)
     put_bytes(writer, target, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0");
 }
@@ -216,8 +204,7 @@ machine put_return_four(
 machine put_empty_full_module(
     target: @mutable [u8]
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     mutable empty_identities: [|prefix|::IdentitySlot; 1];
     let prefix_write: |codec_bytes|::WriteResult = |prefix|::encode_semantic_prefix(target, |prefix|::CallableEntry::None, "", @empty_identities[0u64..0u64]);
     require_true(prefix_write.ok);
@@ -268,8 +255,7 @@ machine put_populated_full_module(
     first_machine_id: u64,
     second_machine_id: u64
 ) -> PopulatedModuleOffsets
-    crashes? Trap
-{
+    crashes? Trap {
     put_module_with_types(target, first_machine_id, second_machine_id, false, |prefix|::CallableEntry::Machine { id: first_machine_id })
 }
 
@@ -279,8 +265,7 @@ machine put_domain(
     id: u64,
     identity: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, id);
     put_id(writer, target, id);
     put_bool(writer, target, false);
@@ -298,8 +283,7 @@ machine put_module_with_types(
     elements: bool,
     entry: |prefix|::CallableEntry
 ) -> PopulatedModuleOffsets
-    crashes? Trap
-{
+    crashes? Trap {
     let identity_text: @[u8] = "mainServiceAAddressBorrow";
     mutable live_identities: [|prefix|::IdentitySlot; 4];
     live_identities[0u64] = |prefix|::IdentitySlot { start: 0u64, end: 4u64 };
@@ -428,8 +412,7 @@ machine put_module_with_types(
 machine verify_zero_counts(
     counts: |catalog|::ModuleSectionCounts
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(!counts.folded_constant_has_target);
     require_true(counts.mathematical_carrier_count == 0u64);
     require_true(counts.structural_type_count == 0u64);
@@ -449,8 +432,7 @@ machine verify_zero_counts(
 machine verify_empty_full_semantic_module(
     buffers: @mutable ModuleCatalogTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let total_length: u64 = put_empty_full_module(@mutable buffers.encoded[..]);
     let encoded_capacity: u64 = buffers.encoded.length;
     require_true(total_length > 21u64 && total_length <= encoded_capacity);
@@ -472,8 +454,7 @@ machine verify_empty_full_semantic_module(
 machine verify_populated_full_semantic_module(
     buffers: @mutable ModuleCatalogTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1u64, 2u64);
     let total_length: u64 = offsets.total_length;
     match total_length <= 4096u64 {
@@ -527,8 +508,7 @@ machine verify_populated_full_semantic_module(
 machine verify_trailing_bytes_rejected_at_eof(
     buffers: @mutable ModuleCatalogTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1u64, 2u64);
     let total_length: u64 = offsets.total_length;
     match total_length < 4096u64 {
@@ -568,8 +548,7 @@ machine verify_trailing_bytes_rejected_at_eof(
 machine verify_non_canonical_machine_id_order_rejected(
     buffers: @mutable ModuleCatalogTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Duplicate machine_id (2, 2)
     let dup_offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 2u64, 2u64);
     let dup_length: u64 = dup_offsets.total_length;
@@ -616,8 +595,7 @@ machine verify_non_canonical_machine_id_order_rejected(
 machine verify_truncation_rollback_and_machine_capacity_limit(
     buffers: @mutable ModuleCatalogTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1u64, 2u64);
     let total_length: u64 = offsets.total_length;
     let machines_offset: u64 = offsets.machines_offset;
@@ -683,8 +661,7 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
 
 public machine test_structural_catalog_links()
     satisfies ModuleCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: ModuleCatalogTestBuffers;
     let buffers: @mutable ModuleCatalogTestBuffers = @mutable storage;
     verify_elements(buffers);
@@ -752,8 +729,7 @@ public machine test_structural_catalog_links()
     machine verify_elements(
         buffers: @mutable ModuleCatalogTestBuffers
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let module: PopulatedModuleOffsets = put_module_with_types(@mutable buffers.encoded[..], 1, 2, true, |prefix|::CallableEntry::Machine { id: 1 });
         let size: u64 = module.total_length;
         transition size <= 4096 {
@@ -784,8 +760,7 @@ public machine test_structural_catalog_links()
         relative: u64,
         replacement: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let section: u8 = match in_types {
             true -> |catalog|::SECTION_STRUCTURAL_TYPES,
             false -> |catalog|::SECTION_STRUCTURAL_REFERENTS
@@ -805,8 +780,7 @@ public machine test_structural_catalog_links()
         relative: u64,
         replacement: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let position: u64 = start +% relative;
         transition position >= start && position < length && position < 4096 && length <= 4096 {
             true -> {
@@ -832,8 +806,7 @@ public machine test_structural_catalog_links()
 
 public machine test_portable_entry_links()
     satisfies ModuleCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: ModuleCatalogTestBuffers;
     let buffers: @mutable ModuleCatalogTestBuffers = @mutable storage;
     // Two bodies, IDs 1 and 7. The populated module has concrete root reach.
@@ -847,8 +820,7 @@ public machine test_portable_entry_links()
         entry: |prefix|::CallableEntry,
         expected: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let offsets: PopulatedModuleOffsets = put_module_with_types(@mutable buffers.encoded[..], 1, 7, false, entry);
         let length: u64 = offsets.total_length;
         transition length <= 4096 {
@@ -880,8 +852,7 @@ public machine test_portable_entry_links()
 
 public machine test_module_catalog_end_to_end()
     satisfies ModuleCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: ModuleCatalogTestBuffers;
     let buffers: @mutable ModuleCatalogTestBuffers = @mutable storage;
     verify_empty_full_semantic_module(buffers);
@@ -893,8 +864,7 @@ public machine test_module_catalog_end_to_end()
 
 public machine test_machine_operations_resolve_only_live_callables()
     satisfies ModuleCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|callable_contract|::MachineDescriptorRow; 1];
     rows[0].descriptor_id = 1;
     rows[0].contract_id = 2;
@@ -968,8 +938,7 @@ public machine test_machine_operations_resolve_only_live_callables()
         rows: @[|callable_contract|::MachineDescriptorRow],
         formals: @[|callable_contract|::CallableContractRow]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable bytes: [u8; 1024];
         let length: u64 = encode(@mutable bytes[..], callee, contract);
         match length <= 1024 {
@@ -988,8 +957,7 @@ public machine test_machine_operations_resolve_only_live_callables()
         callee: u64,
         contract: u64
     ) -> u64
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable writer: |wire|::WireWriter = |wire|::writer_new();
         // Retained i32 result (13 bytes) and callable parameter (25).
         put_bytes(@mutable writer, bytes, "\x01\x02\x01\x20\0\0\0\0\0\0\0\0\0");
@@ -1033,8 +1001,7 @@ public machine test_machine_operations_resolve_only_live_callables()
         valid: bool,
         formals: @[|callable_contract|::CallableContractRow]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable machines: [|catalog|::MachineEntryRow; 1];
         mutable sites: |evidence|::SiteMatches;
         sites.work.limit = 128;

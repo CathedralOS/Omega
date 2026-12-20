@@ -103,8 +103,7 @@ machine family_path_covers_loop(
     off: u64
 ) -> bool
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> true,
         false ->
@@ -144,8 +143,7 @@ machine count_covering_declared_loop(
     hits: u64
 ) -> u64
     requires idx <= declared.length
-    terminates by declared.length - idx
-{
+    terminates by declared.length - idx {
     match idx == declared.length {
         true -> hits,
         false -> {
@@ -169,8 +167,7 @@ machine check_each_leaf_unique_loop(
     idx: u64
 ) -> bool
     requires idx <= leaves.length
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     match idx == leaves.length {
         true -> true,
         false ->
@@ -188,8 +185,7 @@ machine any_leaf_covered_by_loop(
     idx: u64
 ) -> bool
     requires idx <= leaves.length
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     match idx == leaves.length {
         true -> false,
         false ->
@@ -207,8 +203,7 @@ machine check_each_declared_used_loop(
     idx: u64
 ) -> bool
     requires idx <= declared.length
-    terminates by declared.length - idx
-{
+    terminates by declared.length - idx {
     match idx == declared.length {
         true -> true,
         false ->
@@ -285,8 +280,7 @@ machine has_dup_dest_before_loop(
     idx: u64
 ) -> bool
     requires idx <= limit && limit <= outputs.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx == limit {
         true -> false,
         false -> {
@@ -307,8 +301,7 @@ machine has_dup_dep_before_loop(
     target: BoundaryDepRow
 ) -> bool
     requires off <= limit
-    terminates by limit - off
-{
+    terminates by limit - off {
     match off == limit {
         true -> false,
         false ->
@@ -334,8 +327,7 @@ machine check_output_deps_loop(
     off: u64
 ) -> u64
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> ERR_OK,
         false ->
@@ -386,8 +378,7 @@ machine check_ref_outputs_loop(
     idx: u64
 ) -> u64
     requires idx <= outputs.length
-    terminates by outputs.length - idx
-{
+    terminates by outputs.length - idx {
     match idx == outputs.length {
         true -> ERR_OK,
         false -> {
@@ -455,8 +446,7 @@ machine check_lifetime_inputs_loop(
     idx: u64
 ) -> u64
     requires idx <= inputs.length
-    terminates by inputs.length - idx
-{
+    terminates by inputs.length - idx {
     match idx == inputs.length {
         true -> ERR_OK,
         false -> {
@@ -543,8 +533,7 @@ machine anchor_admits_origin_loop(
     idx: u64
 ) -> bool
     requires idx <= anchors.length
-    terminates by anchors.length - idx
-{
+    terminates by anchors.length - idx {
     match idx == anchors.length {
         true -> false,
         false -> {
@@ -576,8 +565,7 @@ machine check_provider_origins_loop(
     idx: u64
 ) -> u64
     requires idx <= origins.length
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     match idx == origins.length {
         true -> ERR_OK,
         false ->

@@ -8,16 +8,14 @@ public trait RuntimeSpillSpansTests {
 public data RuntimeSpillSpansTestFn = machine() crashes? Trap;
 
 public machine run_runtime_spill_spans_test<const Test: RuntimeSpillSpansTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -28,8 +26,7 @@ machine require_ok(
 
 public machine test_surviving_home_and_unit_write_crossing_spans()
     satisfies RuntimeSpillSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Three allocatable views covering units 0, 1, 2 (mask 0b111 = 7).
     let views: [|sp|::AllocatableViewRow; 3] = [
         |sp|::AllocatableViewRow { allocatable: true, unit_mask: 1u64 },
@@ -111,8 +108,7 @@ public machine test_surviving_home_and_unit_write_crossing_spans()
 
 public machine test_structural_chunk_load_decomposition_and_dedicated_reload()
     satisfies RuntimeSpillSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 13 bytes decomposes into 8 + 4 + 1.
     require_ok(|sp|::next_chunk_width(13u32, 0u32) == 8u8);
     require_ok(|sp|::next_chunk_width(13u32, 8u32) == 4u8);
@@ -187,8 +183,7 @@ public machine test_structural_chunk_load_decomposition_and_dedicated_reload()
 
 public machine test_structural_copy_bytes_and_mismatch_rejection()
     satisfies RuntimeSpillSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let copy_ok: [|sp|::ChunkLoadRecord; 1] = [|sp|::ChunkLoadRecord { edge_id: 2u32, place_id: 7u32, inst_pos: 10u64, byte_offset: 8u32, byte_count: 32u32, load_kind: |sp|::LOAD_KIND_COPY_BYTES, pinned: true, uses_victim_addr: true }];
     let no_closes: [u64; 1] = [0u64];
     let res: |sp|::StructuralUseOutcome = |sp|::verify_structural_use_chunks(@copy_ok[..], 2u32, 7u32, 8u32, 32u32, false, @no_closes[..], 0u64);
@@ -230,8 +225,7 @@ public machine test_structural_copy_bytes_and_mismatch_rejection()
 
 public machine test_call_boundary_reachability_and_acyclic_backedge_gate()
     satisfies RuntimeSpillSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond CFG: B0 (def, no clobber) -> {B1 (call-free), B2 (has clobber)} -> B3 (join).
     // B1 is strictly call-free; B2 is call-free-entry (pre-clobber); B3 is reached both call-free (via B1)
     // and via-clobber (via B2), so B3 is NOT strictly call-free.
@@ -270,8 +264,7 @@ public machine test_call_boundary_reachability_and_acyclic_backedge_gate()
 
 public machine test_reload_span_fast_exit_and_sparse_block_lookup()
     satisfies RuntimeSpillSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fast-exit triggers under PerUse (or no flexible uses) when no redefs or structural uses exist.
     require_ok(|sp|::can_skip_reload_span_analysis(|sp|::POLICY_PER_USE, true, false, false));
     require_ok(|sp|::can_skip_reload_span_analysis(|sp|::POLICY_UNIT_WRITE_CROSSING, false, false, false));
@@ -316,8 +309,7 @@ public machine test_reload_span_fast_exit_and_sparse_block_lookup()
 
 public machine test_plan_reload_spans_csr_multi_block_and_fail_closed()
     satisfies RuntimeSpillSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let views: [|sp|::AllocatableViewRow; 3] = [
         |sp|::AllocatableViewRow { allocatable: true, unit_mask: 1u64 },
         |sp|::AllocatableViewRow { allocatable: true, unit_mask: 2u64 },
@@ -514,8 +506,7 @@ public machine test_plan_reload_spans_csr_multi_block_and_fail_closed()
 
 public machine test_call_boundary_reachability_and_euler_backedge_beyond_64_blocks()
     satisfies RuntimeSpillSpansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72-block CFG (> 64-block bitmask cap):
     // Spine 0 -> 1 -> ... -> 67 -> 68
     // Diamond: 68 -> 69 (clobber) -> 71, and 68 -> 70 (call-free) -> 71.
@@ -655,8 +646,7 @@ public machine test_call_boundary_reachability_and_euler_backedge_beyond_64_bloc
             && dom_tin.length == 72u64
             && dom_tout.length == 72u64
             && i <= 68u64
-        terminates by 68u64 - i
-    {
+        terminates by 68u64 - i {
         transition i < 68u64 {
             false -> {},
             true -> {

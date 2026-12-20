@@ -182,8 +182,7 @@ machine slice_contains_u32(
     index: u64
 ) -> bool
     requires index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     transition index < values.length {
         false -> false,
         true ->
@@ -244,8 +243,7 @@ public machine is_licm_protected_same_home_edge_role(
 public machine bit_u64(
     idx: u64
 ) -> u64
-    requires idx < 64u64
-{
+    requires idx < 64u64 {
     1u64 << idx
 }
 
@@ -260,8 +258,7 @@ public machine popcount_u64(
         rem: u64
     ) -> u64
         requires acc <= 64u64 && rem <= 64u64 && acc + rem <= 64u64
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let next_acc: u64 = match (val & 1u64) != 0u64 {
@@ -281,8 +278,7 @@ public machine dominates(
     a: u64,
     b: u64
 ) -> bool
-    requires a < 64u64 && b < doms.length
-{
+    requires a < 64u64 && b < doms.length {
     (doms[b] & bit_u64(a)) != 0u64
 }
 
@@ -295,8 +291,7 @@ public machine compute_dominators(
     entry_idx: u64,
     out_doms: @mutable [u64]
 )
-    requires num_blocks <= 64u64 && num_blocks <= preds_mask.length && num_blocks <= out_doms.length && (num_blocks == 0u64 || entry_idx < num_blocks)
-{
+    requires num_blocks <= 64u64 && num_blocks <= preds_mask.length && num_blocks <= out_doms.length && (num_blocks == 0u64 || entry_idx < num_blocks) {
     match num_blocks == 0u64 {
         true -> {},
         _ -> {
@@ -323,8 +318,7 @@ public machine compute_dominators(
         i: u64
     )
         requires n <= 64u64 && n <= out_doms.length && i <= n && entry_idx < n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 out_doms[i] = match i == entry_idx {
@@ -346,8 +340,7 @@ public machine compute_dominators(
         any_pred: bool
     ) -> u64
         requires n <= 64u64 && n <= doms.length && p <= n
-        terminates by n - p
-    {
+        terminates by n - p {
         transition p < n {
             true ->
                 match (pmask & bit_u64(p)) != 0u64 {
@@ -374,8 +367,7 @@ public machine compute_dominators(
         changed: bool
     ) -> bool
         requires n <= 64u64 && n <= preds_mask.length && n <= out_doms.length && b <= n
-        terminates by n - b
-    {
+        terminates by n - b {
         transition b < n {
             true -> {
                 let valid_preds: u64 = preds_mask[b] & all_mask;
@@ -403,8 +395,7 @@ public machine compute_dominators(
         rem: u64
     )
         requires n <= 64u64 && n <= preds_mask.length && n <= out_doms.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true ->
                 match pass_once(preds_mask, n, entry_idx, all_mask, out_doms, 0u64, false) {
@@ -424,8 +415,7 @@ public machine collect_natural_loop_body(
     num_blocks: u64,
     header: u64
 ) -> u64
-    requires num_blocks <= 64u64 && num_blocks <= preds_mask.length && num_blocks <= doms.length && header < num_blocks
-{
+    requires num_blocks <= 64u64 && num_blocks <= preds_mask.length && num_blocks <= doms.length && header < num_blocks {
     let valid_mask: u64 = match num_blocks == 64u64 {
         true -> ALL_BITS_U64,
         _ -> {
@@ -451,8 +441,7 @@ public machine collect_natural_loop_body(
         acc: u64
     ) -> u64
         requires n <= 64u64 && n <= doms.length && header < n && p <= n
-        terminates by n - p
-    {
+        terminates by n - p {
         transition p < n {
             true -> {
                 let next_acc: u64 = match (header_preds & bit_u64(p)) != 0u64 && dominates(doms, header, p) {
@@ -474,8 +463,7 @@ public machine collect_natural_loop_body(
         acc: u64
     ) -> u64
         requires n <= 64u64 && n <= preds_mask.length && u <= n
-        terminates by n - u
-    {
+        terminates by n - u {
         transition u < n {
             true -> {
                 let next_acc: u64 = match (frontier & bit_u64(u)) != 0u64 {
@@ -497,8 +485,7 @@ public machine collect_natural_loop_body(
         rem: u64
     ) -> u64
         requires n <= 64u64 && n <= preds_mask.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 && frontier != 0u64 {
             true -> {
                 let added: u64 = frontier & (body ^ ALL_BITS_U64);
@@ -580,8 +567,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
     in_worklist: @mutable [bool]
 ) -> u64
     requires n <= 64u64 && n <=
-    blocks.length && n <= live_in.length && n <= live_out.length && n <= pred_masks.length && n <= worklist.length && n <= in_worklist.length
-{
+    blocks.length && n <= live_in.length && n <= live_out.length && n <= pred_masks.length && n <= worklist.length && n <= in_worklist.length {
     init_sets(blocks, n, live_in, live_out, pred_masks, 0u64);
     build_pred_masks(blocks, n, 0u64, pred_masks);
     seed_worklist(n, 0u64, worklist, in_worklist);
@@ -602,8 +588,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
     )
         requires n <=
         blocks.length && n <= live_in.length && n <= live_out.length && n <= pred_masks.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 live_in[i] = 0u64;
@@ -623,8 +608,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
         pred_masks: @mutable [u64]
     )
         requires n <= 64u64 && n <= pred_masks.length && pred_block < n && target_block <= n
-        terminates by n - target_block
-    {
+        terminates by n - target_block {
         transition target_block < n {
             false -> {},
             true -> {
@@ -647,8 +631,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
     )
         requires n <= 64u64 && n <=
         blocks.length && n <= pred_masks.length && block_index <= n
-        terminates by n - block_index
-    {
+        terminates by n - block_index {
         transition block_index < n {
             false -> {},
             true -> {
@@ -665,8 +648,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
         in_worklist: @mutable [bool]
     )
         requires n <= worklist.length && n <= in_worklist.length && block_index <= n
-        terminates by n - block_index
-    {
+        terminates by n - block_index {
         transition block_index < n {
             false -> {},
             true -> {
@@ -687,8 +669,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
     ) -> u64
         requires n <= 64u64 && n <= worklist.length && n <= in_worklist.length && pred_index <= n && worklist_len <= worklist.length
         ensures result <= worklist.length
-        terminates by n - pred_index
-    {
+        terminates by n - pred_index {
         transition pred_index < n {
             false -> worklist_len,
             true -> {
@@ -715,8 +696,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
     ) -> u64
         requires n <= 64u64 && n <=
         blocks.length && n <= live_in.length && s <= n
-        terminates by n - s
-    {
+        terminates by n - s {
         transition s < n {
             true -> {
                 let next_acc: u64 = match (succ_mask & bit_u64(s)) != 0u64 {
@@ -748,8 +728,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
             && n <= live_in.length
             && n <= live_out.length
             && worklist_len <= worklist.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && worklist_len > 0u64 {
             false -> worklist_len > 0u64,
             true -> {
@@ -786,8 +765,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
         peak: u64
     ) -> u64
         requires n <= live_in.length && n <= live_out.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let p1: u64 = max_u64(peak, popcount_u64(live_in[i]));
@@ -808,8 +786,7 @@ public machine compute_loop_peak_live_bits(
     live_out: @mutable [u64]
 ) -> u64
     requires n <= 64u64 && n <=
-    blocks.length && n <= live_in.length && n <= live_out.length
-{
+    blocks.length && n <= live_in.length && n <= live_out.length {
     mutable pred_masks: [u64; 64];
     mutable worklist: [u64; 64];
     mutable in_worklist: [bool; 64];
@@ -825,8 +802,7 @@ public machine licm_euler_dominates(
     dominator_block: u64,
     target_block: u64
 ) -> bool
-    requires dom_tin.length == dom_tout.length
-{
+    requires dom_tin.length == dom_tout.length {
     transition dominator_block < dom_tin.length && target_block < dom_tin.length {
         false -> false,
         true -> {
@@ -856,8 +832,7 @@ public machine build_licm_dominator_euler_from_idom(
     requires dom_tin.length == idom.length
     requires dom_tout.length == idom.length
     requires walk_nodes.length >= idom.length
-    requires walk_cursors.length == walk_nodes.length
-{
+    requires walk_cursors.length == walk_nodes.length {
     zero_block_state(child_counts, dom_tin, dom_tout, 0u64);
     child_offsets[0u64] = 0u64;
     transition entry_block < idom.length && idom[entry_block] == entry_block && valid_idom(idom, entry_block, 0u64) {
@@ -887,8 +862,7 @@ public machine build_licm_dominator_euler_from_idom(
         block_index: u64
     ) -> bool
         requires block_index <= idom_slice.length
-        terminates by idom_slice.length - block_index
-    {
+        terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
             false -> true,
             true -> {
@@ -911,8 +885,7 @@ public machine build_licm_dominator_euler_from_idom(
     )
         requires counts.length == tin.length && tin.length == tout.length
         requires block_index <= counts.length
-        terminates by counts.length - block_index
-    {
+        terminates by counts.length - block_index {
         transition block_index < counts.length {
             false -> {},
             true -> {
@@ -932,8 +905,7 @@ public machine build_licm_dominator_euler_from_idom(
     )
         requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
-        terminates by idom_slice.length - block_index
-    {
+        terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
             false -> {},
             true -> {
@@ -962,8 +934,7 @@ public machine build_licm_dominator_euler_from_idom(
     )
         requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
         requires block_index <= counts.length
-        terminates by counts.length - block_index
-    {
+        terminates by counts.length - block_index {
         transition block_index < counts.length {
             false -> {},
             true -> {
@@ -990,8 +961,7 @@ public machine build_licm_dominator_euler_from_idom(
     )
         requires cursors.length <= 1048576u64 && offsets.length == cursors.length + 1u64
         requires block_index <= cursors.length
-        terminates by cursors.length - block_index
-    {
+        terminates by cursors.length - block_index {
         transition block_index < cursors.length {
             false -> {},
             true -> {
@@ -1010,8 +980,7 @@ public machine build_licm_dominator_euler_from_idom(
     )
         requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
-        terminates by idom_slice.length - block_index
-    {
+        terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
             false -> {},
             true -> {
@@ -1048,8 +1017,7 @@ public machine build_licm_dominator_euler_from_idom(
         requires tin.length <= 1048576u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
         requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
         requires timer <= 4294967295u64
-        terminates by budget
-    {
+        terminates by budget {
         transition stack_len == 0u64 {
             true -> timer,
             false ->

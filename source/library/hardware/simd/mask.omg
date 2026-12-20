@@ -19,8 +19,7 @@ machine bit_to_u8_lane(
     bits: u64,
     shift: u64
 ) -> u8
-    requires shift < 64u64
-{
+    requires shift < 64u64 {
     transition ((bits >> shift) & 1u64) != 0u64 {
         true -> (255u8),
         false -> (0u8)
@@ -236,8 +235,7 @@ public machine test_u8x16(
     mask: @Mask<u8, 16>,
     index: u64
 ) -> bool
-    requires index < 16u64
-{
+    requires index < 16u64 {
     (mask.lanes[index] & 128u8) != 0u8
 }
 
@@ -297,8 +295,7 @@ machine bit_to_u16_lane(
     bits: u64,
     shift: u64
 ) -> u16
-    requires shift < 64u64
-{
+    requires shift < 64u64 {
     transition ((bits >> shift) & 1u64) != 0u64 {
         true -> (65535u16),
         false -> (0u16)
@@ -309,8 +306,7 @@ machine u16_lane_bit(
     lane: u16,
     shift: u64
 ) -> u64
-    requires shift < 64u64
-{
+    requires shift < 64u64 {
     transition (lane & 32768u16) != 0u16 {
         true -> (1u64 << shift),
         false -> (0u64)
@@ -496,8 +492,7 @@ public machine test_u16x8(
     mask: @Mask<u16, 8>,
     index: u64
 ) -> bool
-    requires index < 8u64
-{
+    requires index < 8u64 {
     (mask.lanes[index] & 32768u16) != 0u16
 }
 
@@ -600,8 +595,7 @@ machine bit_to_u32_lane(
     bits: u64,
     shift: u64
 ) -> u32
-    requires shift < 64u64
-{
+    requires shift < 64u64 {
     transition ((bits >> shift) & 1u64) != 0u64 {
         true -> (4294967295u32),
         false -> (0u32)
@@ -745,8 +739,7 @@ public machine test_u32x4(
     mask: @Mask<u32, 4>,
     index: u64
 ) -> bool
-    requires index < 4u64
-{
+    requires index < 4u64 {
     (mask.lanes[index] & 2147483648u32) != 0u32
 }
 
@@ -877,8 +870,7 @@ machine bit_to_u64_lane(
     bits: u64,
     shift: u64
 ) -> u64
-    requires shift < 64u64
-{
+    requires shift < 64u64 {
     transition ((bits >> shift) & 1u64) != 0u64 {
         true -> (18446744073709551615u64),
         false -> (0u64)
@@ -1011,8 +1003,7 @@ public machine test_u64x2(
     mask: @Mask<u64, 2>,
     index: u64
 ) -> bool
-    requires index < 2u64
-{
+    requires index < 2u64 {
     (mask.lanes[index] >> 63u64) != 0u64
 }
 
@@ -1237,8 +1228,7 @@ public machine test_u8x32(
     mask: @Mask<u8, 32>,
     index: u64
 ) -> bool
-    requires index < 32u64
-{
+    requires index < 32u64 {
     (mask.lanes[index] & 128u8) != 0u8
 }
 
@@ -1615,8 +1605,7 @@ public machine test_u8x64(
     mask: @Mask<u8, 64>,
     index: u64
 ) -> bool
-    requires index < 64u64
-{
+    requires index < 64u64 {
     (mask.lanes[index] & 128u8) != 0u8
 }
 
@@ -1963,8 +1952,7 @@ public machine test_u32x8(
     mask: @Mask<u32, 8>,
     index: u64
 ) -> bool
-    requires index < 8u64
-{
+    requires index < 8u64 {
     (mask.lanes[index] >> 31u32) != 0u32
 }
 
@@ -2226,8 +2214,7 @@ public machine test_u32x16(
     mask: @Mask<u32, 16>,
     index: u64
 ) -> bool
-    requires index < 16u64
-{
+    requires index < 16u64 {
     (mask.lanes[index] >> 31u32) != 0u32
 }
 
@@ -2501,8 +2488,7 @@ public machine test_u64x4(
     mask: @Mask<u64, 4>,
     index: u64
 ) -> bool
-    requires index < 4u64
-{
+    requires index < 4u64 {
     (mask.lanes[index] >> 63u64) != 0u64
 }
 
@@ -2654,8 +2640,7 @@ public machine test_u64x8(
     mask: @Mask<u64, 8>,
     index: u64
 ) -> bool
-    requires index < 8u64
-{
+    requires index < 8u64 {
     (mask.lanes[index] >> 63u64) != 0u64
 }
 

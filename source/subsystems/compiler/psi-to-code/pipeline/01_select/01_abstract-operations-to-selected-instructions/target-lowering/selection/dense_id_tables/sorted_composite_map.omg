@@ -69,8 +69,7 @@ machine verify_strictly_ascending_loop(
 ) -> bool
     requires entry_count >= 1u64 && entry_count <= entries.length
     requires cursor_index <= entry_count - 1u64
-    terminates by entry_count - cursor_index
-{
+    terminates by entry_count - cursor_index {
     match cursor_index == entry_count - 1u64 {
         true -> true,
         false ->
@@ -105,8 +104,7 @@ machine sorted_composite_binary_search_loop(
     requires high_bound <= entries.length && low_bound <= high_bound && remaining_span <= high_bound - low_bound
     ensures result.index <= high_bound
     ensures !result.found || result.index < high_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> BinarySearchResult { found: false, index: low_bound },
         false -> {
@@ -163,8 +161,7 @@ machine shift_entries_right_by_one(
 )
     requires insert_index <= entries.length
     requires remaining_entries <= entries.length - insert_index
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     match remaining_entries == 0u64 {
         true -> {},
         false -> {
@@ -238,8 +235,7 @@ machine shift_entries_left_by_one(
     last_destination_index: u64
 )
     requires cursor_index <= last_destination_index && last_destination_index < entries.length
-    terminates by last_destination_index - cursor_index
-{
+    terminates by last_destination_index - cursor_index {
     match cursor_index == last_destination_index {
         true -> {},
         false -> {
@@ -293,8 +289,7 @@ machine key_seen_before_loop(
     target_key: CompositeKey
 ) -> bool
     requires scan_index <= limit_index && limit_index <= source_entries.length
-    terminates by limit_index - scan_index
-{
+    terminates by limit_index - scan_index {
     match scan_index == limit_index {
         true -> false,
         false ->
@@ -314,8 +309,7 @@ machine distinct_keys_fit_capacity_loop(
 ) -> bool
     requires cursor_index <= source_count && source_count <= source_entries.length
     requires distinct_count <= max_capacity
-    terminates by source_count - cursor_index
-{
+    terminates by source_count - cursor_index {
     match cursor_index == source_count {
         true -> true,
         false ->
@@ -339,8 +333,7 @@ machine build_from_unsorted_loop(
 ) -> SortedMapMutateResult
     requires cursor_index <= source_count && source_count <= source_entries.length
     requires header.entry_count <= output_entries.length
-    terminates by source_count - cursor_index
-{
+    terminates by source_count - cursor_index {
     match cursor_index == source_count {
         true -> SortedMapMutateResult {
                 status: |map_table|::TABLE_STATUS_SUCCESS,
@@ -393,8 +386,7 @@ machine compare_sorted_entries_loop(
     cursor_index: u64
 ) -> bool
     requires cursor_index <= entry_count && entry_count <= left_entries.length && entry_count <= right_entries.length
-    terminates by entry_count - cursor_index
-{
+    terminates by entry_count - cursor_index {
     match cursor_index == entry_count {
         true -> true,
         false -> {
@@ -441,8 +433,7 @@ machine clear_open_coordinate_slots_loop(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     match slot_index < slots.length {
         false -> {},
         true -> {
@@ -472,8 +463,7 @@ machine probe_open_coordinate_loop(
     requires current_count <= slots.length
     requires start_slot < slots.length
     requires probe_step <= slots.length
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     match probe_step == slots.length {
         true -> OpenCoordinateInsertResult {
                 status: |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED,

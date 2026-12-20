@@ -19,16 +19,14 @@ public trait NumericIntrinsicsTests {
 public data NumericIntrinsicsTestFn = machine() crashes? Trap;
 
 public machine run_numeric_intrinsics_test<const Test: NumericIntrinsicsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -92,8 +90,7 @@ machine builtin_id(
 
 public machine test_catalog_realization_complete()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f32: u8 = |sc|::IEEE_FMT_BINARY32;
     let f64: u8 = |sc|::IEEE_FMT_BINARY64;
 
@@ -233,8 +230,7 @@ public machine test_catalog_realization_complete()
 
 public machine test_custody_and_reconcile_numeric_meaning()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exec1: |adm|::TerminalExecutionIdentity = |adm|::TerminalExecutionIdentity { vocabulary_marker: 1u32, program_fingerprint: repeat32(1u8) };
     let exec2: |adm|::TerminalExecutionIdentity = |adm|::TerminalExecutionIdentity { vocabulary_marker: 1u32, program_fingerprint: repeat32(2u8) };
     require_true(|adm|::operations_for_artifact(exec1, exec1) == |adm|::ADMIT_OK);
@@ -289,8 +285,7 @@ public machine test_custody_and_reconcile_numeric_meaning()
 
 public machine test_retained_provider_owners_and_signatures()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plans: [|sel|::PlanOwnerView; 1] = [|sel|::PlanOwnerView { rows_count: 1u64, realizations_count: 1u64, trait_package_id: 77u64, provider_declaration_id: 500u64 }];
     let rows: [|sel|::SelectedRowOwnerView; 1] = [|sel|::SelectedRowOwnerView { plan_index: 0u64, is_compiler_intrinsic: true, requirement_id: 100u64, has_realization: true, realization_empty: false, realization_id: 900u64, has_sealed_supply: false, sealed_requirement_id: 0u64, sealed_package_id: 0u64, sealed_owner_id: 0u64 }];
     let empty_ext: [|sel|::ExternalProviderRow; 0] = [];
@@ -346,8 +341,7 @@ public machine test_retained_provider_owners_and_signatures()
 
 public machine test_deployed_fma_requires_exact_features()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux_fma: |dir|::X86ScalarFmaProvider = |dir|::X86ScalarFmaProvider {
         present: true,
         profile: |dir|::PROFILE_LINUX_X64,
@@ -371,8 +365,7 @@ public machine test_deployed_fma_requires_exact_features()
 
 public machine test_sorted_admission_selection_and_schema_lookups()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Sorted and unsorted AdmittedOperation record/merge/realizes paths.
     mutable ops: [|adm|::AdmittedOperation; 6] = [
         |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
@@ -550,8 +543,7 @@ public machine test_sorted_admission_selection_and_schema_lookups()
 
 public machine test_realization_signature_matches_all_operations()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f64_s: |sc|::ScalarTypeDesc = |cat|::scalar_float(|sc|::IEEE_FMT_BINARY64);
     let f32_s: |sc|::ScalarTypeDesc = |cat|::scalar_float(|sc|::IEEE_FMT_BINARY32);
     let bool_s: |sc|::ScalarTypeDesc = |cat|::scalar_bool();
@@ -646,8 +638,7 @@ public machine test_realization_signature_matches_all_operations()
 
 public machine test_wired_all_numeric_intrinsics_entrypoints()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. admission.omg (positive matching terminal identity vs fail-closed mismatch)
     mutable id_a: |adm|::TerminalExecutionIdentity;
     id_a.vocabulary_marker = 1u32;

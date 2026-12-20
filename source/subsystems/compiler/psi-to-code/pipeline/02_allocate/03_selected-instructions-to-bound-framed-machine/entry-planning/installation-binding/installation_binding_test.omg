@@ -11,8 +11,7 @@ public trait Stage03InstallationBindingTests {
 public data Stage03InstallationBindingTestFn = machine() crashes? Trap;
 
 public machine run_installation_binding_test<const Test: Stage03InstallationBindingTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -20,8 +19,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -59,8 +57,7 @@ machine mk_row(
 //    and returns an uncomposed measurement.
 public machine test_retained_handler_catalog_and_guard_matching()
     satisfies Stage03InstallationBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inputs: [|ib|::HandlerRow; 3] = [
         mk_row(5u64, 2u64, 1u64, false, 256u64, 16u64),
         mk_row(2u64, 9u64, 0u64, false, 128u64, 16u64),
@@ -110,8 +107,7 @@ public machine test_retained_handler_catalog_and_guard_matching()
 //    and fails closed on length mismatch or capacity overflow.
 public machine test_catalog_rejections_and_fixed_activation_dedup()
     satisfies Stage03InstallationBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let with_arrival: [|ib|::HandlerRow; 2] = [
         mk_row(1u64, 1u64, 0u64, false, 128u64, 16u64),
         mk_row(2u64, 1u64, 0u64, true, 128u64, 16u64)
@@ -150,8 +146,7 @@ public machine test_catalog_rejections_and_fixed_activation_dedup()
 //    and discharged RAM/stack architectural fault ops admitted).
 public machine test_measure_installed_handler_and_fault_exclusion()
     satisfies Stage03InstallationBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req: |ih|::InstalledHandlerRequest = |ih|::InstalledHandlerRequest {
         has_execution_domain: true,
         has_placement_index: true,
@@ -276,8 +271,7 @@ public machine test_measure_installed_handler_and_fault_exclusion()
 //    undischarged architectural fault, floating-state use, and roster drift.
 public machine test_fault_exclusion_rejections()
     satisfies Stage03InstallationBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let spec: |ih|::FaultClosureSpec = |ih|::FaultClosureSpec {
         has_fatal_entries: true,
         has_delivery_assumption: true,
@@ -357,8 +351,7 @@ public machine test_fault_exclusion_rejections()
 
 public machine test_installation_binding_entrypoints_wiring()
     satisfies Stage03InstallationBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ib|::is_power_of_two(16u64));
     assert_true(!|ib|::is_power_of_two(0u64));
     let sum_ok: |ib|::CheckedSum = |ib|::checked_add_u64(10u64, 5u64);
@@ -386,8 +379,7 @@ public machine test_installation_binding_entrypoints_wiring()
 
 public machine test_large_retained_handler_heapsort_and_scratch_builder()
     satisfies Stage03InstallationBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rev_rows: [|ib|::HandlerRow; 48];
     mutable out_rows: [|ib|::HandlerRow; 48];
     mutable scratch_rows: [|ib|::HandlerRow; 48];
@@ -450,8 +442,7 @@ public machine test_large_retained_handler_heapsort_and_scratch_builder()
         idx: u64
     )
         requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 let rev: u64 = 47u64 - idx;
@@ -468,8 +459,7 @@ public machine test_large_retained_handler_heapsort_and_scratch_builder()
     )
         requires src.length == 48u64 && idx <= 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             true -> {
                 assert_true(src[idx].installation_machine == idx + 1u64 && src[idx].placement_index == idx);

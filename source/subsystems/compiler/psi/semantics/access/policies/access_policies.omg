@@ -99,8 +99,7 @@ machine copy_u64_loop(
     requires count <= src.length
     requires count <= dst.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             dst[idx] = src[idx];
@@ -117,8 +116,7 @@ machine sift_down_u64(
 )
     requires heap_length <= values.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -155,8 +153,7 @@ machine build_u64_heap(
 )
     requires heap_length <= values.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -172,8 +169,7 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= values.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -191,8 +187,7 @@ machine sort_u64_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -209,8 +204,7 @@ machine is_sorted_u64_loop(
 ) -> bool
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             transition idx > 0u64 {
@@ -234,8 +228,7 @@ machine has_adjacent_duplicate_loop(
 ) -> bool
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             transition idx > 0u64 {
@@ -260,8 +253,7 @@ machine binary_search_u64_loop(
     span: u64
 ) -> bool
     requires count <= values.length
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -301,8 +293,7 @@ machine sort_if_unsorted(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count > 1u64 {
         true -> {
             transition is_sorted_u64_loop(@values[..], count, 0u64) {
@@ -324,8 +315,7 @@ machine member_case_seen_before_loop(
 ) -> bool
     requires idx <= limit
     requires limit <= members.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true -> {
             let m: SchemaMemberRow = members[idx];
@@ -348,8 +338,7 @@ machine verify_schema_case_members_loop(
     requires idx <= members.length
     requires case_count <= sorted_cases.length
     requires matched_count <= idx
-    terminates by members.length - idx
-{
+    terminates by members.length - idx {
     transition idx < members.length {
         true -> {
             let m: SchemaMemberRow = members[idx];
@@ -384,8 +373,7 @@ public machine validate_cases_against_schema(
     members: @[SchemaMemberRow],
     scratch: @mutable [u64]
 ) -> u8
-    requires source_cases.length <= scratch.length
-{
+    requires source_cases.length <= scratch.length {
     let effective_count: u64 = transition_effective_case_count(opaque_subject, source_cases.length);
     copy_u64_loop(source_cases, effective_count, 0u64, scratch);
     sort_if_unsorted(scratch, effective_count);
@@ -404,8 +392,7 @@ machine transition_effective_case_count(
     opaque_subject: bool,
     raw_len: u64
 ) -> u64
-    ensures result <= raw_len
-{
+    ensures result <= raw_len {
     transition opaque_subject {
         true -> 0u64,
         false -> raw_len
@@ -470,8 +457,7 @@ machine all_whole_root_loop(
     idx: u64
 ) -> bool
     requires idx <= coords.length
-    terminates by coords.length - idx
-{
+    terminates by coords.length - idx {
     transition idx < coords.length {
         true -> {
             let c: RegionCoordinate = coords[idx];

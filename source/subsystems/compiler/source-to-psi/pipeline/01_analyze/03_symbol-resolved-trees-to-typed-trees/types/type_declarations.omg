@@ -243,8 +243,7 @@ public machine extend_typed_side_table(
         limit: u64
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit && |tside|::is_ok(typed) {
             true -> {
                 let kind: u8 = resolved.symbol_kind[slot];
@@ -474,8 +473,7 @@ machine type_arguments(
         stack: @mutable TypeWorkStack,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && |tside|::is_ok(typed) && slot < 4294967295 {
             false -> {},
             true -> {
@@ -730,6 +728,7 @@ public machine integer_family(
         }
     }
 }
+
 machine instance_type(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -936,8 +935,7 @@ public machine check_array_extents(
         limit: u64
     )
         requires slot <= limit && limit <= |tside|::MAX_TYPES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit && |tside|::is_ok(typed) {
             true -> {
                 match typed.pool.lengths[slot] {
@@ -985,8 +983,7 @@ machine stored_multiplicity(
     ty: u32,
     fuel: u32
 ) -> u8
-    terminates by fuel
-{
+    terminates by fuel {
     let kind: u8 = |tside|::type_kind(pool, ty);
     let inner: u32 = |tside|::type_data_a(pool, ty);
     transition {
@@ -1018,8 +1015,7 @@ public machine check_type_bounds(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires offset <= formals.count
-    terminates by formals.count - offset
-{
+    terminates by formals.count - offset {
     transition offset < formals.count && |tside|::is_ok(typed) {
         false -> {},
         true -> {
@@ -1093,8 +1089,7 @@ public machine lower_type_or_application(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         fuel: u64
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
             true -> {
                 match fuel == 0u64 && stack.len > 0u64 && |tside|::is_ok(typed) {
@@ -1596,6 +1591,7 @@ machine unsigned_extent(
     !literal.negative && !literal.is_large && (!literal.has_landing || (landed.kind == |numbers|::LANDED_FIXED && landed.carrier.sign == |carrier|::SIGN_UNSIGNED
         && landed.carrier.width == 64))
 }
+
 // Lowers a `data Alias = Target;` declaration and detects direct/indirect cycles.
 public machine type_type_alias(
     tables: @|trees|::SyntaxTreeTables,
@@ -1803,8 +1799,7 @@ machine direct_const_indices(
     offset: u32
 ) -> bool
     requires offset <= indices.count
-    terminates by indices.count - offset
-{
+    terminates by indices.count - offset {
     transition {
         parameters.count != indices.count -> false,
         offset == indices.count -> true,
@@ -1862,8 +1857,7 @@ machine bind_const_parameters(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires offset <= parameters.count
-    terminates by parameters.count - offset
-{
+    terminates by parameters.count - offset {
     transition {
         offset == parameters.count || !|tside|::is_ok(typed) -> {},
         parameters.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -1991,8 +1985,7 @@ machine data_subject(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= parameters.count
-        terminates by parameters.count - offset
-    {
+        terminates by parameters.count - offset {
         transition {
             offset == parameters.count || !|tside|::is_ok(typed) -> {},
             parameters.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
@@ -2111,8 +2104,7 @@ public machine type_data_definition(
         remaining: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || !|tside|::is_ok(typed) -> {},
             slot >= tables.data_members.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, parent, 0),
@@ -2146,6 +2138,7 @@ public machine type_data_definition(
             }
         }
     }
+
     machine loop_members(
         members: @[|decl|::DataMember],
         tables: @|trees|::SyntaxTreeTables,
@@ -2158,8 +2151,7 @@ public machine type_data_definition(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= members.length && count <= members.length - base && members.length <= 4294967295u64
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let member_slot: u64 = base + offset;
@@ -2234,8 +2226,7 @@ public machine type_data_definition(
             typed: @mutable |tside|::TypedSyntaxSideTable
         )
             requires offset <= count && base <= tables.payload_fields.length && count <= tables.payload_fields.length - base
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset < count && |tside|::is_ok(typed) {
                 true -> {
                     let field_slot: u64 = base + offset;
@@ -2292,8 +2283,7 @@ machine check_overload(
     signature: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    requires slot < |rside|::MAX_SYMBOLS
-{
+    requires slot < |rside|::MAX_SYMBOLS {
     let identity: u32 = parameter_identity(signature, typed);
     scan(resolved, parameters, slot, identity, typed, 0)
 
@@ -2314,8 +2304,7 @@ machine check_overload(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         i: u64
     )
-        requires i <= slot && slot < |rside|::MAX_SYMBOLS
-    {
+        requires i <= slot && slot < |rside|::MAX_SYMBOLS {
         let span: |rel|::SyntaxSpan = resolved.machine_name_spans[slot].span;
         let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
         let group_u64: u64 = item.group as u64;
@@ -2338,8 +2327,7 @@ machine check_overload(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         i: u64
     ) -> bool
-        requires i < slot && slot < |rside|::MAX_SYMBOLS
-    {
+        requires i < slot && slot < |rside|::MAX_SYMBOLS {
         let span: |rel|::SyntaxSpan = resolved.machine_name_spans[slot].span;
         let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
         let prior: u32 = get_sym_type(typed, (i + 1) as u32);
@@ -2388,8 +2376,7 @@ machine check_overload(
         remaining: u64
     )
         requires slot < |rside|::MAX_SYMBOLS
-        terminates by remaining
-    {
+        terminates by remaining {
         let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
         transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
             true -> {},
@@ -2417,8 +2404,7 @@ machine check_overload(
         i: u64
     )
         requires i <= slot && slot < |rside|::MAX_SYMBOLS
-        terminates by slot - i
-    {
+        terminates by slot - i {
         let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
         transition {
             i == slot -> {},
@@ -2436,8 +2422,7 @@ machine check_overload(
         i: u64
     ) -> bool
         requires i <= count && count <= 4294967295u64
-        terminates by count - i
-    {
+        terminates by count - i {
         let a: u64 = (left as u64) + i;
         let b: u64 = (right as u64) + i;
         transition {
@@ -2536,8 +2521,7 @@ public machine type_mathematical_definition(
         offset: u32
     ) -> bool
         requires offset <= binders.count
-        terminates by binders.count - offset
-    {
+        terminates by binders.count - offset {
         let index: u64 = (binders.start.arena_index as u64) + (offset as u64);
         let slot: u64 = match index == 0 {
             true -> tables.generics.types.length,
@@ -2569,8 +2553,7 @@ public machine type_mathematical_definition(
         arguments: |rel|::PageHandleSpan,
         remaining: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let target: u64 = data_symbol as u64;
         transition {
             target == 0 || target > resolved.type_parameters.length || lookup_symbol_kind(resolved, data_symbol) != |rside|::KIND_DATA -> false,
@@ -2678,8 +2661,7 @@ public machine type_mathematical_definition(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= inputs.count
-        terminates by inputs.count - offset
-    {
+        terminates by inputs.count - offset {
         let index: u64 = (inputs.start.arena_index as u64) + (offset as u64);
         let slot: u64 = match index == 0 {
             true -> tables.mathematics.parameters.length,
@@ -2853,8 +2835,7 @@ machine lower_state_parameters(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= parameters.items.length && count <= parameters.items.length - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let slot: u64 = base + offset;
@@ -3042,8 +3023,7 @@ public machine type_nested_signatures(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         fuel: u64
     )
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
             true -> {},
             false -> {
@@ -3100,8 +3080,7 @@ public machine enqueue_nested_machines(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= |machines|::MACHINE_PAGE_CAPACITY && count <= |machines|::MACHINE_PAGE_CAPACITY - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let mslot: u32 = (base + offset) as u32;
@@ -3259,8 +3238,7 @@ public machine closed_extent_into(
         total: u64,
         remaining: u64
     ) -> |tside|::IndexValue
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             count == 0u64 -> |tside|::IndexValue::Literal { value: total },
             remaining == 0u64 || count > pending.length -> |tside|::IndexValue::Unknown,

@@ -57,8 +57,7 @@ machine sum_block_rows_loop(
 ) -> u64
     requires count <=
     blocks.length && idx <= count && acc <= 1048576u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> acc,
         false -> {
@@ -76,8 +75,7 @@ machine inc_use(
     reg_count: u64,
     reg: u32
 )
-    requires reg_count <= uses.length
-{
+    requires reg_count <= uses.length {
     let r: u64 = reg as u64;
     match reg != |po|::NO_REGISTER && r < reg_count {
         true -> {
@@ -100,8 +98,7 @@ machine count_row_uses_loop(
     reg_count: u64
 )
     requires end <= rows.length && idx <= end && reg_count <= uses.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> {},
         false -> {
@@ -123,8 +120,7 @@ machine count_block_uses_loop(
 )
     requires count <=
     blocks.length && idx <= count && reg_count <= uses.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -150,8 +146,7 @@ machine count_edge_uses_loop(
     reg_count: u64
 )
     requires count <= edges.length && idx <= count && reg_count <= uses.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -175,8 +170,7 @@ machine init_scratch_loop(
     count: u64
 )
     requires count <= uses.length && count <= prod_block.length && count <= prod_pos.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -203,8 +197,7 @@ machine observe_input_chain(
     cur: DiscoveryChain
 ) -> DiscoveryChain
     requires reg_count <= uses.length && reg_count <= prod_block.length && reg_count <= prod_pos.length
-    requires row_start <= rows.length && row_count <= rows.length - row_start && row_count <= chains.length
-{
+    requires row_start <= rows.length && row_count <= rows.length - row_start && row_count <= chains.length {
     let r: u64 = reg as u64;
     match reg == |po|::NO_REGISTER || r >= reg_count {
         true -> cur,
@@ -262,8 +255,7 @@ machine scan_block_rows_loop(
 )
     requires reg_count <= uses.length && reg_count <= prod_block.length && reg_count <= prod_pos.length
     requires row_start <= rows.length && row_count <= rows.length - row_start && row_count <= chains.length && pos <= row_count
-    terminates by row_count - pos
-{
+    terminates by row_count - pos {
     match pos >= row_count {
         true -> {},
         false -> {
@@ -347,8 +339,7 @@ machine emit_block_sites_loop(
     requires row_start <= rows.length && row_count <= rows.length - row_start && row_count <= chains.length && pos <= row_count
     requires site_count <= out_sites.length
     ensures result.site_count <= out_sites.length
-    terminates by row_count - pos
-{
+    terminates by row_count - pos {
     match pos >= row_count {
         true -> EmitResult {
                 site_count: site_count,
@@ -413,8 +404,7 @@ machine scan_blocks_loop(
     requires reg_count <= uses.length && reg_count <= prod_block.length && reg_count <= prod_pos.length
     requires site_count <= out_sites.length
     ensures result.site_count <= out_sites.length
-    terminates by block_count - blk_idx
-{
+    terminates by block_count - blk_idx {
     match blk_idx >= block_count {
         true -> EmitResult {
                 site_count: site_count,
@@ -500,8 +490,7 @@ public machine scan_function_reductions_slices(
     requires register_count <= uses.length && register_count <= prod_block.length && register_count <= prod_pos.length
     requires register_count <= 1048576u64
     requires initial_site_count <= out_sites.length
-    ensures result.site_count <= out_sites.length
-{
+    ensures result.site_count <= out_sites.length {
     let header_cost: u64 = 1u64 + register_count + block_count;
     match remaining_extent < header_cost {
         true ->
@@ -587,8 +576,7 @@ public machine scan_function_reductions(
     requires edge_count <= edges.length
     requires register_count <= MAX_DISCOVERY_REGS
     requires initial_site_count <= out_sites.length
-    ensures result.site_count <= out_sites.length
-{
+    ensures result.site_count <= out_sites.length {
     mutable uses: [u32; 64];
     mutable prod_block: [u32; 64];
     mutable prod_pos: [u32; 64];

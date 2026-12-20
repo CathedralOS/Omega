@@ -96,8 +96,7 @@ machine find_lease_reference_type_loop(
     fallback_type_identity: u64
 ) -> ReferenceTypeLookup
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     match entry_index < entries.length {
         false -> ReferenceTypeLookup { found: has_fallback, type_identity: fallback_type_identity },
         true -> {
@@ -216,8 +215,7 @@ machine claim_paths_lockstep_equal_loop(
     requires entry_count <= expected_paths.length
     requires entry_count <= actual_paths.length
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         false -> true,
         true ->
@@ -238,8 +236,7 @@ machine count_matching_path_keys_loop(
     requires entry_count <= path_keys.length
     requires entry_index <= entry_count
     requires matched_count <= entry_index
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         false -> matched_count,
         true -> {
@@ -261,8 +258,7 @@ machine verify_claim_path_multiplicities_loop(
     requires entry_count <= expected_paths.length
     requires entry_count <= actual_paths.length
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         false -> true,
         true -> {
@@ -284,8 +280,7 @@ public machine claim_paths_match_lockstep_or_multiset(
     actual_count: u64
 ) -> bool
     requires expected_count <= expected_paths.length
-    requires actual_count <= actual_paths.length
-{
+    requires actual_count <= actual_paths.length {
     match expected_count != actual_count {
         true -> false,
         false ->
@@ -323,8 +318,7 @@ const CLAIM_CMP_GREATER: i8 = 1i8;
 
 public machine flat_claim_spans_new(
 ) -> FlatClaimSpansState
-    reaches none
-{
+    reaches none {
     FlatClaimSpansState { segment_count: 0u64, span_count: 0u64, ok: true }
 }
 
@@ -336,8 +330,7 @@ machine copy_claim_segments(
 )
     requires idx <= src.length && dst_start <= dst.length && src.length <= dst.length - dst_start
     reaches none
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -355,8 +348,7 @@ public machine flat_claim_spans_push(
     out_spans: @mutable [ActivationPathSpan],
     path: @[ActivationPathSegment]
 )
-    reaches none
-{
+    reaches none {
     transition !pool_state.ok {
         true -> {},
         false -> {
@@ -389,8 +381,7 @@ public machine flat_claim_spans_push_joined(
     prefix: @[ActivationPathSegment],
     suffix: @[ActivationPathSegment]
 )
-    reaches none
-{
+    reaches none {
     transition !pool_state.ok {
         true -> {},
         false -> {
@@ -438,8 +429,7 @@ machine compare_claim_spans_loop(
     requires b_start <= b_segs.length && b_len <= b_segs.length - b_start
     requires min_len <= a_len && min_len <= b_len && offset <= min_len
     reaches none
-    terminates by min_len - offset
-{
+    terminates by min_len - offset {
     transition offset < min_len {
         false ->
             match a_len < b_len {
@@ -479,8 +469,7 @@ machine compare_claim_spans(
     b_segs: @[ActivationPathSegment],
     b: ActivationPathSpan
 ) -> i8
-    reaches none
-{
+    reaches none {
     let a_start: u64 = a.start;
     let a_len: u64 = a.len;
     let b_start: u64 = b.start;
@@ -505,8 +494,7 @@ machine claim_spans_in_bounds(
 ) -> bool
     requires count <= spans.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true -> {
@@ -529,8 +517,7 @@ machine claim_spans_lockstep_equal(
 ) -> bool
     requires count <= a_spans.length && count <= b_spans.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -546,8 +533,7 @@ public machine flat_claim_spans_is_sorted(
     spans: @[ActivationPathSpan],
     count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition count <= spans.length {
         false -> false,
         true -> {
@@ -566,8 +552,7 @@ public machine flat_claim_spans_is_sorted(
     ) -> bool
         requires count <= spans.length && count >= 1u64 && idx <= count - 1u64
         reaches none
-        terminates by count - 1u64 - idx
-    {
+        terminates by count - 1u64 - idx {
         transition idx < count - 1u64 {
             false -> true,
             true ->
@@ -587,8 +572,7 @@ machine claim_spans_sift_down(
 )
     requires heap_len <= spans.length && root < heap_len && heap_len <= 9223372036854775807u64
     reaches none
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let left: u64 = root * 2u64 + 1u64;
     transition left < heap_len {
         false -> {},
@@ -626,8 +610,7 @@ public machine flat_claim_spans_sort(
     spans: @mutable [ActivationPathSpan],
     count: u64
 )
-    reaches none
-{
+    reaches none {
     transition count <= spans.length && count > 1u64 && count <= 9223372036854775807u64 {
         false -> {},
         true -> {
@@ -649,8 +632,7 @@ public machine flat_claim_spans_sort(
     )
         requires heap_len <= spans.length && heap_len <= 9223372036854775807u64 && remaining <= heap_len
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -668,8 +650,7 @@ public machine flat_claim_spans_sort(
     )
         requires end_idx <= spans.length && end_idx <= 9223372036854775807u64
         reaches none
-        terminates by end_idx
-    {
+        terminates by end_idx {
         transition end_idx <= 1u64 {
             true -> {},
             false -> {
@@ -694,8 +675,7 @@ public machine claim_paths_match_csr(
     actual_spans: @mutable [ActivationPathSpan],
     actual_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition expected_count != actual_count || expected_count > expected_spans.length || actual_count > actual_spans.length {
         true -> false,
         false -> {

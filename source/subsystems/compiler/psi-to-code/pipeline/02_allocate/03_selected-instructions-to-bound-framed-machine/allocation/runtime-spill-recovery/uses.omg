@@ -83,8 +83,7 @@ public machine collect_established_stores_with_scratch(
     out_stores: @mutable [u32],
     establishing: @mutable [OpPlace]
 ) -> |cb|::OptU64
-    requires access_count <= accesses.length
-{
+    requires access_count <= accesses.length {
     let est_raw: |cb|::OptU64 = collect_establishing(accesses, 0u64, access_count, definition_inst, establishing, 0u64);
     match !est_raw.some || est_raw.value > establishing.length {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
@@ -112,8 +111,7 @@ public machine collect_established_stores_with_scratch(
         idx: u64
     ) -> bool
         requires len <= buf.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true ->
                 match op_place_less(buf[idx - 1u64], buf[idx]) {
@@ -130,8 +128,7 @@ public machine collect_established_stores_with_scratch(
         heap_len: u64
     )
         requires heap_len <= buf.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -167,8 +164,7 @@ public machine collect_established_stores_with_scratch(
         remaining: u64
     )
         requires len <= buf.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             _ -> {
@@ -184,8 +180,7 @@ public machine collect_established_stores_with_scratch(
         heap_len: u64
     )
         requires heap_len <= buf.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             _ -> {
@@ -207,8 +202,7 @@ public machine collect_established_stores_with_scratch(
     ) -> u64
         requires len <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
         ensures result <= len
-        terminates by len - read_idx
-    {
+        terminates by len - read_idx {
         transition read_idx < len {
             true -> {
                 let cur: OpPlace = buf[read_idx];
@@ -229,8 +223,7 @@ public machine collect_established_stores_with_scratch(
         len: u64
     ) -> u64
         requires len <= buf.length
-        ensures result <= len
-    {
+        ensures result <= len {
         transition len <= 1u64 {
             true -> len,
             _ ->
@@ -252,8 +245,7 @@ public machine collect_established_stores_with_scratch(
         target: OpPlace
     ) -> bool
         requires low_index <= buf.length && remaining_span <= buf.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             _ -> {
@@ -287,8 +279,7 @@ public machine collect_established_stores_with_scratch(
     ) -> |cb|::OptU64
         requires n <= accesses.length && i <= n && len <= establishing.length
         ensures result.value <= establishing.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let row: MemoryAccessRow = accesses[i];
@@ -329,8 +320,7 @@ public machine collect_established_stores_with_scratch(
         idx: u64
     ) -> bool
         requires len <= buf.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true ->
                 match buf[idx - 1u64] < buf[idx] {
@@ -347,8 +337,7 @@ public machine collect_established_stores_with_scratch(
         heap_len: u64
     )
         requires heap_len <= buf.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -384,8 +373,7 @@ public machine collect_established_stores_with_scratch(
         remaining: u64
     )
         requires len <= buf.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             _ -> {
@@ -401,8 +389,7 @@ public machine collect_established_stores_with_scratch(
         heap_len: u64
     )
         requires heap_len <= buf.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             _ -> {
@@ -424,8 +411,7 @@ public machine collect_established_stores_with_scratch(
     ) -> u64
         requires len <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
         ensures result <= len
-        terminates by len - read_idx
-    {
+        terminates by len - read_idx {
         transition read_idx < len {
             true -> {
                 let cur: u32 = buf[read_idx];
@@ -446,8 +432,7 @@ public machine collect_established_stores_with_scratch(
         len: u64
     ) -> u64
         requires len <= buf.length
-        ensures result <= len
-    {
+        ensures result <= len {
         transition len <= 1u64 {
             true -> len,
             _ ->
@@ -473,8 +458,7 @@ public machine collect_established_stores_with_scratch(
     ) -> |cb|::OptU64
         requires n <= accesses.length && i <= n && est_count <= establishing.length && written <= out_stores.length
         ensures result.value <= out_stores.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let row: MemoryAccessRow = accesses[i];
@@ -522,8 +506,7 @@ public machine collect_established_stores(
     definition_inst: u32,
     out_stores: @mutable [u32]
 ) -> |cb|::OptU64
-    requires access_count <= accesses.length
-{
+    requires access_count <= accesses.length {
     mutable establishing: [OpPlace; 32];
     collect_established_stores_with_scratch(accesses, access_count, definition_inst, out_stores, @mutable establishing[..])
 }
@@ -533,8 +516,7 @@ public machine contains_u32(
     count: u64,
     target: u32
 ) -> bool
-    requires count <= sorted.length
-{
+    requires count <= sorted.length {
     bsearch(sorted, 0u64, count, target)
 
     machine bsearch(
@@ -544,8 +526,7 @@ public machine contains_u32(
         target: u32
     ) -> bool
         requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             _ -> {

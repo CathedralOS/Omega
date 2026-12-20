@@ -10,8 +10,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_terminator_variants_and_case_successor_roundtrip()
     satisfies TerminatorWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 160];
 
     // 1. Return (tag 2): a wide edge identity, a return value and zero cleanups occupy 21 bytes.
@@ -144,8 +142,7 @@ public machine test_terminator_variants_and_case_successor_roundtrip()
 
 public machine test_invalid_tags_zero_ids_and_bounded_counts()
     satisfies TerminatorWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 24];
 
     // Tag validity table checks.
@@ -219,8 +216,7 @@ public machine test_invalid_tags_zero_ids_and_bounded_counts()
 
 public machine test_structural_case_return_structural_and_external_completion_encoders()
     satisfies TerminatorWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 256];
     let zero_scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
 

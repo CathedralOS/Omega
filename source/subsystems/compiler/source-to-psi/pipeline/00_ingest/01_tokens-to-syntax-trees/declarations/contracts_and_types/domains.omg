@@ -35,8 +35,7 @@ public machine parse_domain_definition(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |generics|::parse_generic_parameters_with_stack(source, stream, cursor, generation, |generics|::Syntax::StaticBinders, tables, stack) {
         |generics|::Result::Incomplete -> Result::Incomplete,
         |generics|::Result::Refused { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
@@ -106,8 +105,7 @@ machine type_parameter(
     offset: u32
 ) -> bool
     terminates by 4294967295u32 - offset
-    crashes? Trap
-{
+    crashes? Trap {
     let first: u64 = parameters.start.arena_index as u64;
     transition offset < parameters.count && first > 0 && first - 1 + (offset as u64) < page.types.length {
         false -> false,
@@ -134,8 +132,7 @@ machine segment(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -192,8 +189,7 @@ machine refinement(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parents: [u32; MAX_PARENT_SEGMENTS];
     transition first_parent < |tokens|::COMPACT_MAX_TOKENS {
         false -> Result::Incomplete,
@@ -220,8 +216,7 @@ machine next_segment(
 ) -> Result
     requires count <= parents.length
     terminates by parents.length - count
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -275,8 +270,7 @@ machine finish_refinement(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let end: u64 = tables.expressions.path_count as u64;
     transition {
         path.start.arena_index == 0u32 || end == 0 || ancestor_count == 0 || ancestor_count > end || end > tables.expressions.path_members.length ->
@@ -355,8 +349,7 @@ machine copy_parents(
     index: u64
 ) -> bool
     requires index <= parents.length
-    terminates by parents.length - index
-{
+    terminates by parents.length - index {
     transition {
         index == parents.length -> true,
         index >= members.length -> false,
@@ -429,8 +422,7 @@ machine exposed_name(
     member: |ids|::Identifier,
     table: @mutable |types|::TypeReferenceTable
 ) -> |ids|::Identifier
-    crashes? Trap
-{
+    crashes? Trap {
     let carrier: |ids|::Identifier = declaration.carrier;
     let base: u64 = table.generated_names.owned_len;
     let generic: bool = carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.generics.type_parameters.count > 0u32;
@@ -503,8 +495,7 @@ machine type_reference_target_label(
     bytes: @mutable [u8]
 ) -> u64
     requires depth <= bytes.length
-    terminates by bytes.length - depth
-{
+    terminates by bytes.length - depth {
     let index: u64 = handle.arena_index as u64;
     transition {
         index == 0 || index > nodes.length || depth >= bytes.length -> 0u64,
@@ -541,8 +532,7 @@ machine close_brackets(
     offset: u64
 ) -> u64
     requires depth <= bytes.length
-    terminates by depth
-{
+    terminates by depth {
     transition {
         offset == 0 || offset > bytes.length -> 0u64,
         depth == 0 -> offset,
@@ -595,8 +585,7 @@ machine named_label(
         bytes: @mutable [u8],
         offset: u64
     ) -> u64
-        terminates by count
-    {
+        terminates by count {
         transition {
             index >= names.length -> 0u64,
             _ -> {
@@ -624,8 +613,7 @@ machine classification(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
@@ -670,8 +658,7 @@ machine cleanup(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition parse_cleanup_selection(source, stream, cursor, generation, tables, stack) {
         Selection::Incomplete -> Result::Incomplete,
         Selection::Refused { error } -> Result::Refused { error: error },
@@ -785,8 +772,7 @@ machine predicate(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |facts|::starts_requirement(source, stream, cursor) {
         false -> finish(source, stream, cursor, generation, declaration, tables, stack),
         true -> {
@@ -860,8 +846,7 @@ machine parse_alias_targets(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> Result::Incomplete,
         false -> {

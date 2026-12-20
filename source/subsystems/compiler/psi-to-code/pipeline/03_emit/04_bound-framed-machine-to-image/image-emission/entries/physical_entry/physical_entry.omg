@@ -365,8 +365,7 @@ machine binary_search_scope_loop(
     span: u64
 ) -> SearchResult
     requires lo <= scopes.length && span <= scopes.length - lo
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < scopes.length - lo {
         false -> SearchResult { found: false, index: 0u64 },
@@ -405,8 +404,7 @@ machine verify_cpu_entries_loop(
     state: CpuScanState
 ) -> CpuScanState
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     match state.status != STATUS_OK || index >= entries.length {
         true -> state,
         false -> {
@@ -474,8 +472,7 @@ machine scopes_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= scopes.length
-    terminates by scopes.length - idx
-{
+    terminates by scopes.length - idx {
     match idx < scopes.length {
         false -> true,
         true ->

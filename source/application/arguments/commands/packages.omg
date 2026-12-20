@@ -86,8 +86,7 @@ machine take_root_build_grant(
     args: @mutable |cursor|::Arguments,
     grants: @mutable GrantParseState
 ) -> GrantTakeOutcome
-    reaches |process|::ProcessArguments
-{
+    reaches |process|::ProcessArguments {
     mutable value_scratch: [u8; 4096];
     transition {
         |tokens|::bytes_equal(token, "--allow") ->
@@ -272,8 +271,7 @@ machine parse_packages_audit_loop(
     names: @mutable |compile|::TargetNames
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
     transition next {
         |argv|::ArgumentRead::End -> finalize_packages_audit(state, names.count > 0 || names.exhausted),
@@ -443,8 +441,7 @@ machine parse_packages_audit(
     names: @mutable |compile|::TargetNames
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     mutable scratch: [u8; 4096];
     mutable state: PackagesAuditParseState = PackagesAuditParseState {
         help: false,
@@ -545,8 +542,7 @@ machine parse_packages_command_loop(
     storage: @mutable |capture|::BuildArguments
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
     transition next {
         |argv|::ArgumentRead::End -> finalize_packages_command(state, names.count > 0 || names.exhausted),
@@ -766,8 +762,7 @@ machine parse_packages_command(
     storage: @mutable |capture|::BuildArguments
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     mutable scratch: [u8; 4096];
     mutable state: PackagesCommandParseState = PackagesCommandParseState {
         kind: kind,
@@ -795,8 +790,7 @@ machine parse_packages_help(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let topic_read: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
     transition topic_read {
         |argv|::ArgumentRead::End -> |request|::Invocation::PackagesGuide,
@@ -830,8 +824,7 @@ public machine packages_command(
     storage: @mutable |capture|::BuildArguments
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let action: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
     transition action {
         |argv|::ArgumentRead::End -> |request|::Invocation::PackagesGuide,

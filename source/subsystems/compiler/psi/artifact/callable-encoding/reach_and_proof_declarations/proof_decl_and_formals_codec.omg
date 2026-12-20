@@ -33,8 +33,7 @@ machine validate_formals_step(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> true,
         false ->
@@ -73,8 +72,7 @@ machine decode_formals_step(
 ) -> ProofFormalsDecodeResult
     requires count <= out.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> ProofFormalsDecodeResult { ok: true, count: count, next_offset: pos },
         false ->

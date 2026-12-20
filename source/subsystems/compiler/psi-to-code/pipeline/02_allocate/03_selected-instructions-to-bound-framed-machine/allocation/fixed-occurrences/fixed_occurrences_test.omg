@@ -12,8 +12,7 @@ public trait FixedOccurrencesTests {
 public data FixedOccurrencesTestFn = machine() crashes? Trap;
 
 public machine run_fixed_occurrences_test<const Test: FixedOccurrencesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -21,8 +20,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -33,8 +31,7 @@ machine assert_true(
 
 public machine test_fixed_component_tie_closure_and_dangling_tie()
     satisfies FixedOccurrencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3-operand chain: op 0 (no fixed) tied to op 1 (no fixed) tied to op 2 (fixed_view)
     let ops: [|fo|::OperandSpec; 4] = [
         |fo|::OperandSpec {
@@ -167,8 +164,7 @@ public machine test_fixed_component_tie_closure_and_dangling_tie()
 
 public machine test_instruction_local_classification_rules()
     satisfies FixedOccurrencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Case 1: Def at pos 0 (non-transport, prefix 0) followed immediately by constrained Use at pos 1 (prefix 1).
     // between = 1 - 0 - 1 = 0 == occ_inside (0) -> instruction_local = true!
     let local_refs: [|fo|::OccurrenceRef; 2] = [
@@ -225,8 +221,7 @@ public machine test_instruction_local_classification_rules()
 
 public machine test_copy_carrier_selection_and_activation_owner()
     satisfies FixedOccurrencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cfg: |fo|::CopyClassConfig = |fo|::CopyClassConfig {
         i64_class: 0u64,
         has_float64: true,
@@ -286,8 +281,7 @@ public machine test_copy_carrier_selection_and_activation_owner()
 
 public machine test_csr_block_settlements_and_remapping()
     satisfies FixedOccurrencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blocks: [|fo|::BlockBounds; 2] = [
         |fo|::BlockBounds { block_id: 7u64, inst_len: 2u64 },
         |fo|::BlockBounds { block_id: 11u64, inst_len: 0u64 }
@@ -339,8 +333,7 @@ public machine test_csr_block_settlements_and_remapping()
 
 public machine test_fail_closed_duplicate_slots_unsorted_refs_and_atomic_remap()
     satisfies FixedOccurrencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Duplicate non-identity operand_slot target fails closed with ERR_CONSTRAINT_MISMATCH.
     let dup_slot_ops: [|fo|::OperandSpec; 3] = [
         |fo|::OperandSpec {

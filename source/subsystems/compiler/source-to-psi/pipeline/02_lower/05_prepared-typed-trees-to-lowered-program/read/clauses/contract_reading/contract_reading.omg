@@ -55,8 +55,7 @@ public machine connective_parts(
     stack: @mutable [u64],
     out: @mutable [u64]
 ) -> |rd|::FlattenResult
-    ensures result.out_len <= out.length
-{
+    ensures result.out_len <= out.length {
     |rd|::connective_parts(exprs, root, connective, stack, out)
 }
 

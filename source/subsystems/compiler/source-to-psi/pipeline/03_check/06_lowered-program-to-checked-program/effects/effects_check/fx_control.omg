@@ -145,8 +145,7 @@ machine walk_fx_ops(
 ) -> FxOpsResult
     requires op_end <= ops.length
     requires op_idx <= op_end
-    terminates by op_end - op_idx
-{
+    terminates by op_end - op_idx {
     transition op_idx == op_end {
         true -> FxOpsResult { state: st, halted: false, error_code: 0u8, site_id: 0u32 },
         false -> {
@@ -222,8 +221,7 @@ machine propagate_fx_succs(
     requires block_count <= entry_states.length
     requires w_len <= worklist.length
     ensures result.len <= worklist.length
-    terminates by s_end - s_idx
-{
+    terminates by s_end - s_idx {
     transition s_idx == s_end {
         true -> FxPushResult { ok: true, len: w_len },
         false -> {
@@ -258,8 +256,7 @@ machine clear_fx_states(
 ) -> u64
     requires count <= buf.length
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i == count {
         true -> count,
         false -> {
@@ -283,8 +280,7 @@ machine fx_worklist_loop(
     blocks.length
     requires block_count <= entry_states.length
     requires w_len <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition w_len == 0u64 {
         true -> FxCheckResult { error_code: FX_OK, site_id: 0u32, source_fxrstor_op: 0u32 },
         false ->
@@ -432,8 +428,7 @@ machine has_fxrstor_op(
     op_index: u64
 ) -> bool
     requires op_index <= ops.length
-    terminates by ops.length - op_index
-{
+    terminates by ops.length - op_index {
     transition op_index == ops.length {
         true -> false,
         false ->
@@ -456,8 +451,7 @@ public machine validate_fx_control(
     requires block_count <=
     blocks.length
     requires block_count <= entry_states.length
-    requires worklist.length > 0u64
-{
+    requires worklist.length > 0u64 {
     match !has_fxrstor_op(ops, 0u64) {
         true -> FxCheckResult { error_code: FX_OK, site_id: 0u32, source_fxrstor_op: 0u32 },
         false -> {
@@ -521,8 +515,7 @@ machine fill_u32_range(
 )
     requires count <= buf.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index == count {
         true -> {},
         false -> {
@@ -539,8 +532,7 @@ machine clear_u64_spill(
 )
     requires count <= buf.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index == count {
         true -> {},
         false -> {
@@ -558,8 +550,7 @@ public machine fx_pool_reset_for_machine(
     block_slot: @mutable [u32],
     in_worklist_spill: @mutable [u64]
 ) -> FxPoolMeta
-    requires block_count <= block_slot.length
-{
+    requires block_count <= block_slot.length {
     fill_u32_range(block_slot, 0u64, block_count, EMPTY_FX_SLOT);
     match meta.in_worklist_spill_dirty {
         true -> {
@@ -581,8 +572,7 @@ machine fx_pool_push_worklist(
     in_worklist_spill: @mutable [u64]
 ) -> FxPoolPushResult
     requires meta.worklist_len <= worklist.length
-    ensures result.meta.worklist_len <= worklist.length
-{
+    ensures result.meta.worklist_len <= worklist.length {
     match block_idx > 4294967295u64 {
         true -> FxPoolPushResult { ok: false, meta: meta },
         false ->
@@ -674,8 +664,7 @@ machine fx_pool_clear_in_worklist(
     block_idx: u64,
     in_worklist_spill: @mutable [u64]
 ) -> FxPoolMeta
-    ensures result.worklist_len == meta.worklist_len
-{
+    ensures result.worklist_len == meta.worklist_len {
     match block_idx < 64u64 {
         true -> {
             let mask: u64 = 1u64 << block_idx;
@@ -720,8 +709,7 @@ machine propagate_fx_succs_pooled(
     requires block_count <= block_slot.length
     requires meta.worklist_len <= worklist.length
     ensures result.meta.worklist_len <= worklist.length
-    terminates by s_end - s_idx
-{
+    terminates by s_end - s_idx {
     transition s_idx == s_end {
         true -> FxPoolPushResult { ok: true, meta: meta },
         false -> {
@@ -831,8 +819,7 @@ machine fx_worklist_loop_pooled(
     blocks.length
     requires block_count <= block_slot.length
     requires meta.worklist_len <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition meta.worklist_len == 0u64 {
         true -> FxCheckResult { error_code: FX_OK, site_id: 0u32, source_fxrstor_op: 0u32 },
         false ->
@@ -1046,8 +1033,7 @@ public machine validate_fx_control_pooled(
     blocks.length
     requires block_count <= block_slot.length
     requires slab.length > 0u64
-    requires worklist.length > 0u64
-{
+    requires worklist.length > 0u64 {
     match !has_fxrstor_op(ops, 0u64) {
         true -> FxCheckResult { error_code: FX_OK, site_id: 0u32, source_fxrstor_op: 0u32 },
         false -> {

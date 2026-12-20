@@ -27,8 +27,7 @@ public trait SyntaxTreesTests {
 public data SyntaxTreesTestFn = machine(bufs: @mutable SyntaxTreesTestBufs) crashes? Trap;
 
 public machine with_syntax_trees_bufs<const Test: SyntaxTreesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SyntaxTreesTestBufs;
     Test(@mutable bufs);
 }
@@ -36,17 +35,17 @@ public machine with_syntax_trees_bufs<const Test: SyntaxTreesTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -55,8 +54,7 @@ machine require_transition_capture(
     capture: |values|::MatchSubjectCapture,
     subject: |rel|::PageHandle
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(capture.purpose == |values|::SubjectCapturePurpose::Transition);
     require_true(capture.subject.arena_index == subject.arena_index && capture.subject.generation == subject.generation);
 }
@@ -65,8 +63,7 @@ public machine test_dispatch_arm_proof_selector_span(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let selectors: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
         start: |rel|::PageHandle { arena_index: 7u32, generation: 11u32 },
         count: 2u32
@@ -108,8 +105,7 @@ public machine test_dispatch_arm_proof_selector_span(
     machine require_empty(
         span: |rel|::PageHandleSpan
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_true(span.count == 0 && span.start.arena_index == 0 && span.start.generation == 0);
     }
 }
@@ -118,8 +114,7 @@ public machine test_captured_operand_belongs_to_the_live_generation(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |values|::ExpressionTable;
     let operand: |rel|::PageHandle = |rel|::PageHandle { arena_index: 2, generation: 7 };
     let capture: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 7 };
@@ -152,8 +147,7 @@ public machine test_transition_subject_capture_span(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable captures: [|values|::MatchSubjectCapture; 6];
     let subjects: [|rel|::PageHandle; 5] = [
         |rel|::PageHandle { arena_index: 4u32, generation: 2u32 },
@@ -180,8 +174,7 @@ public machine test_only_an_unconditional_final_crash_has_no_result(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |control_flow|::StatementTable;
     let first: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 1 };
     mutable block: |values|::TableBlockExpression = |values|::TableBlockExpression {
@@ -213,8 +206,7 @@ public machine test_relocation_and_identifier_paths(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let relocation: |rel|::PageRelocation = |rel|::PageRelocation {
         from_generation: 7u32,
         generation: 42u32,
@@ -284,8 +276,7 @@ public machine test_owned_identifier_reserves_its_complete_suffix(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let authored: |rel|::SyntaxSourceSpan = source_member(14, 21).source_span;
     let start: u64 = |id|::IDENT_TEXT_CAP - 10;
     buffers.arena.owned_len = start;
@@ -302,8 +293,7 @@ public machine test_trailing_span_stays_within_the_authored_identifier(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |id|::ident_text_arena_init(@mutable buffers.arena);
     let authored: |rel|::SyntaxSourceSpan = source_member(14, 18).source_span;
     let spelling: @[u8] = "Completed";
@@ -322,8 +312,7 @@ public machine test_static_paths_borrow_exact_spelling_and_keep_normalized_range
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |id|::ident_text_arena_init(@mutable buffers.arena);
     let authored: @[u8] = "Map<catalog::Entry, catalog :: Entry>";
     let exact: [|id|::Identifier; 2] = [source_member(4, 11), source_member(13, 18)];
@@ -341,8 +330,7 @@ public machine test_only_exact_paths_reuse_source(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |id|::ident_text_arena_init(@mutable bufs.arena);
     let authored: @[u8] = "root::one..two";
     let members: [|id|::Identifier; 3] = [
@@ -388,8 +376,7 @@ machine text_matches(
     index: u64
 ) -> bool
     requires index <= expected.length
-    terminates by expected.length - index
-{
+    terminates by expected.length - index {
     transition {
         actual.length != expected.length -> false,
         index == expected.length -> true,
@@ -402,8 +389,7 @@ public machine test_selected_path_across_arguments(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |id|::ident_text_arena_init(@mutable bufs.arena);
     let authored: @[u8] = "Envelope::<u32>::Body::<bool>::Value";
     let members: [|id|::Identifier; 3] = [
@@ -437,8 +423,7 @@ public machine test_join_rejects_partial_names(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |id|::ident_text_arena_init(@mutable bufs.arena);
     let authored: @[u8] = "a";
     let invalid: [|id|::Identifier; 2] = [source_member(0u64, 1u64), source_member(1u64, 2u64)];
@@ -464,8 +449,7 @@ public machine test_expression_page_keeps_last_node_and_span_together(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |values|::ExpressionTable;
     require_true(table.nodes.length == table.spans.length && table.nodes.length >= 256);
     table.count = table.nodes.length - 1;
@@ -492,8 +476,7 @@ public machine test_path_offsets_beyond_the_owned_text_capacity(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |id|::ident_text_arena_init(@mutable bufs.arena);
     mutable source: [u8; 2052];
     source[2048] = 65u8;
@@ -513,8 +496,7 @@ public machine test_syntax_trees_entrypoints_wiring(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _arena_ok: bool = bufs.arena.owned_len <= bufs.arena.owned_bytes.length;
     require_true(_arena_ok);
 

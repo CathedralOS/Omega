@@ -21,8 +21,7 @@ public machine payload_retirement_contains_rebound_premises(
     reb_len: u64
 ) -> bool
     requires ret_len <= retained.length
-    requires reb_len <= rebound.length
-{
+    requires reb_len <= rebound.length {
     |retirement|::contains_rebound_premises(retained, ret_len, rebound, reb_len)
 }
 

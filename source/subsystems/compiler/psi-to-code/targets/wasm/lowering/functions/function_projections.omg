@@ -61,8 +61,7 @@ machine push_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
@@ -114,8 +113,7 @@ machine emit_runtime_index_base(
     inline_data_offset: u64
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length && offset_acc <= MAX_SAFE_OFFSET_ACC
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match is_indirect_view {
         true -> push_op(out_ops, cursor, wasm_op_addr_load(offset_acc, is_memory64)),
         _ ->
@@ -146,8 +144,7 @@ machine emit_single_projection_step(
     step: ProjectionStep
 ) -> ProjectionEmitResult
     requires cursor <= out_ops.length && offset_acc <= MAX_SAFE_OFFSET_ACC
-    ensures result.count <= out_ops.length && result.final_offset <= MAX_SAFE_OFFSET_ACC
-{
+    ensures result.count <= out_ops.length && result.final_offset <= MAX_SAFE_OFFSET_ACC {
     transition step.kind == PROJ_FIELD {
         true -> {
             transition step.field_offset <= MAX_SAFE_OFFSET_ACC - offset_acc {
@@ -258,8 +255,7 @@ machine emit_projection_steps_loop(
 ) -> ProjectionEmitResult
     requires cursor <= out_ops.length && offset_acc <= MAX_SAFE_OFFSET_ACC && step_index <= steps.length
     ensures result.count <= out_ops.length
-    terminates by steps.length - step_index
-{
+    terminates by steps.length - step_index {
     transition step_index < steps.length {
         false -> ProjectionEmitResult { ok: true, count: cursor, final_offset: offset_acc },
         _ -> {
@@ -283,8 +279,7 @@ public machine emit_projection_steps(
     steps: @[ProjectionStep]
 ) -> ProjectionEmitResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     emit_projection_steps_loop(out_ops, start_cursor, 0u64, is_memory64, steps, 0u64)
 }
 
@@ -298,8 +293,7 @@ public machine emit_coro_mark_returned(
     ctrl_ptr_local: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 4u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
@@ -320,8 +314,7 @@ public machine emit_return_terminator(
     spec: ReturnTerminatorSpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_payload: |am|::EmitStreamResult = match spec.return_kind == RET_SCALAR {
         true ->
             match spec.is_coroutine {
@@ -393,8 +386,7 @@ machine emit_drop_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
     ensures result.count <= out_ops.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
@@ -419,8 +411,7 @@ public machine emit_cleanup_action_call(
     result_count: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_arg: |am|::EmitStreamResult = match has_param {
         true -> push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, place_ptr_local)),
         _ -> |am|::EmitStreamResult { ok: true, count: start_cursor }

@@ -39,8 +39,7 @@ public const STATUS_CHANGING_REQUIREMENT_FIELD: u8 = 22u8;
 
 public machine observation_magic(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "OMEGARAM"
 }
 
@@ -148,8 +147,7 @@ machine max_u64(
     a: u64,
     b: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition a >= b {
         true -> a,
         _ -> b
@@ -160,8 +158,7 @@ public machine private_entry_ram_identity_pair(
     max_place_id: u64,
     index: u64
 ) -> IdentityPairResult
-    reaches none
-{
+    reaches none {
     let zero_pair: EntryRamIdentityPair = EntryRamIdentityPair { root_place_id: 0u64, backing_place_id: 0u64 };
     let maximum: u64 = max_u64(max_place_id, 1u64);
     transition index <= U64_HALF_MAX && maximum < U64_MAX {
@@ -192,8 +189,7 @@ public machine private_entry_ram_identity_pair(
 machine is_power_of_two_u64(
     v: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     v > 0u64 && (v & (v - 1u64)) == 0u64
 }
 
@@ -204,8 +200,7 @@ public machine admit_extent(
     schema_alignment: u64,
     base_modulus: u64
 ) -> ExtentAdmissionResult
-    reaches none
-{
+    reaches none {
     let empty: ExtentAdmission = ExtentAdmission { byte_count: 0u64, alignment: 0u64 };
     transition !base_admits_zero {
         true -> ExtentAdmissionResult { status: STATUS_NONZERO_BASE_CONGRUENCE, admission: empty },
@@ -230,8 +225,7 @@ public machine admit_extent(
 public machine slot_is_changing(
     flags: AccessPermissionFlags
 ) -> bool
-    reaches none
-{
+    reaches none {
     flags.write || flags.take || flags.swap || flags.atomic_other_mask != 0u16
 }
 
@@ -239,8 +233,7 @@ public machine write_observation_header(
     spec: ObservationHeaderSpec,
     out: @mutable [u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition out.length < OBSERVATION_HEADER_LEN {
         true -> false,
         _ -> {
@@ -261,8 +254,7 @@ public machine write_observation_header(
     )
         requires idx <= 8u64, out.length >= OBSERVATION_HEADER_LEN
         reaches none
-        terminates by 8u64 - idx
-    {
+        terminates by 8u64 - idx {
         transition idx < 8u64 {
             true -> {
                 let b: u8 = match idx < magic.length {
@@ -283,8 +275,7 @@ public machine write_observation_header(
     )
         requires idx <= 32u64, out.length >= OBSERVATION_HEADER_LEN
         reaches none
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             true -> {
                 out[8u64 + idx] = spec.program_fingerprint[idx];
@@ -301,8 +292,7 @@ machine write_le_u32(
     offset: u64,
     value: u32
 )
-    reaches none
-{
+    reaches none {
     transition offset < out.length {
         true -> {
             out[offset] = (value & 255u32) as u8;
@@ -337,8 +327,7 @@ public machine observation_header_matches(
     bytes: @[u8],
     offset: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition offset <= bytes.length {
         false -> false,
         true -> {
@@ -365,8 +354,7 @@ public machine observation_header_matches(
     ) -> bool
         requires idx <= OBSERVATION_HEADER_LEN, expected.length == OBSERVATION_HEADER_LEN, pos <= bytes.length
         reaches none
-        terminates by OBSERVATION_HEADER_LEN - idx
-    {
+        terminates by OBSERVATION_HEADER_LEN - idx {
         transition idx < OBSERVATION_HEADER_LEN && pos < bytes.length {
             false -> (idx == OBSERVATION_HEADER_LEN),
             true -> {
@@ -384,8 +372,7 @@ public machine decode_private_entry_observations(
     bytes: @[u8],
     out: @mutable [ObservationSlice]
 ) -> DecodeObservationsResult
-    reaches none
-{
+    reaches none {
     transition out.length < specs.length {
         true -> DecodeObservationsResult { status: STATUS_OUTPUT_BUFFER_TOO_SMALL, count: 0u64 },
         _ -> {
@@ -408,8 +395,7 @@ public machine decode_private_entry_observations(
     ) -> u8
         requires idx <= specs.length, offset <= bytes.length
         reaches none
-        terminates by specs.length - idx
-    {
+        terminates by specs.length - idx {
         transition idx < specs.length {
             false -> {
                 transition offset != bytes.length {
@@ -449,8 +435,7 @@ public machine decode_private_entry_observations(
     )
         requires idx <= specs.length, out.length >= specs.length, offset <= bytes.length
         reaches none
-        terminates by specs.length - idx
-    {
+        terminates by specs.length - idx {
         transition idx < specs.length {
             false -> {},
             true -> {
@@ -482,8 +467,7 @@ public machine decode_private_entry_observations(
 public machine bitset_word_count(
     byte_len: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition byte_len == 0u64 {
         true -> 0u64,
         _ -> ((byte_len - 1u64) / 64u64) + 1u64
@@ -499,8 +483,7 @@ public machine validate_record_fields(
     occupied_words: @mutable [u64],
     decoded_out: @mutable [DecodedScalarField]
 ) -> DecodeRecordResult
-    reaches none
-{
+    reaches none {
     transition !custody.no_code_affine_cleanup || custody.owns_linear_claim || custody.is_linear {
         true -> DecodeRecordResult { status: STATUS_INVALID_RECORD_CLEANUP, decoded_count: 0u64 },
         _ -> {
@@ -520,8 +503,7 @@ machine validate_record_fields_body(
     occupied_words: @mutable [u64],
     decoded_out: @mutable [DecodedScalarField]
 ) -> DecodeRecordResult
-    reaches none
-{
+    reaches none {
     let needed_words: u64 = bitset_word_count(contents.length);
     transition decoded_out.length >= fields.length && occupied_words.length >= needed_words {
         false -> DecodeRecordResult { status: STATUS_OUTPUT_BUFFER_TOO_SMALL, decoded_count: 0u64 },
@@ -559,8 +541,7 @@ machine validate_record_fields_body(
     )
         requires idx <= limit, limit <= words.length
         reaches none
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true -> {
                 words[idx] = 0u64;
@@ -580,8 +561,7 @@ machine validate_record_fields_body(
     ) -> u8
         requires idx <= fields.length
         reaches none
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         transition idx < fields.length {
             false -> STATUS_OK,
             true -> {
@@ -602,8 +582,7 @@ machine validate_record_fields_body(
     )
         requires idx <= fields.length, decoded_out.length >= fields.length
         reaches none
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         transition idx < fields.length {
             false -> {},
             true -> {
@@ -632,8 +611,7 @@ machine decode_single_field(
     contents: @[u8],
     occupied_words: @mutable [u64]
 ) -> SingleFieldResult
-    reaches none
-{
+    reaches none {
     let empty: DecodedScalarField = DecodedScalarField {
         field_id: field.field_id,
         byte_offset: field.byte_offset,
@@ -665,8 +643,7 @@ machine decode_single_field_bytes(
     occupied_words: @mutable [u64],
     empty: DecodedScalarField
 ) -> SingleFieldResult
-    reaches none
-{
+    reaches none {
     transition field.byte_offset <= contents.length && contents.length - field.byte_offset >= field.byte_width {
         false -> SingleFieldResult { status: STATUS_FIELD_OUTSIDE_ALLOCATION, decoded: empty },
         true -> {
@@ -696,8 +673,7 @@ machine decode_scalar_value(
     contents: @[u8],
     empty: DecodedScalarField
 ) -> SingleFieldResult
-    reaches none
-{
+    reaches none {
     transition {
         field.kind == SCALAR_BOOLEAN -> decode_bool_value(field, contents, empty),
         field.kind == SCALAR_UNSIGNED_INT -> decode_integer_value(field, contents, false, empty),
@@ -711,8 +687,7 @@ machine decode_bool_value(
     contents: @[u8],
     empty: DecodedScalarField
 ) -> SingleFieldResult
-    reaches none
-{
+    reaches none {
     transition field.has_signed_bounds || field.has_unsigned_bounds {
         true -> SingleFieldResult {
                 status: STATUS_INITIALIZER_VIOLATES_DECLARATION,
@@ -751,8 +726,7 @@ machine decode_integer_value(
     is_signed: bool,
     empty: DecodedScalarField
 ) -> SingleFieldResult
-    reaches none
-{
+    reaches none {
     let bits_u64: u64 = field.bits as u64;
     let whole_byte: bool = !field.is_address && bits_u64 > 0u64 && (bits_u64 % 8u64) == 0u64;
     transition !whole_byte {
@@ -812,8 +786,7 @@ machine decode_integer_value(
     ) -> DecodedInt128
         requires idx <= width, width <= MAX_INTEGER_BYTE_WIDTH, base <= contents.length, contents.length - base >= width
         reaches none
-        terminates by width - idx
-    {
+        terminates by width - idx {
         transition idx < width {
             false -> DecodedInt128 { lo: lo, hi: hi, top_byte: top },
             true -> {
@@ -841,8 +814,7 @@ machine decode_integer_value(
     ) -> DecodedInt128
         requires idx <= MAX_INTEGER_BYTE_WIDTH
         reaches none
-        terminates by MAX_INTEGER_BYTE_WIDTH - idx
-    {
+        terminates by MAX_INTEGER_BYTE_WIDTH - idx {
         transition idx < MAX_INTEGER_BYTE_WIDTH {
             false -> DecodedInt128 { lo: lo, hi: hi, top_byte: 255u8 },
             true -> {
@@ -866,8 +838,7 @@ machine decode_integer_value(
 public machine bits_to_i64(
     lo: u64
 ) -> i64
-    reaches none
-{
+    reaches none {
     transition lo <= U64_HALF_MAX {
         true -> lo as i64,
         _ -> {
@@ -883,8 +854,7 @@ machine check_integer_bounds(
     lo: u64,
     hi: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition is_signed {
         true -> {
             transition field.has_unsigned_bounds {
@@ -920,8 +890,7 @@ machine range_has_occupied_bit(
     start: u64,
     width: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(occupied_words, start, width, 0u64)
 
     machine scan(
@@ -932,8 +901,7 @@ machine range_has_occupied_bit(
     ) -> bool
         requires idx <= width
         reaches none
-        terminates by width - idx
-    {
+        terminates by width - idx {
         transition idx < width {
             false -> false,
             true -> {
@@ -966,8 +934,7 @@ machine mark_range_occupied(
     start: u64,
     width: u64
 )
-    reaches none
-{
+    reaches none {
     mark(occupied_words, start, width, 0u64);
 
     machine mark(
@@ -978,8 +945,7 @@ machine mark_range_occupied(
     )
         requires idx <= width
         reaches none
-        terminates by width - idx
-    {
+        terminates by width - idx {
         transition idx < width {
             true -> {
                 mark_one(words, start, idx);
@@ -994,8 +960,7 @@ machine mark_range_occupied(
         start: u64,
         idx: u64
     )
-        reaches none
-    {
+        reaches none {
         let remaining_u64: u64 = U64_MAX - start;
         transition idx <= remaining_u64 {
             true -> {
@@ -1019,8 +984,7 @@ public machine padding_is_canonical_zero(
     contents: @[u8],
     occupied_words: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition occupied_words.length >= bitset_word_count(contents.length) {
         false -> false,
         true -> scan_padding(contents, occupied_words, 0u64)
@@ -1033,8 +997,7 @@ public machine padding_is_canonical_zero(
     ) -> bool
         requires idx <= contents.length
         reaches none
-        terminates by contents.length - idx
-    {
+        terminates by contents.length - idx {
         transition idx < contents.length {
             false -> true,
             true -> {
@@ -1068,8 +1031,7 @@ public machine padding_is_canonical_zero(
 machine u64_slice_is_sorted(
     items: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match items.length <= 1u64 {
         true -> true,
         false -> scan(items, 1u64)
@@ -1081,8 +1043,7 @@ machine u64_slice_is_sorted(
     ) -> bool
         requires idx <= items.length
         reaches none
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx == 0u64 || idx >= items.length {
             true -> true,
             false ->
@@ -1099,8 +1060,7 @@ machine any_requirement_field_changing(
     changing_field_ids: @[u64],
     changing_sorted: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition changing_field_ids.length == 0u64 {
         true -> false,
         _ -> scan_reqs(requirement_field_ids, changing_field_ids, changing_sorted, 0u64)
@@ -1114,8 +1074,7 @@ machine any_requirement_field_changing(
     ) -> bool
         requires idx <= reqs.length
         reaches none
-        terminates by reqs.length - idx
-    {
+        terminates by reqs.length - idx {
         transition idx < reqs.length {
             false -> false,
             true -> {
@@ -1133,8 +1092,7 @@ machine contains_u64(
     is_sorted: bool,
     needle: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match items.length == 0u64 {
         true -> false,
         false -> {
@@ -1164,8 +1122,7 @@ machine contains_u64(
         needle: u64
     ) -> bool
         requires items.length > 0u64
-        reaches none
-    {
+        reaches none {
         let first: u64 = items[0u64];
         match needle <= first {
             true -> needle == first,
@@ -1193,8 +1150,7 @@ machine contains_u64(
         requires lo <= items.length
         requires span <= items.length - lo
         reaches none
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> false,
             false -> {
@@ -1226,8 +1182,7 @@ machine contains_u64(
     ) -> bool
         requires idx <= items.length
         reaches none
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length {
             false -> false,
             true -> {

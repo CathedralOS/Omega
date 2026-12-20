@@ -207,8 +207,7 @@ machine run_sliced_execution_loop(
 ) -> u64
     requires remaining_slices <= 64u64
     requires slices_completed <= 64u64
-    terminates by remaining_slices
-{
+    terminates by remaining_slices {
     match remaining_slices == 0u64 || slices_completed >= 64u64 || session.status != |interp|::STATUS_RUNNING {
         true -> slices_completed,
         false -> {

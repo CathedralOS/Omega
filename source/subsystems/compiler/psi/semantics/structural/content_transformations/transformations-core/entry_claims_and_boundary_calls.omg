@@ -39,8 +39,7 @@ machine claims_strictly_sorted_by_place_loop(
 ) -> bool
     requires len <= rows.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (len <= 1u64 || idx >= len - 1u64) {
         true -> true,
         false -> {
@@ -56,8 +55,7 @@ public machine claims_strictly_sorted_by_place(
     rows: @[EntryClaimKey],
     len: u64
 ) -> bool
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     claims_strictly_sorted_by_place_loop(rows, len, 0u64)
 }
 
@@ -69,8 +67,7 @@ machine bsearch_claim_id_loop(
 ) -> u64
     requires lo <= rows.length
     requires span <= rows.length - lo
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> 999u64,
         false -> {
@@ -102,8 +99,7 @@ public machine find_entry_claim_by_id(
     len: u64,
     target_claim: u64
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     bsearch_claim_id_loop(rows, 0u64, len, target_claim)
 }
 
@@ -158,8 +154,7 @@ machine has_dup_u64_loop(
 ) -> bool
     requires len <= sorted.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (len <= 1u64 || idx >= len - 1u64) {
         true -> false,
         false -> {
@@ -175,7 +170,6 @@ public machine has_duplicate_composition_row(
     sorted_fingerprints: @[u64],
     len: u64
 ) -> bool
-    requires len <= sorted_fingerprints.length
-{
+    requires len <= sorted_fingerprints.length {
     has_dup_u64_loop(sorted_fingerprints, len, 0u64)
 }

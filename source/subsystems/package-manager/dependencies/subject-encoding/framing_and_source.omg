@@ -482,8 +482,7 @@ machine write_fill_loop(
 ) -> u64
     requires idx <= count
     requires count <= 256u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count && start <= 256u64 && idx < 256u64) {
         true -> {
             let slot: u64 = start + idx;

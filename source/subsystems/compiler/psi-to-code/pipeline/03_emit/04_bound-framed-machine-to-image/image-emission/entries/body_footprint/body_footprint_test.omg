@@ -8,16 +8,14 @@ public trait BodyFootprintTests {
 }
 
 public machine run_body_footprint_test<const Test: BodyFootprintTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_encoded_row_index_fast_path_and_lookup()
     satisfies BodyFootprintTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owners: [|bf|::RowKey; 3] = [
         |bf|::RowKey { machine_id: 1u64, instruction_id: 10u64 },
         |bf|::RowKey { machine_id: 1u64, instruction_id: 20u64 },
@@ -55,8 +52,7 @@ public machine test_encoded_row_index_fast_path_and_lookup()
 
 public machine test_family_states_transport_and_opaque_preemption()
     satisfies BodyFootprintTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|bf|::is_valid_internal_call_transport(|bf|::ARCH_X86_64, |bf|::FIXUP_X86_CALL_REL32));
     assert_true(!|bf|::is_valid_internal_call_transport(|bf|::ARCH_X86_64, |bf|::FIXUP_AARCH64_BL_IMM26));
     assert_true(|bf|::is_valid_internal_call_transport(|bf|::ARCH_AARCH64, |bf|::FIXUP_AARCH64_B_IMM26));
@@ -89,8 +85,7 @@ public machine test_family_states_transport_and_opaque_preemption()
 
 public machine test_unsorted_lookup_unknown_family_and_opaque_validation_fail_closed()
     satisfies BodyFootprintTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsorted: [|bf|::RowKey; 2] = [
         |bf|::RowKey { machine_id: 2u64, instruction_id: 1u64 },
         |bf|::RowKey { machine_id: 1u64, instruction_id: 1u64 }
@@ -121,8 +116,7 @@ public machine test_unsorted_lookup_unknown_family_and_opaque_validation_fail_cl
 
 public machine test_soa_cursor_and_unique_key_lookups()
     satisfies BodyFootprintTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machines: [u64; 5] = [1u64, 1u64, 2u64, 2u64, 4u64];
     let instructions: [u64; 5] = [10u64, 20u64, 5u64, 15u64, 0u64];
     assert_true(|bf|::row_keys_strictly_sorted_soa(@machines[..], @instructions[..]));

@@ -38,8 +38,7 @@ public EfiBootSessionActiveAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
     }
 }
@@ -50,8 +49,7 @@ public EfiReturnPreExitAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(return_to_firmware)] })
     }
 }
@@ -64,8 +62,7 @@ public EfiSystemTableFirmwareArrivalAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
     }
 }
@@ -78,8 +75,7 @@ public machine return_to_firmware(
     session: EfiBootSession in EfiBootSession::Active,
     status: u64
 ) -> EfiReturn in EfiReturn::PreExitReturn
-    reaches none
-{
+    reaches none {
     let raw_session: EfiBootSession = session as - EfiBootSession::Active;
     let { image_handle } = raw_session;
     let _discard: u64 = image_handle;

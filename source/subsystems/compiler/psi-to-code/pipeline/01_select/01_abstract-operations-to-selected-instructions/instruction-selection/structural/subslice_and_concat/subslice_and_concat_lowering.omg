@@ -191,8 +191,7 @@ machine has_pointer_loop(
     place: u64
 ) -> bool
     requires len <= ptrs.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> false,
         false -> {
@@ -217,8 +216,7 @@ machine find_byte_view_loop(
     place: u64
 ) -> FindByteViewResult
     requires len <= views.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true ->
             FindByteViewResult {
@@ -256,8 +254,7 @@ machine find_elem_view_loop(
     place: u64
 ) -> FindElemViewResult
     requires len <= views.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true ->
             FindElemViewResult {
@@ -902,8 +899,7 @@ machine emit_concat_read_spans_loop(
     accepted_fact: u64
 ) -> u8
     requires idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     transition idx >= roots.length {
         true -> SC_OK,
         false -> {

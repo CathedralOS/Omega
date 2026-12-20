@@ -113,8 +113,7 @@ machine binary_search_dense_table(
     remaining_span: u64
 ) -> u64
     requires low_index <= entries.length && remaining_span <= entries.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -166,8 +165,7 @@ machine strictly_sorted_loop(
     entry_index: u64
 ) -> bool
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     transition entry_index >= entries.length {
         true -> {
             true
@@ -247,8 +245,7 @@ machine contains_claim(
     claim_index: u64
 ) -> bool
     requires limit <= claim_identifiers.length && claim_index <= limit
-    terminates by limit - claim_index
-{
+    terminates by limit - claim_index {
     transition claim_index < limit {
         true -> {
             transition claim_identifiers[claim_index] == target_claim {
@@ -273,8 +270,7 @@ machine count_unique_entry_claims(
 ) -> u64
     requires entry_index <= entry_claims.length && unique_count <= entry_index
     ensures result <= entry_claims.length
-    terminates by entry_claims.length - entry_index
-{
+    terminates by entry_claims.length - entry_index {
     transition entry_index < entry_claims.length {
         false -> unique_count,
         true -> {
@@ -297,8 +293,7 @@ machine count_unmatched_content_claims(
 ) -> u64
     requires content_index <= content_claims.length && extra_count <= content_index
     ensures result <= content_claims.length
-    terminates by content_claims.length - content_index
-{
+    terminates by content_claims.length - content_index {
     transition content_index < content_claims.length {
         true -> {
             let content_claim: u64 = content_claims[content_index];

@@ -125,8 +125,7 @@ public machine decode_structural_path_segments(
         count: u64
     ) -> bool
         requires seen <= count
-        terminates by count - seen
-    {
+        terminates by count - seen {
         transition seen < count {
             false -> true,
             true ->
@@ -163,8 +162,7 @@ public machine decode_structural_path_segments(
         count: u64
     ) -> PathDecodeResult
         requires written <= count && count <= out.length
-        terminates by count - written
-    {
+        terminates by count - written {
         transition written < count {
             false -> PathDecodeResult { ok: true, segment_count: written, next_offset: cur },
             true ->

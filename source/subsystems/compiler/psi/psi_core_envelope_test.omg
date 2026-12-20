@@ -17,8 +17,7 @@ public trait PsiCoreEnvelopeTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine require_ok(
 
 public machine test_psi_core_envelope()
     satisfies PsiCoreEnvelopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_res: |env|::PsiCoreEnvelopeResult = |env|::validate_psi_core_envelope(8u64);
     require_ok(ok_res.status == |env|::PSI_CORE_OK);
     require_ok(ok_res.alignment_valid);
@@ -63,8 +61,7 @@ public machine test_psi_core_envelope()
 
 public machine test_psi_entrypoints_wiring()
     satisfies PsiCoreEnvelopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|psi_ep|::psi_core_envelope_ready());
     require_ok(|psi_ep|::psi_callable_lane_roundtrip_ok(1u8));
     require_ok(!|psi_ep|::psi_callable_lane_roundtrip_ok(255u8));

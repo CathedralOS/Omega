@@ -103,8 +103,7 @@ machine clear_memo_loop(
     i: u64
 )
     requires i <= MAX_TYPES
-    terminates by MAX_TYPES - i
-{
+    terminates by MAX_TYPES - i {
     transition i < MAX_TYPES {
         true -> {
             memo.loan_free[i] = false;
@@ -129,8 +128,7 @@ machine find_type_idx_loop(
 ) -> u64
     requires i <= types.length
     ensures result <= types.length
-    terminates by types.length - i
-{
+    terminates by types.length - i {
     transition i < types.length {
         true ->
             match types[i].type_id == type_id {
@@ -145,8 +143,7 @@ public machine find_type_idx(
     types: @[LoanTypeDecl],
     type_id: u64
 ) -> u64
-    ensures result <= types.length
-{
+    ensures result <= types.length {
     match type_id > 0u64 && type_id - 1u64 < types.length && types[type_id - 1u64].type_id == type_id {
         true -> type_id - 1u64,
         false -> find_type_idx_loop(types, type_id, 0u64)
@@ -162,8 +159,7 @@ machine find_sorted_machine_span(
 ) -> u64
     requires machine_count <= machine_ids.length && low_index <= machine_count && span_length <= machine_count - low_index
     ensures result <= machine_count
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> machine_count,
         false -> {
@@ -203,8 +199,7 @@ public machine find_sorted_machine_index(
     target_machine_id: u64
 ) -> u64
     requires machine_count <= machine_ids.length
-    ensures result <= machine_count
-{
+    ensures result <= machine_count {
     match target_machine_id > 0u64 && target_machine_id - 1u64 < machine_count && machine_ids[target_machine_id - 1u64] == target_machine_id {
         true -> target_machine_id - 1u64,
         false -> find_sorted_machine_span(machine_ids, machine_count, target_machine_id, 0u64, machine_count)
@@ -220,8 +215,7 @@ machine check_fields_ready(
     memo: @LoanFreedomMemo
 ) -> bool
     requires offset <= fields.length && count <= fields.length - offset && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             let f: LoanFieldDecl = fields[offset + i];
@@ -266,8 +260,7 @@ machine check_cases_ready(
     memo: @LoanFreedomMemo
 ) -> bool
     requires offset <= cases.length && count <= cases.length - offset && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             let c: LoanCaseDecl = cases[offset + i];
@@ -350,8 +343,7 @@ machine loan_free_sweep_types(
     memo: @mutable LoanFreedomMemo
 ) -> bool
     requires n <= MAX_TYPES && n <= types.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let next_changed: bool = match !memo.loan_free[i] {
@@ -380,8 +372,7 @@ machine loan_free_fixpoint(
     memo: @mutable LoanFreedomMemo
 )
     requires n <= MAX_TYPES && n <= types.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         true ->
             match loan_free_sweep_types(types, fields, cases, n, 0u64, false, memo) {
@@ -429,8 +420,7 @@ machine view_chain_loop(
     required: u8,
     rem: u64
 ) -> OptAccess
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 && cur_idx < nodes.length {
         true -> {
             let node: ViewNode = nodes[cur_idx];
@@ -536,8 +526,7 @@ machine clear_bool_slice(
     i: u64
 )
     requires len <= buf.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             buf[i] = false;
@@ -556,8 +545,7 @@ machine check_fields_ready_slices(
     loan_free: @[bool]
 ) -> bool
     requires offset <= fields.length && count <= fields.length - offset && i <= count && types.length <= loan_free.length
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             let f: LoanFieldDecl = fields[offset + i];
@@ -602,8 +590,7 @@ machine check_cases_ready_slices(
     loan_free: @[bool]
 ) -> bool
     requires offset <= cases.length && count <= cases.length - offset && i <= count && types.length <= loan_free.length
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             let c: LoanCaseDecl = cases[offset + i];
@@ -627,8 +614,7 @@ machine eval_type_loan_free_slices(
     decl: LoanTypeDecl,
     loan_free: @[bool]
 ) -> bool
-    requires types.length <= loan_free.length
-{
+    requires types.length <= loan_free.length {
     match decl.shape_kind == SHAPE_PRIMITIVE_OR_ATOMIC {
         true -> true,
         _ ->
@@ -689,8 +675,7 @@ machine loan_free_sweep_slices(
     loan_free: @mutable [bool]
 ) -> bool
     requires n == types.length && n <= loan_free.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let next_changed: bool = match !loan_free[i] {
@@ -719,8 +704,7 @@ machine loan_free_fixpoint_slices(
     loan_free: @mutable [bool]
 )
     requires n == types.length && n <= loan_free.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         true ->
             match loan_free_sweep_slices(types, fields, cases, n, 0u64, false, loan_free) {

@@ -23,6 +23,7 @@ public const ROLE_BOUNDARY: u8 = 2u8;
 
 public data SettlementKey [copy] {
     machine: u64;
+
     site_kind: u8;
     site_id: u64;
     boundary: u64;
@@ -31,6 +32,7 @@ public data SettlementKey [copy] {
 
 public data ForeignCallKey [copy] {
     machine: u64;
+
     site_kind: u8;
     site_id: u64;
 }
@@ -65,6 +67,7 @@ public machine settlement_key_eq(
     b: SettlementKey
 ) -> bool {
     a.
+
     machine == b.machine && a.site_kind == b.site_kind && a.site_id == b.site_id && a.boundary == b.boundary && a.operation_ordinal == b.operation_ordinal
 }
 
@@ -73,6 +76,7 @@ public machine foreign_key_eq(
     b: ForeignCallKey
 ) -> bool {
     a.
+
     machine == b.machine && a.site_kind == b.site_kind && a.site_id == b.site_id
 }
 
@@ -116,6 +120,7 @@ machine settlement_key_lt(
     b: SettlementKey
 ) -> bool {
     a.
+
     machine < b.machine ||(
         a.machine == b.machine && (a.site_kind < b.site_kind || (a.site_kind == b.site_kind && (a.site_id < b.site_id || (a.site_id == b.site_id && (a.boundary < b.boundary || (a.boundary == b.boundary && a.operation_ordinal < b.operation_ordinal))))))
     )
@@ -126,8 +131,7 @@ machine settlements_strictly_increasing(
     i: u64
 ) -> bool
     requires i >= 1u64 && i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i < rows.length {
         false -> true,
         _ ->
@@ -143,8 +147,7 @@ machine settlements_nondecreasing(
     i: u64
 ) -> bool
     requires i >= 1u64 && i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i < rows.length {
         false -> true,
         _ ->
@@ -162,8 +165,7 @@ machine advance_expected_settlement(
 ) -> u64
     requires ei <= expected.length
     ensures result <= expected.length
-    terminates by expected.length - ei
-{
+    terminates by expected.length - ei {
     transition ei < expected.length {
         false -> ei,
         _ ->
@@ -181,8 +183,7 @@ machine merge_settlements_loop(
     ei: u64
 ) -> u8
     requires si <= settlements.length && ei <= expected.length
-    terminates by settlements.length - si
-{
+    terminates by settlements.length - si {
     transition si < settlements.length {
         false -> EVIDENCE_OK,
         _ -> {
@@ -206,8 +207,7 @@ machine check_settlements_membership_linear(
     i: u64
 ) -> u8
     requires i <= settlements.length
-    terminates by settlements.length - i
-{
+    terminates by settlements.length - i {
     transition i < settlements.length {
         false -> EVIDENCE_OK,
         _ ->
@@ -224,8 +224,7 @@ machine has_settlement_from(
     needle: SettlementKey
 ) -> bool
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i < rows.length {
         false -> false,
         _ ->
@@ -242,8 +241,7 @@ machine validate_settlements_loop(
     i: u64
 ) -> u8
     requires i <= settlements.length
-    terminates by settlements.length - i
-{
+    terminates by settlements.length - i {
     transition i < settlements.length {
         false -> EVIDENCE_OK,
         _ -> {
@@ -293,6 +291,7 @@ machine foreign_key_lt(
     b: ForeignCallKey
 ) -> bool {
     a.
+
     machine < b.machine ||(
         a.machine == b.machine && (a.site_kind < b.site_kind || (a.site_kind == b.site_kind && a.site_id < b.site_id))
     )
@@ -313,8 +312,7 @@ machine foreign_calls_strictly_increasing(
     i: u64
 ) -> bool
     requires i >= 1u64 && i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i < rows.length {
         false -> true,
         _ ->
@@ -330,8 +328,7 @@ machine expected_foreign_nondecreasing(
     i: u64
 ) -> bool
     requires i >= 1u64 && i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i < rows.length {
         false -> true,
         _ ->
@@ -349,8 +346,7 @@ machine advance_expected_foreign(
 ) -> u64
     requires ei <= expected.length
     ensures result <= expected.length
-    terminates by expected.length - ei
-{
+    terminates by expected.length - ei {
     transition ei < expected.length {
         false -> ei,
         _ ->
@@ -368,8 +364,7 @@ machine merge_foreign_calls_loop(
     ei: u64
 ) -> u8
     requires fi <= foreign_calls.length && ei <= expected.length
-    terminates by foreign_calls.length - fi
-{
+    terminates by foreign_calls.length - fi {
     transition fi < foreign_calls.length {
         false -> EVIDENCE_OK,
         _ -> {
@@ -393,8 +388,7 @@ machine check_foreign_membership_linear(
     i: u64
 ) -> u8
     requires i <= foreign_calls.length
-    terminates by foreign_calls.length - i
-{
+    terminates by foreign_calls.length - i {
     transition i < foreign_calls.length {
         false -> EVIDENCE_OK,
         _ ->
@@ -411,8 +405,7 @@ machine has_foreign_from(
     needle: ForeignCallKey
 ) -> bool
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i < rows.length {
         false -> false,
         _ ->
@@ -429,8 +422,7 @@ machine contains_foreign_in_occurrences(
     needle: ForeignCallKey
 ) -> bool
     requires i <= expected_occurrences.length
-    terminates by expected_occurrences.length - i
-{
+    terminates by expected_occurrences.length - i {
     transition i < expected_occurrences.length {
         false -> false,
         _ -> {
@@ -449,8 +441,7 @@ machine validate_foreign_calls_loop(
     i: u64
 ) -> u8
     requires i <= foreign_calls.length
-    terminates by foreign_calls.length - i
-{
+    terminates by foreign_calls.length - i {
     transition i < foreign_calls.length {
         false -> EVIDENCE_OK,
         _ -> {
@@ -502,8 +493,7 @@ machine find_occurrence_from(
 ) -> u64
     requires i <= expected.length
     ensures result <= expected.length
-    terminates by expected.length - i
-{
+    terminates by expected.length - i {
     transition i < expected.length {
         false -> expected.length,
         _ ->
@@ -519,8 +509,7 @@ machine has_duplicate_expected_loop(
     i: u64
 ) -> bool
     requires i <= expected.length
-    terminates by expected.length - i
-{
+    terminates by expected.length - i {
     transition i < expected.length {
         false -> false,
         _ -> {
@@ -539,8 +528,7 @@ machine clear_seen_loop(
     i: u64
 )
     requires count <= seen.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         _ -> {
@@ -562,8 +550,7 @@ machine expected_strictly_increasing(
     i: u64
 ) -> bool
     requires i >= 1u64 && i <= expected.length
-    terminates by expected.length - i
-{
+    terminates by expected.length - i {
     transition i < expected.length {
         false -> true,
         true ->
@@ -581,8 +568,7 @@ machine binary_search_expected_direct(
     len: u64
 ) -> u64
     requires lo <= expected.length && len <= expected.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len > 0u64 {
         false -> expected.length,
         true -> {
@@ -616,8 +602,7 @@ machine check_children_sorted_loop(
     requires expected.length <= seen.length
     requires i <= children.length
     requires seen_count <= i
-    terminates by children.length - i
-{
+    terminates by children.length - i {
     transition i < children.length {
         false ->
             match seen_count == expected.length {
@@ -662,8 +647,7 @@ machine check_children_loop(
     requires expected.length <= seen.length
     requires i <= children.length
     requires seen_count <= i
-    terminates by children.length - i
-{
+    terminates by children.length - i {
     transition i < children.length {
         false ->
             match seen_count == expected.length {
@@ -703,8 +687,7 @@ public machine validate_exact_physical_child_coordinates(
     children: @[PhysicalChildCoord],
     seen: @mutable [u8]
 ) -> u8
-    requires expected.length <= seen.length
-{
+    requires expected.length <= seen.length {
     let is_strict: bool = match expected.length <= 1u64 {
         true -> true,
         false -> expected_strictly_increasing(expected, 1u64)
@@ -731,8 +714,7 @@ machine init_order_indices_loop(
     idx: u64
 )
     requires count <= order.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -771,8 +753,7 @@ machine occ_sift_down(
     root: u64
 )
     requires heap_size <= order.length && root < heap_size
-    terminates by heap_size - root
-{
+    terminates by heap_size - root {
     let tail_count: u64 = heap_size - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -813,8 +794,7 @@ machine occ_build_heap(
     remaining: u64
 )
     requires count <= order.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -831,8 +811,7 @@ machine occ_extract_heap(
     heap_size: u64
 )
     requires heap_size <= order.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -853,8 +832,7 @@ machine ordered_has_duplicate(
     idx: u64
 ) -> bool
     requires count <= expected.length && count <= order.length && idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> false,
         true -> {
@@ -876,8 +854,7 @@ machine binary_search_expected_ordered(
     len: u64
 ) -> u64
     requires expected.length <= order.length && lo <= expected.length && len <= expected.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len > 0u64 {
         false -> expected.length,
         true -> {
@@ -918,8 +895,7 @@ machine check_children_ordered_loop(
     requires expected.length <= order.length && expected.length <= seen.length
     requires i <= children.length
     requires seen_count <= i
-    terminates by children.length - i
-{
+    terminates by children.length - i {
     transition i < children.length {
         false ->
             match seen_count == expected.length {
@@ -963,8 +939,7 @@ public machine validate_exact_physical_child_coordinates_indexed(
     seen: @mutable [u8]
 ) -> u8
     requires expected.length <= order_scratch.length
-    requires expected.length <= seen.length
-{
+    requires expected.length <= seen.length {
     let count: u64 = expected.length;
     let is_strict: bool = match count <= 1u64 {
         true -> true,
@@ -1021,8 +996,7 @@ machine binary_search_plan_id(
     len: u64
 ) -> bool
     requires lo <= plans.length && len <= plans.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len > 0u64 {
         false -> false,
         true -> {
@@ -1053,8 +1027,7 @@ machine binary_search_plan_pair(
     len: u64
 ) -> bool
     requires lo <= plans.length && len <= plans.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len > 0u64 {
         false -> false,
         true -> {
@@ -1083,8 +1056,7 @@ machine validate_plan_rows_loop(
     i: u64
 ) -> bool
     requires i <= plans.length
-    terminates by plans.length - i
-{
+    terminates by plans.length - i {
     transition i < plans.length {
         false -> true,
         _ ->
@@ -1109,8 +1081,7 @@ machine execution_slices_eq_loop(
     i: u64
 ) -> bool
     requires a.length == b.length && i <= a.length
-    terminates by a.length - i
-{
+    terminates by a.length - i {
     transition i < a.length {
         false -> true,
         _ ->
@@ -1128,8 +1099,7 @@ machine validate_reports_loop(
     i: u64
 ) -> u8
     requires i <= reported.length
-    terminates by reported.length - i
-{
+    terminates by reported.length - i {
     transition i < reported.length {
         false ->
             match reported.length == required.length {

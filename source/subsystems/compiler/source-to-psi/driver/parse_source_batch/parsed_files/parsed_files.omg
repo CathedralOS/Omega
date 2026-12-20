@@ -31,8 +31,7 @@ public data ParsedFileOccurrence [copy] {
 public machine import_requires_build_binding(
     qualifiers: @[|imports|::FileQualifier]
 ) -> bool
-    reaches none
-{
+    reaches none {
     has_code_role(qualifiers, 0u64)
 
     machine has_code_role(
@@ -41,8 +40,7 @@ public machine import_requires_build_binding(
     ) -> bool
         reaches none
         requires qualifier_index <= qualifiers.length
-        terminates by qualifiers.length - qualifier_index
-    {
+        terminates by qualifiers.length - qualifier_index {
         match qualifier_index == qualifiers.length {
             true -> false,
             false ->
@@ -60,8 +58,7 @@ public machine import_used_in_scope(
     qualifiers: @[|imports|::FileQualifier],
     scope: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     match scope == SCOPE_PRODUCT {
         true -> qualifiers.length > 0u64,
         false -> |imports|::used_in_build(has_target_root, qualifiers)
@@ -74,8 +71,7 @@ public machine import_used_in_declaration_query(
     qualifiers: @[|imports|::FileQualifier],
     scope: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     match scope == SCOPE_PRODUCT {
         true -> any_outside_machine_body(qualifiers, 0u64),
         false -> import_used_in_scope(has_target_root, qualifiers, scope)
@@ -87,8 +83,7 @@ public machine import_used_in_declaration_query(
     ) -> bool
         reaches none
         requires qualifier_index <= qualifiers.length
-        terminates by qualifiers.length - qualifier_index
-    {
+        terminates by qualifiers.length - qualifier_index {
         match qualifier_index == qualifiers.length {
             true -> false,
             false ->
@@ -110,8 +105,7 @@ public machine take_selected_items(
     order: @mutable [u64]
 ) -> SelectionStatus
     reaches none
-    requires files.length == order.length
-{
+    requires files.length == order.length {
     let increasing: bool = strictly_increasing(files, 0);
     match !increasing {
         true -> clear(seen, 0),
@@ -131,8 +125,7 @@ public machine take_selected_items(
         index: u64
     ) -> bool
         requires index <= files.length
-        terminates by files.length - index
-    {
+        terminates by files.length - index {
         transition {
             index == files.length -> true,
             index > 0 && files[index - 1].source_id >= files[index].source_id -> false,
@@ -145,8 +138,7 @@ public machine take_selected_items(
         index: u64
     )
         requires index <= seen.length
-        terminates by seen.length - index
-    {
+        terminates by seen.length - index {
         transition index < seen.length {
             true -> {
                 seen[index] = 0;
@@ -164,8 +156,7 @@ public machine take_selected_items(
         index: u64
     ) -> bool
         requires files.length == order.length, index <= files.length
-        terminates by files.length - index
-    {
+        terminates by files.length - index {
         transition {
             index == files.length -> true,
             !files[index].matches_selected_metadata -> false,
@@ -222,8 +213,7 @@ machine canonicalize_file_order(
     files: @[ParsedFileOccurrence],
     order: @mutable [u64]
 )
-    requires files.length == order.length
-{
+    requires files.length == order.length {
     match already_ordered(files, 0) {
         true -> {},
         false -> {
@@ -239,8 +229,7 @@ machine canonicalize_file_order(
         index: u64
     ) -> bool
         requires index <= files.length
-        terminates by files.length - index
-    {
+        terminates by files.length - index {
         transition {
             index == files.length -> true,
             index > 0 && precedes(files, index, index - 1) -> false,
@@ -254,8 +243,7 @@ machine canonicalize_file_order(
         end: u64
     )
         requires end <= order.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 0 {
             true -> {
                 let count: u64 = order.length;
@@ -272,8 +260,7 @@ machine canonicalize_file_order(
         end: u64
     )
         requires end <= order.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1 {
             true -> {
                 let top: u64 = order[0];
@@ -293,8 +280,7 @@ machine canonicalize_file_order(
         root_index: u64
     )
         requires root_index < heap_size, heap_size <= order.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -330,8 +316,7 @@ machine canonicalize_file_order(
         index: u64
     )
         requires index <= order.length
-        terminates by order.length - index
-    {
+        terminates by order.length - index {
         transition index < order.length {
             false -> {},
             true -> {

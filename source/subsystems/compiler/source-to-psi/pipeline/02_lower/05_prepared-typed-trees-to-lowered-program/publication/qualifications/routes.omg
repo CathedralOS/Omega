@@ -76,8 +76,7 @@ machine sift_down_routes(
 )
     requires heap_length <= routes.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -114,8 +113,7 @@ machine build_routes_heap(
 )
     requires heap_length <= routes.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -131,8 +129,7 @@ machine extract_routes_heap(
     heap_length: u64
 )
     requires heap_length <= routes.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -150,8 +147,7 @@ machine sort_routes_heapsort(
     routes: @mutable [EstablishmentRouteRow],
     route_count: u64
 )
-    requires route_count <= routes.length
-{
+    requires route_count <= routes.length {
     match route_count <= 1u64 {
         true -> {},
         false -> {
@@ -168,8 +164,7 @@ machine has_duplicate_route_loop(
 ) -> bool
     requires count <= routes.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match count <= 1u64 || pos >= count - 1u64 {
         true -> false,
         false ->
@@ -186,8 +181,7 @@ machine write_remap_slot(
     new_pos: u64,
     count: u64
 ) -> bool
-    requires count <= remap.length
-{
+    requires count <= remap.length {
     match orig < count {
         false -> false,
         true -> {
@@ -206,8 +200,7 @@ machine build_inverse_remap_loop(
     requires count <= routes.length
     requires count <= remap.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos == count {
         true -> true,
         false -> {
@@ -227,8 +220,7 @@ machine remap_one_issuer(
     route_count: u64
 ) -> bool
     requires issuer_idx < issuers.length
-    requires route_count <= remap.length
-{
+    requires route_count <= remap.length {
     let entry: IssuerEntry = issuers[issuer_idx];
     let old_ord: u64 = entry.ordinal;
     match old_ord < route_count {
@@ -251,8 +243,7 @@ machine remap_issuers_loop(
     requires issuer_count <= issuers.length
     requires route_count <= remap.length
     requires pos <= issuer_count
-    terminates by issuer_count - pos
-{
+    terminates by issuer_count - pos {
     match pos == issuer_count {
         true -> true,
         false ->
@@ -274,8 +265,7 @@ public machine finalize_establishment_routes(
     remap_scratch: @mutable [u64]
 ) -> EstablishmentRoutesOutcome
     requires route_count <= routes.length
-    requires issuer_count <= issuers.length
-{
+    requires issuer_count <= issuers.length {
     match issuance_kind == ISSUANCE_UNRESTRICTED {
         true -> EstablishmentRoutesOutcome {
                 status: ROUTE_OK,

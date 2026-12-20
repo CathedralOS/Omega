@@ -73,6 +73,7 @@ pub(crate) enum Invocation {
     FormatSource {
         paths: Vec<std::path::PathBuf>,
         check: bool,
+        stdin: bool,
     },
     Analyze(analyze::Request),
     Complexity(source::ComplexityArguments),
@@ -1205,16 +1206,23 @@ mod tests {
     }
 
     #[test]
-    fn source_format_accepts_paths_check_and_double_dash() {
-        let Invocation::FormatSource { paths, check } =
-            parse_slice(&["source", "format", "main.omg"]).unwrap()
+    fn source_format_accepts_paths_check_stdin_and_double_dash() {
+        let Invocation::FormatSource {
+            paths,
+            check,
+            stdin,
+        } = parse_slice(&["source", "format", "main.omg"]).unwrap()
         else {
             panic!("expected FormatSource");
         };
         assert_eq!(paths, vec![std::path::PathBuf::from("main.omg")]);
         assert!(!check);
-        let Invocation::FormatSource { paths, check } =
-            parse_slice(&["source", "format", "--check", "a.omg", "dir"]).unwrap()
+        assert!(!stdin);
+        let Invocation::FormatSource {
+            paths,
+            check,
+            stdin,
+        } = parse_slice(&["source", "format", "--check", "a.omg", "dir"]).unwrap()
         else {
             panic!("expected FormatSource with --check");
         };
@@ -1226,19 +1234,48 @@ mod tests {
             ]
         );
         assert!(check);
-        let Invocation::FormatSource { paths, check } =
-            parse_slice(&["source", "format", "--", "-dash.omg"]).unwrap()
+        assert!(!stdin);
+        let Invocation::FormatSource {
+            paths,
+            check,
+            stdin,
+        } = parse_slice(&["source", "format", "--stdin"]).unwrap()
+        else {
+            panic!("expected FormatSource with --stdin");
+        };
+        assert!(paths.is_empty());
+        assert!(!check);
+        assert!(stdin);
+        let Invocation::FormatSource {
+            paths,
+            check,
+            stdin,
+        } = parse_slice(&["source", "format", "--check", "--stdin"]).unwrap()
+        else {
+            panic!("expected FormatSource with --check --stdin");
+        };
+        assert!(paths.is_empty());
+        assert!(check);
+        assert!(stdin);
+        let Invocation::FormatSource {
+            paths,
+            check,
+            stdin,
+        } = parse_slice(&["source", "format", "--", "-dash.omg"]).unwrap()
         else {
             panic!("expected FormatSource after --");
         };
         assert_eq!(paths, vec![std::path::PathBuf::from("-dash.omg")]);
         assert!(!check);
+        assert!(!stdin);
         assert!(matches!(
             parse_slice(&["source", "format", "--help"]).unwrap(),
             Invocation::Help(_)
         ));
         assert!(parse_slice(&["source", "format"]).is_err());
         assert!(parse_slice(&["source", "format", "--check"]).is_err());
+        assert!(parse_slice(&["source", "format", "--stdin", "a.omg"]).is_err());
+        assert!(parse_slice(&["source", "format", "--stdin", "--stdin"]).is_err());
         assert!(parse_slice(&["source", "format", "--check", "--check", "a.omg"]).is_err());
         assert!(parse_slice(&["source", "format", "--bogus", "a.omg"]).is_err());
     }

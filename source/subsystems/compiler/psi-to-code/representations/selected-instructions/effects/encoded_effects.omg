@@ -207,8 +207,7 @@ machine slice_encode_u16_list(
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length && !cursor.failed {
             true -> {
                 slice_push_u16_le(out_bytes, cursor, buf[i]);

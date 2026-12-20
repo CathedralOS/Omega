@@ -151,8 +151,7 @@ public machine empty_narrow_op(
 
 machine no_unary_body(
 ) -> UnaryBodyMatch
-    ensures !result.found && result.body_start == 0u64 && result.body_end == 0u64
-{
+    ensures !result.found && result.body_start == 0u64 && result.body_end == 0u64 {
     UnaryBodyMatch {
         found: false,
         param_value_id: 0u64,
@@ -164,8 +163,7 @@ machine no_unary_body(
 
 machine no_bit_view(
 ) -> BitViewMatch
-    ensures !result.found
-{
+    ensures !result.found {
     BitViewMatch { found: false, result_value_id: 0u64 }
 }
 
@@ -177,8 +175,7 @@ machine find_function_loop(
 ) -> u64
     requires fn_count <= functions.length && cursor <= fn_count
     ensures result <= fn_count
-    terminates by fn_count - cursor
-{
+    terminates by fn_count - cursor {
     transition cursor < fn_count {
         false -> fn_count,
         true -> {
@@ -200,8 +197,7 @@ machine match_unary_body(
     target_type: u8
 ) -> UnaryBodyMatch
     requires fn_count <= functions.length && op_count <= ops.length
-    ensures result.body_start <= result.body_end && result.body_end <= op_count
-{
+    ensures result.body_start <= result.body_end && result.body_end <= op_count {
     let fn_idx: u64 = find_function_loop(functions, fn_count, callee, 0u64);
     transition fn_idx < fn_count {
         false -> no_unary_body(),
@@ -262,8 +258,7 @@ machine match_bit_view(
     source_type: u8,
     target_type: u8
 ) -> BitViewMatch
-    requires fn_count <= functions.length && op_count <= ops.length
-{
+    requires fn_count <= functions.length && op_count <= ops.length {
     let call_ok: bool = call.kind == |ir|::ADMIT_OP_CALL_MACHINE && !call.has_suspension_crossing && call.arg_count == 1u64 && call.arg0_value_id == argument
         && call.result_scalar_type == target_type && !call.has_requirement_obligations && !call.has_crash_continuations;
     transition call_ok {
@@ -314,8 +309,7 @@ public machine wraps_word_to_halfword(
     op_count: u64,
     callee: u64
 ) -> bool
-    requires fn_count <= functions.length && op_count <= ops.length
-{
+    requires fn_count <= functions.length && op_count <= ops.length {
     let ub: UnaryBodyMatch = match_unary_body(functions, fn_count, ops, op_count, callee, |ir|::SCALAR_TYPE_I32, |ir|::SCALAR_TYPE_I16);
     transition ub.found {
         false -> false,

@@ -10,8 +10,7 @@ public trait SpinOrbitsAndSubjectsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -30,8 +29,7 @@ machine simulate_three_bit(
     rem_states: u64
 ) -> bool
     requires rem_states <= 8u64
-    terminates by rem_states
-{
+    terminates by rem_states {
     // Returns true if loop STUCK (repeats a state within the 8-state 3-bit domain without exiting).
     transition (!|suo|::condition_matches_word(cond, cur)) {
         true -> false,
@@ -55,8 +53,7 @@ machine verify_all_seeds(
     seed: u64
 ) -> bool
     requires seed <= 8u64
-    terminates by 8u64 - seed
-{
+    terminates by 8u64 - seed {
     transition (seed < 8u64) {
         false -> true,
         true -> {
@@ -75,8 +72,7 @@ machine verify_all_seeds(
 
 public machine test_cell_updates_and_symbolic_facts()
     satisfies SpinOrbitsAndSubjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lit5: |suo|::ScalarFact = |suo|::ScalarFact { is_literal: true, val: 5u64 };
     let lit7: |suo|::ScalarFact = |suo|::ScalarFact { is_literal: true, val: 7u64 };
     let sym_a: |suo|::ScalarFact = |suo|::ScalarFact { is_literal: false, val: 1u64 };
@@ -102,8 +98,7 @@ public machine test_cell_updates_and_symbolic_facts()
 
 public machine test_three_bit_additive_and_xor_orbits_against_oracle()
     satisfies SpinOrbitsAndSubjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsigned 3-bit: retry while (x & 7) != 3 with FetchAdd(2) -> even seeds stuck, odd seeds reach 3 and exit with post=5!
     let c_ne3: |suo|::OrbitCondition = |suo|::OrbitCondition {
         width: 3u64,
@@ -144,8 +139,7 @@ public machine test_three_bit_additive_and_xor_orbits_against_oracle()
 
 public machine test_atomic_case_payloads_and_subject_forwarding()
     satisfies SpinOrbitsAndSubjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // atomic_attempt_payload_word rules
     assert_true(|scs|::atomic_attempt_payload_word(|scs|::OUTCOME_EXCHANGED, |scs|::PAYLOAD_PROPOSED) == |scs|::WORD_PROPOSED);
     assert_true(|scs|::atomic_attempt_payload_word(|scs|::OUTCOME_MISMATCHED, |scs|::PAYLOAD_OBSERVED) == |scs|::WORD_OBSERVED);
@@ -234,8 +228,7 @@ public machine test_atomic_case_payloads_and_subject_forwarding()
 
 public machine test_wired_spin_orbits_and_subjects_entrypoints()
     satisfies SpinOrbitsAndSubjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::spin_orbits_atomic_attempt_payload_word(0u64, |scs|::PAYLOAD_PROPOSED) == |scs|::WORD_PROPOSED);
     assert_true(|ep|::spin_orbits_atomic_attempt_payload_word(|scs|::OUTCOME_MISMATCHED, |scs|::PAYLOAD_OBSERVED) == |scs|::WORD_OBSERVED);
     assert_true(|ep|::spin_orbits_word_mask_for_width(8u64) == 255u64);
@@ -247,8 +240,7 @@ machine verify_msb_mask_low63_loop(
 )
     requires bit <= 63u64
     terminates by 63u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     transition (bit < 63u64) {
         false -> {},
         true -> {
@@ -265,8 +257,7 @@ machine verify_msb_mask_low63_loop(
 
 public machine test_spin_orbits_msb_mask_low63_bit_smear()
     satisfies SpinOrbitsAndSubjectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|suo|::msb_mask_low63(0u64) == 0u64);
     assert_true(|suo|::msb_mask_low63(0x8000000000000000u64) == 0u64);
     assert_true(|suo|::msb_mask_low63(0xffffffffffffffffu64) == 0x4000000000000000u64);

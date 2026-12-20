@@ -122,8 +122,7 @@ machine clamp_u64(
     v: u64,
     cap: u64
 ) -> u64
-    ensures result <= cap
-{
+    ensures result <= cap {
     match v <= cap {
         true -> v,
         false -> cap
@@ -152,8 +151,7 @@ public machine proof_arena_intern_bytes_into(
         offset: u64
     )
         requires base <= out.length && offset <= input.length && input.length <= out.length - base
-        terminates by input.length - offset
-    {
+        terminates by input.length - offset {
         match offset < input.length {
             false -> done(),
             true -> {
@@ -161,6 +159,7 @@ public machine proof_arena_intern_bytes_into(
                 copy_bytes(out, input, base, offset + 1u64)
             }
         }
+
         machine done() {
         }
     }
@@ -233,8 +232,7 @@ public machine proof_arena_push_array_into(
         offset: u64
     )
         requires base <= out.length && offset <= source.length && source.length <= out.length - base
-        terminates by source.length - offset
-    {
+        terminates by source.length - offset {
         match offset < source.length {
             false -> done(),
             true -> {
@@ -242,6 +240,7 @@ public machine proof_arena_push_array_into(
                 copy_elems(out, source, base, offset + 1u64)
             }
         }
+
         machine done() {
         }
     }
@@ -303,8 +302,7 @@ public machine proof_arena_push_construction_into(
         offset: u64
     )
         requires base <= out.length && offset <= source.length && source.length <= out.length - base
-        terminates by source.length - offset
-    {
+        terminates by source.length - offset {
         match offset < source.length {
             false -> done(),
             true -> {
@@ -312,6 +310,7 @@ public machine proof_arena_push_construction_into(
                 copy_fields(out, source, base, offset + 1u64)
             }
         }
+
         machine done() {
         }
     }
@@ -377,8 +376,7 @@ public machine proof_arena_push_math_app_into(
         offset: u64
     )
         requires base <= out.length && offset <= source.length && source.length <= out.length - base
-        terminates by source.length - offset
-    {
+        terminates by source.length - offset {
         match offset < source.length {
             false -> done(),
             true -> {
@@ -386,6 +384,7 @@ public machine proof_arena_push_math_app_into(
                 copy_args(out, source, base, offset + 1u64)
             }
         }
+
         machine done() {
         }
     }
@@ -450,8 +449,7 @@ public machine proof_arena_push_projection_into(
         offset: u64
     )
         requires base <= out.length && offset <= source.length && source.length <= out.length - base
-        terminates by source.length - offset
-    {
+        terminates by source.length - offset {
         match offset < source.length {
             false -> done(),
             true -> {
@@ -459,6 +457,7 @@ public machine proof_arena_push_projection_into(
                 copy_spans(out, source, base, offset + 1u64)
             }
         }
+
         machine done() {
         }
     }
@@ -506,8 +505,7 @@ machine cmp_byte_spans_slice(
         offset: u64
     ) -> u8
         requires offset <= left.length && offset <= right.length
-        terminates by left.length - offset
-    {
+        terminates by left.length - offset {
         match offset < left.length && offset < right.length {
             false -> |expression_ops|::cmp_u64(left.length, right.length),
             true -> {
@@ -541,8 +539,7 @@ machine hash_byte_span_slice(
         end: u64
     ) -> u64
         requires position <= end && end <= bytes.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> acc,
             true -> scan(|expression_ops|::hash_mix_u8(acc, bytes[position]), bytes, position + 1u64, end)
@@ -563,8 +560,7 @@ public machine proof_term_validate_entry_slice(
     scalars: @|scalar_terms|::FullScalarArena,
     entry_index: u64
 ) -> u8
-    requires entry_index < entries.length
-{
+    requires entry_index < entries.length {
     let entry: ProofTermEntry = entries[entry_index];
     match entry.kind {
         0u8 ->
@@ -620,8 +616,7 @@ public machine proof_term_validate_entry_slice(
         end: u64
     ) -> u8
         requires position <= end && end <= arguments.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> |proof_terms|::PROOF_OK,
             true -> {
@@ -668,8 +663,7 @@ public machine proof_term_validate_entry_slice(
         entry_index: u64
     ) -> u8
         requires position <= end && end <= elements.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> |proof_terms|::PROOF_OK,
             true ->
@@ -709,8 +703,7 @@ public machine proof_term_validate_entry_slice(
         entry_index: u64
     ) -> u8
         requires position <= end && end <= fields.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> |proof_terms|::PROOF_OK,
             true ->
@@ -747,8 +740,7 @@ public machine proof_term_validate_entry_slice(
         end: u64
     ) -> u8
         requires position <= end && end <= proj_fields.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> |proof_terms|::PROOF_OK,
             true ->
@@ -765,8 +757,7 @@ public machine proof_term_arena_validate_entry(
     scalars: @|scalar_terms|::FullScalarArena,
     entry_index: u64
 ) -> u8
-    requires entry_index < MAX_PROOF_TERM_ENTRIES
-{
+    requires entry_index < MAX_PROOF_TERM_ENTRIES {
     let elem_len: u64 = clamp_u64(arena.element_len, MAX_PROOF_TERM_CHILDREN);
     let field_len: u64 = clamp_u64(arena.field_len, MAX_PROOF_TERM_FIELDS);
     let arg_len: u64 = clamp_u64(arena.argument_len, MAX_PROOF_TERM_ARGS);
@@ -807,8 +798,7 @@ public machine proof_term_validate_slice(
         limit: u64
     ) -> u8
         requires entry_index <= limit && limit <= entries.length
-        terminates by limit - entry_index
-    {
+        terminates by limit - entry_index {
         match entry_index < limit {
             false -> |proof_terms|::PROOF_OK,
             true -> {
@@ -857,8 +847,7 @@ machine push_proof_idx_slice(
     stack_len: u64,
     term_index: u16
 ) -> u64
-    ensures result <= index_stack.length
-{
+    ensures result <= index_stack.length {
     match stack_len < index_stack.length {
         true -> {
             index_stack[stack_len] = term_index;
@@ -988,8 +977,7 @@ public machine proof_term_visit_value_ids_into(
         limit: u64
     )
         requires offset <= limit && limit <= src_values.length
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         match offset < limit {
             false -> done(),
             true -> {
@@ -1006,6 +994,7 @@ public machine proof_term_visit_value_ids_into(
                 }
             }
         }
+
         machine done() {
         }
     }
@@ -1034,8 +1023,7 @@ public machine proof_term_visit_value_ids_into(
         remaining_steps: u64
     ) -> u64
         requires stack_len <= index_stack.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match $overflowed || stack_len == 0u64 {
             true -> $visited_value_len,
             false ->
@@ -1107,8 +1095,7 @@ public machine proof_term_visit_value_ids_into(
         stack_len: u64,
         next_steps: u64
     ) -> u64
-        requires entry_idx < entries.length && stack_len < index_stack.length
-    {
+        requires entry_idx < entries.length && stack_len < index_stack.length {
         let entry: ProofTermEntry = entries[entry_idx];
         match entry.kind {
             6u8 -> {
@@ -1318,6 +1305,7 @@ public machine proof_term_visit_value_ids_into(
                     overflowed
                 )
         }
+
         machine done() {
         }
     }
@@ -1342,8 +1330,7 @@ public machine proof_term_visit_value_ids_into(
         overflowed: @mutable bool
     )
         requires position <= end && end <= arguments.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> done(),
             true -> {
@@ -1390,6 +1377,7 @@ public machine proof_term_visit_value_ids_into(
                 )
             }
         }
+
         machine done() {
         }
     }
@@ -1404,8 +1392,7 @@ public machine proof_term_visit_value_ids_into(
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= index_stack.length
         ensures result <= index_stack.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -1432,8 +1419,7 @@ public machine proof_term_visit_value_ids_into(
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= index_stack.length
         ensures result <= index_stack.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -1501,8 +1487,7 @@ machine push_proof_step_slice(
     stack_len: u64,
     step: ProofWorkStep
 ) -> u64
-    ensures result <= steps.length
-{
+    ensures result <= steps.length {
     match stack_len < steps.length {
         true -> {
             steps[stack_len] = step;
@@ -1599,8 +1584,7 @@ public machine proof_term_cmp_into(
         remaining_steps: u64
     ) -> u8
         requires stack_len <= steps.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match $overflowed {
             true -> |expression_ops|::EXPR_CMP_ERROR,
             false ->
@@ -1700,8 +1684,7 @@ public machine proof_term_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_entries.length && right_idx < right_entries.length && stack_len < steps.length
-    {
+        requires left_idx < left_entries.length && right_idx < right_entries.length && stack_len < steps.length {
         let left_entry: ProofTermEntry = left_entries[left_idx];
         let right_entry: ProofTermEntry = right_entries[right_idx];
         let rank_ord: u8 = |expression_ops|::cmp_u64(
@@ -2007,8 +1990,7 @@ public machine proof_term_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires stack_len < steps.length
-    {
+        requires stack_len < steps.length {
         let ty_ord: u8 = cmp_byte_spans_slice(left_bytes, left_entry.type_id, right_bytes, right_entry.type_id);
         match ty_ord != |expression_ops|::EXPR_CMP_EQ {
             true -> ty_ord,
@@ -2093,8 +2075,7 @@ public machine proof_term_cmp_into(
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
         ensures result <= steps.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -2136,8 +2117,7 @@ public machine proof_term_cmp_into(
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
         ensures result <= steps.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -2260,8 +2240,7 @@ public machine proof_term_cmp_into(
         expr_scratch: @mutable |expression_ops|::ExprWorkScratch
     ) -> u8
         requires offset <= left.length && offset <= right.length
-        terminates by left.length - offset
-    {
+        terminates by left.length - offset {
         match offset < left.length && offset < right.length {
             false -> |expression_ops|::cmp_u64(left.length, right.length),
             true -> {
@@ -2360,8 +2339,7 @@ public machine proof_term_cmp_into(
         offset: u64
     ) -> u8
         requires offset <= left.length && offset <= right.length
-        terminates by left.length - offset
-    {
+        terminates by left.length - offset {
         match offset < left.length && offset < right.length {
             false -> |expression_ops|::cmp_u64(left.length, right.length),
             true -> {
@@ -2538,8 +2516,7 @@ public machine proof_term_hash_into(
         remaining_steps: u64
     ) -> u64
         requires stack_len <= index_stack.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match remaining_steps == 0u64 || stack_len == 0u64 {
             true -> state,
             false -> {
@@ -2600,8 +2577,7 @@ public machine proof_term_hash_into(
         stack_len: u64,
         next_steps: u64
     ) -> u64
-        requires entry_idx < entries.length && stack_len < index_stack.length
-    {
+        requires entry_idx < entries.length && stack_len < index_stack.length {
         let entry: ProofTermEntry = entries[entry_idx];
         let with_kind: u64 = |expression_ops|::hash_mix_u8(state, entry.kind);
         match entry.kind {
@@ -2783,8 +2759,7 @@ public machine proof_term_hash_into(
         expr_scratch: @mutable |expression_ops|::ExprWorkScratch
     ) -> u64
         requires position <= end && end <= arguments.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> acc,
             true -> {
@@ -2821,8 +2796,7 @@ public machine proof_term_hash_into(
         end: u64
     ) -> u64
         requires position <= end && end <= fields.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> acc,
             true -> scan_names(hash_byte_span_slice(acc, bytes, fields[position].field_id), fields, bytes, position + 1u64, end)
@@ -2851,8 +2825,7 @@ public machine proof_term_hash_into(
         end: u64
     ) -> u64
         requires position <= end && end <= proj_fields.length
-        terminates by end - position
-    {
+        terminates by end - position {
         match position < end {
             false -> acc,
             true -> scan_proj(hash_byte_span_slice(acc, bytes, proj_fields[position]), proj_fields, bytes, position + 1u64, end)
@@ -2869,8 +2842,7 @@ public machine proof_term_hash_into(
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= index_stack.length
         ensures result <= index_stack.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -2897,8 +2869,7 @@ public machine proof_term_hash_into(
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= index_stack.length
         ensures result <= index_stack.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
@@ -2993,8 +2964,7 @@ public machine proof_term_clone_into(
         count: u64
     )
         requires index <= count && count <= src.length && count <= dst.length
-        terminates by count - index
-    {
+        terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
@@ -3002,6 +2972,7 @@ public machine proof_term_clone_into(
                 copy_entries(src, dst, index + 1u64, count)
             }
         }
+
         machine done() {
         }
     }
@@ -3013,8 +2984,7 @@ public machine proof_term_clone_into(
         count: u64
     )
         requires index <= count && count <= src.length && count <= dst.length
-        terminates by count - index
-    {
+        terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
@@ -3022,6 +2992,7 @@ public machine proof_term_clone_into(
                 copy_elements(src, dst, index + 1u64, count)
             }
         }
+
         machine done() {
         }
     }
@@ -3033,8 +3004,7 @@ public machine proof_term_clone_into(
         count: u64
     )
         requires index <= count && count <= src.length && count <= dst.length
-        terminates by count - index
-    {
+        terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
@@ -3042,6 +3012,7 @@ public machine proof_term_clone_into(
                 copy_fields(src, dst, index + 1u64, count)
             }
         }
+
         machine done() {
         }
     }
@@ -3053,8 +3024,7 @@ public machine proof_term_clone_into(
         count: u64
     )
         requires index <= count && count <= src.length && count <= dst.length
-        terminates by count - index
-    {
+        terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
@@ -3062,6 +3032,7 @@ public machine proof_term_clone_into(
                 copy_args(src, dst, index + 1u64, count)
             }
         }
+
         machine done() {
         }
     }
@@ -3073,8 +3044,7 @@ public machine proof_term_clone_into(
         count: u64
     )
         requires index <= count && count <= src.length && count <= dst.length
-        terminates by count - index
-    {
+        terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
@@ -3082,6 +3052,7 @@ public machine proof_term_clone_into(
                 copy_proj(src, dst, index + 1u64, count)
             }
         }
+
         machine done() {
         }
     }
@@ -3093,8 +3064,7 @@ public machine proof_term_clone_into(
         count: u64
     )
         requires index <= count && count <= src.length && count <= dst.length
-        terminates by count - index
-    {
+        terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
@@ -3102,6 +3072,7 @@ public machine proof_term_clone_into(
                 copy_bytes(src, dst, index + 1u64, count)
             }
         }
+
         machine done() {
         }
     }

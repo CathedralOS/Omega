@@ -353,8 +353,7 @@ data ServiceLoopRead [copy] {
 public machine empty_span(
 ) -> WireSpan
     ensures result.offset == 0u64
-    ensures result.length == 0u64
-{
+    ensures result.length == 0u64 {
     WireSpan { offset: 0u64, length: 0u64 }
 }
 
@@ -424,8 +423,7 @@ machine slice_span(
 ) -> @[u8]
     requires offset <= pool.length
     requires length <= pool.length - offset
-    ensures result.length == length
-{
+    ensures result.length == length {
     let tail: @[u8] = @pool[offset..pool.length];
     @tail[0u64..length]
 }
@@ -437,8 +435,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true ->
@@ -466,8 +463,7 @@ machine bytes_lt_loop(
 ) -> bool
     requires byte_index <= left.length
     requires byte_index <= right.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length && byte_index < right.length {
         false -> left.length < right.length,
         true ->
@@ -495,8 +491,7 @@ machine copy_bytes_at(
     requires offset <= output.length
     requires source.length <= output.length - offset
     requires source_index <= source.length
-    terminates by source.length - source_index
-{
+    terminates by source.length - source_index {
     transition source_index < source.length {
         false -> {},
         true -> {
@@ -509,8 +504,7 @@ machine copy_bytes_at(
 machine hex_nibble(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8
-{
+    requires nibble < 16u8 {
     match nibble < 10u8 {
         true -> nibble + ASCII_ZERO,
         false -> (nibble - 10u8) + ASCII_LOWER_A
@@ -532,8 +526,7 @@ machine is_lower_hex_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
         false -> true,
         true ->
@@ -550,8 +543,7 @@ machine encode_hex32_loop(
     byte_index: u64
 )
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index
-{
+    terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
         false -> {},
         true -> {
@@ -570,8 +562,7 @@ machine decode_hex32_loop(
 ) -> bool
     requires hex.length == HEX_DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index
-{
+    terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
         false -> true,
         true -> {
@@ -596,8 +587,7 @@ machine write_fail(
     st: WriteState,
     status: u64
 ) -> WriteState
-    ensures result.pos == st.pos
-{
+    ensures result.pos == st.pos {
     WriteState {
         status: status,
         pos: st.pos,
@@ -670,8 +660,7 @@ machine scan_unescaped_run_loop(
     requires index <= value.length
     ensures result >= index
     ensures result <= value.length
-    terminates by value.length - index
-{
+    terminates by value.length - index {
     transition index < value.length {
         false -> index,
         true -> {
@@ -690,8 +679,7 @@ machine write_unescaped_run_if_nonempty(
     value: @[u8],
     run_end: u64
 ) -> WriteState
-    requires run_end <= value.length
-{
+    requires run_end <= value.length {
     transition run_end > 0u64 {
         true -> writer_append(st, output, expected, @value[0u64..run_end]),
         false -> st
@@ -729,8 +717,7 @@ machine write_quoted_body_loop(
     expected: @[u8],
     value: @[u8]
 ) -> WriteState
-    terminates by value.length
-{
+    terminates by value.length {
     transition value.length > 0u64 && st.status == SCW_OK {
         false -> st,
         true -> {
@@ -793,8 +780,7 @@ machine count_decimal_digits_loop(
     requires digits <= 20u64
     ensures result >= 1u64
     ensures result <= 20u64
-    terminates by value
-{
+    terminates by value {
     transition value >= 10u64 && digits < 20u64 {
         false -> digits,
         true -> count_decimal_digits_loop(value / 10u64, digits + 1u64)
@@ -807,8 +793,7 @@ machine write_decimal_rev_loop(
     val: u64
 )
     requires pos < 20u64
-    terminates by pos
-{
+    terminates by pos {
     buf[pos] = ((val % 10u64) as u8) + ASCII_ZERO;
     transition pos > 0u64 {
         false -> {},
@@ -1093,8 +1078,7 @@ machine write_services_loop(
     requires base_offset <= services.length
     requires service_count <= services.length - base_offset
     requires rel_index <= service_count
-    terminates by service_count - rel_index
-{
+    terminates by service_count - rel_index {
     transition rel_index < service_count && st.status == SCW_OK {
         false -> st,
         true -> {
@@ -1119,8 +1103,7 @@ machine write_authored_scope_loop(
     requires base_offset <= authored.length
     requires scope_count <= authored.length - base_offset
     requires rel_index <= scope_count
-    terminates by scope_count - rel_index
-{
+    terminates by scope_count - rel_index {
     transition rel_index < scope_count && st.status == SCW_OK {
         false -> st,
         true -> {
@@ -1183,8 +1166,7 @@ machine write_packages_loop(
     requires base_offset <= packages.length
     requires pkg_count <= packages.length - base_offset
     requires rel_index <= pkg_count
-    terminates by pkg_count - rel_index
-{
+    terminates by pkg_count - rel_index {
     transition rel_index < pkg_count && st.status == SCW_OK {
         false -> st,
         true -> {
@@ -1223,8 +1205,7 @@ machine write_edges_loop(
     requires base_offset <= edges.length
     requires edge_count <= edges.length - base_offset
     requires rel_index <= edge_count
-    terminates by edge_count - rel_index
-{
+    terminates by edge_count - rel_index {
     transition rel_index < edge_count && st.status == SCW_OK {
         false -> st,
         true -> {
@@ -1337,8 +1318,7 @@ machine write_catalog_dependencies_loop(
 ) -> WriteState
     requires cat_count <= catalogs.length
     requires cat_index <= cat_count
-    terminates by cat_count - cat_index
-{
+    terminates by cat_count - cat_index {
     transition cat_index < cat_count && st.status == SCW_OK {
         false -> st,
         true -> {
@@ -1421,8 +1401,7 @@ public machine encode_source_closure_v8_with_catalog(
     maximum_record_bytes: u64,
     output: @mutable [u8]
 ) -> SourceClosureEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     let empty_exp: [u8; 0] = [];
     let st0: WriteState = WriteState {
         status: SCW_OK,
@@ -1468,8 +1447,7 @@ public machine encode_source_closure_v8(
     maximum_record_bytes: u64,
     output: @mutable [u8]
 ) -> SourceClosureEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     let empty_catalogs: [WireCatalogDependency; 0] = [];
     encode_source_closure_v8_with_catalog(header, packages, authored, services, edges, @empty_catalogs[..], 0u64, pool, maximum_record_bytes, output)
 }
@@ -1497,8 +1475,7 @@ machine skip_ws_loop(
     requires pos <= text.length
     ensures result >= pos
     ensures result <= text.length
-    terminates by text.length - pos
-{
+    terminates by text.length - pos {
     transition pos < text.length {
         false -> pos,
         true -> {
@@ -1520,8 +1497,7 @@ machine scan_atom_loop(
     ensures result.start <= text.length
     ensures result.length <= text.length - result.start
     ensures result.next_pos <= text.length
-    terminates by text.length - pos
-{
+    terminates by text.length - pos {
     transition pos < text.length {
         false -> {
             let len: u64 = pos - start;
@@ -1573,8 +1549,7 @@ machine read_atom(
     requires pos <= text.length
     ensures result.start <= text.length
     ensures result.length <= text.length - result.start
-    ensures result.next_pos <= text.length
-{
+    ensures result.next_pos <= text.length {
     let start: u64 = skip_ws_loop(text, pos);
     scan_atom_loop(text, start, start)
 }
@@ -1585,8 +1560,7 @@ machine expect_atom(
     expected: @[u8]
 ) -> AtomRead
     requires pos <= text.length
-    ensures result.next_pos <= text.length
-{
+    ensures result.next_pos <= text.length {
     let tok: AtomRead = read_atom(text, pos);
     transition tok.status != SCW_OK {
         true -> tok,
@@ -1611,8 +1585,7 @@ machine parse_decimal_atom_loop(
     acc: u64
 ) -> U64Read
     requires idx <= digits.length
-    terminates by digits.length - idx
-{
+    terminates by digits.length - idx {
     transition idx < digits.length {
         false -> U64Read { status: SCW_OK, value: acc, next_pos: 0u64 },
         true -> {
@@ -1637,8 +1610,7 @@ machine read_number(
     maximum: u64
 ) -> U64Read
     requires pos <= text.length
-    ensures result.next_pos <= text.length
-{
+    ensures result.next_pos <= text.length {
     let tok: AtomRead = read_atom(text, pos);
     transition tok.status != SCW_OK {
         true -> U64Read { status: tok.status, value: 0u64, next_pos: pos },
@@ -1663,8 +1635,7 @@ machine read_count(
     maximum: u64
 ) -> U64Read
     requires pos <= text.length
-    ensures result.next_pos <= text.length
-{
+    ensures result.next_pos <= text.length {
     let num: U64Read = read_number(text, pos, maximum);
     transition num.status != SCW_OK {
         true -> num,
@@ -1691,8 +1662,7 @@ machine decode_quoted_loop(
     ensures result.next_pos <= text.length
     ensures result.pool_used <= pool_out.length
     ensures result.span.length <= pool_out.length
-    terminates by text.length - pos
-{
+    terminates by text.length - pos {
     transition pos < text.length {
         false -> QuotedRead {
                 status: SCW_ERR_INVALID_FRAMING,
@@ -1824,8 +1794,7 @@ machine read_quoted_into_pool(
     requires pool_used <= pool_out.length
     ensures result.next_pos <= text.length
     ensures result.pool_used <= pool_out.length
-    ensures result.span.length <= pool_out.length
-{
+    ensures result.span.length <= pool_out.length {
     let start: u64 = skip_ws_loop(text, pos);
     transition start < text.length && text[start] == ASCII_QUOTE {
         false -> QuotedRead {
@@ -1855,8 +1824,7 @@ machine read_quoted_hex_digest(
     pos: u64
 ) -> DigestRead
     requires pos <= text.length
-    ensures result.next_pos <= text.length
-{
+    ensures result.next_pos <= text.length {
     mutable tmp_hex: [u8; 64] = zero_value::<[u8; 64]>();
     let q: QuotedRead = read_quoted_into_pool(text, pos, HEX_DIGEST_BYTES, @mutable tmp_hex[..], 0u64);
     transition q.status != SCW_OK || q.span.length != HEX_DIGEST_BYTES {
@@ -1885,8 +1853,7 @@ machine cursor_err(
     status: u64
 ) -> ReadCursor
     ensures result.pos == cur.pos
-    ensures result.pool_used == cur.pool_used
-{
+    ensures result.pool_used == cur.pool_used {
     ReadCursor { status: status, pos: cur.pos, pool_used: cur.pool_used }
 }
 
@@ -1899,8 +1866,7 @@ machine read_lineage(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_lin: WireLineage = zero_value::<WireLineage>();
     let hdr: AtomRead = expect_atom(text, cur.pos, "lineage");
     transition hdr.status != SCW_OK {
@@ -2040,8 +2006,7 @@ machine read_git_lineage_body(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_lin: WireLineage = zero_value::<WireLineage>();
     let tr_tok: AtomRead = read_atom(text, cur.pos);
     transition tr_tok.status != SCW_OK {
@@ -2141,8 +2106,7 @@ machine read_resolution(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_res: WireResolution = zero_value::<WireResolution>();
     let hdr: AtomRead = expect_atom(text, cur.pos, "resolution");
     transition hdr.status != SCW_OK {
@@ -2283,8 +2247,7 @@ machine read_key(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_key: WirePackageKey = zero_value::<WirePackageKey>();
     let hdr: AtomRead = expect_atom(text, cur.pos, "name");
     transition hdr.status != SCW_OK {
@@ -2329,8 +2292,7 @@ machine read_source(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_src: WireResolvedSource = zero_value::<WireResolvedSource>();
     let hdr: AtomRead = expect_atom(text, cur.pos, "source");
     transition hdr.status != SCW_OK {
@@ -2371,8 +2333,7 @@ machine read_dep_request(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_req: WireDepRequest = zero_value::<WireDepRequest>();
     let hdr: AtomRead = expect_atom(text, cur.pos, "request");
     transition hdr.status != SCW_OK {
@@ -2521,8 +2482,7 @@ machine read_dep_request_alias(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_req: WireDepRequest = zero_value::<WireDepRequest>();
     let al_hdr: AtomRead = expect_atom(text, cur.pos, "alias");
     transition al_hdr.status != SCW_OK {
@@ -2598,8 +2558,7 @@ machine read_root(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_root: WireRootSelection = zero_value::<WireRootSelection>();
     let r_hdr: AtomRead = expect_atom(text, cur.pos, "root");
     transition r_hdr.status != SCW_OK {
@@ -2677,8 +2636,7 @@ machine finish_root_selected(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_root: WireRootSelection = zero_value::<WireRootSelection>();
     let sel_hdr: AtomRead = expect_atom(text, cur.pos, "selected");
     transition sel_hdr.status != SCW_OK {
@@ -2718,8 +2676,7 @@ machine read_root_request_and_selected(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_root: WireRootSelection = zero_value::<WireRootSelection>();
     let empty_lin: WireLineage = zero_value::<WireLineage>();
     let zero_ctx: [u8; 32] = zero_value::<[u8; 32]>();
@@ -2937,8 +2894,7 @@ machine read_services_loop(
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
     ensures result.service_used <= services_out.length
-    terminates by service_count - rel_index
-{
+    terminates by service_count - rel_index {
     transition rel_index < service_count {
         false -> ServiceLoopRead { cursor: cur, service_used: service_used },
         true -> {
@@ -3039,8 +2995,7 @@ machine read_authored_items_loop(
     ensures result.cursor.pool_used <= pool_out.length
     ensures result.authored_used <= authored_out.length
     ensures result.service_used <= services_out.length
-    terminates by scope_count - rel_index
-{
+    terminates by scope_count - rel_index {
     transition rel_index < scope_count {
         false -> AuthoredScopeRead {
                 cursor: cur,
@@ -3159,8 +3114,7 @@ machine read_authored_scope(
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
     ensures result.authored_used <= authored_out.length
-    ensures result.service_used <= services_out.length
-{
+    ensures result.service_used <= services_out.length {
     let hdr: AtomRead = expect_atom(text, cur.pos, label);
     transition hdr.status != SCW_OK {
         true -> AuthoredScopeRead {
@@ -3217,8 +3171,7 @@ machine read_navigation(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let nh: AtomRead = expect_atom(text, cur.pos, "navigation");
     transition nh.status != SCW_OK {
         true -> NavRead {
@@ -3281,8 +3234,7 @@ machine read_purpose(
     pos: u64
 ) -> PurposeRead
     requires pos <= text.length
-    ensures result.next_pos <= text.length
-{
+    ensures result.next_pos <= text.length {
     let ph: AtomRead = expect_atom(text, pos, "purpose");
     transition ph.status != SCW_OK {
         true -> PurposeRead { status: ph.status, purpose: 0u64, next_pos: pos },
@@ -3337,8 +3289,7 @@ machine read_packages_loop(
     ensures result.cursor.pool_used <= pool_out.length
     ensures result.authored_used <= authored_out.length
     ensures result.service_used <= services_out.length
-    terminates by pkg_count - rel_index
-{
+    terminates by pkg_count - rel_index {
     transition rel_index < pkg_count {
         false -> PackagesLoopRead {
                 cursor: cur,
@@ -3460,8 +3411,7 @@ machine read_edges_loop(
     requires rel_index <= edge_count
     ensures result.pos <= text.length
     ensures result.pool_used <= pool_out.length
-    terminates by edge_count - rel_index
-{
+    terminates by edge_count - rel_index {
     transition rel_index < edge_count {
         false -> cur,
         true -> {
@@ -3590,8 +3540,7 @@ machine subject_core_err(
     ensures result.pkg_used == pkg_used
     ensures result.authored_used == authored_used
     ensures result.service_used == service_used
-    ensures result.edge_used == edge_used
-{
+    ensures result.edge_used == edge_used {
     SubjectCoreRead {
         cursor: cursor_err(cur, status),
         header: zero_value::<WireSubjectHeader>(),
@@ -3627,8 +3576,7 @@ machine read_subject_core_v8(
     ensures result.pkg_used <= packages_out.length
     ensures result.authored_used <= authored_out.length
     ensures result.service_used <= services_out.length
-    ensures result.edge_used <= edges_out.length
-{
+    ensures result.edge_used <= edges_out.length {
     let h1: AtomRead = expect_atom(text, cur.pos, "omega-source-closure");
     transition h1.status != SCW_OK {
         true -> subject_core_err(cur, h1.status, pkg_used, authored_used, service_used, edge_used),
@@ -3834,8 +3782,7 @@ machine read_catalog_observer(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let empty_src: WireResolvedSource = zero_value::<WireResolvedSource>();
     let oh: AtomRead = expect_atom(text, cur.pos, "observer");
     transition oh.status != SCW_OK {
@@ -3997,8 +3944,7 @@ machine read_catalog_preparation(
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used <= pool_out.length
-{
+    ensures result.cursor.pool_used <= pool_out.length {
     let ph: AtomRead = expect_atom(text, cur.pos, "preparing");
     transition ph.status != SCW_OK {
         true -> PrepRead {
@@ -4108,8 +4054,7 @@ machine catalog_loop_err(
     ensures result.pkg_used == pkg_used
     ensures result.authored_used == authored_used
     ensures result.service_used == service_used
-    ensures result.edge_used == edge_used
-{
+    ensures result.edge_used == edge_used {
     CatalogLoopRead {
         cursor: cursor_err(cur, status),
         pkg_used: pkg_used,
@@ -4150,8 +4095,7 @@ machine read_catalog_dependencies_loop(
     ensures result.authored_used <= authored_out.length
     ensures result.service_used <= services_out.length
     ensures result.edge_used <= edges_out.length
-    terminates by cat_count - cat_index
-{
+    terminates by cat_count - cat_index {
     transition cat_index < cat_count {
         false -> CatalogLoopRead {
                 cursor: cur,
@@ -4393,8 +4337,7 @@ machine read_catalog_dependencies_loop(
 machine recovery_err(
     status: u64
 ) -> SourceClosureRecoveryResult
-    ensures result.pool_used == 0u64
-{
+    ensures result.pool_used == 0u64 {
     SourceClosureRecoveryResult {
         status: status,
         header: zero_value::<WireSubjectHeader>(),
@@ -4405,8 +4348,7 @@ machine recovery_err(
 machine catalog_recovery_err(
     status: u64
 ) -> SourceClosureCatalogRecoveryResult
-    ensures result.pool_used == 0u64
-{
+    ensures result.pool_used == 0u64 {
     SourceClosureCatalogRecoveryResult {
         status: status,
         header: zero_value::<WireSubjectHeader>(),
@@ -4433,8 +4375,7 @@ public machine recover_and_verify_source_closure_v8_with_catalog(
     catalogs_out: @mutable [WireCatalogDependency],
     pool_out: @mutable [u8]
 ) -> SourceClosureCatalogRecoveryResult
-    ensures result.pool_used <= pool_out.length
-{
+    ensures result.pool_used <= pool_out.length {
     transition text.length > limits.maximum_record_bytes {
         true -> catalog_recovery_err(SCW_ERR_RECORD_LIMIT),
         false -> {
@@ -4561,8 +4502,7 @@ public machine recover_and_verify_source_closure_v8(
     edges_out: @mutable [WireEdgeEntry],
     pool_out: @mutable [u8]
 ) -> SourceClosureRecoveryResult
-    ensures result.pool_used <= pool_out.length
-{
+    ensures result.pool_used <= pool_out.length {
     mutable no_catalogs: [WireCatalogDependency; 0] = [];
     let res: SourceClosureCatalogRecoveryResult = recover_and_verify_source_closure_v8_with_catalog(
         text,
@@ -4591,8 +4531,7 @@ machine find_lf_loop(
     requires pos <= text.length
     ensures result >= pos
     ensures result <= text.length
-    terminates by text.length - pos
-{
+    terminates by text.length - pos {
     transition pos < text.length {
         false -> pos,
         true -> {
@@ -4623,8 +4562,7 @@ machine same_source_graph_lines_loop(
 ) -> bool
     requires l_pos <= left.length
     requires r_pos <= right.length
-    terminates by max_lines
-{
+    terminates by max_lines {
     transition l_pos == left.length {
         true -> r_pos == right.length && !expect_target_line,
         false -> {

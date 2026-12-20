@@ -47,8 +47,7 @@ machine find_first_constant_name(
 ) -> u64
     requires low <= high && high <= rows.length
     ensures result <= rows.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low >= high {
         true -> low,
         false -> {
@@ -79,8 +78,7 @@ machine find_first_namespace_target(
 ) -> u64
     requires low <= high && high <= rows.length
     ensures result <= rows.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low >= high {
         true -> low,
         false -> {
@@ -112,8 +110,7 @@ machine has_earlier_duplicate_in_name_run(
     scope_identifier: u32
 ) -> bool
     requires candidate_index <= sorted_constants.length
-    terminates by sorted_constants.length - candidate_index
-{
+    terminates by sorted_constants.length - candidate_index {
     transition candidate_index >= sorted_constants.length {
         true -> false,
         false -> {
@@ -148,8 +145,7 @@ machine has_colliding_namespace_target_in_run(
     scope_identifier: u32
 ) -> bool
     requires candidate_index <= sorted_targets.length
-    terminates by sorted_targets.length - candidate_index
-{
+    terminates by sorted_targets.length - candidate_index {
     transition candidate_index >= sorted_targets.length {
         true -> false,
         false -> {

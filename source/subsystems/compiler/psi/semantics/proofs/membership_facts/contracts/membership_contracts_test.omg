@@ -8,8 +8,7 @@ public trait MembershipContractsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_subject_binding_result_and_membership_transport()
     satisfies MembershipContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formal_s: |mc|::SubjectBinding = |mc|::SubjectBinding {
         kind: |mc|::BIND_STRUCTURAL,
         formal_id: 3u64,
@@ -118,8 +115,7 @@ public machine test_subject_binding_result_and_membership_transport()
 
 public machine test_declarations_and_mutable_borrow_restoration()
     satisfies MembershipContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let whole: [u64; 1] = [10u64];
     // Path pool:
     // [0..2]: concrete field 3, index 1

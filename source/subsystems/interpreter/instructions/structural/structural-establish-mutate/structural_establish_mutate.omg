@@ -19,8 +19,7 @@ public machine validate_vacant_structural_local_contract(
     projected_rows: @[|ec|::ProjectedQualificationSummary],
     projected_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |ec|::validate_vacant_structural_local_contract(
         shape_kind,
         claim_count,
@@ -37,8 +36,7 @@ public machine validate_sorted_reference_path_set(
     offered_path_keys: @[u64],
     offered_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |ec|::validate_sorted_reference_path_set(declared_path_keys, declared_count, offered_path_keys, offered_count)
 }
 
@@ -50,8 +48,7 @@ public machine validate_referent_reference_paths_csr(
     offered_spans: @mutable [|ec|::ReferentPathSpan],
     offered_count: u64
 ) -> |ec|::ReferentPathMatchResult
-    reaches none
-{
+    reaches none {
     |ec|::validate_referent_reference_paths_csr(declared_segments, declared_spans, declared_count, offered_segments, offered_spans, offered_count)
 }
 
@@ -110,8 +107,7 @@ public machine validate_move_field_qualifications(
 public machine validate_scalar_field_store_type(
     check: |sv|::ScalarFieldStoreCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     |sv|::validate_scalar_field_store_type(check)
 }
 
@@ -119,16 +115,14 @@ public machine select_scalar_store_route_by_identity(
     has_aggregate_view: bool,
     has_matching_byte_region: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     |sv|::select_scalar_store_route_by_identity(has_aggregate_view, has_matching_byte_region)
 }
 
 public machine validate_whole_element_view_replace(
     check: |sv|::WholeElementViewReplaceCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     |sv|::validate_whole_element_view_replace(check)
 }
 

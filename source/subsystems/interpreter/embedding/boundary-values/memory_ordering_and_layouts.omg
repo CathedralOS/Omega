@@ -110,8 +110,7 @@ machine validate_layout_regions_loop(
 ) -> u8
     requires region_end_index <= regions.length
     requires region_index <= region_end_index
-    terminates by region_end_index - region_index
-{
+    terminates by region_end_index - region_index {
     match region_index < region_end_index {
         false ->
             match contains_entry {
@@ -148,8 +147,7 @@ machine validate_sorted_layouts_loop(
 ) -> u8
     requires layout_count <= layouts.length
     requires layout_index <= layout_count
-    terminates by layout_count - layout_index
-{
+    terminates by layout_count - layout_index {
     match layout_index < layout_count {
         false -> LAYOUT_STATUS_VALID,
         true -> {
@@ -199,8 +197,7 @@ public machine validate_native_code_layout_environment(
     layout_count: u64,
     regions: @[NativeCodeRegion]
 ) -> u8
-    requires layout_count <= sorted_layouts.length
-{
+    requires layout_count <= sorted_layouts.length {
     match target_name_byte_length == 0u64 {
         true -> LAYOUT_STATUS_EMPTY_TARGET_NAME,
         false ->
@@ -226,8 +223,7 @@ machine binary_search_layout_loop(
     requires count <= sorted_layouts.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> LayoutLookupResult { found: false, layout_index: 0u64 },
         false -> {
@@ -257,8 +253,7 @@ public machine lookup_native_code_layout(
     layout_count: u64,
     target_machine_id: u32
 ) -> LayoutLookupResult
-    requires layout_count <= sorted_layouts.length
-{
+    requires layout_count <= sorted_layouts.length {
     let missing: LayoutLookupResult = LayoutLookupResult { found: false, layout_index: 0u64 };
     match layout_count == 0u64 {
         true -> missing,
@@ -329,8 +324,7 @@ machine binary_search_u64_loop(
     requires count <= sorted_values.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -360,8 +354,7 @@ machine contains_sorted_u64(
     count: u64,
     target_value: u64
 ) -> bool
-    requires count <= sorted_values.length
-{
+    requires count <= sorted_values.length {
     match count == 0u64 {
         true -> false,
         false -> {
@@ -400,8 +393,7 @@ public machine validate_layout_target_snapshot_request(
     sorted_issued_receivers: @[u64],
     issued_receiver_count: u64
 ) -> u8
-    requires issued_receiver_count <= sorted_issued_receivers.length
-{
+    requires issued_receiver_count <= sorted_issued_receivers.length {
     match is_boundary_call {
         false -> SNAPSHOT_VALIDATION_REQUIRES_BOUNDARY_CALL,
         true ->

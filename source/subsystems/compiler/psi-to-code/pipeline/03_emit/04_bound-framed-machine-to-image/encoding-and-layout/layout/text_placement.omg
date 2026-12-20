@@ -56,8 +56,7 @@ public data TrampolinePair [copy] {
 public machine text_section_alignment(
     arch: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     match arch == |tp|::ARCH_X86_64 {
         true -> X86_64_FUNCTION_ALIGNMENT,
         false ->
@@ -71,8 +70,7 @@ public machine text_section_alignment(
 public machine text_instruction_alignment(
     arch: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     match arch == |tp|::ARCH_X86_64 {
         true -> 1u64,
         false ->
@@ -89,8 +87,7 @@ public machine padded_function_byte_count(
     arch: u8,
     byte_count: u64
 ) -> PaddedByteCountResult
-    reaches none
-{
+    reaches none {
     let tpv_arch: u8 = match arch == |tp|::ARCH_X86_64 {
         true -> |tpv|::ARCH_X86_64,
         false ->
@@ -120,8 +117,7 @@ public machine append_x86_64_nop_padding(
     requires start_offset <= out_bytes.length
     requires padding_count <= out_bytes.length - start_offset
     ensures result == start_offset + padding_count
-    reaches none
-{
+    reaches none {
     _ = |tpv|::write_x86_64_nop_padding(out_bytes, start_offset, padding_count);
     start_offset + padding_count
 }
@@ -131,8 +127,7 @@ public machine classify_relocation_requirements(
     has_fixed_activation: bool,
     has_image_addresses: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match has_image_addresses || has_fixed_activation {
         true -> REQ_OBJECT_SYMBOLS,
         false ->
@@ -153,8 +148,7 @@ public machine place_function_offsets_dense(
     out_offsets: @mutable [u64],
     offset_by_machine: @mutable [u64]
 ) -> PlaceOffsetsResult
-    reaches none
-{
+    reaches none {
     let align: u64 = text_section_alignment(arch);
     let insn_align: u64 = text_instruction_alignment(arch);
     match align == 0u64 || insn_align == 0u64 {
@@ -183,8 +177,7 @@ public machine place_function_offsets_dense(
     ) -> u64
         requires idx <= buf.length
         reaches none
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> idx,
             true -> {
@@ -207,8 +200,7 @@ public machine place_function_offsets_dense(
     ) -> PlaceOffsetsResult
         requires align > 0u64 && insn_align > 0u64 && ids.length == lens.length && out.length >= ids.length && idx <= ids.length
         reaches none
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false -> PlaceOffsetsResult {
                     status: TP_OK,
@@ -274,8 +266,7 @@ public machine place_function_offsets_dense(
         a: u64,
         b: u64
     ) -> |cb|::OptU64
-        reaches none
-    {
+        reaches none {
         match a <= 18446744073709551615u64 - b {
             true -> |cb|::OptU64 { some: true, value: a + b },
             false -> |cb|::OptU64 { some: false, value: 0u64 }
@@ -289,8 +280,7 @@ public machine resolve_trampoline_chain(
     trampolines: @[TrampolinePair],
     start_machine: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     step(trampolines, start_machine, start_machine, 0u64)
 
     machine find_next(
@@ -301,8 +291,7 @@ public machine resolve_trampoline_chain(
         requires idx <= pairs.length
         ensures result <= pairs.length
         reaches none
-        terminates by pairs.length - idx
-    {
+        terminates by pairs.length - idx {
         transition idx < pairs.length {
             false -> pairs.length,
             true ->
@@ -321,8 +310,7 @@ public machine resolve_trampoline_chain(
     ) -> u32
         requires hops <= pairs.length
         reaches none
-        terminates by pairs.length - hops
-    {
+        terminates by pairs.length - hops {
         let found: u64 = find_next(pairs, cur, 0u64);
         transition found < pairs.length {
             false -> cur,
@@ -351,8 +339,7 @@ public machine patch_internal_machine_call(
     fn_sec_off: u64,
     callee_sec_off: u64
 ) -> PatchCallResult
-    reaches none
-{
+    reaches none {
     match arch == |tp|::ARCH_X86_64 && (kind == CALL_KIND_X86_CALL32 || kind == CALL_KIND_X86_JMP32) {
         true -> patch_x64_call(kind, fn_bytes, instr_off, fn_sec_off, callee_sec_off),
         false ->
@@ -369,8 +356,7 @@ public machine patch_internal_machine_call(
         sec_off: u64,
         callee_off: u64
     ) -> PatchCallResult
-        reaches none
-    {
+        reaches none {
         let expected_op: u8 = match k == CALL_KIND_X86_CALL32 {
             true -> 0xe8u8,
             false -> 0xe9u8
@@ -436,8 +422,7 @@ public machine patch_internal_machine_call(
         sec_off: u64,
         callee_off: u64
     ) -> PatchCallResult
-        reaches none
-    {
+        reaches none {
         let op_word: u32 = match k == CALL_KIND_AARCH64_BL26 {
             true -> 0x94000000u32,
             false -> 0x14000000u32
@@ -501,8 +486,7 @@ public machine check_address_fields(
     patch0: u64,
     patch1: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match instr_len <= fn_bytes.length && instr_off <= fn_bytes.length - instr_len {
         false -> TP_ERR_SOURCE_SHAPE,
         true -> {
@@ -558,8 +542,7 @@ public machine validate_unchanged_bytes(
     patch_starts: @[u64],
     patch_ends: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match source.length != candidate.length || patch_starts.length != patch_ends.length {
         true -> TP_ERR_ARTIFACT_MISMATCH,
         false -> walk(source, candidate, patch_starts, patch_ends, 0u64, 0u64)
@@ -573,8 +556,7 @@ public machine validate_unchanged_bytes(
     ) -> bool
         requires a.length == b.length && lo <= hi && hi <= a.length
         reaches none
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             false -> true,
             true ->
@@ -595,8 +577,7 @@ public machine validate_unchanged_bytes(
     ) -> u8
         requires src.length == cand.length && starts.length == ends.length && idx <= starts.length && cursor <= src.length
         reaches none
-        terminates by starts.length - idx
-    {
+        terminates by starts.length - idx {
         transition idx < starts.length {
             false ->
                 match eq_range(src, cand, cursor, src.length) {

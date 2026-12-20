@@ -134,8 +134,7 @@ public machine arguments_match_own_binders(
         offset: u64
     ) -> bool
         requires parameter_start <= 4294967295u64 && argument_start <= 4294967295u64 && count <= 4294967295u64 && offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             true ->
                 match parameter_start + offset < parameter_symbols.length && argument_start + offset < argument_pool.length {
@@ -198,8 +197,7 @@ machine substitute_target_type(
         offset: u64
     ) -> u32
         requires parameter_start <= 4294967295u64 && argument_start <= 4294967295u64 && count <= 4294967295u64 && offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             true ->
                 match parameter_start + offset < parameter_symbols.length && argument_start + offset < argument_pool.length {
@@ -222,8 +220,7 @@ machine find_domain_decl(
 ) -> u64
     requires offset <= declarations.length
     ensures result <= declarations.length
-    terminates by declarations.length - offset
-{
+    terminates by declarations.length - offset {
     transition offset < declarations.length {
         true ->
             match declarations[offset].symbol == symbol {
@@ -296,8 +293,7 @@ machine apply_cleanup_selection(
     )
         requires source <= destination && destination <= arena.length
         requires remaining <= arena.length - destination
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && source < arena.length && destination < arena.length {
             false -> {},
             true -> {
@@ -346,8 +342,7 @@ public machine prepare_pending_domains(
         result: @mutable DomainPrepResult
     )
         requires position <= rows.length
-        terminates by rows.length - position
-    {
+        terminates by rows.length - position {
         transition position < rows.length {
             false -> {},
             true -> {

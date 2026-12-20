@@ -8,16 +8,14 @@ public trait FloatConstantHoistTests {
 public data FloatConstantHoistTestFn = machine() crashes? Trap;
 
 public machine run_float_constant_hoist_test<const Test: FloatConstantHoistTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> ok(),
         _ -> fail()
@@ -27,8 +25,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -86,8 +83,7 @@ machine default_instruction_meta(
 
 public machine test_dead_pure_materializations()
     satisfies FloatConstantHoistTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blocks: [|fch|::CfgBlockSpan; 2] = [
         |fch|::CfgBlockSpan {
             predecessor_start: 0u32,
@@ -164,8 +160,7 @@ public machine test_dead_pure_materializations()
 
 public machine test_natural_loop_collection_preheader_and_barriers()
     satisfies FloatConstantHoistTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fast pre-scan gates.
     require_true(|fch|::should_run_float_constant_hoist(2u64, 4u64, true, true, true));
     require_true(!|fch|::should_run_float_constant_hoist(1u64, 4u64, true, true, true));
@@ -342,8 +337,7 @@ public machine test_natural_loop_collection_preheader_and_barriers()
 
 public machine test_block_param_csr_and_candidate_discovery()
     satisfies FloatConstantHoistTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build block-parameter CSR across 3 blocks.
     mutable registers: [|fch|::RegisterMetadata; 6] = [
         default_register_meta(0u32, 0u32, false, 1u32),
@@ -452,8 +446,7 @@ machine init_70_fp_liveness_data(
     requires
     registers.length == 70u64 && liveness_instructions.length == 140u64 && operands.length == 140u64
     requires pair_index <= 70u64
-    terminates by 70u64 - pair_index
-{
+    terminates by 70u64 - pair_index {
     transition pair_index < 70u64 {
         false -> {},
         true -> {
@@ -492,8 +485,7 @@ machine verify_slots_all_reset(
     slot_index: u64
 ) -> bool
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> true,
         true ->
@@ -506,8 +498,7 @@ machine verify_slots_all_reset(
 
 public machine test_multi_word_bitset_liveness_and_block_params()
     satisfies FloatConstantHoistTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part A: 2-block loop B1 -> B2 -> B1 with machine call in B1 and block-parameter masking in B2.
     let small_blocks: [|fch|::CfgBlockSpan; 3] = [
         |fch|::CfgBlockSpan {
@@ -772,8 +763,7 @@ public machine test_multi_word_bitset_liveness_and_block_params()
 
 public machine test_budget_priority_dedup_rewrites_and_compaction()
     satisfies FloatConstantHoistTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Target FP headroom budgets matching float_constant_hoist.rs lines 691-702.
     require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 2u64) == 4u64);
     require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 5u64) == 2u64);
@@ -897,8 +887,7 @@ machine init_large_cfg_and_doms_loop(
     blocks.length == has_fc.length && idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition idx < blocks.length {
         false -> {},
         true -> {
@@ -927,8 +916,7 @@ machine init_large_registers_loop(
     idx: u64
 )
     requires idx <= regs.length
-    terminates by regs.length - idx
-{
+    terminates by regs.length - idx {
     transition idx < regs.length {
         false -> {},
         true -> {
@@ -949,8 +937,7 @@ machine init_large_chain_loop(
     requires loop_blocks.length == 300u64 &&
     blocks.length == 1100u64 && succ_pool.length == 300u64
     requires block_to_loop.length == 1100u64 && live_blocks.length == 1100u64 && idx <= 300u64
-    terminates by 300u64 - idx
-{
+    terminates by 300u64 - idx {
     transition idx < 300u64 {
         false -> {},
         true -> {
@@ -990,8 +977,7 @@ machine init_block_to_loop_none(
     idx: u64
 )
     requires block_to_loop.length == live_blocks.length && idx <= block_to_loop.length
-    terminates by block_to_loop.length - idx
-{
+    terminates by block_to_loop.length - idx {
     transition idx < block_to_loop.length {
         false -> {},
         true -> {
@@ -1015,8 +1001,7 @@ machine init_seq_u32_loop(
     idx: u64
 )
     requires idx <= values.length && values.length <= 4200u64
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx < values.length {
         false -> {},
         true -> {
@@ -1028,8 +1013,7 @@ machine init_seq_u32_loop(
 
 public machine test_lifted_block_loop_register_and_word_caps()
     satisfies FloatConstantHoistTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. collect_natural_loops and build_block_parameter_csr above 1,024 blocks & 4,096 registers.
     mutable cfg_blocks: [|fch|::CfgBlockSpan; 1100];
     mutable doms: [|fch|::DominatorInterval; 1100];

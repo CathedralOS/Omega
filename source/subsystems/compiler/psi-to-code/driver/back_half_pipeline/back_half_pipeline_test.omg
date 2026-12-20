@@ -28,8 +28,7 @@ public data BackHalfTestWorkspace {
 public data BackHalfTestFn = machine(test_state: @mutable BackHalfTestWorkspace) crashes? Trap;
 
 public machine with_back_half_workspace<const Test: BackHalfTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable test_state: BackHalfTestWorkspace;
     Test(@mutable test_state);
 }
@@ -44,8 +43,7 @@ public trait BackHalfPipelineTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -59,8 +57,7 @@ machine byte_at(
     base_offset: u64,
     relative_offset: u64
 ) -> u8
-    crashes? Trap
-{
+    crashes? Trap {
     match relative_offset <= buffer.length && base_offset <= buffer.length - relative_offset {
         false -> {
             crash Trap;
@@ -193,8 +190,7 @@ public machine test_end_to_end_allocate_and_emit_elf64_pe32_macho(
     test_state: @mutable BackHalfTestWorkspace
 )
     satisfies BackHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_x86_two_domain_problem(@mutable test_state.solver_problem);
     let x86_view_map: [u16; 2] = [|frame_code|::X86_VIEW_RAX, |frame_code|::X86_VIEW_RBX];
     let x86_domain_classes: [u16; 2] = [0u16, 0u16];
@@ -679,8 +675,7 @@ public machine test_end_to_end_negative_twins_fail_closed(
     test_state: @mutable BackHalfTestWorkspace
 )
     satisfies BackHalfPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x86_view_map: [u16; 2] = [|frame_code|::X86_VIEW_RAX, |frame_code|::X86_VIEW_RBX];
     let x86_domain_classes: [u16; 2] = [0u16, 0u16];
     let x86_footprint_masks: [u64; 2] = [1u64, 2u64];

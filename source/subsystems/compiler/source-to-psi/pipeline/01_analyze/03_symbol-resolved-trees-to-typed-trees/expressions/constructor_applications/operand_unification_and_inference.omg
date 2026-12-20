@@ -58,8 +58,7 @@ machine find_parameter_slot(
     slot_index: u64
 ) -> u64
     requires slot_index <= parameter_symbols.length
-    terminates by parameter_symbols.length - slot_index
-{
+    terminates by parameter_symbols.length - slot_index {
     transition slot_index >= parameter_symbols.length {
         true -> parameter_symbols.length,
         false ->
@@ -97,8 +96,7 @@ public machine unify_formal_and_actual_types(
         work_stack: @mutable [UnifyWorkPair],
         stack_depth: u64
     ) -> PushPairsOutcome
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 {
             true -> PushPairsOutcome { ok: true, depth: stack_depth },
             false -> {
@@ -132,8 +130,7 @@ public machine unify_formal_and_actual_types(
         stack_depth: u64,
         remaining_steps: u32
     ) -> u32
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_depth == 0u64 {
             true -> UNIFY_STATUS_OK,
             false -> {

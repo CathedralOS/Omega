@@ -12,8 +12,7 @@ public trait Stage01DestructuringAndLocalDataTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine classify(
     start: u64,
     end: u64
 ) -> u8
-    crashes? Trap
-{
+    crashes? Trap {
     match stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> |dld|::classify_let_statement_head(source, stream, start, end),
         false -> {
@@ -40,8 +38,7 @@ machine classify(
 
 public machine test_let_head_classification()
     satisfies Stage01DestructuringAndLocalDataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The same identifier can be a local name or the mutability modifier.
     let source: @[u8] = "let mutable name: T";
     mutable stream: |cm|::CompactTokenStream;
@@ -105,8 +102,7 @@ public machine test_let_head_classification()
 
 public machine test_qualified_type_and_proof_output_lookahead()
     satisfies Stage01DestructuringAndLocalDataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let qualified: [u8; 9] = [
         |dld|::PUNCT_PIPE,
         |cm|::KIND_IDENTIFIER,
@@ -143,8 +139,7 @@ public machine test_qualified_type_and_proof_output_lookahead()
 
 public machine test_retired_root_receiver()
     satisfies Stage01DestructuringAndLocalDataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let retired_call: |dld|::CallDescriptor = |dld|::CallDescriptor {
         is_call: true,
         target_is_static: false,

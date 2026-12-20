@@ -52,8 +52,7 @@ machine find_projection_loop(
     idx: u64
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match (idx < row_count) && (idx < rows.length) {
         false -> 0u64,
         true -> {
@@ -124,8 +123,7 @@ machine has_existing_conservation(
     requires idx <=
     ensures.length
     terminates by
-    ensures.length - idx
-{
+    ensures.length - idx {
     match (idx < count) && (idx < ensures.length) {
         false -> false,
         true ->
@@ -145,8 +143,7 @@ machine max_obligation_loop(
     requires idx <=
     ensures.length
     terminates by
-    ensures.length - idx
-{
+    ensures.length - idx {
     match (idx < count) && (idx < ensures.length) {
         false -> best,
         true -> {
@@ -171,8 +168,7 @@ machine has_duplicate_guarantee(
     requires idx <=
     ensures.length
     terminates by
-    ensures.length - idx
-{
+    ensures.length - idx {
     match (idx < count) && (idx < ensures.length) {
         false -> false,
         true -> {
@@ -198,8 +194,7 @@ machine qualify_equations_loop(
     idx: u64
 ) -> u64
     requires idx <= equations.length
-    terminates by equations.length - idx
-{
+    terminates by equations.length - idx {
     match (idx < eq_count) && (idx < equations.length) {
         false -> 0u64,
         true -> {
@@ -354,8 +349,7 @@ machine slices_lex_greater_loop(
     requires left_len <= left.length
     requires right_len <= right.length
     requires idx <= left_len
-    terminates by left_len - idx
-{
+    terminates by left_len - idx {
     match (idx >= left_len) || (idx >= right_len) {
         true -> left_len > right_len,
         false ->
@@ -374,8 +368,7 @@ machine hash_part_slice(
 ) -> u64
     requires len <= parts.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> acc,
         false -> {
@@ -394,8 +387,7 @@ public machine canonicalize_content_contract_sides(
     right_len: u64
 ) -> CanonicalSidesResult
     requires left_len <= left_parts.length
-    requires right_len <= right_parts.length
-{
+    requires right_len <= right_parts.length {
     let swapped: bool = slices_lex_greater_loop(left_parts, left_len, right_parts, right_len, 0u64);
     let left_hash: u64 = hash_part_slice(left_parts, left_len, 0u64, left_len);
     let right_hash: u64 = hash_part_slice(right_parts, right_len, 0u64, right_len);
@@ -420,8 +412,7 @@ public machine is_machine_covered_sorted(
     count: u64,
     machine_id: u64
 ) -> bool
-    requires count <= covered.length
-{
+    requires count <= covered.length {
     probe(covered, 0u64, count, machine_id)
 
     machine probe(
@@ -432,8 +423,7 @@ public machine is_machine_covered_sorted(
     ) -> bool
         requires low <= high
         requires high <= covered.length
-        terminates by high - low
-    {
+        terminates by high - low {
         match low >= high {
             true -> false,
             false -> {

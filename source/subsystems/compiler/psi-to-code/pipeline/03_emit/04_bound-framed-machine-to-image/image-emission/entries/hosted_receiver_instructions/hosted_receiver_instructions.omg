@@ -263,8 +263,7 @@ machine validate_residences_loop(
     cursor: u64
 ) -> U64Result
     requires index <= recipes.length
-    terminates by recipes.length - index
-{
+    terminates by recipes.length - index {
     match index >= recipes.length {
         true -> U64Result { ok: true, value: cursor },
         false -> {
@@ -309,8 +308,7 @@ machine place_residences_loop(
 ) -> U64Result
     requires index <= recipes.length
     requires recipes.length <= out_residences.length
-    terminates by recipes.length - index
-{
+    terminates by recipes.length - index {
     match index >= recipes.length {
         true -> U64Result { ok: true, value: cursor },
         false -> {
@@ -379,8 +377,7 @@ machine validate_residences_soa_loop(
     cursor: u64
 ) -> U64Result
     requires alignments.length == contents_lens.length && alignments.length == observation_header_lens.length && index <= alignments.length
-    terminates by alignments.length - index
-{
+    terminates by alignments.length - index {
     match index >= alignments.length {
         true -> U64Result { ok: true, value: cursor },
         false -> {
@@ -434,8 +431,7 @@ machine place_residences_soa_loop(
 ) -> U64Result
     requires alignments.length == contents_lens.length && alignments.length == observation_header_lens.length && index <= alignments.length
     requires alignments.length <= out_originals.length && alignments.length <= out_headers.length
-    terminates by alignments.length - index
-{
+    terminates by alignments.length - index {
     match index >= alignments.length {
         true -> U64Result { ok: true, value: cursor },
         false -> {

@@ -8,8 +8,7 @@ public trait CacheCustodyAndSnapshotAddressTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -91,8 +90,7 @@ machine make_id64(
 
 public machine test_local_snapshot_address_names_and_single_alloc()
     satisfies CacheCustodyAndSnapshotAddressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id: [u8; 64] = make_id64(97u8);
 
     let pub_name: |cc|::SnapshotNameResult = |cc|::snapshot_publication_name(@id, 64u64);
@@ -113,8 +111,7 @@ public machine test_local_snapshot_address_names_and_single_alloc()
 
 public machine test_cache_custody_limits_capacity_and_unix_ancestry()
     satisfies CacheCustodyAndSnapshotAddressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Git custody byte limit: 3 * 10 MiB + 64 MiB = 94 MiB
     assert_true(|cc|::git_cache_custody_byte_limit(10485760u64) == 98566144u64);
     // Clamped at 1024 MiB
@@ -138,8 +135,7 @@ public machine test_cache_custody_limits_capacity_and_unix_ancestry()
 
 public machine test_retain_private_cache_directory_mode_fast_path_and_direct_child()
     satisfies CacheCustodyAndSnapshotAddressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Already mode 0o700 (448) -> skips set_permissions + symlink_metadata + dir_metadata!
     let fast: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 448u64, true, 448u64);
     assert_true(fast.err == |cc|::RETAIN_OK);
@@ -168,8 +164,7 @@ public machine test_retain_private_cache_directory_mode_fast_path_and_direct_chi
 
 public machine test_fail_closed_snapshot_ids_and_special_mode_bits()
     satisfies CacheCustodyAndSnapshotAddressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty custody_id and path-separator / NUL bytes must fail closed with len=0, heap_allocs=0.
     mutable id: [u8; 64] = make_id64(97u8);
     let empty_pub: |cc|::SnapshotNameResult = |cc|::snapshot_publication_name(@id, 0u64);
@@ -197,8 +192,7 @@ public machine test_fail_closed_snapshot_ids_and_special_mode_bits()
 
 public machine test_unbounded_slice_snapshot_names_and_direct_child_80()
     satisfies CacheCustodyAndSnapshotAddressTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72-byte custody ID (> legacy 64-byte cap)
     let id72: @[u8] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-v2-tree";
     assert_true(|cc|::is_direct_cache_child_name_slice(id72));

@@ -8,8 +8,7 @@ public trait MembershipInputsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_formal_binding_and_runtime_index_expansion()
     satisfies MembershipInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formal_vals: [u64; 2] = [10u64, 20u64];
     let formal_places: [u64; 2] = [100u64, 200u64];
     let actual_vals: [u64; 2] = [1u64, 2u64];
@@ -77,8 +74,7 @@ public machine test_formal_binding_and_runtime_index_expansion()
 
 public machine test_input_refinement_entailment()
     satisfies MembershipInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Public signature formals: values [1, 2], places [10, 20].
     // Selected body formals:    values [7, 8], places [70, 80].
     let req_vals: [u64; 2] = [1u64, 2u64];
@@ -152,8 +148,7 @@ public machine test_input_refinement_entailment()
 
 public machine test_membership_inputs_unbounded_slices()
     satisfies MembershipInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Caller-parameterized selected_alternative_span_with_limit + fail-closed expand_selected_alternatives_into
     //    exceeding the default MAX_SELECTED_ALTERNATIVES = 64 cap (80 elements).
     let formal_places: [u64; 2] = [100u64, 200u64];
@@ -278,8 +273,7 @@ public machine test_membership_inputs_unbounded_slices()
     )
         requires edges.length >= 80u64
         requires idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {

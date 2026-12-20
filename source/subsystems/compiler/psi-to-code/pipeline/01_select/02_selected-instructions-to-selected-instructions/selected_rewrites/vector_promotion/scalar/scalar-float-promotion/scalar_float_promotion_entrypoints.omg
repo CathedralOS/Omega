@@ -37,8 +37,7 @@ public machine scalar_float_promotion_build_float_param_csr_offsets(
     offsets_out: @mutable [u64]
 )
     requires block_count <= 4096u64 && block_count + 1u64 <= offsets_out.length
-    requires planned_count <= planned_params.length
-{
+    requires planned_count <= planned_params.length {
     |bp|::build_float_param_csr_offsets(block_count, planned_params, planned_count, offsets_out);
 }
 
@@ -62,8 +61,7 @@ public machine scalar_float_promotion_collect_non_escaping_frame_addrs_with_scra
     edge_dsts: @mutable [u64],
     edge_deltas: @mutable [u32]
 )
-    requires inst_count <= insts.length && out_addrs.length <= multi_def.length
-{
+    requires inst_count <= insts.length && out_addrs.length <= multi_def.length {
     |sfp|::collect_non_escaping_frame_addrs_with_scratch(
         insts,
         inst_count,

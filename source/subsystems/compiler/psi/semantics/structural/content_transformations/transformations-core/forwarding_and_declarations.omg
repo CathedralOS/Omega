@@ -122,8 +122,7 @@ machine membership_ensures_contains_loop(
 ) -> bool
     requires len <= facts.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -147,8 +146,7 @@ public machine boundary_has_result_domain(
     domain: u64,
     canonical_hash: u64
 ) -> bool
-    requires facts_len <= facts.length
-{
+    requires facts_len <= facts.length {
     transition (!has_structural_result) {
         true -> false,
         false -> {

@@ -91,8 +91,7 @@ machine scan_unreceived_carrier(
     selected_carrier: u32
 ) -> UnreceivedCarrierResult
     requires cursor <= candidates.length
-    terminates by candidates.length - cursor
-{
+    terminates by candidates.length - cursor {
     transition cursor == candidates.length {
         true -> {
             transition has_selected {
@@ -149,8 +148,7 @@ machine scan_excluded_by_operand(
 ) -> bool
     requires formal_start <= formals.length
     requires cursor <= arguments.length
-    terminates by arguments.length - cursor
-{
+    terminates by arguments.length - cursor {
     transition cursor == arguments.length {
         true -> false,
         false -> {
@@ -193,8 +191,7 @@ machine scan_candidate_compatibility(
 ) -> CompatibilityCheck
     requires formal_start <= formals.length
     requires cursor <= arguments.length
-    terminates by arguments.length - cursor
-{
+    terminates by arguments.length - cursor {
     transition cursor == arguments.length {
         true -> CompatibilityCheck { compatible: true, used_anonymous: used_anonymous },
         false -> {
@@ -252,8 +249,7 @@ machine scan_overload_headers(
     landed_anonymous: bool
 ) -> OverloadSelectionResult
     requires cursor <= candidates.length
-    terminates by candidates.length - cursor
-{
+    terminates by candidates.length - cursor {
     transition cursor == candidates.length {
         true -> {
             transition has_generic_req {
@@ -589,8 +585,7 @@ machine scan_bucket_identity(
 ) -> bool
     requires cursor <= end
     requires end <= entries.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor == end {
         true -> false,
         false -> {
@@ -614,8 +609,7 @@ machine scan_duplicate_overloads(
 ) -> DuplicateOverloadResult
     requires bucket_start <= cursor
     requires cursor <= entries.length
-    terminates by entries.length - cursor
-{
+    terminates by entries.length - cursor {
     transition cursor == entries.length {
         true -> DuplicateOverloadResult {
                 found: found,
@@ -656,8 +650,7 @@ machine scan_slice_u32(
 ) -> bool
     requires cursor <= count
     requires count <= values.length
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> false,
         false -> {
@@ -680,8 +673,7 @@ machine expand_trait_edges(
     requires visited_count <= visited_out.length
     ensures result <= visited_out.length
     ensures result >= visited_count
-    terminates by edges.length - edge_cursor
-{
+    terminates by edges.length - edge_cursor {
     transition edge_cursor == edges.length {
         true -> visited_count,
         false -> {
@@ -713,8 +705,7 @@ machine bfs_visible_traits(
 ) -> u64
     requires read_cursor <= visited_count
     requires visited_count <= visited_out.length
-    terminates by visited_out.length - read_cursor
-{
+    terminates by visited_out.length - read_cursor {
     transition read_cursor == visited_count {
         true -> visited_count,
         false -> {

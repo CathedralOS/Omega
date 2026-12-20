@@ -14,25 +14,24 @@ public trait PsiSemanticsDescriptorTerminalFlowTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_borrowed_block_rows()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_pairs: [|flow_core|::BlockIndexPair; 0] = [];
     mutable blocks: [u64; 9] = [20u64, 21u64, 22u64, 23u64, 24u64, 25u64, 26u64, 27u64, 28u64];
     let dense: u32 = |flow_core|::classify_block_lookup_mode(@blocks[..]);
@@ -54,8 +53,7 @@ public machine test_borrowed_block_rows()
 
 public machine test_block_lookup_modes_duplicates_and_privacy_flags()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // RowPurpose derivation.
     let write_purpose: |flow_core|::PurposeConfig = |flow_core|::derive_row_purpose(|flow_core|::PURPOSE_WRITE_FRAME, 9u32);
     require_true(write_purpose.effective_slot_kind == |flow_core|::SLOT_KIND_BORROWED_STORAGE && !write_purpose.tracks_scalar_premises);
@@ -147,8 +145,7 @@ public machine test_block_lookup_modes_duplicates_and_privacy_flags()
 
 public machine test_captured_storage_source_and_native_address_borrows()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Plain static path -> StorageAddress with no projection.
     let static_path: [u32; 2] = [|borrows|::SEGMENT_FIELD, |borrows|::SEGMENT_FIXED_INDEX];
     let plain_facts: |borrows|::PrefixShapeFacts = |borrows|::PrefixShapeFacts {
@@ -263,8 +260,7 @@ public machine test_captured_storage_source_and_native_address_borrows()
 
 public machine test_storage_and_writes_consumption_escape_and_invalidations()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Call carrier consumption: owned+owned consumes affine, linear, and
     // reference-containing unrestricted carriers; skips plain unrestricted copies and borrows.
     let specs: [|storage_writes|::CallArgumentConsumeSpec; 5] = [
@@ -415,8 +411,7 @@ public machine test_storage_and_writes_consumption_escape_and_invalidations()
 
 public machine test_terminators_process_exit_arrivals_returns_and_handbacks()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Canonical scalar ProcessExit requires zero structural args/params, no attachment,
     // matching scalar arity, and non-address integer types matching each actual operand.
     let valid_exit_operands: [|term_flow|::ScalarExitOperandSpec; 1] = [|term_flow|::ScalarExitOperandSpec { declared_is_non_address_integer: true, declared_type_id: 7u32, actual_has_unique_type: true, actual_type_id: 7u32 }];
@@ -489,8 +484,7 @@ public machine test_terminators_process_exit_arrivals_returns_and_handbacks()
 
 public machine test_calls_selection_realizations_restorations_and_opaque_occupancy()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Boundary selection resolution: none, unique, and ambiguous.
     let selections: [|call_flow|::BoundarySelectionRow; 3] = [
         |call_flow|::BoundarySelectionRow { boundary_id: 1u32, callee_machine_id: 10u32 },
@@ -609,8 +603,7 @@ public machine test_calls_selection_realizations_restorations_and_opaque_occupan
 
 public machine test_operations_authority_reference_capture_and_array_shapes()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Borrow/view formations do not copy parent authority derivations; general/copy operations do.
     require_true(|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_GENERAL));
     require_true(|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_RECORD));
@@ -754,8 +747,7 @@ public machine test_operations_authority_reference_capture_and_array_shapes()
 
 public machine test_shifted_dense_block_lookup_and_provider_slot_coverage()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Contiguous shifted block IDs (100..=108) classify as LOOKUP_MODE_DENSE and resolve in O(1).
     let shifted_dense_ids: [u64; 9] = [
         100u64,
@@ -792,8 +784,7 @@ public machine test_shifted_dense_block_lookup_and_provider_slot_coverage()
 
 public machine test_wired_terminal_flow_entrypoints()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bids: [u64; 2] = [0u64, 1u64];
     require_true(|tfe|::tf_classify_block_lookup_mode(@bids[..]) <= 2u32);
     let empty_sel: [|call_flow|::BoundarySelectionRow; 0] = [];

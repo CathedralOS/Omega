@@ -79,8 +79,7 @@ machine has_prior_binder_loop(
     target_symbol: u64
 ) -> bool
     requires cursor <= limit && limit <= entries.length
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor < limit {
         true ->
             match entries[cursor].parameter_symbol == target_symbol {
@@ -99,8 +98,7 @@ machine validate_substitutions_loop(
     type_count: u64
 ) -> SubstitutionCheckResult
     requires base_offset <= cursor && cursor <= limit && limit <= entries.length && type_count <= cursor
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor < limit {
         true -> {
             let entry: CallingSubstitutionEntry = entries[cursor];
@@ -154,8 +152,7 @@ machine find_first_context_projection_loop(
     cursor: u64
 ) -> u64
     requires cursor <= projections.length
-    terminates by projections.length - cursor
-{
+    terminates by projections.length - cursor {
     transition cursor < projections.length {
         true ->
             match projections[cursor].in_selected_context {
@@ -179,8 +176,7 @@ machine check_projections_loop(
     checked_count: u64
 ) -> CallingSignatureStorageResult
     requires cursor <= projections.length && checked_count <= cursor
-    terminates by projections.length - cursor
-{
+    terminates by projections.length - cursor {
     transition cursor < projections.length {
         true -> {
             let current: CallingProjectionInput = projections[cursor];
@@ -487,8 +483,7 @@ machine scan_capture_bindings_loop(
     matched_expression_index: u64
 ) -> CaptureResolveResult
     requires cursor <= subjects.length
-    terminates by subjects.length - cursor
-{
+    terminates by subjects.length - cursor {
     transition cursor < subjects.length {
         true -> {
             let binding: CaptureBinding = subjects[cursor];
@@ -569,8 +564,7 @@ machine walk_storage_path_loop(
     step_limit: u64
 ) -> StoragePathWalkResult
     requires visited_projections <= step_count && step_count <= step_limit
-    terminates by step_limit - step_count
-{
+    terminates by step_limit - step_count {
     match current_index >= nodes.length {
         true ->
             StoragePathWalkResult {
@@ -734,8 +728,7 @@ machine find_remap_loop(
 ) -> u64
     requires count <= remap.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> target,
         false ->
@@ -753,8 +746,7 @@ public machine remap_scalar_value_leaf(
     remap: @[ValueRemapPair],
     remap_count: u64
 ) -> u64
-    requires remap_count <= remap.length
-{
+    requires remap_count <= remap.length {
     match remap_count == 0u64 {
         true -> value_id,
         false -> find_remap_loop(remap, remap_count, value_id, 0u64)
@@ -768,8 +760,7 @@ machine memberships_sorted_loop(
 ) -> bool
     requires count <= items.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> true,
         false ->
@@ -791,8 +782,7 @@ machine sift_down_memberships(
 )
     requires heap_length <= items.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -829,8 +819,7 @@ machine build_memberships_heap(
 )
     requires heap_length <= items.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -846,8 +835,7 @@ machine extract_memberships_heap(
     heap_length: u64
 )
     requires heap_length <= items.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -865,8 +853,7 @@ machine sort_memberships_heapsort(
     items: @mutable [u64],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count <= 1u64 {
         true -> {},
         false -> {
@@ -887,8 +874,7 @@ machine dedup_memberships_loop(
     requires write_pos <= count
     requires write_pos > 0u64
     ensures result <= count
-    terminates by count - read_pos
-{
+    terminates by count - read_pos {
     match read_pos == count {
         true -> write_pos,
         false -> {
@@ -916,8 +902,7 @@ public machine dedup_sorted_memberships(
     count: u64
 ) -> u64
     requires count <= items.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -958,8 +943,7 @@ public data PrimitiveCarrierLookup [copy] {
 machine primitive_scalar_hash_slot(
     scalar_key: u64
 ) -> u64
-    ensures result < PRIMITIVE_CARRIER_SLOT_COUNT
-{
+    ensures result < PRIMITIVE_CARRIER_SLOT_COUNT {
     let low_half: u64 = scalar_key & 4294967295u64;
     let high_half: u64 = (scalar_key >> 32u64) & 4294967295u64;
     let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
@@ -979,8 +963,7 @@ machine carrier_linear_find(
 ) -> u64
     requires entry_index <= PRIMITIVE_CARRIER_MAX_ENTRIES
     ensures result <= PRIMITIVE_CARRIER_MAX_ENTRIES
-    terminates by PRIMITIVE_CARRIER_MAX_ENTRIES - entry_index
-{
+    terminates by PRIMITIVE_CARRIER_MAX_ENTRIES - entry_index {
     match entry_index < table.entry_count && entry_index < PRIMITIVE_CARRIER_MAX_ENTRIES {
         false -> PRIMITIVE_CARRIER_MAX_ENTRIES,
         true ->
@@ -1000,8 +983,7 @@ machine carrier_probe_find(
     requires slot_position < PRIMITIVE_CARRIER_SLOT_COUNT
     requires probe_step <= PRIMITIVE_CARRIER_SLOT_COUNT
     ensures result <= PRIMITIVE_CARRIER_MAX_ENTRIES
-    terminates by PRIMITIVE_CARRIER_SLOT_COUNT - probe_step
-{
+    terminates by PRIMITIVE_CARRIER_SLOT_COUNT - probe_step {
     match probe_step < PRIMITIVE_CARRIER_SLOT_COUNT {
         false -> PRIMITIVE_CARRIER_MAX_ENTRIES,
         true -> {
@@ -1024,8 +1006,7 @@ machine carrier_find_entry(
     table: @PrimitiveCarrierTable,
     scalar_key: u64
 ) -> u64
-    ensures result <= PRIMITIVE_CARRIER_MAX_ENTRIES
-{
+    ensures result <= PRIMITIVE_CARRIER_MAX_ENTRIES {
     match table.use_slots {
         false -> carrier_linear_find(table, scalar_key, 0u64),
         true -> carrier_probe_find(table, scalar_key, primitive_scalar_hash_slot(scalar_key), 0u64)
@@ -1041,8 +1022,7 @@ machine carrier_place_slot(
     requires entry_index < PRIMITIVE_CARRIER_MAX_ENTRIES
     requires slot_position < PRIMITIVE_CARRIER_SLOT_COUNT
     requires probe_step <= PRIMITIVE_CARRIER_SLOT_COUNT
-    terminates by PRIMITIVE_CARRIER_SLOT_COUNT - probe_step
-{
+    terminates by PRIMITIVE_CARRIER_SLOT_COUNT - probe_step {
     transition probe_step < PRIMITIVE_CARRIER_SLOT_COUNT {
         false -> {},
         true -> {
@@ -1062,8 +1042,7 @@ machine carrier_rebuild_slots(
     entry_index: u64
 )
     requires entry_index <= PRIMITIVE_CARRIER_MAX_ENTRIES
-    terminates by PRIMITIVE_CARRIER_MAX_ENTRIES - entry_index
-{
+    terminates by PRIMITIVE_CARRIER_MAX_ENTRIES - entry_index {
     transition entry_index < table.entry_count && entry_index < PRIMITIVE_CARRIER_MAX_ENTRIES {
         false -> {},
         true -> {
@@ -1156,8 +1135,7 @@ machine carrier_slice_target_slots(
     needed_entries: u64,
     max_slots: u64
 ) -> u64
-    ensures result <= max_slots
-{
+    ensures result <= max_slots {
     match max_slots < 32u64 || needed_entries > max_slots / 2u64 {
         true -> 0u64,
         false -> grow(32u64, needed_entries, max_slots)
@@ -1170,8 +1148,7 @@ machine carrier_slice_target_slots(
     ) -> u64
         requires cap > 0u64 && cap <= limit
         ensures result <= limit
-        terminates by limit - cap
-    {
+        terminates by limit - cap {
         transition cap / 2u64 >= needed {
             true -> cap,
             false -> {
@@ -1196,8 +1173,7 @@ machine primitive_scalar_hash_slot_mask(
     active_slots: u64
 ) -> u64
     requires active_slots > 0u64
-    ensures result < active_slots
-{
+    ensures result < active_slots {
     let low_half: u64 = scalar_key & 4294967295u64;
     let high_half: u64 = (scalar_key >> 32u64) & 4294967295u64;
     let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
@@ -1215,8 +1191,7 @@ machine carrier_zero_u32_slots(
     idx: u64
 )
     requires count <= slots.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -1234,8 +1209,7 @@ machine carrier_slice_linear_find(
 ) -> u64
     requires entry_count <= entries.length && idx <= entry_count
     ensures result <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         false -> entry_count,
         true ->
@@ -1258,8 +1232,7 @@ machine carrier_slice_probe_find(
     requires entry_count <= entries.length && active_slots > 0u64 && active_slots <= slots.length
     requires slot_pos < active_slots && step <= active_slots
     ensures result <= entry_count
-    terminates by active_slots - step
-{
+    terminates by active_slots - step {
     transition step < active_slots {
         false -> entry_count,
         true -> {
@@ -1291,8 +1264,7 @@ machine carrier_slice_find_entry(
     scalar_key: u64
 ) -> u64
     requires state.entry_count <= entries.length
-    ensures result <= state.entry_count
-{
+    ensures result <= state.entry_count {
     match state.use_slots && state.active_slots > 0u64 && state.active_slots <= slots.length && carrier_slice_is_pow2_ge_32(state.active_slots) {
         false -> carrier_slice_linear_find(entries, state.entry_count, scalar_key, 0u64),
         true ->
@@ -1317,8 +1289,7 @@ machine carrier_slice_place_slot(
 ) -> bool
     requires entry_index < 4294967295u64 && active_slots > 0u64 && active_slots <= slots.length
     requires slot_pos < active_slots && step <= active_slots
-    terminates by active_slots - step
-{
+    terminates by active_slots - step {
     transition step < active_slots {
         false -> false,
         true ->
@@ -1348,8 +1319,7 @@ machine carrier_slice_rebuild_slots(
     requires entry_count <= entries.length && entry_count < 4294967295u64
     requires active_slots > 0u64 && active_slots <= slots.length
     requires idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         false -> true,
         true -> {

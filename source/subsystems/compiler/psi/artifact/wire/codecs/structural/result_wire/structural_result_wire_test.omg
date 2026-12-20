@@ -8,8 +8,7 @@ public trait StructuralResultWireTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_projected_operation_result()
     satisfies StructuralResultWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust floor, machine 2, operation 2. Its affine result projects domain 1
     // through case 60 and two fields with identity index 174.
     let bytes: @[u8] = "\x04\0\0\0\0\0\0\0\x2c\0\0\0\0\0\0\0\x02\0\0\0\0\x01\0\0\0\x03\0\0\0\x07\x3c\0\0\0\0\0\0\0\x01\xae\0\0\0\x01\xae\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
@@ -35,8 +33,7 @@ public machine test_projected_operation_result()
 
 public machine test_all_result_lists()
     satisfies StructuralResultWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sentinels surround an operation result with one entry in each list.
     // Project across AllElements, add an input domain at the root, establish
     // a domain at route u32::MAX, then bind a claim at a referent.
@@ -102,8 +99,7 @@ public machine test_all_result_lists()
         input: @[u8],
         expected: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let row: |srw|::DecodeOperationResult = |srw|::decode_operation_result(input, 1);
         assert_true(row.code == expected && row.offset == 1 && row.prefix.slot_id == 0);
         assert_true(row.qualifications.end == 0 && row.projected_qualifications.end == 0 && row.additional_input_qualifications.end == 0 && row.qualification_establishments.end == 0
@@ -115,8 +111,7 @@ public machine test_all_result_lists()
         length: u64
     ) -> bool
         requires length <= input.length
-        terminates by length
-    {
+        terminates by length {
         match length == 0 {
             true -> true,
             false -> {
@@ -132,8 +127,7 @@ public machine test_all_result_lists()
 
 public machine test_route_index_establishment_and_prefixes()
     satisfies StructuralResultWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 96];
 
     // RouteIndex u32 round-trip and > u32::MAX rejection.
@@ -164,8 +158,7 @@ public machine test_route_index_establishment_and_prefixes()
 
 public machine test_qualification_change_and_reference_source_rules()
     satisfies StructuralResultWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
 
     // QualificationChangeHeader with 1 establishment fits cleanly in 40 + 16 = 56 bytes.

@@ -251,8 +251,7 @@ machine validate_zero_init_fields_loop(
 ) -> PushZeroFieldsResult
     requires start <= fields.length && len <= fields.length - start && off <= len && stack_len <= stack_ty.length && stack_ty.length == stack_exit.length
     ensures result.stack_len <= stack_ty.length
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> PushZeroFieldsResult { ok: true, stack_len: stack_len },
         false -> {
@@ -280,8 +279,7 @@ machine check_zero_init_fields_scalars_loop(
     off: u64
 ) -> u64
     requires start <= fields.length && len <= fields.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> ERR_OK,
         false -> {
@@ -312,8 +310,7 @@ machine zero_init_dfs_loop(
     rem_fuel: u64
 ) -> u64
     requires stack_len <= stack_ty.length && stack_ty.length == stack_exit.length
-    terminates by rem_fuel
-{
+    terminates by rem_fuel {
     match stack_len == 0u64 {
         true -> ERR_OK,
         false ->
@@ -506,8 +503,7 @@ public machine validate_zero_initializable_type(
     verified: @mutable [bool],
     fuel: u64
 ) -> u64
-    requires stack_ty.length > 0u64 && stack_ty.length == stack_exit.length
-{
+    requires stack_ty.length > 0u64 && stack_ty.length == stack_exit.length {
     match fuel == 0u64 {
         true -> ERR_ZERO_CYCLE,
         false -> {
@@ -529,8 +525,7 @@ machine check_bucket_guards_order_loop(
     off: u64
 ) -> bool
     requires start <= guards.length && len <= guards.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> true,
         false -> {
@@ -559,8 +554,7 @@ machine check_routes_well_formed_loop(
     idx: u64
 ) -> bool
     requires idx <= buckets.length
-    terminates by buckets.length - idx
-{
+    terminates by buckets.length - idx {
     match idx == buckets.length {
         true -> true,
         false -> {
@@ -585,8 +579,7 @@ machine check_bucket_guards_formed_loop(
     off: u64
 ) -> bool
     requires start <= guards.length && len <= guards.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> true,
         false -> {
@@ -605,8 +598,7 @@ machine check_all_guards_formed_loop(
     idx: u64
 ) -> bool
     requires idx <= buckets.length
-    terminates by buckets.length - idx
-{
+    terminates by buckets.length - idx {
     match idx == buckets.length {
         true -> true,
         false -> {
@@ -631,8 +623,7 @@ machine eval_bucket_guards_loop(
     off: u64
 ) -> u64
     requires start <= guards.length && len <= guards.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> ERR_OK,
         false -> {
@@ -659,8 +650,7 @@ machine eval_all_buckets_loop(
     idx: u64
 ) -> u64
     requires idx <= buckets.length
-    terminates by buckets.length - idx
-{
+    terminates by buckets.length - idx {
     match idx == buckets.length {
         true -> ERR_OK,
         false -> {

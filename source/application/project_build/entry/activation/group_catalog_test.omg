@@ -13,8 +13,7 @@ machine check(
     ok: bool
 )
     ensures ok
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine check(
 
 public machine test_selectors_use_requirement_names_and_interleaved_execution_tags()
     satisfies GroupCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable events: |returned|::Executed;
     events.count = 3;
     events.rows[0].request.subject.name = |symbols|::intern_name(@mutable events.names, "|suite|::Tests::alpha");
@@ -62,8 +60,7 @@ public machine test_selectors_use_requirement_names_and_interleaved_execution_ta
 
 public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_live_result()
     satisfies GroupCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable events: |returned|::Executed;
     mutable table: |catalog|::Catalog;
     check(|catalog|::prepare(@events, "x", @mutable table));
@@ -91,8 +88,7 @@ public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_li
 
 public machine test_selection_preserves_ordinals_and_validates_before_writing()
     satisfies GroupCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let text: @[u8] = "A::runB::runfastslowmissing";
     let groups: [|selection|::Group; 2] = [
         |selection|::Group {

@@ -510,8 +510,7 @@ machine write_path_qualifications(
         idx: u64
     ) -> u8
         requires idx <= items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length {
             false -> |codec|::CODEC_OK,
             true -> {
@@ -548,8 +547,7 @@ machine write_qualification_establishments(
         idx: u64
     ) -> u8
         requires idx <= items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length {
             false -> |codec|::CODEC_OK,
             true -> {
@@ -586,8 +584,7 @@ machine write_claim_bindings(
         idx: u64
     ) -> u8
         requires idx <= items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length {
             false -> |codec|::CODEC_OK,
             true -> {

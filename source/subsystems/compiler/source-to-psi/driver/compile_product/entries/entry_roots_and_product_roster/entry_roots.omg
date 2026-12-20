@@ -115,22 +115,19 @@ public data SpecializedEntriesOutcome [copy] {
 
 public machine empty_entry_symbol(
 ) -> EntrySymbolKey
-    reaches none
-{
+    reaches none {
     EntrySymbolKey { arena_index: 0u64, generation: 0u64 }
 }
 
 public machine empty_entry_root_binding(
 ) -> EntryRootBinding
-    reaches none
-{
+    reaches none {
     EntryRootBinding { slot_id: 0u64, implementation_symbol: empty_entry_symbol() }
 }
 
 public machine empty_applied_check(
 ) -> AppliedCheckRecord
-    reaches none
-{
+    reaches none {
     AppliedCheckRecord {
         test_binding: empty_entry_root_binding(),
         application_id: 0u64,
@@ -142,8 +139,7 @@ public machine entry_symbol_equals(
     left: EntrySymbolKey,
     right: EntrySymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -153,8 +149,7 @@ public machine direct_roots_into(
     cohort_slots: @[CohortSlotRecord],
     out_bindings: @mutable [EntryRootBinding]
 ) -> DirectRootsOutcome
-    reaches none
-{
+    reaches none {
     match mode == ROOTS_MODE_DIRECT {
         true ->
             match direct_bindings.length > out_bindings.length {
@@ -186,8 +181,7 @@ public machine direct_roots_into(
         reaches none
         requires src.length <= dst.length
         requires binding_index <= src.length
-        terminates by src.length - binding_index
-    {
+        terminates by src.length - binding_index {
         match binding_index == src.length {
             true -> {},
             false -> {
@@ -202,8 +196,7 @@ public machine direct_roots(
     roots: ProductRootsRecord
 ) -> DirectRootsResult
     reaches none
-    requires roots.direct_count <= MAX_ROOT_SLOTS && roots.cohort_count <= MAX_ROOT_SLOTS
-{
+    requires roots.direct_count <= MAX_ROOT_SLOTS && roots.cohort_count <= MAX_ROOT_SLOTS {
     mutable out_bindings: [EntryRootBinding; 8];
     let outcome: DirectRootsOutcome = direct_roots_into(
         roots.mode,
@@ -221,8 +214,7 @@ machine adapter_seen_in_slice(
 ) -> bool
     reaches none
     requires remaining <= adapters.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         false -> {
@@ -244,8 +236,7 @@ public machine layout_origins_with_scratch(
     seen_adapters: @mutable [EntrySymbolKey],
     out_origins: @mutable [EntryRootBinding]
 ) -> LayoutOriginsOutcome
-    reaches none
-{
+    reaches none {
     match mode == ROOTS_MODE_DIRECT {
         true ->
             match direct_bindings.length > out_origins.length {
@@ -285,8 +276,7 @@ public machine layout_origins_with_scratch(
         reaches none
         requires src.length <= dst.length
         requires binding_index <= src.length
-        terminates by src.length - binding_index
-    {
+        terminates by src.length - binding_index {
         match binding_index == src.length {
             true -> {},
             false -> {
@@ -308,8 +298,7 @@ public machine layout_origins_with_scratch(
         requires slot_index <= slots.length
         requires seen_count <= seen.length
         requires origin_count <= origins.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         match slot_index == slots.length {
             true -> LayoutOriginsOutcome { status: ENTRY_ROOTS_OK, count: origin_count },
             false -> {
@@ -384,8 +373,7 @@ public machine layout_origins(
     output: @mutable LayoutOriginsResult
 ) -> u8
     reaches none
-    requires roots.direct_count <= MAX_ROOT_SLOTS && roots.cohort_count <= MAX_ROOT_SLOTS
-{
+    requires roots.direct_count <= MAX_ROOT_SLOTS && roots.cohort_count <= MAX_ROOT_SLOTS {
     mutable seen_adapters: [EntrySymbolKey; 8];
     let outcome: LayoutOriginsOutcome = layout_origins_with_scratch(
         roots.mode,
@@ -409,8 +397,7 @@ public machine specialized_entries_into(
     out_applied_checks: @mutable [AppliedCheckRecord],
     out_cohort_entries: @mutable [EntrySymbolKey]
 ) -> SpecializedEntriesOutcome
-    reaches none
-{
+    reaches none {
     match mode == ROOTS_MODE_DIRECT {
         true ->
             SpecializedEntriesOutcome {
@@ -481,8 +468,7 @@ public machine specialized_entries_into(
         requires slot_index <= slots.length
         requires applied_check_count <= applied_checks.length
         requires cohort_entry_count <= cohort_entries.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         match slot_index == slots.length {
             true ->
                 SpecializedEntriesOutcome {
@@ -584,8 +570,7 @@ public machine specialized_entries(
     output: @mutable SpecializedEntriesResult
 ) -> u8
     reaches none
-    requires roots.cohort_count <= MAX_ROOT_SLOTS
-{
+    requires roots.cohort_count <= MAX_ROOT_SLOTS {
     let outcome: SpecializedEntriesOutcome = specialized_entries_into(
         roots.mode,
         roots.applied_test,
@@ -607,8 +592,7 @@ public machine verify_test_invocation_at_entry(
     selected_machine_present: bool,
     invocation_verdict: u8
 ) -> TestInvocationOutcome
-    reaches none
-{
+    reaches none {
     match application_in_source {
         false -> TestInvocationOutcome { status: INVOCATION_STATUS_SOURCE_LOST },
         true ->

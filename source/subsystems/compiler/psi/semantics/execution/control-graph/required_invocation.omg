@@ -38,8 +38,7 @@ public machine eval_body_before_invocation_u32(
     block_pending: @mutable [u32]
 ) -> |cg|::BeforeInvocation
     requires machine_count <= summaries.length
-    requires machine_count <= 1000000u64
-{
+    requires machine_count <= 1000000u64 {
     let b_start: u64 = body.block_start as u64;
     let b_end: u64 = body.block_end as u64;
     transition body.has_body && b_start <= b_end && b_end <= blocks.length && b_end <= 1000000000u64 {
@@ -85,8 +84,7 @@ public machine eval_body_before_invocation_u32(
         idx: u64
     )
         requires limit <= flags.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -106,8 +104,7 @@ public machine eval_body_before_invocation_u32(
     ) -> CallCheckOutcome
         requires cursor <= end_cursor && end_cursor <= calls.length
         requires machine_count <= summaries.length
-        terminates by end_cursor - cursor
-    {
+        terminates by end_cursor - cursor {
         transition cursor < end_cursor {
             false -> CallCheckOutcome { enters: enters, all_return: true },
             true -> {
@@ -140,8 +137,7 @@ public machine eval_body_before_invocation_u32(
         requires b_count <= visited.length && b_count <= block_pending.length
         requires stack_len <= b_count
         ensures result <= b_count
-        terminates by end_cursor - cursor
-    {
+        terminates by end_cursor - cursor {
         transition cursor < end_cursor {
             false -> stack_len,
             true -> {
@@ -180,8 +176,7 @@ public machine eval_body_before_invocation_u32(
         requires machine_count <= summaries.length
         requires b_count <= visited.length && b_count <= block_pending.length
         requires stack_len <= b_count
-        terminates by steps
-    {
+        terminates by steps {
         transition stack_len == 0u64 || steps == 0u64 {
             true -> |cg|::BeforeInvocation { enters: enters, returns: returns },
             false -> {
@@ -294,8 +289,7 @@ public machine summarize_direct_paths_u32(
     requires calls.length <= 1000000u64
     requires machine_count <= summaries.length
     requires machine_count <= queued.length
-    requires machine_count <= machine_pending.length
-{
+    requires machine_count <= machine_pending.length {
     match root_machine < machine_count {
         false -> |cg|::BeforeInvocation { enters: false, returns: false },
         true -> {
@@ -350,8 +344,7 @@ public machine summarize_direct_paths_u32(
         requires machine_count <= summaries.length
         requires machine_count <= queued.length
         requires idx <= machine_count
-        terminates by machine_count - idx
-    {
+        terminates by machine_count - idx {
         transition idx < machine_count {
             false -> {},
             true -> {
@@ -392,8 +385,7 @@ public machine summarize_direct_paths_u32(
         requires calls.length <= caller_nodes_next.length
         requires node_count <= calls.length
         ensures result <= calls.length
-        terminates by end_cursor - cursor
-    {
+        terminates by end_cursor - cursor {
         transition cursor < end_cursor {
             false -> node_count,
             true -> {
@@ -481,8 +473,7 @@ public machine summarize_direct_paths_u32(
         requires calls.length <= caller_nodes_next.length
         requires node_count <= calls.length
         ensures result <= calls.length
-        terminates by end_cursor - cursor
-    {
+        terminates by end_cursor - cursor {
         transition cursor < end_cursor {
             false -> node_count,
             true -> {
@@ -530,8 +521,7 @@ public machine summarize_direct_paths_u32(
         requires m_idx <= machine_count
         requires node_count <= calls.length
         ensures result <= calls.length
-        terminates by machine_count - m_idx
-    {
+        terminates by machine_count - m_idx {
         transition m_idx < machine_count {
             false -> node_count,
             true -> {
@@ -575,8 +565,7 @@ public machine summarize_direct_paths_u32(
         requires idx <= machine_count
         requires p_len <= idx
         ensures result <= machine_count
-        terminates by machine_count - idx
-    {
+        terminates by machine_count - idx {
         transition idx < machine_count {
             false -> p_len,
             true -> {
@@ -610,8 +599,7 @@ public machine summarize_direct_paths_u32(
         requires machine_count <= machine_pending.length
         requires p_len <= machine_count
         ensures result <= machine_count
-        terminates by steps
-    {
+        terminates by steps {
         transition node == NO_INDEX || steps == 0u64 {
             true -> p_len,
             false -> {
@@ -673,8 +661,7 @@ public machine summarize_direct_paths_u32(
         requires machine_count <= queued.length
         requires machine_count <= machine_pending.length
         requires p_len <= machine_count
-        terminates by steps
-    {
+        terminates by steps {
         transition p_len == 0u64 || steps == 0u64 {
             true -> {},
             false -> {
@@ -782,8 +769,7 @@ public machine invocation_on_return_u32(
     requires calls.length <= 1000000u64
     requires machine_count <= summaries.length
     requires machine_count <= queued.length
-    requires machine_count <= machine_pending.length
-{
+    requires machine_count <= machine_pending.length {
     let summary: |cg|::BeforeInvocation = summarize_direct_paths_u32(
         bodies,
         blocks,

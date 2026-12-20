@@ -56,8 +56,7 @@ public machine parse_signature(
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack: |refs|::Stack;
     parse_signature_with_stack(source, stream, cursor, declaration, generation, trait_requirement, parameters, table, @mutable stack)
 }
@@ -73,8 +72,7 @@ public machine parse_signature_with_stack(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition parse_optional_parameters_with_stack(source, stream, cursor, generation, trait_requirement, parameters, table, stack) {
         Parameters::Refused { error, site } -> Result::Refused { error: error, site: site },
         Parameters::Incomplete -> Result::Incomplete,
@@ -98,8 +96,7 @@ public machine parse_optional_parameters(
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Parameters
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack: |refs|::Stack;
     parse_optional_parameters_with_stack(source, stream, cursor, generation, trait_requirement, parameters, table, @mutable stack)
 }
@@ -114,8 +111,7 @@ public machine parse_optional_parameters_with_stack(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Parameters
-    crashes? Trap
-{
+    crashes? Trap {
     let open: bool = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition open && |input|::cursor_code(stream, next) != |input|::PUNCT_RIGHT_PAREN {
@@ -176,8 +172,7 @@ machine parse_parameters(
     callbacks: u32
 ) -> Parameters
     terminates by 4294967295u32 - ordinal
-    crashes? Trap
-{
+    crashes? Trap {
     transition ordinal < 4294967295u32 && callbacks <= ordinal {
         false -> Parameters::Incomplete,
         true -> {
@@ -245,8 +240,7 @@ machine parse_callback(
     ordinal: u32,
     callbacks: u32
 ) -> Slot
-    crashes? Trap
-{
+    crashes? Trap {
     let keyword: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let name: |input|::ParserCursor = |input|::cursor_advance(stream, keyword);
     let from: |input|::ParserCursor = |input|::cursor_advance(stream, name);
@@ -293,8 +287,7 @@ machine append_callback(
     name: |tokens|::TokenSpan,
     rest: |input|::ParserCursor
 ) -> Slot
-    crashes? Trap
-{
+    crashes? Trap {
     let first: u64 = parameters.callback_count as u64;
     let index: u64 = first + (callbacks as u64);
     transition {
@@ -317,8 +310,7 @@ machine duplicate_callback(
     index: u64
 ) -> bool
     requires index <= prior.length
-    terminates by prior.length - index
-{
+    terminates by prior.length - index {
     transition index < prior.length {
         false -> false,
         true -> {
@@ -342,8 +334,7 @@ machine parse_parameter(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Slot
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: u64 = (parameters.used as u64) + (runtime as u64);
     let is_const: bool = |input|::at_contextual(source, stream, cursor, "const");
     let original: |input|::ParserCursor = match is_const {

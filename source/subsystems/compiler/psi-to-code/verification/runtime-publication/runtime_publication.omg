@@ -46,8 +46,7 @@ public machine runtime_publication_validate_component_roster_indexed(
 ) -> u8
     requires components.length <= states.length
     requires components.length <= seen_marks.length
-    requires stack_idx.length == stack_ret.length
-{
+    requires stack_idx.length == stack_ret.length {
     |publication|::validate_component_roster_indexed(
         root_psi,
         root_calls,

@@ -33,8 +33,7 @@ machine classify_type_role_step(
     remaining: u32
 ) -> TypeRoleOutcome
     requires depth <= 128u32 && remaining <= 128u32 && depth + remaining <= 128u32
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u32 {
         true -> TypeRoleOutcome { has_type_role: false, chain_depth: depth },
         false -> {
@@ -153,8 +152,7 @@ machine tail_contains_member_step(
     cursor: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         false ->

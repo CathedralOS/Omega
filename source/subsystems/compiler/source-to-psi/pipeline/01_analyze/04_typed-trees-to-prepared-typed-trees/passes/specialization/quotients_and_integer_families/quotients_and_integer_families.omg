@@ -76,8 +76,7 @@ machine collect_integer_family_sites_loop(
 ) -> |output|::OutputCounts
     requires row_index <= rows.length, counts.written_count <= output_sites.length
     ensures result.written_count <= output_sites.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         false -> counts,
         true -> {
@@ -109,8 +108,7 @@ public machine collect_integer_family_sites_from(
     start_index: u64,
     output_sites: @mutable [IntegerFamilySite]
 ) -> |output|::OutputCounts
-    ensures result.written_count <= output_sites.length
-{
+    ensures result.written_count <= output_sites.length {
     match start_index >= rows.length {
         true -> |output|::OutputCounts { .. },
         false -> collect_integer_family_sites_loop(rows, start_index, output_sites, |output|::OutputCounts { .. })
@@ -139,8 +137,7 @@ machine collect_quotient_candidates_loop(
 ) -> |output|::OutputCounts
     requires row_index <= rows.length, counts.written_count <= output_indices.length
     ensures result.written_count <= output_indices.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         false -> counts,
         true -> {
@@ -165,8 +162,7 @@ public machine collect_quotient_candidates(
     rows: @[QuotientCandidateRow],
     output_indices: @mutable [u64]
 ) -> |output|::OutputCounts
-    ensures result.written_count <= output_indices.length
-{
+    ensures result.written_count <= output_indices.length {
     collect_quotient_candidates_loop(rows, 0u64, output_indices, |output|::OutputCounts { .. })
 }
 
@@ -177,8 +173,7 @@ machine validate_quotient_conformance_pairs_loop(
     pair_index: u64
 ) -> QuotientConformanceValidation
     requires parameter_kinds.length == actual_type_ref_indices.length, pair_index <= parameter_kinds.length
-    terminates by parameter_kinds.length - pair_index
-{
+    terminates by parameter_kinds.length - pair_index {
     transition pair_index < parameter_kinds.length {
         false -> QuotientConformanceValidation { status: QUOTIENT_CONFORMANCE_OK, failing_index: 0u64 },
         true -> {

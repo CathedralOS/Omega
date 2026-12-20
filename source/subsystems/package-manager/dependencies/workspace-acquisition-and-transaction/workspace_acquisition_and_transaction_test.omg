@@ -9,8 +9,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -34,8 +32,7 @@ machine assert_true(
 
 public machine test_single_pass_workspace_member_projection()
     satisfies WorkspaceAcquisitionAndTransactionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blank: |wat|::CapturedTreeRow = |wat|::CapturedTreeRow {
         parent_dir_id: 0u64,
         self_dir_id: 0u64,
@@ -120,8 +117,7 @@ public machine test_single_pass_workspace_member_projection()
 
 public machine test_workspace_roster_and_declaration_kind_validation()
     satisfies WorkspaceAcquisitionAndTransactionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_eq_u64(|wat|::validate_workspace_roster_alignment(3u64, 3u64, true, true), |wat|::ROSTER_OK);
     assert_eq_u64(|wat|::validate_workspace_roster_alignment(3u64, 2u64, true, true), |wat|::ROSTER_ERR_MISMATCH);
     assert_eq_u64(|wat|::validate_workspace_roster_alignment(3u64, 3u64, false, true), |wat|::ROSTER_ERR_MISMATCH);
@@ -135,8 +131,7 @@ public machine test_workspace_roster_and_declaration_kind_validation()
 
 public machine test_transaction_forward_recovery_and_inspection_open()
     satisfies WorkspaceAcquisitionAndTransactionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Initial publish: build exists (1->2), lock absent (0->3)
     let init: |wat|::ApplyPlan = |wat|::plan_transaction_apply(true, 1u64, 0u64, 1u64, 2u64, 0u64, 3u64);
     assert_eq_u64(init.status, |wat|::APPLY_OK);
@@ -176,8 +171,7 @@ machine fill_captured_tree_rows_loop(
     idx: u64
 )
     requires rows.length <= 1024u64 && idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= rows.length) {
         true -> {},
         false -> {
@@ -203,8 +197,7 @@ machine fill_captured_tree_rows_loop(
 
 public machine test_unbounded_slice_workspace_member_projection_48()
     satisfies WorkspaceAcquisitionAndTransactionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1 member dir + 47 descendant files * 25 bytes = 1175 bytes (> legacy 8-entry cap)
     mutable rows: [|wat|::CapturedTreeRow; 48];
     fill_captured_tree_rows_loop(@mutable rows[..], 0u64);

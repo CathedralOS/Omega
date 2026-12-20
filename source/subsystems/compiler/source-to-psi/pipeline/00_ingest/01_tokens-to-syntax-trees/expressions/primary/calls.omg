@@ -44,8 +44,7 @@ machine evidence_terms(
     slot: u32,
     table: @mutable |values|::ExpressionTable
 ) -> Lanes
-    terminates by 4294967295u32 - slot
-{
+    terminates by 4294967295u32 - slot {
     let base: u32 = table.evidence_count;
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> Lanes::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },

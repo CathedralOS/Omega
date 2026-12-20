@@ -67,8 +67,7 @@ public machine verify_cycle_invariant_const(
     requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
     requires site_arg_offsets.length >= edge_count + 1u64
     requires static_slot_masks.length >= count
-    requires selected.length >= count && worklist.length >= count
-{
+    requires selected.length >= count && worklist.length >= count {
     let target_comp: u32 = machine_components[first_member];
     clear_members(members, selected, count, member_start, member_start + member_len);
     selected[first_member] = candidate_slot;
@@ -101,8 +100,7 @@ public machine verify_cycle_invariant_const(
         end_pos: u64
     )
         requires end_pos <= members.length && count <= selected.length && pos <= end_pos
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             true -> {
                 let m: u64 = members[pos] as u64;
@@ -126,8 +124,7 @@ public machine verify_cycle_invariant_const(
         end_pos: u64
     ) -> bool
         requires end_pos <= members.length && count <= selected.length && pos <= end_pos
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             true -> {
                 let m: u64 = members[pos] as u64;
@@ -161,8 +158,7 @@ public machine verify_cycle_invariant_const(
         requires site_arg_offsets.length >= edge_count + 1u64
         requires static_slot_masks.length >= count && selected.length >= count && worklist.length >= count
         requires edge <= end_edge && end_edge <= edge_count && stack_len <= count
-        terminates by end_edge - edge
-    {
+        terminates by end_edge - edge {
         // Returns `count + 1` as sentinel on conflict/failure; otherwise new `stack_len <= count`.
         transition edge < end_edge {
             true -> {
@@ -291,8 +287,7 @@ public machine verify_cycle_invariant_const(
         requires callers.length >= edge_count && site_arg_offsets.length >= edge_count + 1u64
         requires static_slot_masks.length >= count && selected.length >= count && worklist.length >= count
         requires stack_len <= count
-        terminates by budget
-    {
+        terminates by budget {
         transition stack_len > 0u64 && budget > 0u64 {
             true -> {
                 let next_len: u64 = stack_len - 1u64;
@@ -383,8 +378,7 @@ public machine verify_cycle_invariant_const_csr(
     requires site_arg_offsets.length >= edge_count + 1u64
     requires static_slot_offsets.length >= count + 1u64
     requires static_slot_pool.length <= 1000000u64
-    requires selected.length >= count && worklist.length >= count
-{
+    requires selected.length >= count && worklist.length >= count {
     let target_comp: u32 = machine_components[first_member];
     clear_members_csr(members, selected, count, member_start, member_start + member_len);
     selected[first_member] = candidate_slot;
@@ -418,8 +412,7 @@ public machine verify_cycle_invariant_const_csr(
         end_pos: u64
     )
         requires end_pos <= members.length && count <= selected.length && pos <= end_pos
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> {},
             true -> {
@@ -443,8 +436,7 @@ public machine verify_cycle_invariant_const_csr(
         end_pos: u64
     ) -> bool
         requires end_pos <= members.length && count <= selected.length && pos <= end_pos
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> true,
             true -> {
@@ -465,8 +457,7 @@ public machine verify_cycle_invariant_const_csr(
         target: u32
     ) -> bool
         requires upper_bound <= pool.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -498,8 +489,7 @@ public machine verify_cycle_invariant_const_csr(
         slot: u32
     ) -> bool
         requires caller <= |gr|::MAX_COMPONENT_NODES && caller + 1u64 < static_slot_offsets.length
-        requires static_slot_pool.length <= 1000000u64
-    {
+        requires static_slot_pool.length <= 1000000u64 {
         let start: u64 = static_slot_offsets[caller] as u64;
         let end_pos: u64 = static_slot_offsets[caller + 1u64] as u64;
         transition start <= end_pos && end_pos <= static_slot_pool.length {
@@ -532,8 +522,7 @@ public machine verify_cycle_invariant_const_csr(
         requires static_slot_pool.length <= 1000000u64
         requires selected.length >= count && worklist.length >= count
         requires edge <= end_edge && end_edge <= edge_count && stack_len <= count
-        terminates by end_edge - edge
-    {
+        terminates by end_edge - edge {
         transition edge < end_edge {
             false -> stack_len,
             true -> {
@@ -671,8 +660,7 @@ public machine verify_cycle_invariant_const_csr(
         requires static_slot_pool.length <= 1000000u64
         requires selected.length >= count && worklist.length >= count
         requires stack_len <= count
-        terminates by budget
-    {
+        terminates by budget {
         transition stack_len == 0u64 || budget == 0u64 {
             true -> stack_len == 0u64,
             false -> {

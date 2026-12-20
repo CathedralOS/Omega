@@ -29,8 +29,7 @@ machine u64_in_slice_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition arr[i] == val {
@@ -49,8 +48,7 @@ public machine check_nominees_loop(
     leaf_pos: u64
 ) -> u8
     requires nom_pos <= nominees.length && leaf_pos <= leaf_matches.length
-    terminates by leaf_matches.length - leaf_pos
-{
+    terminates by leaf_matches.length - leaf_pos {
     transition leaf_pos < leaf_matches.length {
         true -> {
             let nominated: bool = nom_pos < nominees.length && nominees[nom_pos] == leaf_pos;
@@ -89,8 +87,7 @@ machine collect_unbound_boundaries_loop(
     out_count: @mutable u64
 ) -> u8
     requires bi <= boundaries.length
-    terminates by boundaries.length - bi
-{
+    terminates by boundaries.length - bi {
     transition bi < boundaries.length {
         true -> {
             let b: |sch|::BoundaryDeclInput = boundaries[bi];
@@ -165,8 +162,7 @@ machine compute_leaf_matches_loop(
     out_matches: @mutable [bool]
 )
     requires unbound_len <= sorted_unbound.length && leaves.length <= out_matches.length && i <= leaves.length
-    terminates by leaves.length - i
-{
+    terminates by leaves.length - i {
     transition i < leaves.length {
         true -> {
             let matched: bool = |bnd|::leaf_matches_any_sorted_requirement(leaves[i], sorted_unbound, unbound_len);
@@ -196,8 +192,7 @@ machine validate_nominated_leaves_loop(
     sch_scratch: @mutable |sch|::SchemaScratch
 ) -> u8
     requires ni <= nominees.length
-    terminates by nominees.length - ni
-{
+    terminates by nominees.length - ni {
     transition ni < nominees.length {
         true -> {
             let idx: u64 = nominees[ni];
@@ -381,8 +376,7 @@ machine check_nominees_prefix_loop(
     leaf_pos: u64
 ) -> u8
     requires nom_pos <= nominees.length && leaf_count <= leaf_matches.length && leaf_pos <= leaf_count
-    terminates by leaf_count - leaf_pos
-{
+    terminates by leaf_count - leaf_pos {
     transition leaf_pos < leaf_count {
         true -> {
             let nominated: bool = nom_pos < nominees.length && nominees[nom_pos] == leaf_pos;
@@ -408,8 +402,7 @@ machine check_nominees_prefix(
     leaf_matches: @[bool],
     leaf_count: u64
 ) -> u8
-    requires leaf_count <= leaf_matches.length
-{
+    requires leaf_count <= leaf_matches.length {
     check_nominees_prefix_loop(nominees, 0u64, leaf_matches, leaf_count, 0u64)
 }
 

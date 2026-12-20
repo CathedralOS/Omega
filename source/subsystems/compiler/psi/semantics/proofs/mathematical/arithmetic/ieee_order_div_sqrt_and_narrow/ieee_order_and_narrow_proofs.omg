@@ -449,8 +449,7 @@ machine iwrap_pis(
     body: u32,
     count: u8
 ) -> u32
-    terminates by count
-{
+    terminates by count {
     match count == 0u8 {
         true -> body,
         false -> {
@@ -466,8 +465,7 @@ machine iwrap_lams(
     body: u32,
     count: u8
 ) -> u32
-    terminates by count
-{
+    terminates by count {
     match count == 0u8 {
         true -> body,
         false -> {
@@ -1084,8 +1082,7 @@ machine ipeel_pi_step(
     binders: u8,
     remaining: u64
 ) -> IeeePiStripResult
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> IeeePiStripResult {
                 valid: false,
@@ -1166,8 +1163,7 @@ machine iverify_closed_loop(
     remaining_steps: u64
 ) -> u8
     requires work_handles.length >= 3u64 && work_depths.length >= work_handles.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack_len == 0u64 {
         true -> IEEE_STATUS_OK,
         false ->
@@ -1309,8 +1305,7 @@ machine verify_ieee_sig_step(
     remaining_steps: u64
 ) -> IeeeVerifyReport
     requires assumption_count <= 1000000u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match cursor >= arena.declaration_count || cursor >= IEEE_DECL_CAPACITY || remaining_steps == 0u64 {
         true ->
             IeeeVerifyReport {

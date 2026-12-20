@@ -403,8 +403,7 @@ machine lc_record_pending_indices_loop_slices(
     pending_obligations: @mutable [u32]
 ) -> LcStatus
     requires idx <= indices.length
-    terminates by indices.length - idx
-{
+    terminates by indices.length - idx {
     transition idx < indices.length {
         false -> LcStatus::Ok,
         true -> {
@@ -433,8 +432,7 @@ machine lc_first_pointer_loop(
 ) -> |salc|::OptionalU64
     requires len <= pointers.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> |salc|::OptionalU64 { found: false, value: 0u64 },
         true ->
@@ -453,8 +451,7 @@ machine lc_any_pointer_loop(
 ) -> bool
     requires len <= pointers.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     lc_first_pointer_loop(pointers, len, target, idx).found
 }
 
@@ -474,8 +471,7 @@ machine lc_unique_pointer_check_loop(
 ) -> UniquePtrCheck
     requires len <= pointers.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> UniquePtrCheck { found: found_so_far, duplicate: false, reg_id: reg_so_far },
         true ->
@@ -522,8 +518,7 @@ machine collect_overlapping_fragments_loop_slices(
 ) -> bool
     requires frag_len <= fragments.length
     requires idx <= frag_len
-    terminates by frag_len - idx
-{
+    terminates by frag_len - idx {
     transition idx < frag_len {
         false -> true,
         true -> {
@@ -654,8 +649,7 @@ machine fragments_is_sorted_loop(
 ) -> bool
     requires len <= arr.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false ->
@@ -672,8 +666,7 @@ machine fragments_sift_down(
     heap_len: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -709,8 +702,7 @@ machine fragments_heapify_loop(
     len: u64
 )
     requires len <= arr.length && idx <= len
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -726,8 +718,7 @@ machine fragments_extract_loop(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -747,8 +738,7 @@ machine sort_fragments_loop(
     _idx: u64
 ) -> bool
     requires len <= arr.length
-    requires _idx <= len
-{
+    requires _idx <= len {
     match len > 1u64 && !fragments_is_sorted_loop(arr, len, 1u64) {
         true -> {
             fragments_heapify_loop(arr, len / 2u64, len);
@@ -769,8 +759,7 @@ machine validate_collected_fragments_loop(
     requires len <= arr.length
     requires idx <= len
     requires leaf_end <= 4294967295u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> cursor == leaf_end,
         true -> {
@@ -802,8 +791,7 @@ machine emit_fragment_stores_loop_slices(
 ) -> LcStatus
     requires len <= arr.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> LcStatus::Ok,
         true -> {
@@ -1098,8 +1086,7 @@ machine emit_cross_references_loop_slices(
 ) -> StepRegResult
     requires consumed <= indices.length
     requires idx <= consumed
-    terminates by consumed - idx
-{
+    terminates by consumed - idx {
     transition idx < consumed {
         false -> StepRegResult { status: LcStatus::Ok, reg: cur_reg },
         true -> {
@@ -1145,8 +1132,7 @@ machine emit_scale_indices_loop_slices(
     insts: @mutable [LcEmittedInst]
 ) -> StepRegResult
     requires idx <= indices.length
-    terminates by indices.length - idx
-{
+    terminates by indices.length - idx {
     transition idx < indices.length {
         false -> StepRegResult { status: LcStatus::Ok, reg: cur_reg },
         true -> {
@@ -1277,8 +1263,7 @@ machine copy_fragments_to_place_loop_slices(
 ) -> LcStatus
     requires len <= arr.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> LcStatus::Ok,
         true -> {
@@ -1400,8 +1385,7 @@ machine all_runtime_strides_aligned(
 ) -> bool
     requires required_align > 0u64
     requires idx <= indices.length
-    terminates by indices.length - idx
-{
+    terminates by indices.length - idx {
     transition idx < indices.length {
         false -> true,
         true ->
@@ -2171,8 +2155,7 @@ machine forward_deferred_fragments_loop_slices(
 ) -> ForwardFragmentsResult
     requires existing_len <= fragments.length
     requires idx <= existing_len
-    terminates by existing_len - idx
-{
+    terminates by existing_len - idx {
     transition idx < existing_len {
         false -> ForwardFragmentsResult { status: LcStatus::Ok, forwarded_any: forwarded_any },
         true -> {
@@ -2214,8 +2197,7 @@ machine find_packed_vector_loop(
 ) -> PackedVecLookup
     requires len <= vecs.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> PackedVecLookup {
                 found: false,

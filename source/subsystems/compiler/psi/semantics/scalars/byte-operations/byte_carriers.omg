@@ -57,8 +57,7 @@ machine check_carrier_fields_loop(
     idx: u64
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition idx < fields.length {
         true -> {
             let f: CarrierFieldRow = fields[idx];

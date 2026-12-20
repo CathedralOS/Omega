@@ -114,8 +114,7 @@ machine partition_members_loop(
     field_origins: u32
 ) -> MemberPartitionSummary
     requires index <= members.length
-    terminates by members.length - index
-{
+    terminates by members.length - index {
     match index < members.length {
         false -> MemberPartitionSummary {
                 active_count: active,
@@ -157,8 +156,7 @@ machine classify_type_params_loop(
     callable_count: u32
 ) -> TypeParamLoweringSummary
     requires index <= params.length
-    terminates by params.length - index
-{
+    terminates by params.length - index {
     match index < params.length {
         false -> {
             let total: u32 = match params.length <= 4294967295u64 {
@@ -290,8 +288,7 @@ machine collect_origins_loop(
     counts: DerivedOriginCounts,
     budget: u64
 ) -> DerivedOriginCounts
-    terminates by budget
-{
+    terminates by budget {
     match work_len == 0u32 {
         true -> counts,
         false ->

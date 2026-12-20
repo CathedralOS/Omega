@@ -52,8 +52,7 @@ public machine retain(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     invalidate(inputs);
     transition {
         child.count != 0 || child.used != 0 || child.arguments.cursor.count != 0 || child.arguments.cursor.used != 0 || !(child.issue in |capture|::Issue::None) ->
@@ -126,8 +125,7 @@ public machine retain_external(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     invalidate(inputs);
     mutable candidate: [u8; 4096];
     let selected: |paths|::Resolution = |paths|::external_candidate(host, identity, structural_type, requester, @mutable candidate[..]);
@@ -185,8 +183,7 @@ machine collapse_directory(
     start: u64,
     out: @mutable [u8]
 ) -> u64
-    requires start <= path.length && out.length == 4096
-{
+    requires start <= path.length && out.length == 4096 {
     transition start > out.length {
         true -> 0,
         false -> {
@@ -202,8 +199,7 @@ machine collapse_directory(
         limit: u64
     )
         requires index <= limit && limit <= src.length && limit <= dst.length
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             false -> {},
             true -> {
@@ -222,8 +218,7 @@ machine collapse_directory(
         walk_len: u64
     ) -> u64
         requires start <= component && component <= pos && pos <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
-        terminates by path.length - pos
-    {
+        terminates by path.length - pos {
         let windows: bool = path.length > 0 && path[0] != 47u8;
         transition pos < path.length && path[pos] != 47u8 && !(windows && path[pos] == 92u8) {
             true -> step(path, start, component, pos + 1, walk, walk_len),
@@ -255,8 +250,7 @@ machine collapse_directory(
         windows: bool
     ) -> u64
         requires start <= len && len <= walk.length
-        terminates by len - start
-    {
+        terminates by len - start {
         transition len <= start {
             true -> start,
             false -> {
@@ -278,8 +272,7 @@ machine collapse_directory(
         len: u64,
         windows: bool
     ) -> u64
-        requires comp <= src.length && seg_len <= src.length - comp && start <= len && len <= dst.length && dst.length == 4096
-    {
+        requires comp <= src.length && seg_len <= src.length - comp && start <= len && len <= dst.length && dst.length == 4096 {
         transition len > start {
             true -> {
                 transition len < dst.length && seg_len <= dst.length - (len + 1) {
@@ -315,8 +308,7 @@ machine collapse_directory(
             count: u64
         )
             requires offset <= count && comp <= src.length && count <= src.length - comp && out <= dst.length && count <= dst.length - out
-            terminates by count - offset
-        {
+            terminates by count - offset {
             transition offset < count {
                 false -> {},
                 true -> {
@@ -333,8 +325,7 @@ machine resolve_directory(
     path: @mutable [u8]
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     transition |bytes|::no_nul(candidate) {
         false -> 0,
         true -> blocks? checked_directory(candidate, path)
@@ -347,8 +338,7 @@ machine checked_directory(
 ) -> u64
     requires |bytes|::no_nul(candidate)
     reaches |auth|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     match blocks? |fs|::Filesystem::canonicalize(candidate as + |host_paths|::Path, path) {
         |fs|::UnitResult::Ok -> |staged|::terminated_length(path, 0),
         _ -> 0
@@ -373,8 +363,7 @@ machine capture_entry(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let entry_suffix: @[u8] = match path.length > 0 && path[0] != 47 {
         true -> "\\build.omg",
         false -> "/build.omg"
@@ -410,8 +399,7 @@ machine load(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? |input|::read(entry) {
         |input|::Result::Failed { .. } -> |batch|::BatchResult::InvalidSource,
         |input|::Result::OutOfMemory -> |batch|::BatchResult::PageCapacity,

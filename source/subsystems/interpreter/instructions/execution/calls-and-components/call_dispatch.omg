@@ -72,8 +72,7 @@ machine partition_params_slice_loop(
     requires idx <= specs.length
     requires owned_count <= out_owned_array_positions.length
     requires opaque_count <= out_opaque_positions.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     transition (idx >= specs.length) {
         true -> ProviderPartitionSliceResult {
                 ok: true,
@@ -128,8 +127,7 @@ public machine partition_provider_parameters(
     specs: [ProviderParamSpec; 8],
     len: u64
 ) -> ProviderPartition
-    requires len <= 8u64
-{
+    requires len <= 8u64 {
     mutable owned_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable opaque_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let res: ProviderPartitionSliceResult = partition_provider_parameters_into(@specs[0u64..len], @mutable owned_pos[..], @mutable opaque_pos[..]);
@@ -152,8 +150,7 @@ public machine boundary_wait_decision(
     last_park_cursor: u64
 ) -> BoundaryWaitResult
     requires last_park_cursor < 18446744073709551615u64
-    ensures result.next_park_cursor <= last_park_cursor + 1u64
-{
+    ensures result.next_park_cursor <= last_park_cursor + 1u64 {
     transition (!ready) {
         true -> {
             transition (!has_suspension_crossing) {

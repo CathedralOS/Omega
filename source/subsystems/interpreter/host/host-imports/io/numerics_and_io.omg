@@ -70,8 +70,7 @@ machine unwrap_native_word_envelope_loop(
     expected_alignment: u16,
     contains_record: bool
 ) -> NativeWordEnvelopeResult
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> NativeWordEnvelopeResult {
                 status: ENVELOPE_STATUS_CYCLIC,
@@ -252,8 +251,7 @@ machine measure_terminated_c_string_loop(
     requires cell_count <= sorted_cells.length
     requires cell_index <= cell_count
     requires scanned_offset <= cell_index
-    terminates by cell_count - cell_index
-{
+    terminates by cell_count - cell_index {
     match cell_index < cell_count {
         false -> CStringLengthResult { status: CSTR_STATUS_MISSING_NUL, length: 0u64 },
         true -> {
@@ -286,8 +284,7 @@ public machine measure_terminated_c_string_length(
     cell_count: u64,
     start_element_index: u64
 ) -> CStringLengthResult
-    requires cell_count <= sorted_cells.length
-{
+    requires cell_count <= sorted_cells.length {
     measure_terminated_c_string_loop(sorted_cells, cell_count, 0u64, start_element_index, 0u64)
 }
 
@@ -304,8 +301,7 @@ public machine set_descriptor_translation_mode(
     descriptor: i64,
     new_mode: i64
 ) -> i64
-    requires modes.length == 3u64
-{
+    requires modes.length == 3u64 {
     match descriptor < 0i64 || descriptor > 2i64 || !is_valid_descriptor_mode(new_mode) {
         true -> -1i64,
         false -> {

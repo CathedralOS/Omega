@@ -8,8 +8,7 @@ public trait RecoveryClausesAndExternalTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_primitive_and_operator_recovery_tags()
     satisfies RecoveryClausesAndExternalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Fixed-width integer carrier (unsigned 257-bit): tag=3, signed=0, width=257 LE.
     mutable buf: [u8; 64];
     buf[0u64] = 3u8;
@@ -69,8 +67,7 @@ public machine test_primitive_and_operator_recovery_tags()
 
 public machine test_retired_vocabulary_external_and_contract_recovery()
     satisfies RecoveryClausesAndExternalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
     // 1. External binding v80 tags 0, 1, 5, 6 succeed; retired tags 2, 3, 4 and unknown 7 reject; locator 4 succeeds and 5 rejects.
     buf[0u64] = 0u8;
@@ -129,8 +126,7 @@ machine fill_clause_records_200(
     idx: u64
 )
     requires buf.length == 200u64 && idx <= 10u64
-    terminates by 10u64 - idx
-{
+    terminates by 10u64 - idx {
     transition idx < 10u64 {
         false -> {},
         true -> {
@@ -177,8 +173,7 @@ machine verify_clause_records_200(
 ) -> bool
     requires buf.length == 200u64 && $pos <= buf.length && idx <= 10u64
     ensures $pos <= buf.length
-    terminates by 10u64 - idx
-{
+    terminates by 10u64 - idx {
     transition idx < 10u64 {
         false -> true,
         true -> {
@@ -206,8 +201,7 @@ machine verify_clause_records_200(
 
 public machine test_unbounded_clauses_and_external_slice_cursor()
     satisfies RecoveryClausesAndExternalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Decode 200 bytes (> MAX_INPUT = 64) sequentially from a caller-owned slice.
     mutable buf200: [u8; 200];
     fill_clause_records_200(@mutable buf200[..], 0u64);

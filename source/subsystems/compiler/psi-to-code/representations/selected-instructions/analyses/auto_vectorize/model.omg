@@ -270,8 +270,7 @@ machine repeat_stores_scan(
     idx: u64
 ) -> bool
     requires dag_len <= dag.length && idx <= dag_len
-    terminates by dag_len - idx
-{
+    terminates by dag_len - idx {
     transition idx >= dag_len {
         true -> true,
         _ -> {
@@ -289,8 +288,7 @@ public machine vectorizable_loop_can_repeat_stores(
     dag: @[VecDagNodeSpec],
     dag_len: u64
 ) -> bool
-    requires dag_len <= dag.length
-{
+    requires dag_len <= dag.length {
     transition output.kind == LOOP_OUTPUT_STORE {
         true -> repeat_stores_scan(dag, dag_len, output.store_place, 0u64),
         _ -> false
@@ -303,8 +301,7 @@ machine zero_last_uses_loop(
     idx: u64
 )
     requires dag_len <= out.length && idx <= dag_len
-    terminates by dag_len - idx
-{
+    terminates by dag_len - idx {
     transition idx >= dag_len {
         true -> {},
         _ -> {
@@ -320,8 +317,7 @@ machine record_use_if_in_bounds(
     slot: u64,
     position: u64
 )
-    requires dag_len <= out.length
-{
+    requires dag_len <= out.length {
     transition slot < dag_len {
         true -> {
             out[slot] = position;
@@ -336,8 +332,7 @@ machine last_uses_node_operands(
     dag_len: u64,
     out: @mutable [u64]
 )
-    requires dag_len <= out.length
-{
+    requires dag_len <= out.length {
     transition node.kind == DAG_NODE_BINARY {
         true -> {
             record_use_if_in_bounds(out, dag_len, node.lhs, position);
@@ -370,8 +365,7 @@ machine last_uses_scan_loop(
     out: @mutable [u64]
 )
     requires dag_len <= dag.length && dag_len <= out.length && idx <= dag_len
-    terminates by dag_len - idx
-{
+    terminates by dag_len - idx {
     transition idx >= dag_len {
         true -> {},
         _ -> {
@@ -388,8 +382,7 @@ public machine vectorizable_loop_last_uses_into(
     output: LoopOutputSpec,
     out: @mutable [u64]
 ) -> u64
-    requires dag_len <= dag.length && dag_len <= out.length
-{
+    requires dag_len <= dag.length && dag_len <= out.length {
     transition dag_len == 0u64 {
         true -> 0u64,
         _ -> {

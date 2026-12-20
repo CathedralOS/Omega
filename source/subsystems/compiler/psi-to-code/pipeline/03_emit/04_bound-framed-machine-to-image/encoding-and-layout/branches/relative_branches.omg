@@ -120,8 +120,7 @@ public machine append_function_alignment_padding(
     out_bytes: @mutable [u8],
     padding_start: u64
 ) -> AlignmentPaddingResult
-    requires padding_start <= out_bytes.length
-{
+    requires padding_start <= out_bytes.length {
     let padded: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(arch, body_byte_count);
     transition padded.status != |tplace|::TP_OK {
         true -> AlignmentPaddingResult {

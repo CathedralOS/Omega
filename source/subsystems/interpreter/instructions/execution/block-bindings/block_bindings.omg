@@ -38,8 +38,7 @@ public machine frontier_has_place(
     table: @|bc|::FrontierTable,
     place: u64
 ) -> bool
-    requires table.len <= 8u64
-{
+    requires table.len <= 8u64 {
     |bc|::frontier_has_place(table, place)
 }
 
@@ -49,8 +48,7 @@ public machine check_block_entry_claims(
     param_place: u64
 ) -> bool
     requires arrived.len <= 8u64
-    requires specs.len <= 8u64
-{
+    requires specs.len <= 8u64 {
     |bc|::check_block_entry_claims(arrived, specs, param_place)
 }
 

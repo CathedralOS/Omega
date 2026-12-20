@@ -126,8 +126,7 @@ machine find_import_entry_lower_bound(
     remaining_span: u64,
     target_boundary_id: u64
 ) -> u64
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -163,8 +162,7 @@ machine collect_reversed_call_path(
     written_count: u64,
     remaining_steps: u64
 ) -> u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 || current_ordinal >= machines.length || written_count >= out_path.length {
         true -> written_count,
         false -> {
@@ -184,8 +182,7 @@ machine reverse_u64_prefix(
     left_index: u64,
     right_index: u64
 ) -> bool
-    terminates by right_index
-{
+    terminates by right_index {
     match left_index >= right_index || right_index >= buffer.length {
         true -> true,
         false -> {
@@ -263,8 +260,7 @@ machine check_recipes_layouts(
     recipe_count: u64
 ) -> bool
     requires recipe_index <= recipe_count
-    terminates by recipe_count - recipe_index
-{
+    terminates by recipe_count - recipe_index {
     match recipe_index == recipe_count {
         true -> true,
         false ->
@@ -287,8 +283,7 @@ machine check_recipes_identity_and_entry(
     recipe_count: u64
 ) -> bool
     requires recipe_index <= recipe_count
-    terminates by recipe_count - recipe_index
-{
+    terminates by recipe_count - recipe_index {
     match recipe_index == recipe_count {
         true -> true,
         false ->
@@ -499,8 +494,7 @@ machine sorted_u64_contains(
     remaining_span: u64,
     target_value: u64
 ) -> bool
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -563,8 +557,7 @@ machine advance_excluded_cursor(
     requires excluded_count <= excluded.length
     requires excluded_cursor <= excluded_count
     ensures result <= excluded_count
-    terminates by excluded_count - excluded_cursor
-{
+    terminates by excluded_count - excluded_cursor {
     transition excluded_cursor < excluded_count {
         false -> excluded_cursor,
         true -> {
@@ -591,8 +584,7 @@ machine retain_excluding_sorted_loop(
     requires excluded_count <= excluded.length
     requires excluded_cursor <= excluded_count
     ensures result <= value_count
-    terminates by value_count - read_index
-{
+    terminates by value_count - read_index {
     transition read_index < value_count {
         false -> write_index,
         true -> {
@@ -622,8 +614,7 @@ public machine retain_excluding_sorted_u64(
 ) -> u64
     requires value_count <= values.length
     requires excluded_count <= excluded.length
-    ensures result <= value_count
-{
+    ensures result <= value_count {
     retain_excluding_sorted_loop(values, value_count, 0u64, 0u64, excluded, excluded_count, 0u64)
 }
 
@@ -652,8 +643,7 @@ machine lower_bound_u64(
     requires low_index <= values.length
     requires remaining_span <= values.length - low_index
     ensures result <= values.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -685,8 +675,7 @@ machine machine_position(
     catalog: @[u64],
     machine_id: u64
 ) -> u64
-    ensures result <= catalog.length
-{
+    ensures result <= catalog.length {
     transition {
         machine_id == 0 -> catalog.length,
         machine_id > 0 && machine_id <= catalog.length && catalog[machine_id - 1] == machine_id -> machine_id - 1,
@@ -745,8 +734,7 @@ public machine collect_reachable_scalar_entry_conditions(
     visited: @[u64],
     applications: @mutable [u64]
 ) -> ConditionCollectResult
-    ensures result.count <= applications.length
-{
+    ensures result.count <= applications.length {
     transition machine_reachability_word_count(catalog.length) <= visited.length {
         false -> ConditionCollectResult { .. },
         true -> collect(rows, catalog, visited, applications, 0, 0)
@@ -762,8 +750,7 @@ public machine collect_reachable_scalar_entry_conditions(
     ) -> ConditionCollectResult
         requires row_index <= rows.length, count <= applications.length
         ensures result.count <= applications.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             false -> ConditionCollectResult { ok: true, count: count },
             true -> {

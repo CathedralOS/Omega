@@ -49,8 +49,7 @@ machine sat_add_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result >= a
-{
+    ensures result >= a {
     match a <= 18446744073709551615u64 - b {
         true -> a + b,
         false -> 18446744073709551615u64
@@ -70,8 +69,7 @@ machine flatten_sources_loop(
     requires idx <= sources.length
     requires next_scalar >= 1u64
     requires next_sum >= 1u64
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx < sources.length {
         false -> FlattenedHeader {
                 scalar_param_count: next_scalar - 1u64,
@@ -109,8 +107,7 @@ public machine flatten_source_subjects(
     sum_ids: @mutable [u64]
 ) -> FlattenedHeader
     requires sources.length <= scalar_bases.length
-    requires sources.length <= sum_ids.length
-{
+    requires sources.length <= sum_ids.length {
     flatten_sources_loop(sources, 0u64, 1u64, 1u64, scalar_bases, sum_ids)
 }
 
@@ -127,8 +124,7 @@ machine slices_equal_loop(
     requires b_start <= b.length
     requires len <= b.length - b_start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true -> {
@@ -148,8 +144,7 @@ machine find_sum_subject_loop(
 ) -> u64
     requires sources.length <= sum_ids.length
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx < sources.length {
         false -> 0u64,
         true -> {
@@ -169,8 +164,7 @@ public machine resolve_sum_subject(
     sum_ids: @[u64],
     root_place: u64
 ) -> u64
-    requires sources.length <= sum_ids.length
-{
+    requires sources.length <= sum_ids.length {
     find_sum_subject_loop(sources, sum_ids, root_place, 0u64)
 }
 
@@ -183,8 +177,7 @@ machine find_scalar_subject_loop(
 ) -> u64
     requires sources.length <= scalar_bases.length
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx < sources.length {
         false -> 0u64,
         true -> {
@@ -204,8 +197,7 @@ public machine resolve_scalar_subject(
     value_id: u64,
     scalar_type: u32
 ) -> u64
-    requires sources.length <= scalar_bases.length
-{
+    requires sources.length <= scalar_bases.length {
     find_scalar_subject_loop(sources, scalar_bases, value_id, scalar_type, 0u64)
 }
 
@@ -222,8 +214,7 @@ machine find_leaf_exact_loop(
     requires leaf_len <= leaves.length - leaf_start
     requires offset <= leaf_len
     ensures result <= leaf_len
-    terminates by leaf_len - offset
-{
+    terminates by leaf_len - offset {
     match offset < leaf_len {
         false -> leaf_len,
         true -> {
@@ -250,8 +241,7 @@ machine find_record_field_loop(
 ) -> u64
     requires sources.length <= scalar_bases.length
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx < sources.length {
         false -> 0u64,
         true -> {
@@ -288,8 +278,7 @@ public machine resolve_clause_field(
     scalar_type: u32
 ) -> FieldBindingResult
     requires sources.length <= scalar_bases.length
-    requires sources.length <= sum_ids.length
-{
+    requires sources.length <= sum_ids.length {
     match version == VERSION_CURRENT {
         false -> FieldBindingResult { kind: FIELD_RES_ERR, id_or_place: 0u64 },
         true -> {
@@ -349,8 +338,7 @@ machine find_leaf_prefixed_loop(
     requires leaf_len <= leaves.length - leaf_start
     requires offset <= leaf_len
     ensures result <= leaf_len
-    terminates by leaf_len - offset
-{
+    terminates by leaf_len - offset {
     match offset < leaf_len {
         false -> leaf_len,
         true -> {
@@ -377,8 +365,7 @@ machine find_invariant_field_loop(
 ) -> u64
     requires sources.length <= scalar_bases.length
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx < sources.length {
         false -> 0u64,
         true -> {
@@ -410,8 +397,7 @@ public machine resolve_invariant_field(
     tail: @[u32],
     scalar_type: u32
 ) -> u64
-    requires sources.length <= scalar_bases.length
-{
+    requires sources.length <= scalar_bases.length {
     match version == VERSION_CURRENT && root_place == INVARIANT_SELF_PLACE {
         false -> 0u64,
         true -> find_invariant_field_loop(sources, scalar_bases, leaves, leaf_paths, owner_place, prefix, tail, scalar_type, 0u64)
@@ -428,8 +414,7 @@ machine check_sum_fields_loop(
     idx: u64
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     match idx < fields.length {
         false -> true,
         true -> {

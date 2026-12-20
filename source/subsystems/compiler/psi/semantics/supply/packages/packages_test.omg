@@ -9,8 +9,7 @@ public trait PackagesTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -20,16 +19,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_catalog_order_and_witness_bindings()
     satisfies PackagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types: 1 = Record, 2 = clean Opaque witness, 3 = clean Opaque witness,
     //        4 = Opaque with cleanup (invalid witness), 5 = concrete Record.
     let types: [|pkg|::TypeMeta; 5] = [
@@ -117,8 +114,7 @@ public machine test_catalog_order_and_witness_bindings()
 
 public machine test_site_ownership_and_event_requirements()
     satisfies PackagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let schemas: [|pkg|::PackageSchemaRow; 1] = [|pkg|::PackageSchemaRow { record: 1u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
     let openings: [|pkg|::PackageOpeningRow; 1] = [|pkg|::PackageOpeningRow { machine_id: 10u64, record: 1u64, subject_type: 1u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
     let sites: [|pkg|::PackageSiteRow; 3] = [
@@ -200,8 +196,7 @@ public machine test_site_ownership_and_event_requirements()
 
 public machine test_wired_supply_packages_subpackages()
     satisfies PackagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. construction (`psi_semantics_package_construction`)
     require_true(|pe|::pkg_validate_checked_store_basic(0u8, true, true, false, true, true) == 0u8);
     require_true(|pe|::pkg_validate_checked_store_basic(0u8, false, true, false, true, true) == 1u8);
@@ -283,8 +278,7 @@ machine fill_witness_types_and_pairs(
     total: u64
 )
     requires total <= types.length && total <= opened_w.length && total <= pairs.length && idx <= total && total <= 64u64
-    terminates by total - idx
-{
+    terminates by total - idx {
     transition idx < total {
         false -> {},
         true -> {
@@ -309,8 +303,7 @@ machine fill_projected_sites_40(
     total: u64
 )
     requires total <= sites.length && idx <= total && total <= 64u64
-    terminates by total - idx
-{
+    terminates by total - idx {
     transition idx < total {
         false -> {},
         true -> {
@@ -329,8 +322,7 @@ machine fill_projected_sites_40(
 
 public machine test_unbounded_packages_witnesses_and_sites_past_caps()
     satisfies PackagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. bind_witness_substitution_with_scratch scales past MAX_WITNESSES=16 (24 distinct witnesses).
     mutable types24: [|pkg|::TypeMeta; 24];
     mutable opened24: [u64; 24];
@@ -424,8 +416,7 @@ public machine test_unbounded_packages_witnesses_and_sites_past_caps()
         idx: u64
     )
         requires src.length == 24u64 && dst.length >= 24u64 && idx <= 24u64
-        terminates by 24u64 - idx
-    {
+        terminates by 24u64 - idx {
         transition idx < 24u64 {
             false -> {},
             true -> {

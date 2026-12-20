@@ -239,8 +239,7 @@ machine search_closed_scalar_loop(
     query: ClosedScalarEntry
 ) -> bool
     requires low_index <= catalog.length && remaining_span <= catalog.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> false,
         _ -> {
@@ -283,8 +282,7 @@ public machine accepted_closed_type(
     catalog_count: u64,
     query: ClosedScalarEntry
 ) -> bool
-    requires catalog_count <= catalog.length
-{
+    requires catalog_count <= catalog.length {
     match closed_module.psi_hash == expected_psi_hash && closed_module.owner_token == expected_owner_token {
         false -> false,
         _ ->
@@ -309,8 +307,7 @@ machine resolve_runtime_indices_loop(
     requires fact_count <= facts.length && index_count <= indices.length
     requires index_count <= output.length && cursor <= index_count
     ensures result.resolved_count <= index_count
-    terminates by index_count - cursor
-{
+    terminates by index_count - cursor {
     transition cursor < index_count {
         false -> IndexResolutionResult { ok: true, resolved_count: cursor },
         _ -> {
@@ -363,8 +360,7 @@ public machine resolve_retained_runtime_indices(
     output: @mutable [LegalizedIndexRow]
 ) -> IndexResolutionResult
     requires fact_count <= facts.length && index_count <= indices.length
-    ensures result.resolved_count <= index_count
-{
+    ensures result.resolved_count <= index_count {
     match index_count <= output.length {
         false -> IndexResolutionResult { ok: false, resolved_count: 0u64 },
         _ -> resolve_runtime_indices_loop(facts, fact_count, machine_identifier, owner_kind, owner_identifier, indices, index_count, output, 0u64)
@@ -397,8 +393,7 @@ machine machine_exists_loop(
     cursor: u64
 ) -> bool
     requires machine_count <= module_machines.length && cursor <= machine_count
-    terminates by machine_count - cursor
-{
+    terminates by machine_count - cursor {
     transition cursor < machine_count {
         false -> false,
         _ ->
@@ -419,8 +414,7 @@ machine count_matching_source_boundary_calls_loop(
     matched_boundary: u32
 ) -> u64
     requires source_count <= source_calls.length && cursor <= source_count && matched_count <= cursor
-    terminates by source_count - cursor
-{
+    terminates by source_count - cursor {
     transition cursor < source_count {
         false -> matched_count,
         _ -> {
@@ -475,8 +469,7 @@ machine shift_checked_bodies_right(
     insert_index: u64
 )
     requires write_index < output.length && insert_index <= write_index
-    terminates by write_index - insert_index
-{
+    terminates by write_index - insert_index {
     transition write_index > insert_index {
         false -> {},
         _ -> {
@@ -495,8 +488,7 @@ machine lower_bound_checked_body(
 ) -> u64
     requires limit <= output.length && low_index <= limit && span <= limit - low_index
     ensures result <= limit
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let span_m1: u64 = span - 1u64;
@@ -524,8 +516,7 @@ machine insert_sorted_unique_checked_body(
     candidate: CheckedBoundaryBodyRow
 ) -> CheckedBoundaryBodiesResult
     requires written_count <= output.length
-    ensures result.body_count <= output.length
-{
+    ensures result.body_count <= output.length {
     match written_count == 0u64 {
         true ->
             match output.length > 0u64 {
@@ -584,8 +575,7 @@ machine collect_checked_boundary_bodies_loop(
     requires call_count <= calls.length && machine_count <= module_machines.length
     requires source_count <= source_calls.length && cursor <= call_count && written_count <= output.length
     ensures result.body_count <= output.length
-    terminates by call_count - cursor
-{
+    terminates by call_count - cursor {
     transition cursor < call_count {
         false -> CheckedBoundaryBodiesResult { status: AUDIT_OK, body_count: written_count },
         _ -> {
@@ -668,8 +658,7 @@ public machine collect_checked_boundary_bodies(
 ) -> CheckedBoundaryBodiesResult
     requires call_count <= calls.length && machine_count <= module_machines.length
     requires source_count <= source_calls.length
-    ensures result.body_count <= output.length
-{
+    ensures result.body_count <= output.length {
     match lowering_psi_hash == target_psi_hash && lowering_entry_machine == target_entry_machine {
         false -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 },
         _ -> collect_checked_boundary_bodies_loop(calls, call_count, module_machines, machine_count, source_calls, source_count, output, 0u64, 0u64)
@@ -692,8 +681,7 @@ machine verify_strictly_sorted_providers_loop(
     cursor: u64
 ) -> bool
     requires installed_count <= installed_providers.length && cursor <= installed_count
-    terminates by installed_count - cursor
-{
+    terminates by installed_count - cursor {
     transition cursor < installed_count {
         false -> true,
         _ ->
@@ -743,8 +731,7 @@ machine find_installed_provider_loop(
     requires low_index <= installed_providers.length && remaining_span <= installed_providers.length - low_index
     requires not_found_index <= installed_providers.length
     ensures result <= installed_providers.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> not_found_index,
         _ -> {
@@ -803,8 +790,7 @@ machine count_numeric_declaration_matches(
     matched_count: u64
 ) -> u64
     requires declaration_count <= declarations.length && cursor <= declaration_count && matched_count <= cursor
-    terminates by declaration_count - cursor
-{
+    terminates by declaration_count - cursor {
     transition cursor < declaration_count {
         false -> matched_count,
         _ ->
@@ -823,8 +809,7 @@ machine find_numeric_declaration_index(
 ) -> u64
     requires declaration_count <= declarations.length && cursor <= declaration_count
     ensures result <= declaration_count
-    terminates by declaration_count - cursor
-{
+    terminates by declaration_count - cursor {
     transition cursor < declaration_count {
         false -> declaration_count,
         _ ->
@@ -849,8 +834,7 @@ machine validate_qualified_numeric_loop(
     requires retained_count <= retained_declarations.length
     requires canonical_count <= canonical_declarations.length
     requires cursor <= operation_count
-    terminates by operation_count - cursor
-{
+    terminates by operation_count - cursor {
     transition cursor < operation_count {
         false -> AUDIT_OK,
         _ -> {
@@ -970,8 +954,7 @@ public machine validate_qualified_numeric_executions(
 ) -> u8
     requires operation_count <= operations.length
     requires retained_count <= retained_declarations.length
-    requires canonical_count <= canonical_declarations.length
-{
+    requires canonical_count <= canonical_declarations.length {
     validate_qualified_numeric_loop(
         operations,
         operation_count,
@@ -994,8 +977,7 @@ machine validate_boundary_calls_loop(
 ) -> u8
     requires installed_count <= installed_providers.length
     requires call_count <= calls.length && cursor <= call_count
-    terminates by call_count - cursor
-{
+    terminates by call_count - cursor {
     transition cursor < call_count {
         false -> AUDIT_OK,
         _ -> {
@@ -1088,8 +1070,7 @@ public machine validate_boundary_origins(
     calls: @[BoundaryCallRow],
     call_count: u64
 ) -> u8
-    requires installed_count <= installed_providers.length && call_count <= calls.length
-{
+    requires installed_count <= installed_providers.length && call_count <= calls.length {
     let context_valid: bool = profile_matches_native && profile_realizes_target && (!has_target_context || context_psi_hash == target_psi_hash)
         && (!has_installation || installation_psi_hash == target_psi_hash);
     match context_valid {
@@ -1116,8 +1097,7 @@ machine count_admitted_scopes_loop(
     matched_count: u64
 ) -> u64
     requires scope_count <= scopes.length && cursor <= scope_count && matched_count <= cursor
-    terminates by scope_count - cursor
-{
+    terminates by scope_count - cursor {
     transition cursor < scope_count {
         false -> matched_count,
         _ -> {
@@ -1139,8 +1119,7 @@ machine find_admitted_scope_loop(
 ) -> u64
     requires scope_count <= scopes.length && cursor <= scope_count
     ensures result <= scope_count
-    terminates by scope_count - cursor
-{
+    terminates by scope_count - cursor {
     transition cursor < scope_count {
         false -> scope_count,
         _ -> {
@@ -1160,8 +1139,7 @@ machine source_matches_interrupt_helper_loop(
     cursor: u64
 ) -> bool
     requires source_count <= source_calls.length && cursor <= source_count
-    terminates by source_count - cursor
-{
+    terminates by source_count - cursor {
     transition cursor < source_count {
         false -> false,
         _ -> {
@@ -1196,8 +1174,7 @@ machine authorize_installed_interrupts_loop(
 ) -> u8
     requires operation_count <= operations.length && scope_count <= scopes.length
     requires source_count <= source_calls.length && cursor <= operation_count
-    terminates by operation_count - cursor
-{
+    terminates by operation_count - cursor {
     transition cursor < operation_count {
         false -> AUDIT_OK,
         _ -> {
@@ -1299,8 +1276,7 @@ public machine authorize_installed_interrupts(
     check_source_replay: bool
 ) -> u8
     requires operation_count <= operations.length && scope_count <= scopes.length
-    requires source_count <= source_calls.length
-{
+    requires source_count <= source_calls.length {
     match cohort_psi_hash == target_psi_hash {
         false -> AUDIT_INTERRUPT_COHORT_MISMATCH,
         _ -> authorize_installed_interrupts_loop(operations, operation_count, scopes, scope_count, source_calls, source_count, check_source_replay, 0u64)
@@ -1315,8 +1291,7 @@ machine prior_callback_duplicates_roster_loop(
     cursor: u64
 ) -> bool
     requires current_index <= callbacks.length && cursor <= current_index
-    terminates by current_index - cursor
-{
+    terminates by current_index - cursor {
     transition cursor < current_index {
         false -> false,
         _ -> {
@@ -1338,8 +1313,7 @@ machine count_matching_foreign_calls_loop(
     matched_count: u64
 ) -> u64
     requires foreign_count <= foreign_calls.length && cursor <= foreign_count && matched_count <= cursor
-    terminates by foreign_count - cursor
-{
+    terminates by foreign_count - cursor {
     transition cursor < foreign_count {
         false -> matched_count,
         _ -> {
@@ -1361,8 +1335,7 @@ machine find_matching_foreign_call_loop(
 ) -> u64
     requires foreign_count <= foreign_calls.length && cursor <= foreign_count
     ensures result <= foreign_count
-    terminates by foreign_count - cursor
-{
+    terminates by foreign_count - cursor {
     transition cursor < foreign_count {
         false -> foreign_count,
         _ -> {
@@ -1384,8 +1357,7 @@ machine validate_callback_roster_loop(
 ) -> u8
     requires callback_count <= callbacks.length && foreign_count <= foreign_calls.length
     requires cursor <= callback_count
-    terminates by callback_count - cursor
-{
+    terminates by callback_count - cursor {
     transition cursor < callback_count {
         false -> AUDIT_OK,
         _ -> {
@@ -1430,8 +1402,7 @@ machine destination_in_materializations_loop(
     cursor: u64
 ) -> bool
     requires materialization_count <= materialization_destinations.length && cursor <= materialization_count
-    terminates by materialization_count - cursor
-{
+    terminates by materialization_count - cursor {
     transition cursor < materialization_count {
         false -> false,
         _ ->
@@ -1452,8 +1423,7 @@ machine prior_site_callback_conflicts_loop(
     cursor: u64
 ) -> bool
     requires current_index <= callbacks.length && cursor <= current_index
-    terminates by current_index - cursor
-{
+    terminates by current_index - cursor {
     transition cursor < current_index {
         false -> false,
         _ -> {
@@ -1494,8 +1464,7 @@ machine validate_site_callbacks_loop(
     requires callback_count <= callbacks.length
     requires materialization_count <= materialization_destinations.length
     requires cursor <= callback_count && matched_count <= cursor && whole_parameter_count <= matched_count
-    terminates by callback_count - cursor
-{
+    terminates by callback_count - cursor {
     transition cursor < callback_count {
         false ->
             match matched_count == materialization_count {
@@ -1597,8 +1566,7 @@ public machine validate_normalized_foreign_callbacks(
 ) -> u8
     requires callback_count <= callbacks.length
     requires foreign_count <= foreign_calls.length
-    requires materialization_count <= materialization_destinations.length
-{
+    requires materialization_count <= materialization_destinations.length {
     match pointer_bytes > 65535u32 {
         true -> AUDIT_CALLBACK_SHAPE_OR_THUNK_INVALID,
         _ -> {

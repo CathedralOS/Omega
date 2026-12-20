@@ -10,8 +10,7 @@ public trait HistoricalDecisionsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -32,8 +31,7 @@ machine empty_dec(
 
 public machine test_canonical_text_length_and_strict_order()
     satisfies HistoricalDecisionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|hd|::decimal_digit_count(0u64) == 1u64);
     assert_true(|hd|::decimal_digit_count(9u64) == 1u64);
     assert_true(|hd|::decimal_digit_count(10u64) == 2u64);
@@ -142,8 +140,7 @@ public machine test_canonical_text_length_and_strict_order()
 
 public machine test_capture_policy_zero_alloc_ceiling_and_mismatches()
     satisfies HistoricalDecisionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let d0: |hd|::PolicyDecisionRow = empty_dec();
     let supplied: [|hd|::PolicyDecisionRow; 16] = [
         |hd|::PolicyDecisionRow {
@@ -196,8 +193,7 @@ public machine test_capture_policy_zero_alloc_ceiling_and_mismatches()
 
 public machine test_recovery_usage_framing_and_decimal_parser()
     satisfies HistoricalDecisionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Decimal parser tests.
     let zero_buf: [u8; 16] = [
         48u8,
@@ -341,8 +337,7 @@ public machine test_recovery_usage_framing_and_decimal_parser()
 
 public machine test_direct_hex_digest_and_decimal_formatting()
     satisfies HistoricalDecisionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw: [u8; 32] = [
         0u8,
         10u8,
@@ -400,8 +395,7 @@ machine fill_digest_loop(
     byte_index: u64
 )
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         false -> {},
         true -> {
@@ -426,8 +420,7 @@ machine slices_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true ->
@@ -450,8 +443,7 @@ machine slices_equal(
 
 public machine test_canonical_decisions_text_encode_recover_and_refusals()
     satisfies HistoricalDecisionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: [u8; 32] = fill_digest(0x11u8);
     let other_src: [u8; 32] = fill_digest(0x12u8);
     let baseline: [u8; 32] = fill_digest(0x22u8);
@@ -602,8 +594,7 @@ public machine test_canonical_decisions_text_encode_recover_and_refusals()
 
 public machine test_wired_decisions_entrypoints()
     satisfies HistoricalDecisionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::decisions_decimal_digit_count(0u64) == 1u64);
     assert_true(|ep|::decisions_decimal_digit_count(12345u64) == 5u64);
     assert_true(slices_equal(|ep|::decisions_error_message(|hd|::ERR_NON_CANONICAL_DECISIONS), "historical policy repeats or misorders decisions"));
@@ -616,8 +607,7 @@ machine fill_sorted_decisions_40_loop(
     idx: u64
 )
     requires count <= 100u64 && count <= decs.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -647,8 +637,7 @@ machine fill_sorted_decisions_40_loop(
 
 public machine test_historical_decisions_in_slice_40_rows_and_full_u64_decimal()
     satisfies HistoricalDecisionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 strictly ordered decisions (2.5x legacy 16-item cap): 1 root-role (26 bytes) + 39 rows (85 bytes each)
     mutable decs: [|hd|::PolicyDecisionRow; 40];
     fill_sorted_decisions_40_loop(@mutable decs[..], 40u64, 0u64);

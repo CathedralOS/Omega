@@ -10,8 +10,7 @@ public data SourceEvaluatedBindingsTestFn = machine() crashes? Trap reaches none
 
 public machine run_source_evaluated_bindings_test<const Test: SourceEvaluatedBindingsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,28 +18,26 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
 
 machine make_valid_input(
 ) -> |seb|::PrepareInput
-    reaches none
-{
+    reaches none {
     mutable inp: |seb|::PrepareInput;
     inp.same_stack_admission_ok = true;
 
@@ -106,8 +103,7 @@ machine make_valid_input(
 public machine test_derived_and_syscalls()
     satisfies SourceEvaluatedBindingsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Empty fast path
     mutable empty: |seb|::PrepareInput;
     let r_empty: |seb|::PrepareResult = |seb|::prepare_source_evaluated_bindings(@empty);
@@ -147,8 +143,7 @@ public machine test_derived_and_syscalls()
 public machine test_supplied_rejoin()
     satisfies SourceEvaluatedBindingsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Complete supplied roster rejoins demanded imports + appends syscalls
     mutable sup_ok: |seb|::PrepareInput = make_valid_input();
     sup_ok.supplied[0] = |seb|::SuppliedSettlement {
@@ -235,8 +230,7 @@ machine fill_unbounded_fixture(
     i: u64
 )
     requires i <= 20 && demanded.length >= 24 && plan_rows.length >= 26 && identities.length >= 20 && supplied.length >= 20 && seen_dirty.length >= 20
-    terminates by 20 - i
-{
+    terminates by 20 - i {
     transition i < 20 {
         true -> {
             let req_id: u64 = (i + 1) * 10;
@@ -271,8 +265,7 @@ machine fill_unbounded_fixture(
 public machine test_unbounded_slice_preparation()
     satisfies SourceEvaluatedBindingsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable demanded: [u64; 24];
     mutable plan_rows: [|seb|::PlanRow; 26];
     mutable identities: [u64; 20];
@@ -479,8 +472,7 @@ machine fill_indexed_64_fixture(
     i: u64
 )
     requires i <= 64 && demanded.length >= 64 && plan_rows.length >= 64 && supplied.length >= 48
-    terminates by 64 - i
-{
+    terminates by 64 - i {
     transition i < 64 {
         true -> {
             let req_id: u64 = (i + 1) * 10;
@@ -528,8 +520,7 @@ machine fill_sorted_syscalls_32(
     i: u64
 )
     requires i <= 32 && demanded.length >= 32 && plan_rows.length >= 32
-    terminates by 32 - i
-{
+    terminates by 32 - i {
     transition i < 32 {
         true -> {
             let req_id: u64 = 1000 + i * 10;
@@ -552,8 +543,7 @@ machine fill_sorted_syscalls_32(
 public machine test_indexed_inline_bitmask_and_unsorted_syscalls_64()
     satisfies SourceEvaluatedBindingsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable demanded: [u64; 64];
     mutable plan_rows: [|seb|::PlanRow; 64];
     mutable supplied: [|seb|::SuppliedSettlement; 48];

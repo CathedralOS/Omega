@@ -68,8 +68,7 @@ machine find_substitution_loop(
 ) -> SubstTermResult
     requires sub_len <= subs.length
     requires idx <= sub_len
-    terminates by sub_len - idx
-{
+    terminates by sub_len - idx {
     transition (idx >= sub_len) {
         true -> SubstTermResult {
                 ok: false,
@@ -91,8 +90,7 @@ public machine substitute_scalar_term(
     subs: @[SubstitutionRow],
     sub_len: u64
 ) -> SubstTermResult
-    requires sub_len <= subs.length
-{
+    requires sub_len <= subs.length {
     transition (term.kind == TERM_VALUE) {
         true -> find_substitution_loop(subs, sub_len, 0u64, term.id_or_val),
         false -> SubstTermResult { ok: true, term: term }
@@ -105,8 +103,7 @@ public machine substitute_atomic_prop(
     subs: @[SubstitutionRow],
     sub_len: u64
 ) -> SubstPropResult
-    requires sub_len <= subs.length
-{
+    requires sub_len <= subs.length {
     transition (prop.kind == PROP_TRUTH || prop.kind == PROP_FALSEHOOD) {
         true -> SubstPropResult { ok: true, prop: prop },
         false -> {
@@ -131,8 +128,7 @@ machine has_dup_sorted_loop(
 ) -> bool
     requires len <= ids.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (len < 2u64 || idx >= len - 1u64) {
         true -> false,
         false -> {
@@ -148,7 +144,6 @@ public machine has_duplicate_obligation_id(
     sorted_ids: @[u64],
     len: u64
 ) -> bool
-    requires len <= sorted_ids.length
-{
+    requires len <= sorted_ids.length {
     has_dup_sorted_loop(sorted_ids, len, 0u64)
 }

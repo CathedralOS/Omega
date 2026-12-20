@@ -100,8 +100,7 @@ machine app_has_machine_loop(
     idx: u64
 ) -> bool
     requires idx <= 6u64
-    terminates by 6u64 - idx
-{
+    terminates by 6u64 - idx {
     match (idx < app.arg_count) && (idx < 6u64) {
         false -> false,
         true ->
@@ -128,8 +127,7 @@ machine header_args_loop(
     idx: u64
 ) -> bool
     requires idx <= 6u64 && out.length >= 6u64
-    terminates by 6u64 - idx
-{
+    terminates by 6u64 - idx {
     match (idx < app.arg_count) && (idx < 6u64) {
         false -> true,
         true -> {
@@ -206,8 +204,7 @@ machine contracts_is_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false ->
@@ -224,8 +221,7 @@ machine contracts_sift_down(
     heap_len: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -261,8 +257,7 @@ machine contracts_heapify_loop(
     count: u64
 )
     requires count <= rows.length && idx <= count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -278,8 +273,7 @@ machine contracts_extract_loop(
     end: u64
 )
     requires end <= rows.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -298,8 +292,7 @@ machine sort_contracts_insertion(
     len: u64,
     _i: u64
 ) -> bool
-    requires rows.length > 0u64 && _i <= rows.length
-{
+    requires rows.length > 0u64 && _i <= rows.length {
     let count: u64 = match len <= rows.length {
         true -> len,
         false -> rows.length
@@ -322,8 +315,7 @@ machine lower_bound_contract(
     remaining_span: u64
 ) -> u64
     requires upper_bound <= rows.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -458,8 +450,7 @@ machine publish_callback_args_loop(
     idx: u64
 ) -> u64
     requires idx <= 6u64 && out.length >= 6u64
-    terminates by 6u64 - idx
-{
+    terminates by 6u64 - idx {
     match (idx < app.arg_count) && (idx < 6u64) {
         false -> 0u64,
         true -> {
@@ -482,8 +473,7 @@ machine any_boundary_has_machine_loop(
     idx: u64
 ) -> bool
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match (idx < count) && (idx < boundaries.length) {
         false -> false,
         true -> {
@@ -507,8 +497,7 @@ machine complete_boundaries_loop(
     idx: u64
 ) -> u64
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match (idx < boundary_count) && (idx < boundaries.length) {
         false -> 0u64,
         true -> {

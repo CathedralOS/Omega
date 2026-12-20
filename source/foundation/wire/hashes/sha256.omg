@@ -44,8 +44,7 @@ machine wshl32(
     x: u32,
     s: u8
 ) -> u32
-    requires s < 32u8
-{
+    requires s < 32u8 {
     let xw: u32 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
     let r: u32 in |numeric_policy|::Wrapping = xw << s;
     r as - |numeric_policy|::Wrapping
@@ -55,8 +54,7 @@ machine ror32(
     x: u32,
     s: u8
 ) -> u32
-    requires s > 0u8 && s < 32u8
-{
+    requires s > 0u8 && s < 32u8 {
     (x >> s) | wshl32(x, 32u8 - s)
 }
 
@@ -148,8 +146,7 @@ machine sha256_step(
     round_index: u64,
     word: u32
 )
-    requires round_index < 64u64
-{
+    requires round_index < 64u64 {
     let big_s1: u32 = ror32(e, 6u8) ^ ror32(e, 11u8) ^ ror32(e, 25u8);
     let ch: u32 = g ^ (e & (f ^ g));
     let t1: u32 = wadd32(wadd32(wadd32($h, big_s1), ch), wadd32(ROUND_CONSTANTS[round_index], word));
@@ -164,8 +161,7 @@ machine sha256_next_word(
     schedule: @mutable [u32; 16],
     round_index: u64
 ) -> u32
-    requires round_index < 64u64
-{
+    requires round_index < 64u64 {
     let slot: u64 = round_index & 15u64;
     let w15: u32 = schedule[(round_index + 1u64) & 15u64];
     let w7: u32 = schedule[(round_index + 9u64) & 15u64];
@@ -182,8 +178,7 @@ machine compress_block_slice(
     block: @[u8],
     offset: u64
 )
-    requires offset <= block.length && block.length - offset >= 64u64
-{
+    requires offset <= block.length && block.length - offset >= 64u64 {
     let blk: @[u8] = @block[offset..offset + 64u64];
     mutable schedule: [u32; 16];
     load_words(@mutable schedule, blk, 0u64);
@@ -217,8 +212,7 @@ machine compress_block_slice(
     )
         requires blk.length == 64u64
         requires i <= 16u64
-        terminates by 16u64 - i
-    {
+        terminates by 16u64 - i {
         transition i < 16u64 {
             true -> {
                 let p: u64 = i * 4u64;
@@ -227,6 +221,7 @@ machine compress_block_slice(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -244,8 +239,7 @@ machine compress_block_slice(
         group: u64
     )
         requires group <= 2u64
-        terminates by 2u64 - group
-    {
+        terminates by 2u64 - group {
         transition group < 2u64 {
             true -> {
                 let first: u64 = group * 8u64;
@@ -276,8 +270,7 @@ machine compress_block_slice(
         group: u64
     )
         requires group >= 2u64 && group <= 8u64
-        terminates by 8u64 - group
-    {
+        terminates by 8u64 - group {
         transition group < 8u64 {
             true -> {
                 let first: u64 = group * 8u64;
@@ -356,8 +349,7 @@ public machine sha256_update(
         pos: u64
     ) -> u64
         requires pos <= data.length
-        terminates by data.length - pos
-    {
+        terminates by data.length - pos {
         transition pos < data.length && h.buffer_len < 64u64 {
             true -> {
                 let bi: u64 = h.buffer_len;
@@ -385,8 +377,7 @@ public machine sha256_update(
         pos: u64
     ) -> u64
         requires pos <= data.length
-        terminates by data.length - pos
-    {
+        terminates by data.length - pos {
         transition data.length - pos >= 64u64 {
             true -> {
                 compress_block_slice(@mutable h.state, data, pos);
@@ -402,8 +393,7 @@ public machine sha256_update(
         pos: u64
     )
         requires pos <= data.length
-        terminates by data.length - pos
-    {
+        terminates by data.length - pos {
         transition pos < data.length && h.buffer_len < 64u64 {
             true -> {
                 let bi: u64 = h.buffer_len;
@@ -413,6 +403,7 @@ public machine sha256_update(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -458,8 +449,7 @@ public machine sha256_finalize(
         limit: u64
     )
         requires limit <= 64u64 && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true -> {
                 h.buffer[i] = 0u8;
@@ -467,6 +457,7 @@ public machine sha256_finalize(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -477,8 +468,7 @@ public machine sha256_finalize(
         i: u64
     )
         requires i <= 8u64
-        terminates by 8u64 - i
-    {
+        terminates by 8u64 - i {
         transition i < 8u64 {
             true -> {
                 let word: u32 = st[i];
@@ -491,6 +481,7 @@ public machine sha256_finalize(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }

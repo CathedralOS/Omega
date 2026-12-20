@@ -24,8 +24,7 @@ machine assert_ok(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -36,8 +35,7 @@ machine assert_ok(
 
 public machine test_encoded_integer_types_record_merge_and_refusals()
     satisfies IntCrashTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: IntCrashTestBufs;
     bufs.ints_a = |it|::encoded_integer_types_new();
     bufs.ints_b = |it|::encoded_integer_types_new();
@@ -115,8 +113,7 @@ public machine test_encoded_integer_types_record_merge_and_refusals()
 
 public machine test_closed_widths_and_address_identity()
     satisfies IntCrashTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: IntCrashTestBufs;
     bufs.ints_a = |it|::encoded_integer_types_new();
     let fixed: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
@@ -151,8 +148,7 @@ public machine test_closed_widths_and_address_identity()
 
 public machine test_crash_routes_canonical_and_wire_roundtrip()
     satisfies IntCrashTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: IntCrashTestBufs;
     // Positive: Trap -> [Predicate(10), Predicate(20)], Abort -> [Truth].
     bufs.routes.guards[0] = |cr|::CrashGuardSpec { tag: |cr|::GUARD_PREDICATE, predicate_key: 10u64 };
@@ -200,8 +196,7 @@ public machine test_crash_routes_canonical_and_wire_roundtrip()
 
 public machine test_integer_values_admits_and_valid_endpoints()
     satisfies IntCrashTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_t: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
         tag: |pl|::SCALAR_INTEGER,
         sub_tag: |pl|::INT_WIRE_UNSIGNED,

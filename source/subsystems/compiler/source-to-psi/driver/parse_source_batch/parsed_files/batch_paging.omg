@@ -45,8 +45,7 @@ public machine page_end(
 ) -> u64
     reaches none
     requires page_index < plan.page_count
-    requires plan.files_per_page > 0 || page_index < split_ends.length
-{
+    requires plan.files_per_page > 0 || page_index < split_ends.length {
     match plan.files_per_page == 0 {
         true -> split_ends[page_index],
         false -> {
@@ -65,8 +64,7 @@ machine uniform_pages(
     files_per_page: u64
 ) -> PageEnds
     reaches none
-    requires files_per_page > 0
-{
+    requires files_per_page > 0 {
     let pages: u64 = match count == 0 {
         true -> 0,
         false -> 1 + (count - 1) / files_per_page
@@ -90,8 +88,7 @@ public machine page_ends(
     reaches none
     requires workers > 0
     requires !(layout in Layout::Reuse) || retained.length == count
-    requires retained.length <= split_ends.length
-{
+    requires retained.length <= split_ends.length {
     match layout in Layout::Independent {
         true -> uniform_pages(count, 1),
         false -> {
@@ -120,8 +117,7 @@ public machine page_ends(
         fresh: u64
     ) -> u64
         requires fresh <= index, index <= retained.length
-        terminates by retained.length - index
-    {
+        terminates by retained.length - index {
         transition index < retained.length {
             false -> fresh,
             true -> {
@@ -144,8 +140,7 @@ public machine page_ends(
     ) -> u64
         requires pages <= start, start <= index, index <= retained.length
         requires retained.length <= ends.length
-        terminates by retained.length - index
-    {
+        terminates by retained.length - index {
         transition index < retained.length {
             false -> pages,
             true -> {
@@ -167,8 +162,7 @@ public machine page_directory_fits(
     first_page: u64,
     page_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match first_page == 0u64 || first_page > MAX_PAGE_ID {
         true -> false,
         false ->
@@ -184,8 +178,7 @@ public machine page_directory_fits(
 public machine select_page_error(
     pages: @[PageError]
 ) -> PageError
-    reaches none
-{
+    reaches none {
     select(pages, 0, PageError { .. })
 
     machine select(
@@ -194,8 +187,7 @@ public machine select_page_error(
         first: PageError
     ) -> PageError
         requires index <= pages.length
-        terminates by pages.length - index
-    {
+        terminates by pages.length - index {
         transition index < pages.length {
             false -> first,
             true -> {
@@ -223,8 +215,7 @@ public machine attribute_page_error(
     error: PageError,
     diagnostics: @mutable [|diagnostic|::Diagnostic]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match error.diagnostic_id > 0 && error.diagnostic_id <= diagnostics.length {
         false -> error.diagnostic_id == 0,
         true -> {

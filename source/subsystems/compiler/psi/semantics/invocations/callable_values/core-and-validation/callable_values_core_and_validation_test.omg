@@ -8,8 +8,7 @@ public trait CallableValuesCoreAndValidationTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_body_tables_primary_invocation_and_bindings()
     satisfies CallableValuesCoreAndValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Sorted SSA value table lookup & entry_parameter idempotency.
     let values: [|cv|::ValueRow; 3] = [
         |cv|::ValueRow {
@@ -119,8 +117,7 @@ public machine test_body_tables_primary_invocation_and_bindings()
 
 public machine test_actuals_cleanup_overlap_and_storage_contract()
     satisfies CallableValuesCoreAndValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cv|::validate_occurrence_header(4u64, 4u64, 2u64, 2u64) == |cv|::ERR_OK);
     assert_true(|cv|::validate_occurrence_header(4u64, 5u64, 2u64, 2u64) == |cv|::ERR_OCCURRENCE_MISMATCH);
 
@@ -241,8 +238,7 @@ public machine test_actuals_cleanup_overlap_and_storage_contract()
     )
         requires step >= 1u64 && step <= limit + 1u64 && limit <= 16u64
         terminates by limit + 1u64 - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step <= limit {
             false -> {},
             true -> {
@@ -268,8 +264,7 @@ public machine test_actuals_cleanup_overlap_and_storage_contract()
 
 public machine test_fail_closed_unsorted_unknown_tags_and_corrupt_open_slots()
     satisfies CallableValuesCoreAndValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted ValueRow slice must fail closed in both lookup_value_row and check_insert_value.
     let unsorted_values: [|cv|::ValueRow; 2] = [
         |cv|::ValueRow {
@@ -324,8 +319,7 @@ public machine test_fail_closed_unsorted_unknown_tags_and_corrupt_open_slots()
 
 public machine test_formal_input_slices_exceed_legacy_16_cap_prime_100pct_and_fail_closed()
     satisfies CallableValuesCoreAndValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 61 unique keys (> 16 legacy entry cap, > 32 legacy slot cap) into prime 61-slot dirty scratch at exact 100% load.
     mutable meta: |cv|::FormalInputSliceMeta = |cv|::formal_input_slice_meta_init();
     mutable entries: [|cv|::FormalInputKey; 61];
@@ -367,8 +361,7 @@ public machine test_formal_input_slices_exceed_legacy_16_cap_prime_100pct_and_fa
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -387,8 +380,7 @@ public machine test_formal_input_slices_exceed_legacy_16_cap_prime_100pct_and_fa
     )
         crashes? Trap
         requires idx <= end && end <= 61u64
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             false -> {},
             true -> {
@@ -415,8 +407,7 @@ public machine test_formal_input_slices_exceed_legacy_16_cap_prime_100pct_and_fa
     )
         crashes? Trap
         requires idx <= end && end <= 61u64
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             false -> {},
             true -> {

@@ -100,8 +100,7 @@ machine stack_contains_machine_loop(
     idx: u64
 ) -> bool
     requires idx <= active_machines.length
-    terminates by active_machines.length - idx
-{
+    terminates by active_machines.length - idx {
     match idx < active_machines.length {
         false -> false,
         true ->
@@ -141,8 +140,7 @@ machine enqueue_callees_loop(
     requires edge_idx <= edges.length
     requires tail <= worklist.length
     ensures result.next_tail <= worklist.length
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     match edge_idx < edges.length {
         false -> EnqueueOutcome { next_tail: tail, failed: false },
         true -> {
@@ -183,8 +181,7 @@ machine registrar_bfs_loop(
 ) -> bool
     requires head <= tail
     requires tail <= worklist.length
-    terminates by worklist.length - head
-{
+    terminates by worklist.length - head {
     match head == tail {
         true -> false,
         false -> {
@@ -244,8 +241,7 @@ machine contains_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= slice.length
-    terminates by slice.length - idx
-{
+    terminates by slice.length - idx {
     match idx < slice.length {
         false -> false,
         true ->
@@ -266,8 +262,7 @@ machine intersect_loop(
     requires common_len <= common.length
     requires read_idx <= common_len
     requires write_idx <= read_idx
-    terminates by common_len - read_idx
-{
+    terminates by common_len - read_idx {
     match read_idx < common_len {
         false -> write_idx,
         true -> {
@@ -293,8 +288,7 @@ public machine intersect_async_shared(
     common_len: u64,
     other: @[u64]
 ) -> u64
-    requires common_len <= common.length
-{
+    requires common_len <= common.length {
     match common_len == 0u64 || other.length == 0u64 {
         true -> 0u64,
         false -> intersect_loop(common, common_len, other, 0u64, 0u64)
@@ -328,8 +322,7 @@ machine extract_bounds_loop(
     cur_max: u64
 ) -> UnsignedRange
     requires idx <= clauses.length
-    terminates by clauses.length - idx
-{
+    terminates by clauses.length - idx {
     match idx < clauses.length {
         false ->
             match cur_min <= cur_max && (cur_min > 0u64 || cur_max < U64_MAX) {

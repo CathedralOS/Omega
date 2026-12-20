@@ -67,8 +67,7 @@ machine segments_equal_prefix_loop(
     requires left_index <= left_end_index
     requires right_end_index <= segments.length
     requires right_index <= right_end_index
-    terminates by left_end_index - left_index
-{
+    terminates by left_end_index - left_index {
     match left_index < left_end_index && right_index < right_end_index {
         false -> true,
         true ->
@@ -156,8 +155,7 @@ machine binary_search_u64_index_loop(
     requires low_index <= count
     requires span <= count - low_index
     ensures result <= count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> count,
         false -> {
@@ -192,8 +190,7 @@ machine probe_u64_index_at(
     requires count <= sorted_keys.length
     requires 1u64 <= last_index && last_index < count
     requires probe_index < last_index
-    ensures result <= count
-{
+    ensures result <= count {
     match sorted_keys[probe_index] == target_key {
         true -> probe_index,
         false -> {
@@ -212,8 +209,7 @@ machine lookup_sorted_u64_index(
     target_key: u64
 ) -> u64
     requires count <= sorted_keys.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count == 0u64 {
         true -> count,
         false -> {
@@ -275,8 +271,7 @@ machine validate_establishment_keys_loop(
     requires expected_count <= handles.length
     requires establishment_count <= establishments.length
     requires establishment_index <= establishment_count
-    terminates by establishment_count - establishment_index
-{
+    terminates by establishment_count - establishment_index {
     match establishment_index < establishment_count {
         false ->
             match establishment_index == expected_count {
@@ -316,8 +311,7 @@ machine check_establishment_aliasing_inner_loop(
 ) -> u8
     requires outer_index < establishments.length
     requires inner_index <= outer_index
-    terminates by outer_index - inner_index
-{
+    terminates by outer_index - inner_index {
     match inner_index < outer_index {
         false -> ACCESS_VIEW_STATUS_OK,
         true -> {
@@ -349,8 +343,7 @@ machine check_establishment_aliasing_outer_loop(
 ) -> u8
     requires establishment_count <= establishments.length
     requires outer_index <= establishment_count
-    terminates by establishment_count - outer_index
-{
+    terminates by establishment_count - outer_index {
     match outer_index < establishment_count {
         false -> ACCESS_VIEW_STATUS_OK,
         true -> {
@@ -375,8 +368,7 @@ public machine validate_access_view_establishments(
 ) -> u8
     requires expected_count <= sorted_expected_keys.length
     requires expected_count <= handles.length
-    requires establishment_count <= establishments.length
-{
+    requires establishment_count <= establishments.length {
     let key_status: u8 = validate_establishment_keys_loop(sorted_expected_keys, expected_count, establishments, establishment_count, 0u64, handles);
     match key_status == ACCESS_VIEW_STATUS_OK {
         false -> key_status,
@@ -415,8 +407,7 @@ machine check_field_refs_in_range_loop(
     error_status: u8
 ) -> InputIndexValidationResult
     requires index <= fields.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     match index < fields.length {
         false -> InputIndexValidationResult { status: INIT_STATUS_OK, argument_index: 0u64, field_id: 0u64 },
         true -> {
@@ -440,8 +431,7 @@ machine check_u64_indices_in_range_loop(
     error_status: u8
 ) -> InputIndexValidationResult
     requires index <= indices.length
-    terminates by indices.length - index
-{
+    terminates by indices.length - index {
     match index < indices.length {
         false -> InputIndexValidationResult { status: INIT_STATUS_OK, argument_index: 0u64, field_id: 0u64 },
         true -> {
@@ -505,8 +495,7 @@ machine u64_slice_contains_loop(
 ) -> bool
     requires value_count <= values.length
     requires value_index <= value_count
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     match value_index < value_count {
         false -> false,
         true ->
@@ -527,8 +516,7 @@ machine validate_erased_fields_loop(
     requires erased_count <= erased_fields.length
     requires erased_index <= erased_count
     requires zero_count <= zero_initialized_arguments.length
-    terminates by erased_count - erased_index
-{
+    terminates by erased_count - erased_index {
     match erased_index < erased_count {
         false -> INIT_STATUS_OK,
         true -> {
@@ -555,8 +543,7 @@ machine root_overlaps_any_place_loop(
 ) -> bool
     requires other_count <= other_places.length
     requires other_index <= other_count
-    terminates by other_count - other_index
-{
+    terminates by other_count - other_index {
     match other_index < other_count {
         false -> false,
         true ->
@@ -579,8 +566,7 @@ machine root_overlaps_prior_initializer_loop(
     requires argument_count <= argument_places.length
     requires stop_index <= initializers.length
     requires prior_index <= stop_index
-    terminates by stop_index - prior_index
-{
+    terminates by stop_index - prior_index {
     match prior_index < stop_index {
         false -> false,
         true -> {
@@ -620,8 +606,7 @@ machine validate_initializers_loop(
     requires initializer_count <= initializers.length
     requires initializer_index <= initializer_count
     requires other_input_count <= other_input_places.length
-    terminates by initializer_count - initializer_index
-{
+    terminates by initializer_count - initializer_index {
     match initializer_index < initializer_count {
         false -> INIT_STATUS_OK,
         true -> {
@@ -672,8 +657,7 @@ public machine validate_structural_input_initialization(
     requires zero_count <= zero_initialized_arguments.length
     requires erased_count <= erased_fields.length
     requires initializer_count <= initializers.length
-    requires other_input_count <= other_input_places.length
-{
+    requires other_input_count <= other_input_places.length {
     let erased_status: u8 = validate_erased_fields_loop(erased_fields, erased_count, 0u64, zero_initialized_arguments, zero_count);
     match erased_status == INIT_STATUS_OK {
         false -> erased_status,
@@ -706,8 +690,7 @@ public machine validate_structural_input_initialization_checked(
     requires zero_count <= zero_initialized_arguments.length
     requires erased_count <= erased_fields.length
     requires initializer_count <= initializers.length
-    requires other_input_count <= other_input_places.length
-{
+    requires other_input_count <= other_input_places.length {
     let idx_res: InputIndexValidationResult = validate_structural_input_indices(
         argument_count,
         scalar_fields,
@@ -757,8 +740,7 @@ public machine visible_contents_paths_ordered(
     leaf_kinds: @[u8],
     path_keys: @[u64]
 ) -> bool
-    requires leaf_kinds.length == path_keys.length
-{
+    requires leaf_kinds.length == path_keys.length {
     // Zero is the lower bound for every path key, including the root.
     visible_contents_paths_ordered_loop(leaf_kinds, path_keys, 0u64, 0u64)
 }
@@ -771,8 +753,7 @@ machine visible_contents_paths_ordered_loop(
 ) -> bool
     requires leaf_kinds.length == path_keys.length
     requires index <= leaf_kinds.length
-    terminates by leaf_kinds.length - index
-{
+    terminates by leaf_kinds.length - index {
     match index < leaf_kinds.length {
         false -> true,
         true ->
@@ -795,8 +776,7 @@ public machine sequence_element_end(
     element: u64
 ) -> u64
     requires start <= indices.length
-    ensures result >= start && result <= indices.length
-{
+    ensures result >= start && result <= indices.length {
     match start < indices.length && indices[start] == element {
         false -> start,
         true -> {
@@ -824,8 +804,7 @@ machine partition_sequence_element(
     requires low <= indices.length
     requires span <= indices.length - low
     ensures result >= low && result <= indices.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> low,
         false -> {
@@ -865,8 +844,7 @@ public machine lookup_byte_array_prefix(
     requires cursor <= ranges.length
     ensures result.cursor <= ranges.length
     ensures result.cursor >= cursor
-    terminates by ranges.length - cursor
-{
+    terminates by ranges.length - cursor {
     match cursor < ranges.length {
         false -> ByteArrayPrefixMatch { cursor: cursor, contained: false },
         true -> {
@@ -893,8 +871,7 @@ machine partition_contents_leaves_single_pass_loop(
     requires visible_leaf_count <= leaf_index
     requires byte_array_count <= leaf_index
     requires deferred_array_count <= leaf_index
-    terminates by leaf_count - leaf_index
-{
+    terminates by leaf_count - leaf_index {
     match leaf_index < leaf_count {
         false ->
             LeafPartitionSummary {
@@ -938,7 +915,6 @@ public machine partition_contents_leaves_single_pass(
     leaf_kinds: @[u8],
     leaf_count: u64
 ) -> LeafPartitionSummary
-    requires leaf_count <= leaf_kinds.length
-{
+    requires leaf_count <= leaf_kinds.length {
     partition_contents_leaves_single_pass_loop(leaf_kinds, leaf_count, 0u64, 0u64, 0u64, 0u64, false)
 }

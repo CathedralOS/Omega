@@ -131,8 +131,7 @@ machine slice_span(
 ) -> @[u8]
     requires offset <= pool.length
     requires length <= pool.length - offset
-    ensures result.length == length
-{
+    ensures result.length == length {
     let tail: @[u8] = @pool[offset..pool.length];
     @tail[0u64..length]
 }
@@ -144,8 +143,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true ->
@@ -179,8 +177,7 @@ machine digests_equal_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index
-{
+    terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
         false -> true,
         true ->
@@ -197,8 +194,7 @@ machine digests_lt_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index
-{
+    terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
         false -> false,
         true ->
@@ -226,8 +222,7 @@ public machine acceptance_row_key_lt(
 machine hex_nibble(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8
-{
+    requires nibble < 16u8 {
     match nibble < 10u8 {
         true -> nibble + ASCII_ZERO,
         false -> (nibble - 10u8) + ASCII_LOWER_A
@@ -243,8 +238,7 @@ machine copy_bytes_at(
     requires offset <= output.length
     requires source.length <= output.length - offset
     requires source_index <= source.length
-    terminates by source.length - source_index
-{
+    terminates by source.length - source_index {
     transition source_index < source.length {
         false -> {},
         true -> {
@@ -261,8 +255,7 @@ machine append_slice(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     transition !cursor.ok || bytes.length > output.length - cursor.pos || cursor.pos > max_bytes || bytes.length > max_bytes - cursor.pos {
         true -> WriteCursor { ok: false, pos: cursor.pos },
         false -> {
@@ -282,8 +275,7 @@ machine append_hex_digest_loop(
     requires cursor.pos <= output.length
     requires byte_index <= DIGEST_BYTES
     ensures result.pos <= output.length
-    terminates by DIGEST_BYTES - byte_index
-{
+    terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES && cursor.ok {
         false -> cursor,
         true -> {
@@ -303,8 +295,7 @@ machine count_decimal_digits_loop(
     requires digits <= 20u64
     ensures result >= 1u64
     ensures result <= 20u64
-    terminates by value
-{
+    terminates by value {
     transition value >= 10u64 && digits < 20u64 {
         false -> digits,
         true -> count_decimal_digits_loop(value / 10u64, digits + 1u64)
@@ -317,8 +308,7 @@ machine write_decimal_rev_loop(
     val: u64
 )
     requires pos < 20u64
-    terminates by pos
-{
+    terminates by pos {
     buf[pos] = ((val % 10u64) as u8) + ASCII_ZERO;
     transition pos > 0u64 {
         false -> {},
@@ -333,8 +323,7 @@ machine append_u64_decimal(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     let digits: u64 = count_decimal_digits_loop(value, 1u64);
     mutable buf: [u8; 20] = zero_value::<[u8; 20]>();
     write_decimal_rev_loop(@mutable buf, digits - 1u64, value);
@@ -349,8 +338,7 @@ machine append_row_u64(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     let c1: WriteCursor = append_slice(output, cursor, label, max_bytes);
     let c2: WriteCursor = append_slice(output, c1, " ", max_bytes);
     let c3: WriteCursor = append_u64_decimal(output, c2, value, max_bytes);
@@ -370,8 +358,7 @@ machine encode_rows_loop(
     requires row_count <= rows.length
     requires row_index <= row_count
     ensures result.pos <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count && cursor.ok {
         false -> cursor,
         true -> {
@@ -417,8 +404,7 @@ public machine encode_acceptance_section(
     max_bytes: u64,
     output: @mutable [u8]
 ) -> AcceptanceEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     transition row_count > rows.length {
         true -> AcceptanceEncodeResult { status: |lab|::ERR_INVALID_FRAMING, written: 0u64 },
         false -> {
@@ -448,8 +434,7 @@ machine find_lf_loop(
     ensures result.line_end <= text.length
     ensures result.next_offset >= result.line_end
     ensures result.next_offset <= text.length
-    terminates by text.length - offset
-{
+    terminates by text.length - offset {
     transition offset < text.length {
         false -> LineSplit { found: false, line_end: offset, next_offset: offset },
         true -> {
@@ -468,8 +453,7 @@ machine find_space_loop(
     requires offset <= line.length
     ensures result.space_pos >= offset
     ensures result.space_pos <= line.length
-    terminates by line.length - offset
-{
+    terminates by line.length - offset {
     transition offset < line.length {
         false -> SpaceSplit { found: false, space_pos: offset },
         true -> {
@@ -498,8 +482,7 @@ machine decode_hex_digest_loop(
 ) -> bool
     requires hex.length == HEX_DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index
-{
+    terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
         false -> true,
         true -> {
@@ -535,8 +518,7 @@ machine parse_u64_loop(
     acc: u64
 ) -> U64ParseResult
     requires digit_index <= digits.length
-    terminates by digits.length - digit_index
-{
+    terminates by digits.length - digit_index {
     transition digit_index < digits.length {
         false -> U64ParseResult { ok: true, value: acc },
         true -> {
@@ -577,8 +559,7 @@ machine parse_labeled_field(
     requires offset <= text.length
     ensures result.line_end >= offset
     ensures result.line_end <= text.length
-    ensures result.next_offset <= text.length
-{
+    ensures result.next_offset <= text.length {
     let split: LineSplit = find_lf_loop(text, offset);
     transition !split.found {
         true -> LineSplit { found: false, line_end: offset, next_offset: offset },
@@ -607,8 +588,7 @@ machine slice_after_label(
     line_slice: @[u8],
     label_len: u64
 ) -> @[u8]
-    requires label_len < line_slice.length
-{
+    requires label_len < line_slice.length {
     let value_start: u64 = label_len + 1u64;
     @line_slice[value_start..line_slice.length]
 }
@@ -621,8 +601,7 @@ machine field_value_slice(
 ) -> @[u8]
     requires line_start <= line_end
     requires line_end <= text.length
-    requires label_len < line_end - line_start
-{
+    requires label_len < line_end - line_start {
     let line_slice: @[u8] = slice_span(text, line_start, line_end - line_start);
     slice_after_label(line_slice, label_len)
 }
@@ -636,8 +615,7 @@ machine read_framed_section(
     requires offset <= text.length
     ensures result.payload_offset <= text.length
     ensures result.payload_length <= text.length - result.payload_offset
-    ensures result.next_offset <= text.length
-{
+    ensures result.next_offset <= text.length {
     let line: LineSplit = parse_labeled_field(text, offset, label);
     transition line.found && label.length < line.line_end - offset {
         false -> SectionReadResult {
@@ -679,8 +657,7 @@ machine recover_rows_loop(
     requires row_count <= rows_out.length
     requires row_index <= row_count
     ensures result.next_offset <= text.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> RowLoopResult { status: |lab|::TEXT_OK, next_offset: offset },
         true -> {
@@ -752,8 +729,7 @@ machine recover_rows_loop(
 machine recovery_err(
     status: u64
 ) -> AcceptanceWireRecoveryResult
-    ensures result.row_count == 0u64
-{
+    ensures result.row_count == 0u64 {
     AcceptanceWireRecoveryResult { status: status, row_count: 0u64, owned_bytes: 0u64 }
 }
 
@@ -765,8 +741,7 @@ public machine recover_acceptance_section(
     maximum_owned: u64,
     rows_out: @mutable [CanonicalAcceptanceRow]
 ) -> AcceptanceWireRecoveryResult
-    ensures result.row_count <= rows_out.length
-{
+    ensures result.row_count <= rows_out.length {
     let schema_line: LineSplit = parse_labeled_field(text, 0u64, "acceptance_schema");
     transition schema_line.found && 17u64 < schema_line.line_end {
         false -> recovery_err(|lab|::ERR_INVALID_FRAMING),

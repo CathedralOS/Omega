@@ -121,8 +121,7 @@ machine is_sorted_u64(
     idx: u64
 ) -> bool
     requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             transition idx > 0u64 && arr[idx] < arr[idx - 1u64] {
@@ -140,8 +139,7 @@ machine sift_down_u64(
     root: u64
 )
     requires heap_count <= arr.length && root < heap_count
-    terminates by heap_count - root
-{
+    terminates by heap_count - root {
     let tail_count: u64 = heap_count - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -178,8 +176,7 @@ machine build_u64_heap(
 )
     requires heap_count <= arr.length
     requires remaining <= heap_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -195,8 +192,7 @@ machine drain_u64_heap(
     remaining: u64
 )
     requires remaining <= arr.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
@@ -215,8 +211,7 @@ machine sort_u64(
     len: u64,
     _idx: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     match len <= 1u64 {
         true -> {},
         false ->
@@ -235,8 +230,7 @@ machine dedup_sorted_u64(
     len: u64
 ) -> u64
     requires len <= arr.length
-    ensures result <= len
-{
+    ensures result <= len {
     transition len <= 1u64 {
         true -> len,
         _ -> walk(arr, len, 1u64, 1u64)
@@ -250,8 +244,7 @@ machine dedup_sorted_u64(
     ) -> u64
         requires n <= a.length && r <= n && w >= 1u64 && w <= r
         ensures result <= n
-        terminates by n - r
-    {
+        terminates by n - r {
         transition r < n {
             true -> {
                 let v: u64 = a[r];
@@ -273,8 +266,7 @@ machine contains_sorted_u64(
     len: u64,
     target: u64
 ) -> bool
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     bsearch(arr, 0u64, len, target)
 
     machine bsearch(
@@ -284,8 +276,7 @@ machine contains_sorted_u64(
         t: u64
     ) -> bool
         requires lo <= hi && hi <= a.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -317,8 +308,7 @@ machine contains_sorted_call_key(
     len: u64,
     target: BoundaryCallKey
 ) -> bool
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     bsearch(arr, 0u64, len, target)
 
     machine bsearch(
@@ -328,8 +318,7 @@ machine contains_sorted_call_key(
         t: BoundaryCallKey
     ) -> bool
         requires lo <= hi && hi <= a.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -388,8 +377,7 @@ public machine index_settlement_bindings(
         idx: u64
     )
         requires n <= src.length && n <= dst.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> {},
             true -> {
@@ -405,8 +393,7 @@ public machine index_settlement_bindings(
         idx: u64
     ) -> bool
         requires n <= arr.length && idx >= 1u64 && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> false,
             true ->
@@ -424,8 +411,7 @@ public machine index_settlement_bindings(
         i: u64
     ) -> bool
         requires end <= src.length && i <= end
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             false -> false,
             true ->
@@ -442,8 +428,7 @@ public machine index_settlement_bindings(
         idx: u64
     ) -> SettlementOutcome
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             false -> SettlementOutcome {
                     status: SR_OK,
@@ -481,8 +466,7 @@ public machine index_settlement_bindings(
         idx: u64
     ) -> SettlementOutcome
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             false -> SettlementOutcome {
                     status: SR_OK,
@@ -518,8 +502,7 @@ public machine validate_settlement_roster(
     scratch_installed_bounds: @mutable [u64],
     scratch_required_bounds: @mutable [u64]
 ) -> SettlementOutcome
-    requires settlement_count <= sorted_settlements.length && installed_count <= sorted_installed_calls.length
-{
+    requires settlement_count <= sorted_settlements.length && installed_count <= sorted_installed_calls.length {
     transition installed_count > scratch_installed_bounds.length || boundary_calls.length > scratch_required_bounds.length {
         true -> SettlementOutcome {
                 status: SR_ERR_CAPACITY,
@@ -564,8 +547,7 @@ public machine validate_settlement_roster(
         len: u64
     ) -> u64
         requires len <= buf.length
-        ensures result <= len
-    {
+        ensures result <= len {
         transition len <= 1u64 {
             true -> len,
             _ -> {
@@ -586,8 +568,7 @@ public machine validate_settlement_roster(
         buf: @mutable [u64]
     ) -> u64
         requires icount <= icalls.length && icount <= buf.length
-        ensures result <= icount
-    {
+        ensures result <= icount {
         transition icount == 0u64 {
             true -> 0u64,
             _ -> {
@@ -603,8 +584,7 @@ public machine validate_settlement_roster(
             idx: u64
         )
             requires n <= src.length && n <= dst.length && idx <= n
-            terminates by n - idx
-        {
+            terminates by n - idx {
             transition idx < n {
                 true -> {
                     dst[idx] = src[idx].boundary_id;
@@ -623,8 +603,7 @@ public machine validate_settlement_roster(
         idx: u64
     ) -> SettlementOutcome
         requires scount <= setts.length && ibcount <= ibounds.length && idx <= scount
-        terminates by scount - idx
-    {
+        terminates by scount - idx {
         transition ibcount == 0u64 || idx >= scount {
             true -> SettlementOutcome {
                     status: SR_OK,
@@ -656,8 +635,7 @@ public machine validate_settlement_roster(
         idx: u64
     ) -> SettlementOutcome
         requires ibcount <= ibounds.length && icount <= icalls.length && idx <= bcalls.length
-        terminates by bcalls.length - idx
-    {
+        terminates by bcalls.length - idx {
         transition ibcount == 0u64 || idx >= bcalls.length {
             true -> SettlementOutcome {
                     status: SR_OK,
@@ -690,8 +668,7 @@ public machine validate_settlement_roster(
     ) -> u64
         requires icount <= icalls.length && bcalls.length <= dst.length && idx <= bcalls.length && written <= idx
         ensures result <= dst.length
-        terminates by bcalls.length - idx
-    {
+        terminates by bcalls.length - idx {
         transition idx < bcalls.length {
             true -> {
                 let k: BoundaryCallKey = bcalls[idx];
@@ -715,8 +692,7 @@ public machine validate_settlement_roster(
         idx: u64
     ) -> SettlementOutcome
         requires rcount <= reqs.length && scount <= setts.length && idx <= rcount
-        terminates by rcount - idx
-    {
+        terminates by rcount - idx {
         transition idx < rcount {
             true -> {
                 let b: u64 = reqs[idx];
@@ -747,8 +723,7 @@ public machine validate_settlement_roster(
         idx: u64
     ) -> SettlementOutcome
         requires scount <= setts.length && rcount <= reqs.length && idx <= scount
-        terminates by scount - idx
-    {
+        terminates by scount - idx {
         transition idx < scount {
             true -> {
                 let b: u64 = setts[idx];
@@ -856,8 +831,7 @@ public machine bind_scalar_plan(
         idx: u64
     ) -> bool
         requires a.length == b.length && idx <= a.length
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition idx < a.length {
             true -> {
                 transition shape_eq(a[idx], b[idx]) {
@@ -894,8 +868,7 @@ public machine validate_fixed_scalar_abi_plan(
         idx: u64
     ) -> u32
         requires exp.length == act.length && idx <= exp.length
-        terminates by exp.length - idx
-    {
+        terminates by exp.length - idx {
         transition idx < exp.length {
             true -> {
                 transition shape_eq(exp[idx], act[idx]) {
@@ -915,8 +888,7 @@ public machine lookup_borrowed_layout(
     is_sorted: bool,
     root: u64
 ) -> u64
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     transition is_sorted {
         true -> bsearch(rows, 0u64, rows.length, root),
         _ -> scan(rows, 0u64, root)
@@ -930,8 +902,7 @@ public machine lookup_borrowed_layout(
     ) -> u64
         requires lo <= hi && hi <= a.length
         ensures result <= a.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -964,8 +935,7 @@ public machine lookup_borrowed_layout(
     ) -> u64
         requires idx <= a.length
         ensures result <= a.length
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition idx < a.length {
             true -> {
                 transition a[idx].structural_type == t {

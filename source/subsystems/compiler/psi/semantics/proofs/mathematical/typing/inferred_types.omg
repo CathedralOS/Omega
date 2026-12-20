@@ -129,8 +129,7 @@ public machine it_init_slice(
         slot_index: u64
     )
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             true -> {
                 slots[slot_index] = ScopeZeroSlot {
@@ -231,8 +230,7 @@ public machine it_get_slice(
         entry_index: u64
     ) -> TypeLookup
         requires len <= rows.length && entry_index <= len
-        terminates by len - entry_index
-    {
+        terminates by len - entry_index {
         transition entry_index < len {
             true -> {
                 let row: PrefixEntry = rows[entry_index];
@@ -256,8 +254,7 @@ public machine it_get_slice(
         entry_index: u64
     ) -> TypeLookup
         requires len <= rows.length && entry_index <= len
-        terminates by len - entry_index
-    {
+        terminates by len - entry_index {
         transition entry_index < len {
             true -> {
                 let row: ScopedTypeEntry = rows[entry_index];
@@ -346,8 +343,7 @@ public machine it_insert_slice(
     ) -> u64
         requires len <= rows.length && entry_index <= len
         ensures result <= len
-        terminates by len - entry_index
-    {
+        terminates by len - entry_index {
         transition entry_index < len {
             true ->
                 match handle_eq(rows[entry_index].term, term) {
@@ -396,8 +392,7 @@ public machine it_insert_slice(
     ) -> u64
         requires len <= rows.length && entry_index <= len
         ensures result <= len
-        terminates by len - entry_index
-    {
+        terminates by len - entry_index {
         transition entry_index < len {
             true -> {
                 let row: ScopedTypeEntry = rows[entry_index];
@@ -443,8 +438,7 @@ public machine it_scope_slice(
     bindings: @[GenHandle],
     binding_len: u64
 ) -> ScopeResult
-    requires binding_len <= bindings.length
-{
+    requires binding_len <= bindings.length {
     match binding_len <= header.initial_bindings {
         true -> {
             header.active_len = 0u64;
@@ -481,8 +475,7 @@ public machine it_scope_slice(
             && binding_index <= active_len
             && binding_index <= ext_len
         ensures result <= active_len && result <= ext_len
-        terminates by ext_len - binding_index
-    {
+        terminates by ext_len - binding_index {
         transition binding_index < active_len && binding_index < ext_len {
             true ->
                 match handle_eq(active[binding_index].binding, bindings[ext_base + binding_index]) {
@@ -502,8 +495,7 @@ public machine it_scope_slice(
     ) -> u64
         requires len <= edges.length && edge_index <= len
         ensures result <= len
-        terminates by len - edge_index
-    {
+        terminates by len - edge_index {
         transition edge_index < len {
             true -> {
                 let e: ScopeEdge = edges[edge_index];
@@ -527,8 +519,7 @@ public machine it_scope_slice(
         scope: u32
     ) -> ScopeResult
         requires ext_base <= bindings.length && ext_len <= bindings.length - ext_base && binding_index <= ext_len
-        terminates by ext_len - binding_index
-    {
+        terminates by ext_len - binding_index {
         transition binding_index < ext_len {
             true -> {
                 let b: GenHandle = bindings[ext_base + binding_index];
@@ -575,8 +566,7 @@ public machine it_scope(
     bindings: @[GenHandle],
     binding_len: u64
 ) -> ScopeResult
-    requires binding_len <= bindings.length
-{
+    requires binding_len <= bindings.length {
     mutable header: InferredTypesHeader = it_header_load(it);
     let res: ScopeResult = it_scope_slice(@mutable header, @mutable it.scope_edges[..], @mutable it.active_bindings[..], bindings, binding_len);
     it_header_store(it, header);

@@ -14,8 +14,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 
 public machine test_enclosing_allocation_single_inline_and_competing_indices()
     satisfies StorageBackingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool:
     // [0..3]: Field(1), Referent, Field(4) -> enclosing_allocation_len == 2
     // [3..6]: Field(1), FixedIndex(2), Field(7)
@@ -101,8 +99,7 @@ public machine test_enclosing_allocation_single_inline_and_competing_indices()
 
 public machine test_region_contains_whole_storage_and_current_subject()
     satisfies StorageBackingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // [0..1]: Field(1)
     // [1..3]: Field(1), RuntimeIndex(9)
     // [3..5]: Referent, Field(2)
@@ -157,8 +154,7 @@ public machine test_region_contains_whole_storage_and_current_subject()
 
 public machine test_expanded_indexed_and_complete_fixed_array_reborrows()
     satisfies StorageBackingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool:
     // [0..2]: Field(1), RuntimeIndex(7)
     // [2..4]: Field(1), FixedIndex(0)
@@ -235,8 +231,7 @@ public machine test_expanded_indexed_and_complete_fixed_array_reborrows()
 
 public machine test_only_carrier_above_referent_and_byte_view_predicates()
     satisfies StorageBackingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [|br|::PathSegment; 4] = [
         |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
         |br|::PathSegment { kind: |br|::SEG_REFERENT, payload: 0u64 },
@@ -286,8 +281,7 @@ public machine test_only_carrier_above_referent_and_byte_view_predicates()
 
 public machine test_wired_backing_entrypoints()
     satisfies StorageBackingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [|br|::PathSegment; 2] = [
         |br|::PathSegment { kind: |br|::SEG_REFERENT, payload: 0u64 },
         |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 3u64 }
@@ -304,8 +298,7 @@ machine fill_80_element_array_parents(
     i: u64
 )
     requires pool.length == 161u64 && parents.length == 80u64 && i <= 80u64
-    terminates by 80u64 - i
-{
+    terminates by 80u64 - i {
     transition i < 80u64 {
         false -> {},
         true -> {
@@ -329,8 +322,7 @@ machine fill_80_element_array_parents(
 
 public machine test_covers_fixed_array_elements_beyond_64()
     satisfies StorageBackingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80-element fixed array (exceeding the old 64-element u64 bitmask limit).
     mutable pool: [|br|::PathSegment; 161];
     pool[0u64] = |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 2u64 };

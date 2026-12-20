@@ -8,8 +8,7 @@ public trait BoundedPropositionsBooleansTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_boolean_eval_literals_and_blocked_atoms()
     satisfies BoundedPropositionsBooleansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: false, Node 1: true, Node 2: Not(0) => true, Node 3: Eq(1, 2) => true,
     // Node 4: Atom, Node 5: Eq(4, 1) => Blocked(4).
     let kinds: [u64; 8] = [
@@ -49,8 +47,7 @@ public machine test_boolean_eval_literals_and_blocked_atoms()
 
 public machine test_negation_complement_and_compare_branches()
     satisfies BoundedPropositionsBooleansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|pb|::classify_negation_to_complement(true, false, true, true, true, false) == |pb|::NEG_COMP_TRUE_TO_FALSE);
     assert_true(|pb|::classify_negation_to_complement(true, false, true, true, false, true) == |pb|::NEG_COMP_FALSE_TO_TRUE);
     assert_true(|pb|::classify_negation_to_complement(true, true, true, true, true, false) == |pb|::NEG_COMP_NONE);
@@ -66,8 +63,7 @@ public machine test_negation_complement_and_compare_branches()
 
 public machine test_rewrite_variable_lift_and_discriminant()
     satisfies BoundedPropositionsBooleansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Binder mode lifts variables at or above depth.
     assert_true(|pb|::rewrite_variable_index(0u64, 1u64, true) == 0u64);
     assert_true(|pb|::rewrite_variable_index(1u64, 1u64, true) == 2u64);
@@ -83,8 +79,7 @@ public machine test_rewrite_variable_lift_and_discriminant()
 
 public machine test_boolean_eval_unbounded_slice_and_large_binder_index()
     satisfies BoundedPropositionsBooleansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 32-node boolean DAG (> legacy 8-node nibble cap):
     // Node 0: FALSE, Nodes 1..=29: NOT(i - 1) (alternates TRUE on odd, FALSE on even; node 29 is TRUE),
     // Node 30: ATOM (blocked_node == 30), Node 31: EQ(29, 30) => Blocked(30).
@@ -121,8 +116,7 @@ public machine test_boolean_eval_unbounded_slice_and_large_binder_index()
         i: u64
     )
         requires kinds.length == 32u64 && lefts.length == 32u64 && i >= 1u64 && i <= 30u64
-        terminates by 30u64 - i
-    {
+        terminates by 30u64 - i {
         transition i < 30u64 {
             false -> {},
             true -> {

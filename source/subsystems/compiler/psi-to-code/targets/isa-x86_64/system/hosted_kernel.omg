@@ -103,8 +103,7 @@ public machine encode_linux_write_line_literal(
         i: u64
     ) -> u64
         requires i <= src.length && dst_base <= dst.length && src.length <= dst.length - dst_base
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[dst_base + i] = src[i];

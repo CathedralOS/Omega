@@ -59,8 +59,7 @@ machine supplies_services(
         remaining: u64,
         prior: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -81,8 +80,7 @@ machine supplies_services(
         index: u64
     ) -> bool
         requires index <= calls.length
-        terminates by calls.length - index
-    {
+        terminates by calls.length - index {
         transition index == calls.length {
             true -> false,
             false -> {
@@ -185,8 +183,7 @@ machine binding(
         index: u64
     )
         requires index <= calls.length
-        terminates by calls.length - index
-    {
+        terminates by calls.length - index {
         transition index == calls.length {
             true -> {},
             false -> {
@@ -215,8 +212,7 @@ machine selected(
         found: bool
     ) -> bool
         requires index <= calls.length
-        terminates by calls.length - index
-    {
+        terminates by calls.length - index {
         transition index == calls.length {
             true -> found,
             false -> {

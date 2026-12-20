@@ -56,8 +56,7 @@ public machine generic_constant_carrier_leaf(
     root_type_node: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u32 || (root_type_node as u64) >= type_nodes.length {
         true -> CONSTANT_ABSENT,
         false -> {
@@ -80,8 +79,7 @@ machine carrier_admits_primitive_literal(
     is_array_carrier: bool,
     remaining_steps: u32
 ) -> bool
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u32 || (current_type_node as u64) >= type_nodes.length {
         true -> false,
         false -> {
@@ -142,8 +140,7 @@ public machine is_scalar_literal_expression_tree_with_visited(
         idx: u64
     )
         requires idx <= bm.length
-        terminates by bm.length - idx
-    {
+        terminates by bm.length - idx {
         transition idx == bm.length {
             true -> {},
             false -> {
@@ -160,8 +157,7 @@ public machine is_scalar_literal_expression_tree_with_visited(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> PushChildrenResult
-        terminates by child_remaining
-    {
+        terminates by child_remaining {
         transition child_remaining == 0u64 {
             true -> PushChildrenResult { depth: stack_depth, overflow: false },
             false -> {
@@ -190,8 +186,7 @@ public machine is_scalar_literal_expression_tree_with_visited(
         requires visited.length <= 16384u64
         requires visited_cap <= 1048576u64
         requires rem_unvisited <= visited_cap
-        terminates by 1048577u64 * rem_unvisited + stack_depth
-    {
+        terminates by 1048577u64 * rem_unvisited + stack_depth {
         transition stack_depth == 0u64 {
             true -> true,
             false -> {

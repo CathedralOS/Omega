@@ -19,6 +19,7 @@ public data TextSpan [copy] {
 
 public data MachineNameEntry [copy] {
     machine: u64;
+
     name: TextSpan;
     has_span: bool;
     span: |st|::SourceSpan;
@@ -26,6 +27,7 @@ public data MachineNameEntry [copy] {
 
 public data CallerEdge [copy] {
     machine: u64;
+
     caller: u64;
 }
 
@@ -37,6 +39,7 @@ public const EDGE_BOUNDARY: u8 = 1u8;
 
 public data BehaviorEdge [copy] {
     machine: u64;
+
     kind: u8;
     target: u64;
 }
@@ -57,7 +60,9 @@ public data TerminalMachineProvenance {
 
 public data MachineNameLookup [copy] {
     found: bool;
+
     machine: u64;
+
     name: TextSpan;
     has_span: bool;
     span: |st|::SourceSpan;
@@ -118,8 +123,7 @@ machine prov_push_str(
         byte_index: u64
     )
         requires byte_index <= bytes.length && base <= PROV_MAX_STRINGS && bytes.length <= PROV_MAX_STRINGS - base
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
                 p.strings[base + byte_index] = bytes[byte_index];
@@ -138,8 +142,7 @@ machine find_machine_lb(
 ) -> u64
     requires low_index <= PROV_MAX_MACHINES && remaining_span <= PROV_MAX_MACHINES - low_index
     ensures result <= PROV_MAX_MACHINES
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -174,8 +177,7 @@ machine find_caller_lb(
 ) -> u64
     requires low_index <= PROV_MAX_CALLERS && remaining_span <= PROV_MAX_CALLERS - low_index
     ensures result <= PROV_MAX_CALLERS
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -208,8 +210,7 @@ machine shift_machines_right(
     slot_index: u64
 )
     requires from_index <= slot_index && slot_index < PROV_MAX_MACHINES
-    terminates by slot_index - from_index
-{
+    terminates by slot_index - from_index {
     transition slot_index > from_index {
         true -> {
             p.machines[slot_index] = p.machines[slot_index - 1u64];
@@ -225,8 +226,7 @@ machine shift_callers_right(
     slot_index: u64
 )
     requires from_index <= slot_index && slot_index < PROV_MAX_CALLERS
-    terminates by slot_index - from_index
-{
+    terminates by slot_index - from_index {
     transition slot_index > from_index {
         true -> {
             p.callers[slot_index] = p.callers[slot_index - 1u64];
@@ -243,13 +243,14 @@ machine find_machine_slot(
     machine_count: u64
 ) -> u64
     requires machine_count <= PROV_MAX_MACHINES
-    ensures result <= PROV_MAX_MACHINES
-{
+    ensures result <= PROV_MAX_MACHINES {
     match machine_count == 0u64 {
         true -> 0u64,
         _ -> {
             let first_id: u64 = p.machines[0u64].
+
             machine;
+
             match machine < first_id {
                 true -> machine_count,
                 _ ->
@@ -258,7 +259,9 @@ machine find_machine_slot(
                         _ -> {
                             let last_idx: u64 = machine_count - 1u64;
                             let last_id: u64 = p.machines[last_idx].
+
                             machine;
+
                             match machine > last_id {
                                 true -> machine_count,
                                 _ ->
@@ -268,7 +271,9 @@ machine find_machine_slot(
                                             match machine > 0u64 && machine -1u64 < machine_count {
                                                 true -> {
                                                     let slot: u64 =
+
                                                     machine -1u64;
+
                                                     match p.machines[slot].machine == machine {
                                                         true -> slot,
                                                         _ ->
@@ -300,13 +305,14 @@ machine find_caller_slot(
     caller_count: u64
 ) -> u64
     requires caller_count <= PROV_MAX_CALLERS
-    ensures result <= PROV_MAX_CALLERS
-{
+    ensures result <= PROV_MAX_CALLERS {
     match caller_count == 0u64 {
         true -> 0u64,
         _ -> {
             let first_id: u64 = p.callers[0u64].
+
             machine;
+
             match machine < first_id {
                 true -> caller_count,
                 _ ->
@@ -315,7 +321,9 @@ machine find_caller_slot(
                         _ -> {
                             let last_idx: u64 = caller_count - 1u64;
                             let last_id: u64 = p.callers[last_idx].
+
                             machine;
+
                             match machine > last_id {
                                 true -> caller_count,
                                 _ ->
@@ -325,7 +333,9 @@ machine find_caller_slot(
                                             match machine > 0u64 && machine -1u64 < caller_count {
                                                 true -> {
                                                     let slot: u64 =
+
                                                     machine -1u64;
+
                                                     match p.callers[slot].machine == machine {
                                                         true -> slot,
                                                         _ ->
@@ -396,14 +406,18 @@ public machine prov_name(
                                 true -> true,
                                 _ -> {
                                     let first_id: u64 = p.machines[0u64].
+
                                     machine;
+
                                     let slot_index: u64 = match
+
                                     machine <= first_id {
                                         true -> 0u64, _ -> match last_idx <= 1u64 {
                                             true -> 1u64,
                                             _ -> find_machine_lb(p, machine, 1u64, last_idx - 1u64)
                                         }
                                     }
+
                                     ;
                                     match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && p.machines[slot_index].machine == machine {
                                         true -> true,
@@ -503,14 +517,18 @@ public machine prov_record_caller(
                                 true -> true,
                                 _ -> {
                                     let first_id: u64 = p.callers[0u64].
+
                                     machine;
+
                                     let slot_index: u64 = match
+
                                     machine <= first_id {
                                         true -> 0u64, _ -> match last_idx <= 1u64 {
                                             true -> 1u64,
                                             _ -> find_caller_lb(p, machine, 1u64, last_idx - 1u64)
                                         }
                                     }
+
                                     ;
                                     match slot_index < caller_count && slot_index < PROV_MAX_CALLERS && p.callers[slot_index].machine == machine {
                                         true -> true,
@@ -597,8 +615,7 @@ public machine prov_named_ancestor(
         step_limit: u64
     ) -> MachineNameLookup
         requires step_index <= step_limit
-        terminates by step_limit - step_index
-    {
+        terminates by step_limit - step_index {
         transition step_index < step_limit {
             true -> {
                 let machine_count: u64 = p.machine_count;
@@ -699,8 +716,7 @@ public machine prov_for_root(
             provider_index: u64
         ) -> bool
             requires provider_index >= 1u64 && provider_index <= providers.length
-            terminates by providers.length - provider_index
-        {
+            terminates by providers.length - provider_index {
             transition provider_index < providers.length {
                 true ->
                     match providers[provider_index - 1u64].boundary <= providers[provider_index].boundary {
@@ -720,8 +736,7 @@ public machine prov_for_root(
     ) -> u64
         requires low_index <= providers.length && remaining_span <= providers.length - low_index
         ensures result <= providers.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -755,8 +770,7 @@ public machine prov_for_root(
         machine_index: u64
     )
         requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
-        terminates by machine_count - machine_index
-    {
+        terminates by machine_count - machine_index {
         transition machine_index < machine_count {
             true -> {
                 out.machines[machine_index] = src.machines[machine_index];
@@ -773,8 +787,7 @@ public machine prov_for_root(
         byte_index: u64
     )
         requires byte_index <= string_length && string_length <= PROV_MAX_STRINGS
-        terminates by string_length - byte_index
-    {
+        terminates by string_length - byte_index {
         transition byte_index < string_length {
             true -> {
                 out.strings[byte_index] = src.strings[byte_index];
@@ -791,8 +804,7 @@ public machine prov_for_root(
         visited_index: u64
     ) -> bool
         requires visited_index <= visited_length && visited_length <= PROV_MAX_MACHINES
-        terminates by visited_length - visited_index
-    {
+        terminates by visited_length - visited_index {
         transition visited_index < visited_length {
             true ->
                 match scratch.visited[visited_index] == target {
@@ -812,8 +824,7 @@ public machine prov_for_root(
         visited_length: u64
     ) -> BfsState
         requires queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
-        ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
-    {
+        ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES {
         match callee != 0u64 && !visited_contains(scratch, visited_length, callee, 0u64) {
             true ->
                 match queue_tail < PROV_MAX_MACHINES && visited_length < PROV_MAX_MACHINES {
@@ -853,8 +864,7 @@ public machine prov_for_root(
     ) -> BfsState
         requires provider_index <= providers.length && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
         ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
-        terminates by providers.length - provider_index
-    {
+        terminates by providers.length - provider_index {
         transition provider_index < providers.length {
             true -> {
                 let candidate_edge: ProviderCandidateEdge = providers[provider_index];
@@ -903,8 +913,7 @@ public machine prov_for_root(
     ) -> BfsState
         requires provider_index <= providers.length && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
         ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
-        terminates by providers.length - provider_index
-    {
+        terminates by providers.length - provider_index {
         transition provider_index < providers.length {
             true -> {
                 let candidate_edge: ProviderCandidateEdge = providers[provider_index];
@@ -950,8 +959,7 @@ public machine prov_for_root(
     ) -> BfsState
         requires edge_index <= edges.length && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
         ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             true -> {
                 let behavior_edge: BehaviorEdge = edges[edge_index];
@@ -1006,8 +1014,7 @@ public machine prov_for_root(
         visited_length: u64
     ) -> bool
         requires queue_head <= queue_tail && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
-        terminates by PROV_MAX_MACHINES - queue_head
-    {
+        terminates by PROV_MAX_MACHINES - queue_head {
         transition queue_head < queue_tail {
             true -> {
                 let current: u64 = scratch.queue[queue_head];
@@ -1084,8 +1091,7 @@ public machine prov_write(
         machine_index: u64
     ) -> |rlim|::RecordStatus
         requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
-        terminates by machine_count - machine_index
-    {
+        terminates by machine_count - machine_index {
         transition machine_index < machine_count {
             true -> {
                 let entry: MachineNameEntry = p.machines[machine_index];
@@ -1126,8 +1132,7 @@ public machine prov_write(
         caller_index: u64
     ) -> |rlim|::RecordStatus
         requires caller_index <= caller_count && caller_count <= PROV_MAX_CALLERS
-        terminates by caller_count - caller_index
-    {
+        terminates by caller_count - caller_index {
         transition caller_index < caller_count {
             true -> {
                 let caller_edge: CallerEdge = p.callers[caller_index];
@@ -1242,8 +1247,7 @@ machine replay_rows(
     callers: bool,
     remaining: u64
 ) -> |rlim|::RecordStatus
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0 {
         true -> |rlim|::status_ok(reader.position),
         false -> {
@@ -1413,8 +1417,7 @@ public machine prov_read(
         machine_index: u64
     ) -> |rlim|::RecordStatus
         requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
-        terminates by machine_count - machine_index
-    {
+        terminates by machine_count - machine_index {
         transition machine_index < machine_count {
             true -> {
                 let mid: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(r, bytes);
@@ -1467,8 +1470,7 @@ public machine prov_read(
         caller_index: u64
     ) -> |rlim|::RecordStatus
         requires caller_index <= caller_count && caller_count <= PROV_MAX_CALLERS
-        terminates by caller_count - caller_index
-    {
+        terminates by caller_count - caller_index {
         transition caller_index < caller_count {
             true -> {
                 let mid: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(r, bytes);

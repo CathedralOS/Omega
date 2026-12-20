@@ -102,8 +102,7 @@ public machine st_tables_header_reset(
     header: @mutable SignatureTablesHeader,
     decl_len: u32
 )
-    reaches none
-{
+    reaches none {
     header.decl_len = decl_len;
     header.ctors_len = 0u64;
     header.recs_len = 0u64;
@@ -113,8 +112,7 @@ public machine st_tables_reset(
     sig: @mutable FlatSignatureTables,
     decl_len: u32
 )
-    reaches none
-{
+    reaches none {
     sig.decl_len = decl_len;
     sig.ctors_len = 0u64;
     sig.recs_len = 0u64;
@@ -129,8 +127,7 @@ machine st_ctor_lower_bound_slice(
     requires low_index <= ctors.length && remaining_span <= ctors.length - low_index
     ensures result <= ctors.length
     reaches none
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         _ -> {
@@ -162,8 +159,7 @@ machine st_ctor_shift_right_slice(
 )
     requires pos <= cur && cur < ctors.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             ctors[cur] = ctors[cur - 1u64];
@@ -178,8 +174,7 @@ public machine st_register_constructor_slice(
     ctors: @mutable [CtorMeta],
     meta: CtorMeta
 ) -> u8
-    reaches none
-{
+    reaches none {
     let len: u64 = header.ctors_len;
     transition len == 0u64 {
         true -> {
@@ -290,8 +285,7 @@ public machine st_register_constructor(
     sig: @mutable FlatSignatureTables,
     meta: CtorMeta
 ) -> u8
-    reaches none
-{
+    reaches none {
     mutable hdr: SignatureTablesHeader = SignatureTablesHeader {
         decl_len: sig.decl_len,
         ctors_len: sig.ctors_len,
@@ -307,8 +301,7 @@ public machine st_get_constructor_slice(
     ctors_len: u64,
     index: u32
 ) -> CtorLookup
-    reaches none
-{
+    reaches none {
     let zero: CtorMeta = CtorMeta {
         decl_index: 0u32,
         inductive: 0u32,
@@ -364,8 +357,7 @@ public machine st_get_constructor(
     sig: @FlatSignatureTables,
     index: u32
 ) -> CtorLookup
-    reaches none
-{
+    reaches none {
     st_get_constructor_slice(@sig.ctors[..], sig.ctors_len, index)
 }
 
@@ -378,8 +370,7 @@ machine st_rec_lower_bound_slice(
     requires low_index <= recs.length && remaining_span <= recs.length - low_index
     ensures result <= recs.length
     reaches none
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         _ -> {
@@ -411,8 +402,7 @@ machine st_rec_shift_right_slice(
 )
     requires pos <= cur && cur < recs.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             recs[cur] = recs[cur - 1u64];
@@ -427,8 +417,7 @@ public machine st_register_recursor_slice(
     recs: @mutable [RecMeta],
     meta: RecMeta
 ) -> u8
-    reaches none
-{
+    reaches none {
     let len: u64 = header.recs_len;
     transition len == 0u64 {
         true -> {
@@ -539,8 +528,7 @@ public machine st_register_recursor(
     sig: @mutable FlatSignatureTables,
     meta: RecMeta
 ) -> u8
-    reaches none
-{
+    reaches none {
     mutable hdr: SignatureTablesHeader = SignatureTablesHeader {
         decl_len: sig.decl_len,
         ctors_len: sig.ctors_len,
@@ -556,8 +544,7 @@ public machine st_get_recursor_slice(
     recs_len: u64,
     index: u32
 ) -> RecLookup
-    reaches none
-{
+    reaches none {
     let zero: RecMeta = RecMeta {
         decl_index: 0u32,
         inductive: 0u32,
@@ -613,8 +600,7 @@ public machine st_get_recursor(
     sig: @FlatSignatureTables,
     index: u32
 ) -> RecLookup
-    reaches none
-{
+    reaches none {
     st_get_recursor_slice(@sig.recs[..], sig.recs_len, index)
 }
 
@@ -626,8 +612,7 @@ public machine st_prefix_in_place_slice(
     recs: @[RecMeta],
     limit: u32
 )
-    reaches none
-{
+    reaches none {
     let effective: u32 = match limit < header.decl_len {
         true -> limit,
         _ -> header.decl_len
@@ -665,8 +650,7 @@ public machine st_prefix_in_place(
     sig: @mutable FlatSignatureTables,
     limit: u32
 )
-    reaches none
-{
+    reaches none {
     mutable hdr: SignatureTablesHeader = SignatureTablesHeader {
         decl_len: sig.decl_len,
         ctors_len: sig.ctors_len,
@@ -685,8 +669,7 @@ machine st_clear_bool_slice(
 )
     requires len <= flags.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             flags[idx] = false;
@@ -705,8 +688,7 @@ machine st_push_unseen_term_slice(
     t_len: u64
 ) -> bool
     requires t_len <= seen_terms.length
-    reaches none
-{
+    reaches none {
     let t_idx: u64 = term as u64;
     match term < prefix_terms {
         true -> true,
@@ -743,8 +725,7 @@ machine st_push_decl_slice(
     counters: @mutable ClosureCounters,
     decl: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     let top: u64 = counters.decl_top;
     match top < decl_stack.length {
         true -> {
@@ -770,8 +751,7 @@ machine st_drain_terms_slice(
 ) -> bool
     requires terms.length <= seen_terms.length && decls_len <= visited_decls.length
     reaches none
-    terminates by steps_left
-{
+    terminates by steps_left {
     let top: u64 = counters.term_top;
     transition top == 0u64 {
         true -> true,
@@ -878,8 +858,7 @@ machine st_drain_decls_slice(
 ) -> bool
     requires terms.length <= seen_terms.length && decls.length <= visited_decls.length
     reaches none
-    terminates by steps_left
-{
+    terminates by steps_left {
     let top: u64 = counters.decl_top;
     transition top == 0u64 {
         true -> true,
@@ -965,8 +944,7 @@ public machine st_assumption_closure_beyond_prefix_slice(
     decl_stack: @mutable [u32],
     assumptions: @mutable [u32]
 ) -> AssumptionClosureResult
-    reaches none
-{
+    reaches none {
     transition seen_terms.length < terms.length || term_stack.length < terms.length || visited_decls.length < decls.length || decl_stack.length < decls.length {
         true -> AssumptionClosureResult { ok: false, count: 0u64 },
         _ -> {
@@ -1015,8 +993,7 @@ public machine st_assumption_closure_beyond_prefix(
     prefix_decls: u32,
     scratch: @mutable ClosureScratch
 ) -> AssumptionClosureResult
-    reaches none
-{
+    reaches none {
     scratch.term_top = 0u64;
     scratch.decl_top = 0u64;
     scratch.assumptions_len = 0u64;
@@ -1054,8 +1031,7 @@ machine st_contains_inductive_slice_loop(
 ) -> bool
     requires terms.length <= seen_terms.length
     reaches none
-    terminates by steps_left
-{
+    terminates by steps_left {
     let top: u64 = counters.term_top;
     transition top == 0u64 {
         true -> false,
@@ -1110,8 +1086,7 @@ public machine st_contains_any_inductive_slice(
     seen_terms: @mutable [bool],
     term_stack: @mutable [u32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let end: u32 = match num_mutual <= 4294967295u32 - base {
         true -> base + num_mutual,
         _ -> 4294967295u32
@@ -1137,8 +1112,7 @@ public machine st_contains_any_inductive(
     num_mutual: u32,
     scratch: @mutable ClosureScratch
 ) -> bool
-    reaches none
-{
+    reaches none {
     scratch.term_top = 0u64;
     let t_len: u64 = graph.terms_len;
     transition t_len <= ST_MAX_TERMS {

@@ -10,8 +10,7 @@ public trait Stage03PackageFieldsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_package_field_storage_lattice_and_violations()
     satisfies Stage03PackageFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let witness_symbol: |pf|::SymbolKey = |pf|::SymbolKey { arena_index: 7u32, generation: 1u32 };
     let public_symbol: |pf|::SymbolKey = |pf|::SymbolKey { arena_index: 8u32, generation: 1u32 };
     let bindings: [|pf|::StorageBinding; 1] = [|pf|::StorageBinding { symbol: witness_symbol, storage: |pf|::STORAGE_INLINE }];
@@ -76,8 +74,7 @@ public machine test_package_field_storage_lattice_and_violations()
 
 public machine test_completed_table_lookup_overwrite_and_probing()
     satisfies Stage03PackageFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buckets: [u32; 8] = [
         |pf|::EMPTY_BUCKET,
         |pf|::EMPTY_BUCKET,

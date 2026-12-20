@@ -50,8 +50,7 @@ machine find_machine_step(
 ) -> u64
     requires machine_index <= machine_count
     requires machine_count <= machines.length
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     transition machine_index == machine_count {
         true -> machine_count,
         false -> {
@@ -70,8 +69,7 @@ machine any_external_completion_step(
 ) -> bool
     requires machine_index <= machine_count
     requires machine_count <= machines.length
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     transition machine_index == machine_count {
         true -> false,
         false -> {
@@ -87,8 +85,7 @@ public machine psi_can_end_the_process(
     machines: @[MachineProcessSummary],
     machine_count: u64
 ) -> bool
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     any_external_completion_step(machines, 0u64, machine_count)
 }
 
@@ -103,8 +100,7 @@ machine push_if_unvisited(
     requires machine_count <= machines.length
     requires machine_count <= visited.length
     requires pending_count <= pending.length
-    ensures result.count <= pending.length
-{
+    ensures result.count <= pending.length {
     let machine_index: u64 = find_machine_step(machines, 0u64, machine_count, target_machine_id);
     transition machine_index < machine_count {
         false -> PushPendingResult { overflow: false, count: pending_count },
@@ -142,8 +138,7 @@ machine push_callees_step(
     requires callee_count <= callees.length
     requires pending_count <= pending.length
     ensures result.count <= pending.length
-    terminates by callee_count - callee_index
-{
+    terminates by callee_count - callee_index {
     transition callee_index == callee_count {
         true -> PushPendingResult { overflow: false, count: pending_count },
         false -> {
@@ -173,8 +168,7 @@ machine push_providers_for_boundary_step(
     requires provider_count <= providers.length
     requires pending_count <= pending.length
     ensures result.count <= pending.length
-    terminates by provider_count - provider_index
-{
+    terminates by provider_count - provider_index {
     transition provider_index == provider_count {
         true -> PushPendingResult { overflow: false, count: pending_count },
         false -> {
@@ -234,8 +228,7 @@ machine push_boundaries_step(
     requires provider_count <= providers.length
     requires pending_count <= pending.length
     ensures result.count <= pending.length
-    terminates by boundary_count - boundary_index
-{
+    terminates by boundary_count - boundary_index {
     transition boundary_index == boundary_count || provider_count == 0u64 {
         true -> PushPendingResult { overflow: false, count: pending_count },
         false -> {
@@ -277,8 +270,7 @@ machine clear_visited_step(
 )
     requires count <= visited.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -303,8 +295,7 @@ public machine psi_can_end_the_process_from_into(
     pending: @mutable [u64]
 ) -> ProcessExitReachResult
     requires machine_count <= machines.length
-    requires provider_count <= providers.length
-{
+    requires provider_count <= providers.length {
     match visited.length < machine_count || pending.length < machine_count {
         true -> ProcessExitReachResult { ok: false, can_end: true },
         false -> {
@@ -343,8 +334,7 @@ public machine psi_can_end_the_process_from_into(
         requires machine_count <= visited.length
         requires provider_count <= providers.length
         requires pending_count <= pending.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition pending_count == 0u64 {
             true -> ProcessExitReachResult { ok: true, can_end: false },
             false ->
@@ -450,8 +440,7 @@ public machine psi_can_end_the_process_from(
 ) -> bool
     requires machine_count <= machines.length
     requires machine_count <= 16u64
-    requires provider_count <= providers.length
-{
+    requires provider_count <= providers.length {
     mutable visited: [bool; 16] = zero_value::<[bool; 16]>();
     mutable pending: [u64; 16] = zero_value::<[u64; 16]>();
     let res: ProcessExitReachResult = psi_can_end_the_process_from_into(
@@ -477,8 +466,7 @@ public machine psi_can_end_the_process_slice(
         idx: u64
     ) -> bool
         requires idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false -> false,
             true ->
@@ -523,8 +511,7 @@ public machine psi_can_end_the_process_from_csr_into(
         idx: u64
     ) -> u64
         requires idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false -> machines.length,
             true ->
@@ -544,8 +531,7 @@ public machine psi_can_end_the_process_from_csr_into(
     ) -> PushPendingResult
         requires machines.length <= visited.length
         requires pending_count <= pending.length
-        ensures result.count <= pending.length
-    {
+        ensures result.count <= pending.length {
         let idx: u64 = find_csr_machine(machines, target_id, 0u64);
         match idx < machines.length {
             false -> PushPendingResult { overflow: false, count: pending_count },
@@ -580,8 +566,7 @@ public machine psi_can_end_the_process_from_csr_into(
         requires idx <= len
         requires pending_count <= pending.length
         ensures result.count <= pending.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> PushPendingResult { overflow: false, count: pending_count },
             true -> {
@@ -607,8 +592,7 @@ public machine psi_can_end_the_process_from_csr_into(
         requires pi <= providers.length
         requires pending_count <= pending.length
         ensures result.count <= pending.length
-        terminates by providers.length - pi
-    {
+        terminates by providers.length - pi {
         transition pi < providers.length {
             false -> PushPendingResult { overflow: false, count: pending_count },
             true -> {
@@ -643,8 +627,7 @@ public machine psi_can_end_the_process_from_csr_into(
         requires idx <= len
         requires pending_count <= pending.length
         ensures result.count <= pending.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len && providers.length > 0u64 {
             false -> PushPendingResult { overflow: false, count: pending_count },
             true -> {
@@ -670,8 +653,7 @@ public machine psi_can_end_the_process_from_csr_into(
     ) -> ProcessExitReachResult
         requires machines.length <= visited.length
         requires pending_count <= pending.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition pending_count == 0u64 {
             true -> ProcessExitReachResult { ok: true, can_end: false },
             false ->
@@ -794,8 +776,7 @@ machine u32_list_contains(
 ) -> bool
     requires count <= ids.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true ->
@@ -814,8 +795,7 @@ machine machine_invoked_directly_or_as_cleanup(
 ) -> bool
     requires machine_count <= machines.length
     requires idx <= machine_count
-    terminates by machine_count - idx
-{
+    terminates by machine_count - idx {
     match idx < machine_count {
         false -> false,
         true -> {
@@ -848,8 +828,7 @@ machine provider_only_bound_to_public_requirement(
 ) -> bool
     requires provider_count <= providers.length
     requires idx <= provider_count
-    terminates by provider_count - idx
-{
+    terminates by provider_count - idx {
     match idx < provider_count {
         false -> matched,
         true -> {
@@ -881,8 +860,7 @@ machine check_exit_sites_loop(
     requires machine_count <= machines.length
     requires provider_count <= providers.length
     requires idx <= sites.length
-    terminates by sites.length - idx
-{
+    terminates by sites.length - idx {
     transition idx < sites.length {
         false -> saw_literal,
         true -> {
@@ -955,8 +933,7 @@ public machine psi_excludes_zero_exit_status(
     any_call_machine_op: bool
 ) -> bool
     requires machine_count <= machines.length
-    requires provider_count <= providers.length
-{
+    requires provider_count <= providers.length {
     check_exit_sites_loop(sites, machines, machine_count, providers, provider_count, has_entry_machine, entry_machine_id, any_call_machine_op, 0u64, false)
 }
 
@@ -995,8 +972,7 @@ public machine psi_excludes_zero_exit_status_csr(
     ) -> bool
         requires start <= pool.length && len <= pool.length - start
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> false,
             true ->
@@ -1015,8 +991,7 @@ public machine psi_excludes_zero_exit_status_csr(
         idx: u64
     ) -> bool
         requires idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false -> false,
             true -> {
@@ -1053,8 +1028,7 @@ public machine psi_excludes_zero_exit_status_csr(
         saw_literal: bool
     ) -> bool
         requires idx <= sites.length
-        terminates by sites.length - idx
-    {
+        terminates by sites.length - idx {
         transition idx < sites.length {
             false -> saw_literal,
             true -> {

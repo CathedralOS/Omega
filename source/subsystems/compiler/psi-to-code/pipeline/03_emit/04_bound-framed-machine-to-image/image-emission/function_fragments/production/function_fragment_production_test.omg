@@ -8,16 +8,14 @@ public trait FunctionFragmentProductionTests {
 public data FunctionFragmentProductionTestFn = machine() crashes? Trap;
 
 public machine run_function_fragment_production_test<const Test: FunctionFragmentProductionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_function_stack_projection_tail_vs_normal_calls()
     satisfies FunctionFragmentProductionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // x86-64 adds 8 bytes of linkage on non-tail calls; sibling tail calls keep 0 caller live bytes
     let tail_only: [|ffp|::StackCallInput; 1] = [|ffp|::StackCallInput { is_tail_call: true, section_offset: 16u64 }];
     let tail_proj: |ffp|::FunctionStackProjection = |ffp|::project_function_stack(|ffp|::ARCH_X86_64, 32u64, true, 16u32, 4u32, true, @tail_only[..]);
@@ -76,8 +73,7 @@ public machine test_function_stack_projection_tail_vs_normal_calls()
 
 public machine test_attribution_offsets_and_replay_attachment_custody()
     satisfies FunctionFragmentProductionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_offsets: [u64; 2] = [0u64, 64u64];
     assert_true(|ffp|::validate_attribution_text_offsets(1024u64, @ok_offsets[..]) == |ffp|::STATUS_OK);
 
@@ -91,8 +87,7 @@ public machine test_attribution_offsets_and_replay_attachment_custody()
 
 public machine test_compact_sorted_attribution_intervals_soa()
     satisfies FunctionFragmentProductionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Contiguous intervals for site 1 merge (0..4 + 4..10 -> 0..10), disjoint site 1 stays separate (16..20),
     // and site 2 stays separate (20..24) even though offsets abut.
     mutable sites: [u64; 4] = [1u64, 1u64, 1u64, 2u64];

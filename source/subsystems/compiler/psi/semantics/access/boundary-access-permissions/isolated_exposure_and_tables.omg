@@ -49,8 +49,7 @@ machine u64_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -76,8 +75,7 @@ machine u64_slice_sorted_loop(
 ) -> bool
     requires idx >= 1u64 && idx <= xs.length
     reaches none
-    terminates by xs.length - idx
-{
+    terminates by xs.length - idx {
     transition idx >= xs.length {
         true -> true,
         false ->
@@ -91,8 +89,7 @@ machine u64_slice_sorted_loop(
 machine u64_slice_sorted(
     xs: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition xs.length <= 1u64 {
         true -> true,
         false -> u64_slice_sorted_loop(xs, 1u64)
@@ -103,8 +100,7 @@ machine sorted_u64_contains_validated(
     xs: @[u64],
     target: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let pos: u64 = u64_lower_bound(xs, 0u64, xs.length, target);
     match pos < xs.length {
         true -> xs[pos] == target,
@@ -116,8 +112,7 @@ public machine sorted_u64_contains(
     xs: @[u64],
     target: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match u64_slice_sorted(xs) {
         false -> false,
         true -> sorted_u64_contains_validated(xs, target)
@@ -141,8 +136,7 @@ machine exposed_slice_shift_right(
 )
     requires pos <= cur && cur < positions.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             positions[cur] = positions[cur - 1u64];
@@ -155,8 +149,7 @@ machine exposed_slice_shift_right(
 public machine exposed_reset(
     set: @mutable ExposedSet
 )
-    reaches none
-{
+    reaches none {
     set.len = 0u64;
 }
 
@@ -166,8 +159,7 @@ public machine exposed_contains_slice(
     len: u64,
     pos_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition len > 0u64 && len <= positions.length {
         true -> sorted_u64_contains(@positions[0u64..len], pos_id),
         _ -> false
@@ -178,8 +170,7 @@ public machine exposed_contains(
     set: @ExposedSet,
     pos_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = set.len;
     exposed_contains_slice(@set.positions[..], len, pos_id)
 }
@@ -192,8 +183,7 @@ public machine exposed_insert_slice(
     len: u64,
     pos_id: u64
 ) -> ExposedInsertSliceResult
-    reaches none
-{
+    reaches none {
     let unchanged: ExposedInsertSliceResult = ExposedInsertSliceResult { inserted: false, next_len: len };
     transition len <= positions.length {
         true -> {
@@ -229,8 +219,7 @@ public machine exposed_insert(
     set: @mutable ExposedSet,
     pos_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = set.len;
     let res: ExposedInsertSliceResult = exposed_insert_slice(@mutable set.positions[..], len, pos_id);
     set.len = res.next_len;
@@ -251,8 +240,7 @@ machine scheduled_position(
 ) -> bool
     requires count <= positions.length
     reaches none
-    terminates by count
-{
+    terminates by count {
     match {
         count == 0u64 -> false,
         positions[count - 1u64] == position -> true,
@@ -267,8 +255,7 @@ machine enqueue_position(
 ) -> ExposureQueue
     requires queue.count <= positions.length
     ensures result.count <= positions.length
-    reaches none
-{
+    reaches none {
     match {
         scheduled_position(@positions[..], position, queue.count) -> queue,
         queue.count == positions.length -> ExposureQueue { complete: false, count: queue.count },
@@ -288,8 +275,7 @@ machine seed_exposure(
     requires index <= seeds.length && queue.count <= positions.length
     ensures result.count <= positions.length
     reaches none
-    terminates by seeds.length - index
-{
+    terminates by seeds.length - index {
     match !queue.complete || index == seeds.length {
         true -> queue,
         false -> {
@@ -309,8 +295,7 @@ machine enqueue_successors(
     requires index <= edges.length && queue.count <= positions.length
     ensures result.count <= positions.length
     reaches none
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     match !queue.complete || index == edges.length {
         true -> queue,
         false -> {
@@ -333,8 +318,7 @@ machine propagate_exposure(
     requires cursor <= positions.length && queue.count <= positions.length
     ensures result.count <= positions.length
     reaches none
-    terminates by positions.length - cursor
-{
+    terminates by positions.length - cursor {
     match !queue.complete || cursor >= queue.count {
         true -> queue,
         false -> {
@@ -355,8 +339,7 @@ machine filter_candidates(
     requires count <= candidates.length && write_index <= count && read_index <= count
     ensures result <= count
     reaches none
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     match read_index >= count || write_index >= count {
         true -> write_index,
         false -> {
@@ -382,8 +365,7 @@ public machine filter_isolated_with_scratch(
 ) -> u64
     requires candidate_count <= candidates.length
     ensures result <= candidate_count
-    reaches none
-{
+    reaches none {
     let empty: ExposureQueue = ExposureQueue { complete: true, count: 0u64 };
     let initial: ExposureQueue = seed_exposure(seeds, 0u64, positions, empty);
     let exposed: ExposureQueue = propagate_exposure(edges, 0u64, positions, initial);
@@ -401,8 +383,7 @@ public machine propagate_exposure_and_filter_candidates(
 ) -> u64
     requires cand_len <= candidates.length
     ensures result <= cand_len
-    reaches none
-{
+    reaches none {
     mutable positions: [u64; 64];
     filter_isolated_with_scratch(seeds, edges, candidates, cand_len, @mutable positions[..])
 }
@@ -410,8 +391,7 @@ public machine propagate_exposure_and_filter_candidates(
 public machine visit_table_reset(
     tbl: @mutable SubjectVisitTable
 )
-    reaches none
-{
+    reaches none {
     tbl.len = 0u64;
 }
 
@@ -423,8 +403,7 @@ machine visit_lower_bound(
 ) -> u64
     requires lo <= rows.length && span <= rows.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -450,8 +429,7 @@ machine visit_rows_strictly_sorted_loop(
 ) -> bool
     requires idx >= 1u64 && idx <= rows.length
     reaches none
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> true,
         false ->
@@ -465,8 +443,7 @@ machine visit_rows_strictly_sorted_loop(
 machine visit_rows_strictly_sorted(
     rows: @[SubjectVisitRow]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match rows.length <= 1u64 {
         true -> true,
         false -> visit_rows_strictly_sorted_loop(rows, 1u64)
@@ -480,8 +457,7 @@ machine visit_slice_shift_right(
 )
     requires pos <= cur && cur < rows.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             rows[cur] = rows[cur - 1u64];
@@ -501,8 +477,7 @@ public machine visit_enter_slice(
     subject_id: u64,
     completed_immediately: bool
 ) -> VisitEnterSliceResult
-    reaches none
-{
+    reaches none {
     let full: VisitEnterSliceResult = VisitEnterSliceResult { status: VISIT_FULL, next_len: len };
     transition len <= rows.length {
         true -> {
@@ -559,8 +534,7 @@ public machine visit_enter(
     subject_id: u64,
     completed_immediately: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     let len: u64 = tbl.len;
     let res: VisitEnterSliceResult = visit_enter_slice(@mutable tbl.rows[..], len, subject_id, completed_immediately);
     tbl.len = res.next_len;
@@ -573,8 +547,7 @@ public machine visit_complete_slice(
     len: u64,
     subject_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition len <= rows.length {
         true -> {
             transition visit_rows_strictly_sorted(@rows[0u64..len]) {
@@ -604,8 +577,7 @@ public machine visit_complete(
     tbl: @mutable SubjectVisitTable,
     subject_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = tbl.len;
     visit_complete_slice(@mutable tbl.rows[..], len, subject_id)
 }
@@ -620,8 +592,7 @@ machine filter_helpers_loop(
     requires len <= helpers.length && read_idx <= len && write_idx <= len
     ensures result <= len
     reaches none
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx >= len || write_idx >= len {
         true -> write_idx,
         false -> {
@@ -645,8 +616,7 @@ public machine filter_private_helpers(
 ) -> u64
     requires helper_len <= helpers.length
     ensures result <= helper_len
-    reaches none
-{
+    reaches none {
     match u64_slice_sorted(separately_callable) {
         false -> 0u64,
         true -> filter_helpers_loop(helpers, separately_callable, 0u64, 0u64, helper_len)

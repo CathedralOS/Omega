@@ -112,8 +112,7 @@ public data ConformanceSuiteSummary [copy] {
 public machine target_architecture(
     target_profile: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match target_profile == TARGET_PROFILE_LINUX_X86_64 || target_profile == TARGET_PROFILE_MACOS_X86_64 || target_profile == TARGET_PROFILE_WINDOWS_X86_64 {
         true -> ARCH_X86_64,
         false ->
@@ -127,8 +126,7 @@ public machine target_architecture(
 public machine target_operating_system(
     target_profile: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match target_profile == TARGET_PROFILE_LINUX_X86_64 || target_profile == TARGET_PROFILE_LINUX_ARM64 {
         true -> TARGET_OS_LINUX,
         false ->
@@ -146,8 +144,7 @@ public machine target_operating_system(
 public machine target_supports_linux_system_call(
     target_profile: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     target_operating_system(target_profile) == TARGET_OS_LINUX
 }
 
@@ -155,8 +152,7 @@ public machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let maximum_u64: u64 = 18446744073709551615u64;
     match right <= maximum_u64 - left {
         true -> left + right,
@@ -166,8 +162,7 @@ public machine saturating_add_u64(
 
 public machine byte_stream_empty(
 ) -> ByteStream
-    reaches none
-{
+    reaches none {
     ByteStream {
         bytes: [
             0u8,
@@ -210,8 +205,7 @@ public machine byte_stream_empty(
 public machine byte_stream_from_slice(
     input: @[u8]
 ) -> ByteStream
-    reaches none
-{
+    reaches none {
     mutable output: ByteStream = byte_stream_empty();
     let copy_length: u64 = match input.length <= MAX_STREAM_BYTES {
         true -> input.length,
@@ -228,8 +222,7 @@ public machine byte_stream_from_slice(
     )
         reaches none
         requires byte_index <= total_bytes && total_bytes <= source.length && total_bytes <= MAX_STREAM_BYTES
-        terminates by total_bytes - byte_index
-    {
+        terminates by total_bytes - byte_index {
         match byte_index < total_bytes {
             false -> {
                 destination.length = total_bytes;
@@ -246,8 +239,7 @@ public machine byte_streams_equal(
     left: ByteStream,
     right: ByteStream
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.length == right.length && left.length <= MAX_STREAM_BYTES {
         false -> false,
         true -> compare_bytes(left, right, 0u64, left.length)
@@ -261,8 +253,7 @@ public machine byte_streams_equal(
     ) -> bool
         reaches none
         requires byte_index <= total_bytes && total_bytes <= MAX_STREAM_BYTES
-        terminates by total_bytes - byte_index
-    {
+        terminates by total_bytes - byte_index {
         match byte_index < total_bytes {
             false -> true,
             true ->
@@ -277,8 +268,7 @@ public machine byte_streams_equal(
 public machine single_bit_mask_u8(
     bit_index: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match bit_index == 0u8 {
         true -> 1u8,
         false ->
@@ -318,8 +308,7 @@ public machine byte_stream_flip_bit(
     byte_index: u64,
     bit_index: u8
 ) -> ByteStream
-    reaches none
-{
+    reaches none {
     mutable mutated: ByteStream = stream;
     match byte_index < mutated.length && byte_index < MAX_STREAM_BYTES {
         true -> {
@@ -334,8 +323,7 @@ public machine byte_stream_truncate(
     stream: ByteStream,
     new_length: u64
 ) -> ByteStream
-    reaches none
-{
+    reaches none {
     mutable truncated: ByteStream = stream;
     match new_length <= truncated.length && new_length <= MAX_STREAM_BYTES {
         true -> {
@@ -349,8 +337,7 @@ public machine byte_stream_truncate(
 public machine byte_stream_strip_first(
     stream: ByteStream
 ) -> ByteStream
-    reaches none
-{
+    reaches none {
     mutable stripped: ByteStream = byte_stream_empty();
     match stream.length > 0u64 && stream.length <= MAX_STREAM_BYTES {
         false -> stripped,
@@ -369,8 +356,7 @@ public machine byte_stream_strip_first(
     )
         reaches none
         requires write_index <= total_bytes && total_bytes < MAX_STREAM_BYTES
-        terminates by total_bytes - write_index
-    {
+        terminates by total_bytes - write_index {
         match write_index < total_bytes {
             false -> {
                 destination.length = total_bytes;
@@ -387,8 +373,7 @@ public machine byte_stream_append(
     stream: ByteStream,
     appended_byte: u8
 ) -> ByteStream
-    reaches none
-{
+    reaches none {
     mutable extended: ByteStream = stream;
     match extended.length < MAX_STREAM_BYTES {
         true -> {
@@ -403,8 +388,7 @@ public machine byte_stream_append(
 
 public machine register_view_list_empty(
 ) -> RegisterViewList
-    reaches none
-{
+    reaches none {
     RegisterViewList {
         views: [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16],
         count: 0u64
@@ -414,8 +398,7 @@ public machine register_view_list_empty(
 public machine register_view_list_one(
     first_view: u16
 ) -> RegisterViewList
-    reaches none
-{
+    reaches none {
     RegisterViewList {
         views: [first_view, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16],
         count: 1u64
@@ -426,8 +409,7 @@ public machine register_view_list_two(
     first_view: u16,
     second_view: u16
 ) -> RegisterViewList
-    reaches none
-{
+    reaches none {
     RegisterViewList {
         views: [first_view, second_view, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16],
         count: 2u64
@@ -438,8 +420,7 @@ public machine register_view_lists_equal(
     left: RegisterViewList,
     right: RegisterViewList
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.count == right.count && left.count <= MAX_REGISTER_VIEWS {
         false -> false,
         true -> compare_views(left, right, 0u64, left.count)
@@ -453,8 +434,7 @@ public machine register_view_lists_equal(
     ) -> bool
         reaches none
         requires view_index <= total_views && total_views <= MAX_REGISTER_VIEWS
-        terminates by total_views - view_index
-    {
+        terminates by total_views - view_index {
         match view_index < total_views {
             false -> true,
             true ->
@@ -468,8 +448,7 @@ public machine register_view_lists_equal(
 
 public machine memory_effect_none(
 ) -> MachineEncodedMemoryEffect
-    reaches none
-{
+    reaches none {
     MachineEncodedMemoryEffect {
         kind: MEMORY_EFFECT_NONE_V1,
         pointer_operand: 0u8,
@@ -481,8 +460,7 @@ public machine memory_effect_read_pointer(
     pointer_operand: u8,
     byte_count: u16
 ) -> MachineEncodedMemoryEffect
-    reaches none
-{
+    reaches none {
     MachineEncodedMemoryEffect {
         kind: MEMORY_EFFECT_READ_POINTER_V1,
         pointer_operand: pointer_operand,
@@ -494,15 +472,13 @@ public machine memory_effects_equal(
     left: MachineEncodedMemoryEffect,
     right: MachineEncodedMemoryEffect
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.kind == right.kind && left.pointer_operand == right.pointer_operand && left.byte_count == right.byte_count
 }
 
 public machine stack_effect_unchanged(
 ) -> MachineEncodedStackEffect
-    reaches none
-{
+    reaches none {
     MachineEncodedStackEffect {
         kind: STACK_EFFECT_UNCHANGED_V1,
         stack_pointer: 0u16,
@@ -514,8 +490,7 @@ public machine stack_effect_call_return(
     stack_pointer: u16,
     return_address_byte_count: u16
 ) -> MachineEncodedStackEffect
-    reaches none
-{
+    reaches none {
     MachineEncodedStackEffect {
         kind: STACK_EFFECT_CALL_RETURN_ADDRESS_LIFECYCLE_V1,
         stack_pointer: stack_pointer,
@@ -527,8 +502,7 @@ public machine stack_effects_equal(
     left: MachineEncodedStackEffect,
     right: MachineEncodedStackEffect
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.kind == right.kind && left.stack_pointer == right.stack_pointer && left.return_address_byte_count == right.return_address_byte_count
 }
 
@@ -536,8 +510,7 @@ public machine encoded_effects_equal(
     left: MachineEncodedEffects,
     right: MachineEncodedEffects
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.control == right.control && memory_effects_equal(left.memory, right.memory) && stack_effects_equal(left.stack, right.stack) && left.trap == right.trap
         && register_view_lists_equal(left.implicit_unit_clobbers, right.implicit_unit_clobbers)
 }
@@ -546,8 +519,7 @@ public machine verdict_pass(
     checked_cases: u64,
     checked_mutations: u64
 ) -> ConformanceVerdict
-    reaches none
-{
+    reaches none {
     ConformanceVerdict {
         passed: true,
         failure_code: CONFORMANCE_OK,
@@ -567,8 +539,7 @@ public machine verdict_fail(
     checked_cases: u64,
     checked_mutations: u64
 ) -> ConformanceVerdict
-    reaches none
-{
+    reaches none {
     ConformanceVerdict {
         passed: false,
         failure_code: failure_code,
@@ -587,8 +558,7 @@ public machine summarize_conformance_suite(
     system_call_verdict: ConformanceVerdict,
     system_call_effects_verdict: ConformanceVerdict
 ) -> ConformanceSuiteSummary
-    reaches none
-{
+    reaches none {
     ConformanceSuiteSummary {
         architecture: target_architecture(target_profile),
         target_profile: target_profile,

@@ -93,8 +93,7 @@ machine scan_operands_summary_loop(
     strictly_sorted: bool
 ) -> OperandScanSummary
     requires operand_index <= operands.length
-    terminates by operands.length - operand_index
-{
+    terminates by operands.length - operand_index {
     transition operand_index < operands.length {
         false -> OperandScanSummary { any_closed: any_closed, strictly_sorted: strictly_sorted },
         true -> {
@@ -117,8 +116,7 @@ machine find_ordered_parameter(
 ) -> u64
     requires first <= operands.length, remaining <= operands.length - first
     ensures result <= operands.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         false -> operands.length,
         true -> {
@@ -147,8 +145,7 @@ machine find_first_parameter(
 ) -> u64
     requires index <= operands.length
     ensures result <= operands.length
-    terminates by operands.length - index
-{
+    terminates by operands.length - index {
     transition {
         index == operands.length -> operands.length,
         operands[index].parameter_symbol == symbol -> index,
@@ -162,8 +159,7 @@ machine find_closed_operand(
     operands_sorted: bool,
     symbol: u64
 ) -> u64
-    ensures result <= operands.length
-{
+    ensures result <= operands.length {
     let index: u64 = match operands_sorted {
         true -> find_ordered_parameter(operands, 0, operands.length, symbol),
         false -> find_first_parameter(operands, 0, symbol)
@@ -190,8 +186,7 @@ machine replace_names_and_detect_projections_loop(
     requires first_projection <= last_projection_end, last_projection_end <= expression_index
     ensures result.first_projection <= result.last_projection_end
     ensures result.last_projection_end <= expression_count
-    terminates by expression_count - expression_index
-{
+    terminates by expression_count - expression_index {
     transition expression_index < expression_count {
         false ->
             NameReplaceScanResult {
@@ -302,8 +297,7 @@ machine find_struct_field_loop(
     requires field_count <= struct_fields.length - field_offset
     requires field_index <= field_count
     ensures result <= field_count
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index < field_count {
         false -> field_count,
         true ->
@@ -321,8 +315,7 @@ machine literal_projection(
     struct_fields: @[StructFieldRow],
     array_elements: @[u64]
 ) -> u64
-    requires expression_index < expressions.length
-{
+    requires expression_index < expressions.length {
     let node: ExprNodeRow = expressions[expression_index];
     match {
         node.kind == EXPR_KIND_MEMBER && node.field_symbol != 0 && node.receiver_index < expressions.length -> {
@@ -365,8 +358,7 @@ machine fold_projections_single_pass_loop(
     progress: ProjectionPass
 ) -> ProjectionPass
     requires expression_index <= scan_end, scan_end <= expressions.length
-    terminates by scan_end - expression_index
-{
+    terminates by scan_end - expression_index {
     transition expression_index < scan_end {
         false -> progress,
         true -> {
@@ -400,8 +392,7 @@ machine fold_projections_fixpoint_loop(
     passes_remaining: u64
 ) -> ValueSubstitutionSummary
     requires scan_start <= scan_end, scan_end <= expressions.length
-    terminates by passes_remaining
-{
+    terminates by passes_remaining {
     let progress: ProjectionPass = fold_projections_single_pass_loop(expressions, scan_end, scan_start, struct_fields, array_elements, ProjectionPass { .. });
     let next_total: u64 = total_folded +| progress.folded;
     let next_passes: u64 = passes_run +| 1;
@@ -441,8 +432,7 @@ public machine substitute_values_and_fold_projections(
     array_elements: @[u64]
 ) -> ValueSubstitutionSummary
     requires expression_start <= expression_count, expression_count <= expressions.length
-    requires operand_count <= operands.length
-{
+    requires operand_count <= operands.length {
     let bindings: @[ClosedValueOperand] = @operands[..operand_count];
     let operand_summary: OperandScanSummary = scan_operands_summary_loop(bindings, 0, false, true);
     match operand_summary.any_closed {
@@ -501,8 +491,7 @@ public machine fold_struct_fields_in_place(
     operands: @[ClosedValueOperand],
     operand_count: u64
 ) -> AggregateFoldResult
-    requires field_count <= fields.length, operand_count <= operands.length
-{
+    requires field_count <= fields.length, operand_count <= operands.length {
     let bindings: @[ClosedValueOperand] = @operands[..operand_count];
     let summary: OperandScanSummary = scan_operands_summary_loop(bindings, 0, false, true);
     let checked: AggregateFoldResult = fold_fields(@mutable fields[..field_count], 0, expressions, bindings, summary.strictly_sorted, false, false);
@@ -521,8 +510,7 @@ public machine fold_struct_fields_in_place(
         changed: bool
     ) -> AggregateFoldResult
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition index < fields.length {
             false -> AggregateFoldResult { all_resolved: true, changed: changed },
             true -> {

@@ -180,8 +180,7 @@ public machine validate_callable_catalog_and_envelopes(
         idx: u64
     ) -> u32
         requires idx <= cs.length
-        terminates by cs.length - idx
-    {
+        terminates by cs.length - idx {
         match idx >= cs.length {
             true -> ERR_OK,
             false -> {
@@ -199,8 +198,7 @@ public machine validate_callable_catalog_and_envelopes(
         idx: u64
     ) -> u32
         requires idx <= ms.length
-        terminates by ms.length - idx
-    {
+        terminates by ms.length - idx {
         match idx >= ms.length {
             true -> ERR_OK,
             false -> {
@@ -219,8 +217,7 @@ public machine validate_callable_catalog_and_envelopes(
     ) -> bool
         requires idx >= 1u64
         requires idx <= bs.length
-        terminates by bs.length - idx
-    {
+        terminates by bs.length - idx {
         match idx >= bs.length {
             true -> true,
             false ->
@@ -238,8 +235,7 @@ public machine validate_callable_catalog_and_envelopes(
     )
         requires src.length <= dst.length
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         match idx >= src.length {
             true -> {},
             false -> {
@@ -256,8 +252,7 @@ public machine validate_callable_catalog_and_envelopes(
         buf: @mutable [BoundaryDeclSpec],
         len: u64
     )
-        requires len <= buf.length
-    {
+        requires len <= buf.length {
         transition len <= 1u64 {
             true -> {},
             false ->
@@ -280,8 +275,7 @@ public machine validate_callable_catalog_and_envelopes(
             idx: u64
         ) -> bool
             requires count <= arr.length && idx >= 1u64 && idx <= count
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition idx < count {
                 false -> true,
                 true ->
@@ -299,8 +293,7 @@ public machine validate_callable_catalog_and_envelopes(
             end: u64
         )
             requires idx <= end && end <= dst.length && end <= src.length
-            terminates by end - idx
-        {
+            terminates by end - idx {
             transition idx < end {
                 false -> {},
                 true -> {
@@ -322,8 +315,7 @@ public machine validate_callable_catalog_and_envelopes(
         )
             requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= src.length
             requires out_idx <= hi && hi <= dst.length
-            terminates by remaining
-        {
+            terminates by remaining {
             transition remaining > 0u64 && out_idx < hi {
                 false -> {},
                 true ->
@@ -370,8 +362,7 @@ public machine validate_callable_catalog_and_envelopes(
             lo: u64
         )
             requires count <= arr.length && count <= scratch.length && lo <= count && width >= 1u64
-            terminates by count - lo
-        {
+            terminates by count - lo {
             let rem: u64 = count - lo;
             transition rem > width {
                 false -> {},
@@ -420,8 +411,7 @@ public machine validate_callable_catalog_and_envelopes(
             width: u64
         )
             requires count <= arr.length && count <= scratch.length && width >= 1u64 && width <= count
-            terminates by count - width
-        {
+            terminates by count - width {
             transition width < count {
                 false -> {},
                 true -> {
@@ -444,8 +434,7 @@ public machine validate_callable_catalog_and_envelopes(
             hi: u64
         )
             requires lo <= hi && hi <= arr.length
-            terminates by hi - lo
-        {
+            terminates by hi - lo {
             let span: u64 = hi - lo;
             transition span >= 2u64 {
                 false -> {},
@@ -471,8 +460,7 @@ public machine validate_callable_catalog_and_envelopes(
             mid: u64,
             hi: u64
         )
-            requires lo <= mid && mid <= hi && hi <= arr.length
-        {
+            requires lo <= mid && mid <= hi && hi <= arr.length {
             match lo < mid && mid < hi {
                 true -> {
                     reverse_range(arr, lo, mid);
@@ -492,8 +480,7 @@ public machine validate_callable_catalog_and_envelopes(
         ) -> u64
             requires upper_bound <= arr.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
             ensures result >= low_index && result <= upper_bound
-            terminates by remaining_span
-        {
+            terminates by remaining_span {
             transition remaining_span == 0u64 {
                 true -> low_index,
                 false -> {
@@ -528,8 +515,7 @@ public machine validate_callable_catalog_and_envelopes(
         ) -> u64
             requires upper_bound <= arr.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
             ensures result >= low_index && result <= upper_bound
-            terminates by remaining_span
-        {
+            terminates by remaining_span {
             transition remaining_span == 0u64 {
                 true -> low_index,
                 false -> {
@@ -564,8 +550,7 @@ public machine validate_callable_catalog_and_envelopes(
             fuel: u64
         )
             requires sp <= lo_stk.length && lo_stk.length == mid_stk.length && lo_stk.length == hi_stk.length
-            terminates by fuel
-        {
+            terminates by fuel {
             transition fuel > 0u64 && sp > 0u64 {
                 false -> {},
                 true -> {
@@ -666,8 +651,7 @@ public machine validate_callable_catalog_and_envelopes(
             mid: u64,
             hi: u64
         )
-            requires lo <= mid && mid <= hi && hi <= arr.length
-        {
+            requires lo <= mid && mid <= hi && hi <= arr.length {
             mutable lo_stk: [u64; 128];
             mutable mid_stk: [u64; 128];
             mutable hi_stk: [u64; 128];
@@ -684,8 +668,7 @@ public machine validate_callable_catalog_and_envelopes(
             lo: u64
         )
             requires count <= arr.length && lo <= count && width >= 1u64
-            terminates by count - lo
-        {
+            terminates by count - lo {
             let rem: u64 = count - lo;
             transition rem > width {
                 false -> {},
@@ -720,8 +703,7 @@ public machine validate_callable_catalog_and_envelopes(
             width: u64
         )
             requires count <= arr.length && width >= 1u64 && width <= count
-            terminates by count - width
-        {
+            terminates by count - width {
             transition width < count {
                 false -> {},
                 true -> {
@@ -750,8 +732,7 @@ public machine validate_callable_catalog_and_envelopes(
         requires read_idx <= len
         requires write_idx <= read_idx
         ensures result <= len
-        terminates by len - read_idx
-    {
+        terminates by len - read_idx {
         match read_idx >= len {
             true -> write_idx,
             false -> {
@@ -776,8 +757,7 @@ public machine validate_callable_catalog_and_envelopes(
         needle: u64
     ) -> u64
         requires len <= bs.length
-        ensures result <= len
-    {
+        ensures result <= len {
         match len == 0u64 {
             true -> 0u64,
             false -> {
@@ -818,8 +798,7 @@ public machine validate_callable_catalog_and_envelopes(
             requires len <= bs.length
             requires lo <= hi
             ensures result <= len
-            terminates by hi - lo
-        {
+            terminates by hi - lo {
             match lo >= hi {
                 true -> len,
                 false -> {
@@ -855,8 +834,7 @@ public machine validate_callable_catalog_and_envelopes(
         requires inv_end <= inv_pool.length
         requires sync_idx <= sync_end
         requires sync_end <= sync_pool.length
-        terminates by inv_end - inv_idx
-    {
+        terminates by inv_end - inv_idx {
         match inv_idx >= inv_end {
             true -> sync_idx == sync_end,
             false -> {
@@ -887,8 +865,7 @@ public machine validate_callable_catalog_and_envelopes(
     ) -> u32
         requires bs_len <= bs.length
         requires idx <= envs.length
-        terminates by envs.length - idx
-    {
+        terminates by envs.length - idx {
         match idx >= envs.length {
             true -> ERR_OK,
             false -> {
@@ -944,8 +921,7 @@ public machine validate_callable_catalog_and_envelopes(
     ) -> u32
         requires bs_len <= bs.length
         requires idx <= bs_len
-        terminates by bs_len - idx
-    {
+        terminates by bs_len - idx {
         match idx >= bs_len {
             true -> ERR_OK,
             false -> {
@@ -1005,8 +981,7 @@ public machine validate_body_decl_contract_disjointness(
         idx: u64
     ) -> bool
         requires idx <= flags.length
-        terminates by flags.length - idx
-    {
+        terminates by flags.length - idx {
         match idx >= flags.length {
             true -> false,
             false ->
@@ -1023,8 +998,7 @@ public machine validate_body_decl_contract_disjointness(
     ) -> bool
         requires idx >= 1u64
         requires idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         match idx >= ids.length {
             true -> true,
             false ->
@@ -1042,8 +1016,7 @@ public machine validate_body_decl_contract_disjointness(
     )
         requires src.length <= dst.length
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         match idx >= src.length {
             true -> {},
             false -> {
@@ -1057,8 +1030,7 @@ public machine validate_body_decl_contract_disjointness(
         buf: @mutable [u64],
         len: u64
     )
-        requires len <= buf.length
-    {
+        requires len <= buf.length {
         transition len > 1u64 {
             false -> {},
             true -> {
@@ -1073,8 +1045,7 @@ public machine validate_body_decl_contract_disjointness(
             root: u64
         )
             requires heap_len <= arr.length && root < heap_len
-            terminates by heap_len - root
-        {
+            terminates by heap_len - root {
             let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
                 true -> {
@@ -1110,8 +1081,7 @@ public machine validate_body_decl_contract_disjointness(
             remaining: u64
         )
             requires count <= arr.length && remaining <= count
-            terminates by remaining
-        {
+            terminates by remaining {
             transition remaining > 0u64 {
                 false -> {},
                 true -> {
@@ -1127,8 +1097,7 @@ public machine validate_body_decl_contract_disjointness(
             heap_len: u64
         )
             requires heap_len <= arr.length
-            terminates by heap_len
-        {
+            terminates by heap_len {
             transition heap_len > 1u64 {
                 false -> {},
                 true -> {
@@ -1148,8 +1117,7 @@ public machine validate_body_decl_contract_disjointness(
         len: u64,
         needle: u64
     ) -> bool
-        requires len <= sorted.length
-    {
+        requires len <= sorted.length {
         bsearch(sorted, len, needle, 0u64, len)
 
         machine bsearch(
@@ -1161,8 +1129,7 @@ public machine validate_body_decl_contract_disjointness(
         ) -> bool
             requires len <= sorted.length
             requires lo <= hi
-            terminates by hi - lo
-        {
+            terminates by hi - lo {
             match lo >= hi {
                 true -> false,
                 false -> {
@@ -1194,8 +1161,7 @@ public machine validate_body_decl_contract_disjointness(
     ) -> u32
         requires body_len <= sorted_body.length
         requires idx <= decls.length
-        terminates by decls.length - idx
-    {
+        terminates by decls.length - idx {
         match idx >= decls.length {
             true -> ERR_OK,
             false ->
@@ -1256,8 +1222,7 @@ public machine validate_entry_claim_formals(
         params: @[StructuralParamSpec],
         needle: u64
     ) -> u64
-        ensures result <= params.length
-    {
+        ensures result <= params.length {
         bsearch(params, needle, 0u64, params.length)
 
         machine bsearch(
@@ -1268,8 +1233,7 @@ public machine validate_entry_claim_formals(
         ) -> u64
             requires lo <= hi
             ensures result <= params.length
-            terminates by hi - lo
-        {
+            terminates by hi - lo {
             match lo >= hi {
                 true -> params.length,
                 false -> {
@@ -1299,8 +1263,7 @@ public machine validate_entry_claim_formals(
         idx: u64
     ) -> u32
         requires idx <= claims.length
-        terminates by claims.length - idx
-    {
+        terminates by claims.length - idx {
         match idx >= claims.length {
             true -> ERR_OK,
             false -> {

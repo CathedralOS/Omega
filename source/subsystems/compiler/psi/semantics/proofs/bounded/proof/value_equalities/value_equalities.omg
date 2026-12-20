@@ -156,8 +156,7 @@ machine next_bucket_slot(
     cap: u64
 ) -> u64
     requires cap > 0u64 && slot < cap
-    ensures result < cap
-{
+    ensures result < cap {
     match slot < cap - 1u64 {
         true -> slot + 1u64,
         _ -> 0u64
@@ -169,8 +168,7 @@ machine zero_u32_slice(
     i: u64
 )
     requires i <= buckets.length
-    terminates by buckets.length - i
-{
+    terminates by buckets.length - i {
     transition i < buckets.length {
         true -> {
             buckets[i] = 0u32;
@@ -187,8 +185,7 @@ machine count_empty_u32_buckets(
 ) -> u64
     requires idx <= buckets.length && acc <= idx
     ensures result <= buckets.length
-    terminates by buckets.length - idx
-{
+    terminates by buckets.length - idx {
     transition idx < buckets.length {
         false -> acc,
         true ->
@@ -247,8 +244,7 @@ machine value_defs_lower_bound(
     value_id: u64
 ) -> u64
     requires len <= rows.length
-    ensures result <= len
-{
+    ensures result <= len {
     search(rows, len, value_id, 0u64, len)
 
     machine search(
@@ -260,8 +256,7 @@ machine value_defs_lower_bound(
     ) -> u64
         requires len <= rows.length && lo <= len
         ensures result <= len
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -296,8 +291,7 @@ machine value_def_probe_hit(
     delta: u64,
     value_id: u64
 ) -> bool
-    requires delta > 0u64 && delta < rows.length
-{
+    requires delta > 0u64 && delta < rows.length {
     let cur_id: u64 = rows[delta].value_id;
     let prev_id: u64 = rows[delta - 1u64].value_id;
     cur_id == value_id && prev_id < value_id
@@ -309,8 +303,7 @@ machine find_value_def_start(
     value_id: u64
 ) -> u64
     requires len <= rows.length
-    ensures result <= len
-{
+    ensures result <= len {
     transition len == 0u64 {
         true -> 0u64,
         _ -> {
@@ -357,8 +350,7 @@ machine probe_other_index_slice(
 ) -> u64
     requires index_buckets.length > 0u64 && slot < index_buckets.length && steps <= index_buckets.length
     ensures result <= defs.length
-    terminates by index_buckets.length - steps
-{
+    terminates by index_buckets.length - steps {
     transition steps < index_buckets.length {
         true -> {
             let raw: u32 = index_buckets[slot];
@@ -417,8 +409,7 @@ machine insert_into_other_index_slice(
         steps: u64
     ) -> u8
         requires n < index_entries.length && n < 4294967294u64 && index_buckets.length > 0u64 && slot < index_buckets.length && steps <= index_buckets.length
-        terminates by index_buckets.length - steps
-    {
+        terminates by index_buckets.length - steps {
         transition steps < index_buckets.length {
             true ->
                 match index_buckets[slot] == 0u32 {
@@ -441,8 +432,7 @@ machine value_defs_sorted_loop(
     idx: u64
 ) -> bool
     requires vn <= rows.length && idx >= 1u64 && idx <= vn
-    terminates by vn - idx
-{
+    terminates by vn - idx {
     transition idx >= vn {
         true -> true,
         false ->
@@ -457,8 +447,7 @@ machine value_defs_non_decreasing(
     rows: @[ValueDefEntry],
     vn: u64
 ) -> bool
-    requires vn <= rows.length
-{
+    requires vn <= rows.length {
     transition vn <= 1u64 {
         true -> true,
         false -> value_defs_sorted_loop(rows, vn, 1u64)
@@ -536,8 +525,7 @@ public machine ve_lookup_slice(
         i: u64
     ) -> LookupDefResult
         requires def_n <= defs.length && vn <= value_defs.length && i <= vn
-        terminates by vn - i
-    {
+        terminates by vn - i {
         transition i < vn {
             true -> {
                 let entry: ValueDefEntry = value_defs[i];
@@ -571,8 +559,7 @@ public machine ve_lookup_slice(
         i: u64
     ) -> LookupDefResult
         requires def_n <= defs.length && on <= other_defs.length && i <= on
-        terminates by on - i
-    {
+        terminates by on - i {
         transition i < on {
             true -> {
                 let pos: u64 = other_defs[i];
@@ -716,8 +703,7 @@ public machine ve_add_equality_slice(
         idx: u64
     )
         requires slot <= idx && idx < rows.length
-        terminates by idx - slot
-    {
+        terminates by idx - slot {
         transition idx > slot {
             true -> {
                 let prev: u64 = idx - 1u64;
@@ -738,8 +724,7 @@ public machine ve_add_equality_slice(
         i: u64
     ) -> u8
         requires count <= other_defs.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let p: u64 = other_defs[i];
@@ -791,8 +776,7 @@ public machine dis_clear_slice(
         i: u64
     )
         requires i <= words.length
-        terminates by words.length - i
-    {
+        terminates by words.length - i {
         transition i < words.length {
             true -> {
                 words[i] = 0u64;
@@ -911,8 +895,7 @@ public machine rmemo_get_slice(
         i: u64
     ) -> ReplacementMemoLookup
         requires n <= rows.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let e: ReplacementMemoEntry = rows[i];
@@ -935,8 +918,7 @@ public machine rmemo_get_slice(
         steps: u64
     ) -> ReplacementMemoLookup
         requires n <= entries.length && buckets.length > 0u64 && slot < buckets.length && steps <= buckets.length
-        terminates by buckets.length - steps
-    {
+        terminates by buckets.length - steps {
         transition steps < buckets.length {
             true -> {
                 let raw: u32 = buckets[slot];
@@ -1055,8 +1037,7 @@ public machine rmemo_insert_slice(
     ) -> u64
         requires n <= rows.length && i <= n
         ensures result <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let e: ReplacementMemoEntry = rows[i];
@@ -1076,8 +1057,7 @@ public machine rmemo_insert_slice(
         steps: u64
     ) -> u8
         requires idx < 4294967294u64 && buckets.length > 0u64 && slot < buckets.length && steps <= buckets.length
-        terminates by buckets.length - steps
-    {
+        terminates by buckets.length - steps {
         transition steps < buckets.length {
             true ->
                 match buckets[slot] == 0u32 {
@@ -1098,8 +1078,7 @@ public machine rmemo_insert_slice(
         i: u64
     ) -> u8
         requires count <= entries.length && count <= 4294967294u64 && buckets.length > 0u64 && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let e: ReplacementMemoEntry = entries[i];
@@ -1126,8 +1105,7 @@ public machine rmemo_insert_slice(
         steps: u64
     ) -> u8
         requires n <= entries.length && buckets.length > 0u64 && slot < buckets.length && steps <= buckets.length
-        terminates by buckets.length - steps
-    {
+        terminates by buckets.length - steps {
         transition steps < buckets.length {
             true -> {
                 let raw: u32 = buckets[slot];

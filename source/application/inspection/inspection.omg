@@ -17,8 +17,7 @@ public machine write_cause_of(
     message: @[u8],
     out: @mutable [u8]
 ) -> |summary|::SummaryWriteResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     |diagnostic_output|::write_cause_of(message, out)
 }
 
@@ -38,8 +37,7 @@ public machine write_diagnostic_row(
     verbose: bool
 ) -> |summary|::SummaryWriteResult
     requires position <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     |diagnostic_output|::write_diagnostic_row(out, position, messages_pool, row, verbose)
 }
 
@@ -49,8 +47,7 @@ public machine write_ordered_diagnostics(
     rows: @[|diagnostic_output|::DiagnosticRow],
     verbose: bool
 ) -> |diagnostic_output|::DiagnosticWriteResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     |diagnostic_output|::write_ordered_diagnostics(out, messages_pool, rows, verbose)
 }
 
@@ -65,8 +62,7 @@ public machine write_grouped_diagnostics(
     cause_slots_scratch: @mutable [u32],
     next_member_scratch: @mutable [u32]
 ) -> |diagnostic_output|::DiagnosticWriteResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     |diagnostic_output|::write_grouped_diagnostics(
         out,
         messages_pool,
@@ -132,8 +128,7 @@ public machine format_diagnostic_line_safe(
     message: @[u8],
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     |diagnostics|::format_diagnostic_line_safe(message, output)
 }
 
@@ -154,8 +149,7 @@ public machine compare_measurements(
     out: @mutable [u8],
     seen_cases_scratch: @mutable [|summary|::TextSpan]
 ) -> |measurements|::MeasurementCompareResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     |measurements|::compare_measurements(
         text,
         identity_pool,
@@ -235,8 +229,7 @@ public machine append_u64_dec(
     value: u64
 ) -> |summary|::SummaryWriteResult
     requires pos <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     |summary|::append_u64_dec(out, pos, value)
 }
 
@@ -247,8 +240,7 @@ public machine format_type_shape(
     shape: |summary|::StructuralTypeShapeRow
 ) -> |summary|::SummaryWriteResult
     requires position <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     |summary|::format_type_shape(out, position, text_pool, shape)
 }
 
@@ -280,8 +272,7 @@ public machine format_terminal_summary(
     arg_places_pool: @[u64],
     transfers_pool: @[|summary|::ClaimTransferRow]
 ) -> |summary|::SummaryWriteResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     |summary|::format_terminal_summary(
         out,
         selected_machine,

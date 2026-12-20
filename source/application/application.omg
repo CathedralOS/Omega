@@ -172,8 +172,7 @@ public machine run()
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates?
-{
+    terminates? {
     let size: u64 = size_of::<CommandWorkspace>();
     let rounded: u64 = |vm|::page_round_up_4k(size);
     transition rounded >= size && rounded > 0 {
@@ -205,8 +204,7 @@ machine dispatch(
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates?
-{
+    terminates? {
     match slots.length > 0 {
         true -> blocks? execute(@mutable slots[0]),
         false -> {
@@ -223,8 +221,7 @@ machine execute(
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates?
-{
+    terminates? {
     let command: |args|::Invocation = blocks? |parser|::parse(@mutable work.argument[..], @mutable work.names, @mutable work.inputs);
     match command {
         |args|::Invocation::Help -> {
@@ -609,8 +606,7 @@ machine build_usage_error(
     reason: |compile|::BuildRefusal,
     argument: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match reason {
         |compile|::BuildRefusal::Duplicate { length } -> {
             |err|::ErrorConsole::write("duplicate ");

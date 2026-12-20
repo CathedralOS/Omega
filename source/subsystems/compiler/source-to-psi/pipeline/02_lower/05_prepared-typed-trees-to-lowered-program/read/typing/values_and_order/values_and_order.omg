@@ -70,8 +70,7 @@ public machine inhabitant_leaf(
     entry: u64
 ) -> |no|::InhabitantResult
     requires term_count <= terms.length
-    ensures result.next_term_count <= terms.length
-{
+    ensures result.next_term_count <= terms.length {
     |no|::inhabitant_leaf(entries, shapes, terms, term_count, entry)
 }
 
@@ -85,8 +84,7 @@ public machine inhabitant_depth(
     depth: u64
 ) -> |no|::InhabitantResult
     requires term_count <= terms.length
-    ensures result.next_term_count <= terms.length
-{
+    ensures result.next_term_count <= terms.length {
     |no|::inhabitant_depth(entries, shapes, field_terms, terms, term_count, entry, depth)
 }
 
@@ -96,8 +94,7 @@ public machine scope_find(
     scope: @[|vt|::ScopeEntry],
     symbol: u64
 ) -> u64
-    ensures result <= scope.length
-{
+    ensures result <= scope.length {
     |vt|::scope_find(scope, symbol)
 }
 
@@ -105,8 +102,7 @@ public machine const_scope_find(
     const_scope: @[|vt|::ConstScopeEntry],
     symbol: u64
 ) -> u64
-    ensures result <= const_scope.length
-{
+    ensures result <= const_scope.length {
     |vt|::const_scope_find(const_scope, symbol)
 }
 

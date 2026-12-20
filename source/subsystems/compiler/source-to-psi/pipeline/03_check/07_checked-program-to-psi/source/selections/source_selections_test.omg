@@ -11,8 +11,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_symbol_rows_generations_and_identities()
     satisfies Stage07SourceSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust test `source_declaration_rows_keep_symbol_generations_and_arena_bounds`.
     mutable positions: [u32; 8];
     mutable rows: [|symbol_rows|::DeclarationIdentityRow; 8];
@@ -96,8 +94,7 @@ public machine test_symbol_rows_generations_and_identities()
 
 public machine test_package_callable_bindings_and_literal_fast_skip()
     satisfies Stage07SourceSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let state_one: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 10u32, generation: 1u32 };
     let witness_one: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 11u32, generation: 1u32 };
     let projected_callable: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 12u32, generation: 1u32 };
@@ -177,8 +174,7 @@ public machine test_package_callable_bindings_and_literal_fast_skip()
 
 public machine test_entry_custody_and_numeric_review_inventory()
     satisfies Stage07SourceSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entry_contracts: [|source_publication|::EntryContractInput; 3] = [
         |source_publication|::EntryContractInput { schema_declaration_id: 3u32, has_identity_text: true },
         |source_publication|::EntryContractInput { schema_declaration_id: 3u32, has_identity_text: true },
@@ -248,8 +244,7 @@ public machine test_entry_custody_and_numeric_review_inventory()
 
 public machine test_publication_retention_and_captured_execution_admission()
     satisfies Stage07SourceSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust test `publication_keeps_its_projection_and_one_refusal_without_retry`.
     let initial_state: |source_publication|::PublicationRetainState = |source_publication|::PublicationRetainState {
         fixed_optimization_mask: 0u64,
@@ -423,8 +418,7 @@ public machine test_publication_retention_and_captured_execution_admission()
 
 public machine test_wired_all_source_selections_entrypoints()
     satisfies Stage07SourceSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // source_publication.omg through facade
     mutable vals: [u32; 3] = [30u32, 10u32, 30u32];
     let uniq: u64 = |ep|::sort_and_dedup_u32(@mutable vals[..], 3u64);

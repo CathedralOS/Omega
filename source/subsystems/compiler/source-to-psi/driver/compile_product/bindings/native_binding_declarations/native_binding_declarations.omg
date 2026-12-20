@@ -103,8 +103,7 @@ public machine span_key_equal(
     left: BindingSpanKey,
     right: BindingSpanKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
 }
 
@@ -112,8 +111,7 @@ public machine span_key_less(
     left: BindingSpanKey,
     right: BindingSpanKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.source_id != right.source_id {
         true -> left.source_id < right.source_id,
         false ->
@@ -129,8 +127,7 @@ machine lower_bound_declared(
     target_key: BindingSpanKey
 ) -> u64
     reaches none
-    ensures result <= sorted_rows.length
-{
+    ensures result <= sorted_rows.length {
     walk(sorted_rows, 0u64, sorted_rows.length, target_key)
 
     machine walk(
@@ -143,8 +140,7 @@ machine lower_bound_declared(
         requires high_index <= sorted_rows.length
         requires low_index <= high_index
         ensures result <= sorted_rows.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index == high_index {
             true -> low_index,
             false -> {
@@ -170,8 +166,7 @@ public machine find_declared_binding_row(
     request_signature_id: u64
 ) -> u64
     reaches none
-    ensures result <= sorted_rows.length
-{
+    ensures result <= sorted_rows.length {
     let start_index: u64 = lower_bound_declared(sorted_rows, target_key);
     scan_bucket(sorted_rows, target_key, request_signature_id, start_index)
 
@@ -184,8 +179,7 @@ public machine find_declared_binding_row(
         reaches none
         requires row_index <= sorted_rows.length
         ensures result <= sorted_rows.length
-        terminates by sorted_rows.length - row_index
-    {
+        terminates by sorted_rows.length - row_index {
         match row_index == sorted_rows.length {
             true -> sorted_rows.length,
             false -> {
@@ -212,8 +206,7 @@ public machine has_conflicting_native_binding_in_slice(
     locator_id: u64
 ) -> bool
     reaches none
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     scan(rows, requirement_symbol_id, target_id, supplier_package_id, locator_id, 0u64, count)
 
     machine scan(
@@ -228,8 +221,7 @@ public machine has_conflicting_native_binding_in_slice(
         reaches none
         requires count <= rows.length
         requires row_index <= count
-        terminates by count - row_index
-    {
+        terminates by count - row_index {
         match row_index == count {
             true -> false,
             false -> {
@@ -252,8 +244,7 @@ public machine has_conflicting_native_binding(
     supplier_package_id: u64,
     locator_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match output.count <= MAX_NATIVE_SELECTIONS {
         true -> output.count,
         false -> MAX_NATIVE_SELECTIONS
@@ -267,8 +258,7 @@ public machine admit_native_bindings_into(
     executed_events: @[ExecutedNativeBindingEvent],
     out_rows: @mutable [AdmittedNativeBindingRow]
 ) -> NativeBindingAdmissionOutcome
-    reaches none
-{
+    reaches none {
     match executed_events.length == 0u64 {
         true -> NativeBindingAdmissionOutcome { status: NATIVE_OK, count: 0u64 },
         false ->
@@ -288,8 +278,7 @@ public machine admit_native_bindings_into(
         reaches none
         requires event_index <= executed_events.length
         requires count <= out_rows.length
-        terminates by executed_events.length - event_index
-    {
+        terminates by executed_events.length - event_index {
         match event_index == executed_events.length {
             true -> NativeBindingAdmissionOutcome { status: NATIVE_OK, count: count },
             false -> {
@@ -346,8 +335,7 @@ public machine admit_native_bindings(
     executed_events: @[ExecutedNativeBindingEvent],
     output: @mutable AdmittedNativeBindingSet
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: NativeBindingAdmissionOutcome = admit_native_bindings_into(
         has_valid_activation,
         sorted_declared_rows,
@@ -362,8 +350,7 @@ public machine admit_native_bindings(
 public machine validate_captured_native_declaration(
     input: CapturedNativeScopeInput
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !input.requirement_loaded {
         true -> NATIVE_CAPTURED_SKIPPED_UNLOADED,
         false ->

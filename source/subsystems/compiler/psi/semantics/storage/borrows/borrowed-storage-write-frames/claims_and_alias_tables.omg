@@ -42,8 +42,7 @@ machine clear_seen_bools_loop(
 )
     requires slot_cursor <= slot_count && slot_count <= seen.length
     reaches none
-    terminates by slot_count - slot_cursor
-{
+    terminates by slot_count - slot_cursor {
     transition slot_cursor < slot_count {
         false -> {},
         true -> {
@@ -61,8 +60,7 @@ machine cat_lower_bound(
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -89,8 +87,7 @@ machine cat_shift_right_slice(
 )
     requires insert_position <= write_cursor && write_cursor < entries.length
     reaches none
-    terminates by write_cursor - insert_position
-{
+    terminates by write_cursor - insert_position {
     transition write_cursor > insert_position {
         true -> {
             entries[write_cursor] = entries[write_cursor - 1u64];
@@ -109,8 +106,7 @@ machine cat_insert_new_slice(
     is_unconditional: bool
 ) -> bool
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     transition entry_count < entries.length && insert_position <= entry_count {
         true -> {
             cat_shift_right_slice(entries, insert_position, entry_count);
@@ -136,8 +132,7 @@ public machine catalogue_register_into(
     path_id: u64,
     is_unconditional: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     let entry_count: u64 = state.len;
     transition entry_count <= entries.length {
         true -> {
@@ -161,8 +156,7 @@ public machine catalogue_register(
     path_id: u64,
     is_unconditional: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     mutable slice_state: CatalogueSliceState = CatalogueSliceState { len: cm.len, unconditional_count: cm.unconditional_count };
     let ok: bool = catalogue_register_into(@mutable slice_state, @mutable cm.entries[..], path_id, is_unconditional);
     cm.len = slice_state.len;
@@ -176,8 +170,7 @@ machine check_strictly_increasing_claims(
 ) -> bool
     requires binding_cursor <= bindings.length
     reaches none
-    terminates by bindings.length - binding_cursor
-{
+    terminates by bindings.length - binding_cursor {
     match bindings.length == 0u64 {
         true -> true,
         false ->
@@ -203,8 +196,7 @@ machine check_return_bindings_slice_loop(
 ) -> bool
     requires binding_cursor <= bindings.length && entry_count <= entries.length && entry_count <= seen.length
     reaches none
-    terminates by bindings.length - binding_cursor
-{
+    terminates by bindings.length - binding_cursor {
     match binding_cursor < bindings.length {
         false -> unconditional_seen == unconditional_count,
         true -> {
@@ -237,8 +229,7 @@ public machine catalogue_matches_return_with_scratch(
     bindings: @[ReturnBindingRow],
     seen: @mutable [bool]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let entry_count: u64 = state.len;
     match entry_count > entries.length || entry_count > seen.length {
         true -> false,
@@ -266,8 +257,7 @@ public machine catalogue_matches_return(
     cm: @CatalogueMatcher,
     bindings: @[ReturnBindingRow]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let slice_state: CatalogueSliceState = CatalogueSliceState { len: cm.len, unconditional_count: cm.unconditional_count };
     mutable seen: [bool; 16];
     catalogue_matches_return_with_scratch(slice_state, @cm.entries[..], bindings, @mutable seen[..])
@@ -295,16 +285,14 @@ machine expand_key_eq(
     left: AliasExpandKey,
     right: AliasExpandKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.place_id == right.place_id && left.proj_id == right.proj_id
 }
 
 machine expand_key_hash(
     key: AliasExpandKey
 ) -> u64
-    reaches none
-{
+    reaches none {
     let packed: u64 = key.place_id ^ ((key.proj_id & 4294967295u64) << 17u64) ^ (key.proj_id >> 15u64);
     let step_one: u64 = packed ^ (packed >> 30u64);
     let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
@@ -317,8 +305,7 @@ machine expand_clear_slots(
 )
     requires slot_index <= slots.length
     reaches none
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> {},
         true -> {
@@ -338,8 +325,7 @@ machine expand_place_slot_slice(
     requires slot_index < slots.length
     requires probes_done <= slots.length
     reaches none
-    terminates by slots.length - probes_done
-{
+    terminates by slots.length - probes_done {
     transition probes_done < slots.length {
         false -> {},
         true ->
@@ -366,8 +352,7 @@ machine expand_rebuild_slots_slice(
 )
     requires slots.length > 0u64 && entry_count <= entries.length && entry_cursor <= entry_count
     reaches none
-    terminates by entry_count - entry_cursor
-{
+    terminates by entry_count - entry_cursor {
     transition entry_cursor < entry_count {
         false -> {},
         true -> {
@@ -386,8 +371,7 @@ machine expand_linear_contains(
 ) -> bool
     requires entry_count <= entries.length && entry_cursor <= entry_count
     reaches none
-    terminates by entry_count - entry_cursor
-{
+    terminates by entry_count - entry_cursor {
     transition entry_cursor < entry_count {
         false -> false,
         true ->
@@ -411,8 +395,7 @@ machine expand_open_contains_slice(
     requires slot_index < slots.length
     requires probes_done <= slots.length
     reaches none
-    terminates by slots.length - probes_done
-{
+    terminates by slots.length - probes_done {
     transition probes_done < slots.length {
         false -> false,
         true -> {
@@ -448,8 +431,7 @@ public machine alias_expand_insert_into(
     slots: @mutable [u64],
     key: AliasExpandKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     let entry_count: u64 = state.len;
     transition entry_count <= entries.length {
         false -> false,
@@ -506,8 +488,7 @@ public machine alias_expand_insert(
     set: @mutable AliasExpandSet,
     key: AliasExpandKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     mutable slice_state: AliasExpandSliceState = AliasExpandSliceState { len: set.len, using_open_slots: set.using_open_slots };
     let inserted: bool = alias_expand_insert_into(@mutable slice_state, @mutable set.entries[..], @mutable set.slots[..], key);
     set.len = slice_state.len;

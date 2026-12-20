@@ -23,8 +23,7 @@ public machine first_duplicate_update_slice(
     seen_scratch: @mutable [u64]
 ) -> u64
     requires seen_scratch.length >= updates.length
-    ensures result <= updates.length
-{
+    ensures result <= updates.length {
     |gpp|::first_duplicate_update_slice(updates, seen_scratch)
 }
 
@@ -51,8 +50,7 @@ public machine validate_subject_csr_walk(
     edge_ranges: @[|sw|::PackageEdgeRange],
     edge_targets: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |sw|::validate_subject_csr_walk(package_count, root_index, edge_ranges, edge_targets)
 }
 
@@ -64,8 +62,7 @@ public machine validate_subject_csr_walk_with_scratch(
     states: @mutable [u8],
     stack: @mutable [|sw|::WalkFrame]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |sw|::validate_subject_csr_walk_with_scratch(package_count, root_index, edge_ranges, edge_targets, states, stack)
 }
 

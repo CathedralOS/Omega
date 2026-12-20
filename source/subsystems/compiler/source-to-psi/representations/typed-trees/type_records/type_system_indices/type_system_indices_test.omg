@@ -12,25 +12,24 @@ public trait TypeSystemIndicesTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_slice_view_alias_rows_and_arithmetic_indices()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_slot: |type_indices|::SliceViewSlot = |type_indices|::empty_slice_view_slot();
     let empty_overflow: |type_indices|::SliceViewOverflowRow = |type_indices|::empty_slice_view_overflow();
     let empty_named: |type_indices|::NamedRowEntry = |type_indices|::empty_named_row_entry();
@@ -183,8 +182,7 @@ public machine test_slice_view_alias_rows_and_arithmetic_indices()
 
 public machine test_last_resolved_symbol_has_a_typed_row()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     let slot: u64 = |symbols|::MAX_SYMBOLS - 1;
     resolved.symbol_count = slot as u32;
@@ -206,8 +204,7 @@ public machine test_last_resolved_symbol_has_a_typed_row()
 
 public machine test_shared_type_pool_preserves_declarations_at_capacity()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: |side|::TypePool = |side|::TypePool { .. };
     // Model the distinct declaration rows seeded before signature typing.
     seed(@mutable pool, 0);
@@ -225,8 +222,7 @@ public machine test_shared_type_pool_preserves_declarations_at_capacity()
         slot: u64
     )
         requires slot <= |side|::MAX_TYPES
-        terminates by |side|::MAX_TYPES - slot
-    {
+        terminates by |side|::MAX_TYPES - slot {
         transition slot < |side|::MAX_TYPES - 1 {
             true -> {
                 pool.kind[slot] = |side|::TY_KIND_DATA;
@@ -240,8 +236,7 @@ public machine test_shared_type_pool_preserves_declarations_at_capacity()
 
 public machine test_shared_type_arguments_preserve_signatures_at_capacity()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |side|::TypedSyntaxSideTable;
     |side|::init_typed_side_table(@mutable typed);
     let start: u64 = |side|::MAX_TYPE_ARGS - 2;
@@ -263,8 +258,7 @@ public machine test_shared_type_arguments_preserve_signatures_at_capacity()
         limit: u64
     ) -> bool
         requires slot <= limit
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition {
             slot == limit -> true,
             !|side|::append_type_arg(pool, |side|::TYPE_U64) -> false,
@@ -275,8 +269,7 @@ public machine test_shared_type_arguments_preserve_signatures_at_capacity()
 
 public machine test_reused_typed_workspace_clears_selections_and_types()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |side|::TypedSyntaxSideTable;
     |side|::init_typed_side_table(@mutable typed);
     let symbol: u32 = |symbols|::MAX_SYMBOLS as u32;
@@ -315,8 +308,7 @@ public machine test_reused_typed_workspace_clears_selections_and_types()
 
 public machine test_type_pool_hash_dedup_slices_and_rebuild_parity()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |side|::TypedSyntaxSideTable;
     |side|::init_typed_side_table(@mutable typed);
 
@@ -358,8 +350,7 @@ public machine test_type_pool_hash_dedup_slices_and_rebuild_parity()
 
 public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |side|::TypedSyntaxSideTable;
     |side|::init_typed_side_table(@mutable typed);
 
@@ -420,8 +411,7 @@ public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
 
 public machine test_field_application_o1_index_epoch_and_fallback()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |side|::TypedSyntaxSideTable;
     |side|::init_typed_side_table(@mutable typed);
 
@@ -463,8 +453,7 @@ public machine test_field_application_o1_index_epoch_and_fallback()
 
 public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |side|::TypedSyntaxSideTable = zero_value::<|side|::TypedSyntaxSideTable>();
     |side|::init_typed_side_table(@mutable typed);
 
@@ -519,8 +508,7 @@ public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
 
 public machine test_boolean_geometry_preserves_explicit_widths()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |side|::TypedSyntaxSideTable;
     |side|::init_typed_side_table(@mutable typed);
     require_true(|side|::intern_boolean(@mutable typed.pool, 0) == |side|::TYPE_NONE);
@@ -554,8 +542,7 @@ public machine test_boolean_geometry_preserves_explicit_widths()
 
 public machine test_primitive_layout_uses_standalone_integer_geometry()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |side|::TypedSyntaxSideTable;
     |side|::init_typed_side_table(@mutable typed);
     let wide: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_INT, 1, 4096, 0);
@@ -573,8 +560,7 @@ public machine test_primitive_layout_uses_standalone_integer_geometry()
 
 public machine test_wired_all_type_system_indices_entrypoints()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // slice_view_and_policy_indices.omg through facade
     let inv: |type_indices|::TypeHandle = |ep|::invalid_type_handle();
     require_true(!|ep|::is_valid_type_handle(inv));
@@ -595,8 +581,7 @@ public machine test_wired_all_type_system_indices_entrypoints()
 
 public machine test_array_alias_closes_only_under_its_supplier_binder()
     satisfies TypeSystemIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |side|::TypedSyntaxSideTable;
     |side|::init_typed_side_table(@mutable typed);
@@ -634,8 +619,7 @@ public machine test_array_alias_closes_only_under_its_supplier_binder()
         owner: u32,
         argument: u32
     ) -> u32
-        crashes? Trap
-    {
+        crashes? Trap {
         let start: u32 = pool.args_count;
         require_true(|side|::append_type_arg(pool, argument));
         |side|::intern_type(pool, |side|::TY_KIND_GENERIC_INSTANCE, owner, start, 1)

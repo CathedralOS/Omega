@@ -83,8 +83,7 @@ machine memberships_strictly_sorted(
     count: u64
 ) -> bool
     requires count <= rows.length && idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -101,8 +100,7 @@ machine memberships_sift_down(
     heap_len: u64
 )
     requires heap_len <= rows.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -138,8 +136,7 @@ machine memberships_build_heap(
     next_root: u64
 )
     requires count <= rows.length && next_root <= count
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
@@ -155,8 +152,7 @@ machine memberships_drain_heap(
     end: u64
 )
     requires end <= rows.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> {},
         true -> {
@@ -178,8 +174,7 @@ machine memberships_dedup_sorted(
 ) -> u64
     requires count <= rows.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -200,8 +195,7 @@ machine compact_memberships(
     count: u64
 ) -> u64
     requires count <= rows.length
-    ensures result <= count && result <= rows.length
-{
+    ensures result <= count && result <= rows.length {
     transition count <= 1u64 {
         true -> count,
         false ->
@@ -223,8 +217,7 @@ machine memberships_contains_sorted(
     target: ServiceDomainMembershipRow
 ) -> bool
     requires low_index <= rows.length && span <= rows.length - low_index
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let span_m1: u64 = span - 1u64;
@@ -255,8 +248,7 @@ machine push_membership_row(
     candidate: ServiceDomainMembershipRow
 ) -> CollectMembershipsResult
     requires count <= rows.length
-    ensures result.count <= rows.length
-{
+    ensures result.count <= rows.length {
     match count > 0u64 && membership_eq(rows[count - 1u64], candidate) {
         true -> CollectMembershipsResult { status: MEMBERSHIP_OK, count: count },
         false ->
@@ -292,8 +284,7 @@ machine collect_clauses_loop(
     requires clause_index <= clauses.length
     requires written_count <= out_memberships.length
     ensures result.count <= out_memberships.length
-    terminates by clauses.length - clause_index
-{
+    terminates by clauses.length - clause_index {
     transition clause_index < clauses.length {
         false -> {
             let final_count: u64 = compact_memberships(out_memberships, written_count);
@@ -349,7 +340,6 @@ public machine collect_authored_service_memberships(
     clauses: @[AuthoredMembershipClauseRow],
     out_memberships: @mutable [ServiceDomainMembershipRow]
 ) -> CollectMembershipsResult
-    ensures result.count <= out_memberships.length
-{
+    ensures result.count <= out_memberships.length {
     collect_clauses_loop(clauses, 0u64, out_memberships, 0u64)
 }

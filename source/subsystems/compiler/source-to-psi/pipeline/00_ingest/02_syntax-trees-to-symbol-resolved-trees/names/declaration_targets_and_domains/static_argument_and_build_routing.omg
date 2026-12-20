@@ -261,8 +261,7 @@ machine find_role_binder(
     role: u8
 ) -> u32
     requires idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     match idx < binders.length {
         false -> CALL_SYM_INVALID,
         true -> {
@@ -323,8 +322,7 @@ machine walk_proposition_scope_chain(
     cur_idx: u32,
     budget: u64
 ) -> u32
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 || cur_idx == CALL_SYM_INVALID {
         true -> CALL_SYM_INVALID,
         false -> {

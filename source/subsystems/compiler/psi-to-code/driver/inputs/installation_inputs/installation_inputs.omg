@@ -138,8 +138,7 @@ machine contains_u32(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx < items.length {
         false -> false,
         true ->
@@ -155,8 +154,7 @@ machine u32_is_nondecreasing_loop(
     idx: u64
 ) -> bool
     requires idx > 0u64 && idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx < items.length {
         false -> true,
         true ->
@@ -183,8 +181,7 @@ machine bsearch_u32_span(
     span: u64
 ) -> bool
     requires lo <= items.length && span <= items.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -253,8 +250,7 @@ machine key_pairs_nondecreasing_loop(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx > 0u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true ->
@@ -271,8 +267,7 @@ machine key_pairs_sift_down(
     root_index: u64
 )
     requires heap_size <= pairs.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -308,8 +303,7 @@ machine key_pairs_heapify_loop(
     next_root: u64
 )
     requires heap_size <= pairs.length && next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -325,8 +319,7 @@ machine key_pairs_extract_loop(
     heap_size: u64
 )
     requires heap_size <= pairs.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -346,8 +339,7 @@ machine key_pairs_has_dup_loop(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx > 0u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -363,8 +355,7 @@ machine sort_and_check_unique_key_pairs(
     buf: @mutable [KeyPair],
     len: u64
 ) -> bool
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     match len <= 1u64 {
         true -> true,
         false -> {
@@ -400,8 +391,7 @@ machine validate_loop(
     requires deliv_len <= delivery_keys.length
     ensures result.bootstrap_count <= bootstrap_keys.length
     ensures result.delivery_count <= delivery_keys.length
-    terminates by assumptions.length - idx
-{
+    terminates by assumptions.length - idx {
     match idx < assumptions.length {
         false -> ValidateResult {
                 code: OK,
@@ -596,8 +586,7 @@ machine access_views_nondecreasing_loop(
     idx: u64
 ) -> bool
     requires idx > 0u64 && idx <= access_views.length
-    terminates by access_views.length - idx
-{
+    terminates by access_views.length - idx {
     match idx < access_views.length {
         false -> true,
         true -> {
@@ -628,8 +617,7 @@ machine bsearch_access_view_span(
     span: u64
 ) -> PairSearch
     requires lo <= access_views.length && span <= access_views.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> PairSearch { found: false, pos: 0u64 },
         false -> {
@@ -666,8 +654,7 @@ machine find_access_view_input(
     idx: u64
 ) -> PairSearch
     requires idx <= access_views.length
-    terminates by access_views.length - idx
-{
+    terminates by access_views.length - idx {
     match idx < access_views.length {
         false -> PairSearch { found: false, pos: 0u64 },
         true -> {
@@ -689,8 +676,7 @@ machine match_ram_loop(
     matched_view_ids: @mutable [u32]
 ) -> MatchRamResult
     requires idx <= initializers.length
-    terminates by initializers.length - idx
-{
+    terminates by initializers.length - idx {
     match idx < initializers.length {
         false -> MatchRamResult { code: OK, matched_count: idx },
         true -> {

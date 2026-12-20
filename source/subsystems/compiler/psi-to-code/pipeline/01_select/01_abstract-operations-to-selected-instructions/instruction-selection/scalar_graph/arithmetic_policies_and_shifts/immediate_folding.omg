@@ -45,8 +45,7 @@ machine count_trailing_zeros_nonzero(
     value: u64
 ) -> u64
     requires value > 0u64
-    ensures result <= 63u64
-{
+    ensures result <= 63u64 {
     scan_bits(value, 0u64)
 
     machine scan_bits(
@@ -55,8 +54,7 @@ machine count_trailing_zeros_nonzero(
     ) -> u64
         requires bit_index <= 63u64
         ensures result <= 63u64
-        terminates by 63u64 - bit_index
-    {
+        terminates by 63u64 - bit_index {
         transition (bit_index == 63u64) {
             true -> 63u64,
             false -> {
@@ -147,8 +145,7 @@ public machine decode_shift_constant(
     value_bits: u64,
     constant: ConstantInteger
 ) -> DecodedImmediate
-    requires value_bits >= 1u64 && value_bits <= 64u64
-{
+    requires value_bits >= 1u64 && value_bits <= 64u64 {
     transition {
         !is_wrapping -> {
             match !constant.is_negative && constant.magnitude < value_bits {
@@ -173,8 +170,7 @@ public machine decode_power_of_two_shift(
     constant: ConstantInteger,
     value_bits: u64
 ) -> DecodedImmediate
-    requires value_bits >= 1u64 && value_bits <= 64u64
-{
+    requires value_bits >= 1u64 && value_bits <= 64u64 {
     transition (constant.is_negative || constant.magnitude == 0u64) {
         true -> DecodedImmediate { ok: false, immediate: 0u64 },
         false -> {

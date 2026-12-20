@@ -50,8 +50,7 @@ machine nodes_sorted_by_value_id_loop(
     idx: u64
 ) -> bool
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     transition idx < nodes.length {
         false -> true,
         true ->
@@ -70,8 +69,7 @@ machine bsearch_unique_origin_loop(
 ) -> u64
     requires lo <= nodes.length && len <= nodes.length - lo
     ensures result <= nodes.length
-    terminates by len
-{
+    terminates by len {
     transition len == 0u64 {
         true -> nodes.length,
         false -> {
@@ -112,8 +110,7 @@ machine find_origin(
     value_id: u64,
     nodes_sorted: bool
 ) -> u64
-    ensures result <= nodes.length
-{
+    ensures result <= nodes.length {
     match nodes_sorted {
         true -> bsearch_unique_origin_loop(nodes, value_id, 0u64, nodes.length),
         false -> find_origin_scan(nodes, value_id, 0u64, nodes.length, 0u64)
@@ -129,8 +126,7 @@ machine find_origin_scan(
 ) -> u64
     requires idx <= nodes.length && found_idx <= nodes.length && match_count <= nodes.length
     ensures result <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     transition (idx < nodes.length) {
         false ->
             match match_count == 1u64 {
@@ -158,8 +154,7 @@ machine stack_contains_loop(
 ) -> bool
     requires depth <= stack.length
     requires idx <= depth
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     transition (idx == depth) {
         true -> false,
         false -> {
@@ -180,8 +175,7 @@ machine find_completed_loop(
     requires count <= completed.length
     requires idx <= count
     ensures result <= completed.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> completed.length,
         false -> {
@@ -201,8 +195,7 @@ machine append_completed(
     identity: u64
 ) -> u64
     requires completed_count <= completed.length
-    ensures result <= completed.length
-{
+    ensures result <= completed.length {
     transition (completed_count == completed.length) {
         true -> completed_count,
         false -> {
@@ -229,8 +222,7 @@ machine dfs_step(
     requires completed_count <= completed.length
     requires ret_phase <= 1u64
     ensures result.completed_count <= completed.length
-    terminates by rem_fuel
-{
+    terminates by rem_fuel {
     transition (depth == 0u64) {
         true -> IdentityResult {
                 found: ret_found,
@@ -457,8 +449,7 @@ public machine unchanged_scalar_identity(
     completed: @mutable [CompletedEntry],
     fuel: u64
 ) -> IdentityResult
-    ensures result.completed_count <= completed.length
-{
+    ensures result.completed_count <= completed.length {
     transition (fuel == 0u64) {
         true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
         false -> {

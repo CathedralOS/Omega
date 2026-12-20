@@ -365,8 +365,7 @@ machine read_bytes32(
     encoded: @[u8],
     start: u64
 ) -> [u8; 32]
-    requires start <= encoded.length && encoded.length - start >= 32u64
-{
+    requires start <= encoded.length && encoded.length - start >= 32u64 {
     let src: @[u8] = @encoded[start..(start + 32u64)];
     mutable out: [u8; 32] = |loading|::bytes32_zero();
     copy_loop(src, @mutable out, 0u64);
@@ -378,8 +377,7 @@ machine read_bytes32(
         byte_index: u64
     )
         requires src.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 out[byte_index] = src[byte_index];
@@ -405,8 +403,7 @@ machine magic_matches(
         byte_index: u64
     ) -> bool
         requires encoded.length >= expected.length && byte_index <= expected.length
-        terminates by expected.length - byte_index
-    {
+        terminates by expected.length - byte_index {
         transition byte_index < expected.length {
             true ->
                 match encoded[byte_index] == expected[byte_index] {
@@ -626,8 +623,7 @@ machine validate_machines_strictly_increasing(
         prev_id: u64
     ) -> u8
         requires entry_index <= machines.length
-        terminates by machines.length - entry_index
-    {
+        terminates by machines.length - entry_index {
         transition entry_index < machines.length {
             true -> {
                 let record: MachineSummary = machines[entry_index];
@@ -654,8 +650,7 @@ machine validate_decls_strictly_increasing(
         prev_id: u64
     ) -> u8
         requires entry_index <= decls.length
-        terminates by decls.length - entry_index
-    {
+        terminates by decls.length - entry_index {
         transition entry_index < decls.length {
             true -> {
                 let record: PublicDeclSummary = decls[entry_index];
@@ -682,8 +677,7 @@ machine validate_types_strictly_increasing(
         prev_id: u64
     ) -> u8
         requires entry_index <= types.length
-        terminates by types.length - entry_index
-    {
+        terminates by types.length - entry_index {
         transition entry_index < types.length {
             true -> {
                 let record: PublicTypeSummary = types[entry_index];
@@ -767,8 +761,7 @@ public machine encode_interface_summary_section(
         total_len: u64
     ) -> InterfaceSummaryEncodeResult
         requires machines.length <= 4294967295u64 && decls.length <= 4294967295u64 && types.length <= 4294967295u64
-        requires total_len >= INTERFACE_SUMMARY_HEADER_BYTES && total_len <= out.length
-    {
+        requires total_len >= INTERFACE_SUMMARY_HEADER_BYTES && total_len <= out.length {
         let w_counts0: |cb|::WriteResult = |cb|::write_u32(out, 117u64, machines.length as u32);
         let w_counts1: |cb|::WriteResult = |cb|::write_u32(out, 121u64, decls.length as u32);
         let w_counts2: |cb|::WriteResult = |cb|::write_u32(out, 125u64, types.length as u32);
@@ -861,8 +854,7 @@ public machine encode_interface_summary_section(
         entry_index: u64
     ) -> |cb|::WriteResult
         requires entry_index <= machines.length
-        terminates by machines.length - entry_index
-    {
+        terminates by machines.length - entry_index {
         transition entry_index < machines.length {
             true -> {
                 let written: |cb|::WriteResult = write_machine_summary(out, pos, machines[entry_index]);
@@ -882,8 +874,7 @@ public machine encode_interface_summary_section(
         entry_index: u64
     ) -> |cb|::WriteResult
         requires entry_index <= decls.length
-        terminates by decls.length - entry_index
-    {
+        terminates by decls.length - entry_index {
         transition entry_index < decls.length {
             true -> {
                 let written: |cb|::WriteResult = write_decl_summary(out, pos, decls[entry_index]);
@@ -903,8 +894,7 @@ public machine encode_interface_summary_section(
         entry_index: u64
     ) -> |cb|::WriteResult
         requires entry_index <= types.length
-        terminates by types.length - entry_index
-    {
+        terminates by types.length - entry_index {
         transition entry_index < types.length {
             true -> {
                 let written: |cb|::WriteResult = write_type_summary(out, pos, types[entry_index]);
@@ -1164,8 +1154,7 @@ public machine decode_interface_summary_section(
         requires encoded.length >= INTERFACE_SUMMARY_HEADER_BYTES
         requires (counts.machine_count as u64) <= out_machines.length
         requires (counts.decl_count as u64) <= out_decls.length
-        requires (counts.type_count as u64) <= out_types.length
-    {
+        requires (counts.type_count as u64) <= out_types.length {
         let vocab_marker: u16 = |cb|::u16_from_le_bytes(encoded[11], encoded[12]);
         let program_fp: [u8; 32] = read_bytes32(encoded, 13u64);
         let package_id: u64 = |cb|::u64_from_le_bytes(encoded[45], encoded[46], encoded[47], encoded[48], encoded[49], encoded[50], encoded[51], encoded[52]);
@@ -1235,8 +1224,7 @@ public machine decode_interface_summary_section(
         prev_id: u64
     ) -> u8
         requires count <= out_machines.length && entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         transition entry_index < count {
             true -> {
                 let decoded: ReadMachineResult = read_machine_summary(encoded, cursor);
@@ -1264,8 +1252,7 @@ public machine decode_interface_summary_section(
         prev_id: u64
     ) -> u8
         requires count <= out_decls.length && entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         transition entry_index < count {
             true -> {
                 let decoded: ReadDeclResult = read_decl_summary(encoded, cursor);
@@ -1293,8 +1280,7 @@ public machine decode_interface_summary_section(
         prev_id: u64
     ) -> u8
         requires count <= out_types.length && entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         transition entry_index < count {
             true -> {
                 let decoded: ReadTypeResult = read_type_summary(encoded, cursor);
@@ -1408,8 +1394,7 @@ public machine locate_section_in_container(
         requires section_count <= 65535u64
         requires MODULAR_PSI_HEADER_BYTES + section_count * MODULAR_PSI_ENTRY_BYTES <= container_bytes.length
         requires entry_index <= section_count
-        terminates by section_count - entry_index
-    {
+        terminates by section_count - entry_index {
         transition entry_index < section_count {
             true -> {
                 let entry_offset: u64 = MODULAR_PSI_HEADER_BYTES + entry_index * MODULAR_PSI_ENTRY_BYTES;
@@ -1499,8 +1484,7 @@ public machine find_machine_summary(
         remaining_span: u64
     ) -> SummaryLookupResult
         requires low_index <= summaries.length && remaining_span <= summaries.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -1547,8 +1531,7 @@ public machine find_decl_summary(
         remaining_span: u64
     ) -> SummaryLookupResult
         requires low_index <= summaries.length && remaining_span <= summaries.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -1595,8 +1578,7 @@ public machine find_type_summary(
         remaining_span: u64
     ) -> SummaryLookupResult
         requires low_index <= summaries.length && remaining_span <= summaries.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -1731,8 +1713,7 @@ machine read_u64_at(
     row: @[u8],
     offset: u64
 ) -> u64
-    requires offset <= row.length && row.length - offset >= 8u64 && offset <= 18446744073709551615u64 - 8u64
-{
+    requires offset <= row.length && row.length - offset >= 8u64 && offset <= 18446744073709551615u64 - 8u64 {
     let b: @[u8] = @row[offset..(offset + 8u64)];
     |cb|::u64_from_le_bytes(b[0u64], b[1u64], b[2u64], b[3u64], b[4u64], b[5u64], b[6u64], b[7u64])
 }
@@ -1741,8 +1722,7 @@ machine read_i64_at(
     row: @[u8],
     offset: u64
 ) -> i64
-    requires offset <= row.length && row.length - offset >= 8u64 && offset <= 18446744073709551615u64 - 8u64
-{
+    requires offset <= row.length && row.length - offset >= 8u64 && offset <= 18446744073709551615u64 - 8u64 {
     let b: @[u8] = @row[offset..(offset + 8u64)];
     |cb|::i64_from_le_bytes(b[0u64], b[1u64], b[2u64], b[3u64], b[4u64], b[5u64], b[6u64], b[7u64])
 }
@@ -1751,8 +1731,7 @@ machine read_u32_at(
     row: @[u8],
     offset: u64
 ) -> u32
-    requires offset <= row.length && row.length - offset >= 4u64 && offset <= 18446744073709551615u64 - 4u64
-{
+    requires offset <= row.length && row.length - offset >= 4u64 && offset <= 18446744073709551615u64 - 4u64 {
     let b: @[u8] = @row[offset..(offset + 4u64)];
     |cb|::u32_from_le_bytes(b[0u64], b[1u64], b[2u64], b[3u64])
 }
@@ -1761,8 +1740,7 @@ machine read_aligned_machine_summary(
     encoded: @[u8],
     pos: u64
 ) -> MachineSummary
-    requires pos <= encoded.length && encoded.length - pos >= MACHINE_SUMMARY_WIRE_BYTES
-{
+    requires pos <= encoded.length && encoded.length - pos >= MACHINE_SUMMARY_WIRE_BYTES {
     let row: @[u8] = @encoded[pos..(pos + MACHINE_SUMMARY_WIRE_BYTES)];
     let machine_id: u64 = read_u64_at(row, 0u64);
     let reaches_mask: u64 = read_u64_at(row, 8u64);
@@ -1834,8 +1812,7 @@ public machine encode_aligned_machine_summaries(
         out: @mutable [u8],
         total_len: u64
     ) -> AlignedMachineSummaryEncodeResult
-        requires machines.length <= 4294967295u64 && total_len >= ALIGNED_MACHINE_SUMMARY_HEADER_BYTES && total_len <= out.length
-    {
+        requires machines.length <= 4294967295u64 && total_len >= ALIGNED_MACHINE_SUMMARY_HEADER_BYTES && total_len <= out.length {
         let written: |cb|::WriteResult = write_aligned_machines_loop(out, ALIGNED_MACHINE_SUMMARY_HEADER_BYTES, machines, 0u64);
         transition !written.ok || written.next_pos != total_len {
             true ->
@@ -1889,8 +1866,7 @@ public machine encode_aligned_machine_summaries(
         entry_index: u64
     ) -> |cb|::WriteResult
         requires entry_index <= machines.length
-        terminates by machines.length - entry_index
-    {
+        terminates by machines.length - entry_index {
         transition entry_index < machines.length {
             true -> {
                 let res: |cb|::WriteResult = write_aligned_machine_summary(out, pos, machines[entry_index]);
@@ -1942,8 +1918,7 @@ public machine decode_aligned_machine_summaries(
         encoded: @[u8],
         machines_out: @mutable [MachineSummary]
     ) -> AlignedMachineSummaryDecodeResult
-        requires encoded.length >= ALIGNED_MACHINE_SUMMARY_HEADER_BYTES
-    {
+        requires encoded.length >= ALIGNED_MACHINE_SUMMARY_HEADER_BYTES {
         let format_marker: u16 = |cb|::u16_from_le_bytes(encoded[8u64], encoded[9u64]);
         let vocabulary_marker: u16 = |cb|::u16_from_le_bytes(encoded[10u64], encoded[11u64]);
         let machine_count_u32: u32 = |cb|::u32_from_le_bytes(encoded[12u64], encoded[13u64], encoded[14u64], encoded[15u64]);
@@ -2061,8 +2036,7 @@ public machine decode_aligned_machine_summaries(
             && entry_index <= machine_count
             && machine_count <= machines_out.length
             && ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + machine_count * MACHINE_SUMMARY_WIRE_BYTES == encoded.length
-        terminates by machine_count - entry_index
-    {
+        terminates by machine_count - entry_index {
         transition entry_index < machine_count {
             true -> {
                 let offset: u64 = ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + entry_index * MACHINE_SUMMARY_WIRE_BYTES;

@@ -10,16 +10,14 @@ public trait IeeeFloatArithmeticTests {
 public data IeeeFloatArithmeticTestFn = machine() crashes? Trap;
 
 public machine run_ieee_float_arithmetic_test<const Test: IeeeFloatArithmeticTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -29,16 +27,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_residency_caps_op_classification_and_barrier_propagation()
     satisfies IeeeFloatArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let arm_caps: |ifa|::FloatResidencyCaps = |ifa|::target_float_residency_caps(|ifa|::ARCH_AARCH64, |ifa|::FMT_MACHO);
     require_true(arm_caps.max_pure_vec_live == 12u64 && arm_caps.max_live_gpr_shadows == 12u64 && arm_caps.max_float64_block_params == 6u64);
 
@@ -86,8 +82,7 @@ public machine test_residency_caps_op_classification_and_barrier_propagation()
 
 public machine test_interval_pressure_packer_float64_propagation_and_shadow_eviction()
     satisfies IeeeFloatArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Greedy interval pressure packing with cap=2:
     // - v10: [0, 4] (admitted, pressure=1 on 0..=4)
     // - v11: [1, 3] (admitted, pressure=2 on 1..=3)
@@ -210,8 +205,7 @@ public machine test_interval_pressure_packer_float64_propagation_and_shadow_evic
 
 public machine test_barrier_and_float64_zero_round_fast_exits()
     satisfies IeeeFloatArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Barrier-free CFG skips fixpoint sweep completely (0 rounds) and leaves all entries clean.
     let blocks: [|ifa|::CfgBlockSuccessors; 3] = [
         |ifa|::CfgBlockSuccessors { succ_start: 0u64, succ_count: 1u64 },
@@ -279,8 +273,7 @@ public machine test_barrier_and_float64_zero_round_fast_exits()
 
 public machine test_ieee_float_arithmetic_fail_closed_boundaries()
     satisfies IeeeFloatArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown architecture or object format yields zero residency caps.
     let other_caps: |ifa|::FloatResidencyCaps = |ifa|::target_float_residency_caps(|ifa|::ARCH_OTHER, |ifa|::FMT_ELF);
     require_true(other_caps.max_pure_vec_live == 0u64 && other_caps.max_live_gpr_shadows == 0u64 && other_caps.max_float64_block_params == 0u64);
@@ -356,8 +349,7 @@ public machine test_ieee_float_arithmetic_fail_closed_boundaries()
 
 public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
     satisfies IeeeFloatArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 260-block chain (> 256) with barrier at block 0 and dirty queued/worklist scratch.
     mutable blocks: [|ifa|::CfgBlockSuccessors; 260];
     mutable succ_pool: [u64; 259];
@@ -429,8 +421,7 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
         i: u64
     )
         requires bs.length == 260u64 && pool.length == 259u64 && i <= bs.length
-        terminates by bs.length - i
-    {
+        terminates by bs.length - i {
         transition i < bs.length {
             false -> {},
             true -> {
@@ -454,8 +445,7 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
         i: u64
     )
         requires cs.length == 260u64 && es.length == 259u64 && i <= cs.length
-        terminates by cs.length - i
-    {
+        terminates by cs.length - i {
         transition i < cs.length {
             false -> {},
             true -> {
@@ -550,8 +540,7 @@ machine make_float_state(
 
 public machine test_float_immediate_encoding_and_branch_compare_lowering()
     satisfies IeeeFloatArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Exact Rust test cases: 1.5_f64 (0x3ff8_0000_0000_0000), +0.0_f64, -0.0625_f64 (0xbfb0_0000_0000_0000).
     let bits_1_5: u64 = 4609434218613702656u64;
     let bits_neg_0_0625: u64 = 13812539856936206336u64;
@@ -620,8 +609,7 @@ public machine test_float_immediate_encoding_and_branch_compare_lowering()
 
 public machine test_ieee_float_arithmetic_and_result_policy_lowering()
     satisfies IeeeFloatArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |ifl|::FloatBuilderState = make_float_state(|ifa|::ARCH_AARCH64, false);
     mutable insts: [|ifl|::FloatInst; 24];
     mutable vregs: [|ifl|::FloatVreg; 24];
@@ -827,8 +815,7 @@ public machine test_ieee_float_arithmetic_and_result_policy_lowering()
 
 public machine test_wired_ieee_float_arithmetic_entrypoints()
     satisfies IeeeFloatArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x86_caps: |ifa|::FloatResidencyCaps = |ep|::ieee_float_target_residency_caps(|ifa|::ARCH_X86_64, |ifa|::FMT_ELF);
     let other_caps: |ifa|::FloatResidencyCaps = |ep|::ieee_float_target_residency_caps(|ifa|::ARCH_OTHER, |ifa|::FMT_ELF);
     require_true(x86_caps.max_pure_vec_live > 0u64);
@@ -842,8 +829,7 @@ machine fill_80_float_intervals(
     i: u64
 )
     requires intervals.length == 80u64 && i <= 78u64
-    terminates by 78u64 - i
-{
+    terminates by 78u64 - i {
     match i == 78u64 {
         true -> {},
         false -> {
@@ -861,8 +847,7 @@ machine fill_80_float_intervals(
 
 public machine test_pack_intra_block_float_candidates_with_scratch_above_64_and_256()
     satisfies IeeeFloatArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 intervals (> old 64 cap) across 300 instructions (> old 256 cap).
     // Intervals 0..78 are disjoint on [0..233]; intervals 78 and 79 overlap on [290..299].
     mutable intervals: [|ifa|::IntraBlockFloatInterval; 80];
@@ -922,8 +907,7 @@ machine fill_80_unsorted_float_intervals(
     i: u64
 )
     requires intervals.length == 80u64 && i <= 80u64
-    terminates by 80u64 - i
-{
+    terminates by 80u64 - i {
     transition (i < 80u64) {
         false -> {},
         true -> {
@@ -949,8 +933,7 @@ machine u32_slices_match(
     idx: u64
 ) -> bool
     requires count <= a.length && count <= b.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> true,
         true ->
@@ -963,8 +946,7 @@ machine u32_slices_match(
 
 public machine test_pack_intra_block_float_candidates_heapsort_and_fast_paths()
     satisfies IeeeFloatArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80 unsorted intervals (> 64 cap) with def_index ties, ineligible rows, and overlaps:
     //    heapsort-backed selector matches reference `_with_scratch` 1:1.
     mutable intervals: [|ifa|::IntraBlockFloatInterval; 80];

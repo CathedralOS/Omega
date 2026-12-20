@@ -91,8 +91,7 @@ machine check_scalar_argument_carriers_loop(
     requires carrier_count <= expected_carriers.length
     requires carrier_count <= actual_carriers.length
     requires carrier_index <= carrier_count
-    terminates by carrier_count - carrier_index
-{
+    terminates by carrier_count - carrier_index {
     match carrier_index < carrier_count {
         false -> true,
         true ->
@@ -110,8 +109,7 @@ public machine check_scalar_arguments_match_signature(
     actual_count: u64
 ) -> bool
     requires expected_count <= expected_carriers.length
-    requires actual_count <= actual_carriers.length
-{
+    requires actual_count <= actual_carriers.length {
     match expected_count == actual_count {
         false -> false,
         true -> check_scalar_argument_carriers_loop(expected_carriers, actual_carriers, expected_count, 0u64)
@@ -171,8 +169,7 @@ machine count_prior_parameters_of_kind_loop(
     requires stop_position <= parameter_order.length
     requires parameter_index <= stop_position
     requires matched_count <= parameter_index
-    terminates by stop_position - parameter_index
-{
+    terminates by stop_position - parameter_index {
     match parameter_index < stop_position {
         false -> matched_count,
         true -> {
@@ -189,8 +186,7 @@ public machine compute_call_observation_carrier_index(
     parameter_order: @[u8],
     argument_position: u64
 ) -> u64
-    requires argument_position < parameter_order.length
-{
+    requires argument_position < parameter_order.length {
     let target_kind: u8 = parameter_order[argument_position];
     count_prior_parameters_of_kind_loop(parameter_order, argument_position, 0u64, target_kind, 0u64)
 }
@@ -246,8 +242,7 @@ machine verify_selectors_strictly_sorted_loop(
     requires last_pair_index <
     selectors.length
     requires selector_index <= last_pair_index
-    terminates by last_pair_index - selector_index
-{
+    terminates by last_pair_index - selector_index {
     match selector_index < last_pair_index {
         false -> true,
         true -> {
@@ -265,8 +260,7 @@ public machine verify_call_observation_selectors_unique_sorted(
     selector_count: u64
 ) -> bool
     requires selector_count <=
-    selectors.length
-{
+    selectors.length {
     match selector_count <= 1u64 {
         true -> true,
         false -> verify_selectors_strictly_sorted_loop(selectors, selector_count - 1u64, 0u64)
@@ -286,8 +280,7 @@ machine lower_bound_call_selector_loop(
     requires low_index <= count
     requires span <= count - low_index
     ensures result <= count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> low_index,
         false -> {
@@ -328,8 +321,7 @@ machine scan_matching_call_selector_end_loop(
     requires selector_index <= selector_count
     ensures result <= selector_count
     ensures result >= selector_index
-    terminates by selector_count - selector_index
-{
+    terminates by selector_count - selector_index {
     match selector_index < selector_count {
         false -> selector_index,
         true ->
@@ -355,8 +347,7 @@ public machine find_call_observation_range(
     operation_id: u64,
     callee_machine_id: u64
 ) -> CallObservationRange
-    requires selector_count <= sorted_selectors.length
-{
+    requires selector_count <= sorted_selectors.length {
     let start_index: u64 = lower_bound_call_selector_loop(
         sorted_selectors,
         selector_count,

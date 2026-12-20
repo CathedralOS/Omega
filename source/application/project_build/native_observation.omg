@@ -118,8 +118,7 @@ machine has_parent(
     end: u64
 ) -> bool
     requires start <= end, end <= snapshot.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition {
         start == end -> true,
         snapshot[end - 1] != 47 -> has_parent(snapshot, prior, start, end - 1),
@@ -139,8 +138,7 @@ machine collect(
     index: u64
 ) -> bool
     requires index <= members.length
-    terminates by members.length - index
-{
+    terminates by members.length - index {
     transition {
         index == members.length -> true,
         index >= entries.length -> false,

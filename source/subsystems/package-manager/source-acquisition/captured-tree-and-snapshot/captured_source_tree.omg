@@ -125,8 +125,7 @@ machine validate_entry_slice_loop(
     requires idx <= src.length
     requires seg_len <= idx
     requires seg_dots <= seg_len
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx >= src.length) {
         true -> {
             seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
@@ -186,8 +185,7 @@ machine cmp_path_slice_loop(
     idx: u64
 ) -> u64
     requires idx <= a.length && idx <= b.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition (idx >= a.length || idx >= b.length) {
         true -> {
             transition (a.length < b.length) {
@@ -226,8 +224,7 @@ public machine cmp_path_slice(
 machine clamp32(
     v: u64
 ) -> u64
-    ensures result <= 32u64
-{
+    ensures result <= 32u64 {
     transition (v <= 32u64) {
         true -> v,
         false -> 32u64
@@ -260,8 +257,7 @@ machine bsearch_slot_loop(
 ) -> u64
     requires lo <= 16u64
     requires span <= 16u64
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> lo,
         false -> {
@@ -300,8 +296,7 @@ machine tree_entries_valid_loop(
 ) -> bool
     requires len <= 16u64
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
@@ -383,8 +378,7 @@ machine shift_right_loop(
 )
     requires idx < 16u64
     requires slot <= idx
-    terminates by idx - slot
-{
+    terminates by idx - slot {
     transition (idx > slot) {
         true -> {
             entries[idx] = entries[idx - 1u64];
@@ -486,8 +480,7 @@ machine rfind_slash_loop(
     idx: u64
 ) -> u64
     requires idx <= 32u64
-    terminates by idx
-{
+    terminates by idx {
     transition (idx > 0u64) {
         true -> {
             let pos: u64 = idx - 1u64;
@@ -508,8 +501,7 @@ machine copy_prefix_loop(
 )
     requires len <= 32u64
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         true -> {
             dst.bytes[idx] = src[idx];
@@ -548,8 +540,7 @@ machine verify_parents_with_reuse_loop(
 ) -> ParentVerifyOutcome
     requires tree.len <= 16u64
     requires entry_index <= tree.len
-    terminates by tree.len - entry_index
-{
+    terminates by tree.len - entry_index {
     transition (entry_index < tree.len) {
         true -> {
             let parent: Path32 = parent_path32(tree.entries[entry_index].path);
@@ -607,8 +598,7 @@ machine path32_prefix_bytes_equal_loop(
 ) -> bool
     requires prefix_length <= 32u64
     requires byte_index <= prefix_length
-    terminates by prefix_length - byte_index
-{
+    terminates by prefix_length - byte_index {
     transition byte_index < prefix_length {
         false -> true,
         true -> {
@@ -648,8 +638,7 @@ machine unwind_open_directories_loop(
     requires stack_length <= open_directories.length
     requires stack_length <= 16u64
     ensures result.stack_length <= 16u64
-    terminates by stack_length
-{
+    terminates by stack_length {
     transition stack_length == 0u64 {
         true -> DirectoryStackUnwindResult { matched: false, stack_length: 0u64 },
         false -> {
@@ -676,8 +665,7 @@ machine verify_parents_monotonic_stack_loop(
     requires tree.len <= 16u64
     requires entry_index <= tree.len
     requires stack_length <= 16u64
-    terminates by tree.len - entry_index
-{
+    terminates by tree.len - entry_index {
     transition entry_index < tree.len {
         false -> TREE_OK,
         true -> {
@@ -767,8 +755,7 @@ machine resolve_symlink_loop(
     hops: u64
 ) -> ResolveResult
     requires hops <= MAX_SYMLINK_HOPS
-    terminates by MAX_SYMLINK_HOPS - hops
-{
+    terminates by MAX_SYMLINK_HOPS - hops {
     let slot: u64 = tree_find(tree, current);
     transition (slot < tree.len && slot < 16u64) {
         true -> {
@@ -890,8 +877,7 @@ public data CachedUtf8ReadOutcome [copy] {
 
 public machine utf8_view_cache_new(
 ) -> Utf8ViewCache
-    reaches none
-{
+    reaches none {
     Utf8ViewCache {
         states: [
             0u8,
@@ -918,8 +904,7 @@ public machine utf8_view_cache_new(
 machine is_utf8_cont(
     b: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     b >= 128u8 && b <= 191u8
 }
 
@@ -928,8 +913,7 @@ machine is_utf8_cont(
 public machine bytes_are_valid_utf8(
     bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(bytes, 0u64)
 
     machine scan(
@@ -938,8 +922,7 @@ public machine bytes_are_valid_utf8(
     ) -> bool
         reaches none
         requires index <= buf.length
-        terminates by buf.length - index
-    {
+        terminates by buf.length - index {
         transition index < buf.length {
             false -> true,
             true -> {
@@ -1039,8 +1022,7 @@ machine failed_utf8_read(
     entry_index: u64,
     reused: bool
 ) -> CachedUtf8ReadOutcome
-    reaches none
-{
+    reaches none {
     CachedUtf8ReadOutcome {
         err: err,
         entry_index: entry_index,
@@ -1085,8 +1067,7 @@ public machine tree_read_to_string_cached(
         payload_bytes: @[u8],
         cache: @mutable Utf8ViewCache
     ) -> CachedUtf8ReadOutcome
-        requires slot < 16u64
-    {
+        requires slot < 16u64 {
         let kind: u64 = tree.entries[slot].kind;
         match kind == NODE_DIRECTORY {
             true -> failed_utf8_read(ERR_IS_A_DIRECTORY, slot, false),
@@ -1181,8 +1162,7 @@ public data Utf8ViewCacheHeader [copy] {
 
 public machine tree_header_new(
 ) -> CapturedTreeHeader
-    reaches none
-{
+    reaches none {
     CapturedTreeHeader {
         len: 0u64,
         sorted_fast_pushes: 0u64,
@@ -1193,8 +1173,7 @@ public machine tree_header_new(
 
 public machine utf8_view_cache_header_new(
 ) -> Utf8ViewCacheHeader
-    reaches none
-{
+    reaches none {
     Utf8ViewCacheHeader { validations_performed: 0u64 }
 }
 
@@ -1246,8 +1225,7 @@ machine span_entries_valid_loop(
 ) -> bool
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
@@ -1279,8 +1257,7 @@ machine bsearch_span_slot_loop(
 ) -> u64
     requires lo <= hi && hi <= entries.length
     ensures result <= entries.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (lo >= hi) {
         true -> lo,
         false -> {
@@ -1316,8 +1293,7 @@ public machine tree_find_slice_trusted(
     len: u64,
     path: @[u8]
 ) -> u64
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     match len == 0u64 || path.length == 0u64 {
         true -> NONE_SLICE_SLOT,
         false -> {
@@ -1375,8 +1351,7 @@ machine shift_right_span_loop(
 )
     requires idx < entries.length
     requires slot <= idx
-    terminates by idx - slot
-{
+    terminates by idx - slot {
     transition (idx > slot) {
         true -> {
             entries[idx] = entries[idx - 1u64];
@@ -1490,8 +1465,7 @@ machine rfind_slash_slice_loop(
 ) -> u64
     requires idx <= bytes.length
     ensures result <= bytes.length || result == NONE_SLICE_SLOT
-    terminates by idx
-{
+    terminates by idx {
     transition (idx > 0u64) {
         true -> {
             let pos: u64 = idx - 1u64;
@@ -1510,8 +1484,7 @@ machine slice_prefix_bytes_equal_loop(
     byte_index: u64
 ) -> bool
     requires prefix.length <= target.length && byte_index <= prefix.length
-    terminates by prefix.length - byte_index
-{
+    terminates by prefix.length - byte_index {
     transition byte_index < prefix.length {
         false -> true,
         true -> {
@@ -1547,8 +1520,7 @@ machine unwind_open_dir_slots_loop(
 ) -> DirectoryStackUnwindResult
     requires stack_length <= open_dir_slots.length
     ensures result.stack_length <= open_dir_slots.length
-    terminates by stack_length
-{
+    terminates by stack_length {
     transition stack_length == 0u64 {
         true -> DirectoryStackUnwindResult { matched: false, stack_length: 0u64 },
         false -> {
@@ -1591,8 +1563,7 @@ machine verify_parents_monotonic_stack_slice_loop(
     requires len <= entries.length
     requires entry_index <= len
     requires stack_length <= open_dir_slots.length
-    terminates by len - entry_index
-{
+    terminates by len - entry_index {
     transition entry_index >= len {
         true -> TREE_OK,
         false -> {
@@ -1697,8 +1668,7 @@ machine resolve_symlink_slot_loop(
 ) -> SpanResolveResult
     requires len <= entries.length && slot < len
     requires hops <= MAX_SYMLINK_HOPS
-    terminates by MAX_SYMLINK_HOPS - hops
-{
+    terminates by MAX_SYMLINK_HOPS - hops {
     let entry: TreeSpanEntry = entries[slot];
     transition (entry.kind == NODE_SYMLINK) {
         false -> SpanResolveResult {
@@ -1874,8 +1844,7 @@ public machine tree_read_to_string_cached_slice_trusted(
         cache_header: @mutable Utf8ViewCacheHeader,
         cache_states: @mutable [u8]
     ) -> CachedUtf8ReadOutcome
-        requires slot < entries.length
-    {
+        requires slot < entries.length {
         let kind: u64 = entries[slot].kind;
         match kind == NODE_DIRECTORY {
             true -> failed_utf8_read(ERR_IS_A_DIRECTORY, slot, false),
@@ -2002,8 +1971,7 @@ public machine tree_build_sorted_slice(
         idx: u64
     ) -> bool
         requires n <= arr.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition (idx < n) {
             false -> true,
             true -> {
@@ -2023,8 +1991,7 @@ public machine tree_build_sorted_slice(
         idx: u64
     ) -> bool
         requires n <= arr.length && idx >= 1u64 && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition (idx < n) {
             false -> true,
             true ->
@@ -2042,8 +2009,7 @@ public machine tree_build_sorted_slice(
         heap_size: u64
     )
         requires heap_size <= entries.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -2080,8 +2046,7 @@ public machine tree_build_sorted_slice(
         entry_count: u64
     )
         requires entry_count <= entries.length && remaining_roots <= entry_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             false -> {},
             true -> {
@@ -2098,8 +2063,7 @@ public machine tree_build_sorted_slice(
         heap_size: u64
     )
         requires heap_size <= entries.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {

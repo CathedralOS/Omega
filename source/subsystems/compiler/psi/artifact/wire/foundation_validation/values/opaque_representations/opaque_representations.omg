@@ -86,8 +86,7 @@ public machine validate_opaque_relations(
     ) -> bool
         requires idx >= 1u64
         requires idx <= relations.length
-        terminates by relations.length - idx
-    {
+        terminates by relations.length - idx {
         match idx >= relations.length {
             true -> true,
             false ->
@@ -103,8 +102,7 @@ public machine validate_opaque_relations(
         idx: u64
     ) -> u32
         requires idx <= relations.length
-        terminates by relations.length - idx
-    {
+        terminates by relations.length - idx {
         match idx >= relations.length {
             true -> ERR_OK,
             false -> {
@@ -200,8 +198,7 @@ public machine is_inert_carrier(
         hi: u64
     ) -> bool
         requires lo <= hi
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo >= hi {
             true -> false,
             false -> {
@@ -241,8 +238,7 @@ public machine same_fields(
     ) -> bool
         requires left.length == right.length
         requires idx <= left.length
-        terminates by left.length - idx
-    {
+        terminates by left.length - idx {
         match idx >= left.length {
             true -> true,
             false -> {
@@ -278,8 +274,7 @@ public machine same_repositioned_placements(
     ) -> u64
         requires idx <= fields.length
         ensures result <= fields.length
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         match idx >= fields.length {
             true -> fields.length,
             false ->
@@ -299,8 +294,7 @@ public machine same_repositioned_placements(
     ) -> bool
         requires left_placements.length == right_placements.length
         requires idx <= left_placements.length
-        terminates by left_placements.length - idx
-    {
+        terminates by left_placements.length - idx {
         match idx >= left_placements.length {
             true -> true,
             false -> {

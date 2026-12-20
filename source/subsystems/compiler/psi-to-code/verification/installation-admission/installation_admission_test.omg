@@ -47,8 +47,7 @@ public trait InstallationAdmissionTests {
 public data InstallationAdmissionTestFn = machine(bufs: @mutable InstallationAdmissionBufs) crashes? Trap;
 
 public machine with_installation_admission_bufs<const Test: InstallationAdmissionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: InstallationAdmissionBufs;
     Test(@mutable bufs);
 }
@@ -56,8 +55,7 @@ public machine with_installation_admission_bufs<const Test: InstallationAdmissio
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -71,8 +69,7 @@ public machine test_guards_and_authority_verify(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let prog: |grd|::BoundInstalledEntry = |grd|::BoundInstalledEntry { psi: 6666u64, target: 1u32, machine_id: 1u32 };
     let no_exec: |grd|::InstalledEntryExecution = |grd|::InstalledEntryExecution {
         present: false,
@@ -179,8 +176,7 @@ machine fill_32_vectors_iter(
     idx: u64
 )
     requires 32u64 <= arr_entries.length && 32u64 <= reqs.length && idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition (idx >= 32u64) {
         true -> {},
         false -> {
@@ -230,8 +226,7 @@ public machine test_arrival_domain_composition(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     fill_32_vectors_iter(@mutable bufs.arr_entries[..], @mutable bufs.reqs[..], 0u64);
     let scope: |arr|::ArrivalScopeSpec = |arr|::ArrivalScopeSpec {
         machine_id: 1u32,
@@ -279,8 +274,7 @@ public machine test_ram_cpu_and_selected_checks(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // RAM: boundary obligation satisfied by Context helper + another satisfied by concrete call inside closure.
     let scope: |rm|::RamExecutionScope = |rm|::RamExecutionScope {
         cohort_psi: 500u64,
@@ -443,8 +437,7 @@ public machine test_sorted_cpu_footprint_two_pointer_merge(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.cpu_model[0u64] = |cp|::UnitDescriptor {
         valid: true,
         kind: |cp|::UNIT_KIND_INTEGER_LANE,
@@ -518,8 +511,7 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch_entries: u64 = bufs.entries.length;
 
     // 1. `bound_installations` + `installation_conditions` wired through `admit_bound_interrupt_helper_and_stack_requirement`.
@@ -684,8 +676,7 @@ public machine test_wired_installation_admission_entrypoints(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|iae|::ia_is_power_of_two_u32(16u32) && !|iae|::ia_is_power_of_two_u32(3u32));
     let ascope: |arr|::ArrivalScopeSpec = zero_value::<|arr|::ArrivalScopeSpec>();
     let aroot: |arr|::PhysicalStackRoot = zero_value::<|arr|::PhysicalStackRoot>();
@@ -714,8 +705,7 @@ machine fill_72_arrival_vectors_iter(
     idx: u64
 )
     requires 72u64 <= entries.length && 72u64 <= reqs.length && idx <= 72u64
-    terminates by 72u64 - idx
-{
+    terminates by 72u64 - idx {
     transition idx >= 72u64 {
         true -> {},
         false -> {
@@ -786,8 +776,7 @@ public machine test_arrival_simultaneous_placements_csr_past_64_vectors(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries72: [|arr|::ArrivalEntryInput; 72];
     mutable reqs72: [|grd|::InstalledStackRequirement; 72];
     fill_72_arrival_vectors_iter(@mutable entries72[..], @mutable reqs72[..], 0u64);
@@ -845,8 +834,7 @@ machine fill_reverse_guard_entries_80(
     cursor_index: u64
 )
     requires entries.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index
-{
+    terminates by 80u64 - cursor_index {
     transition cursor_index == 80u64 {
         true -> {},
         false -> {
@@ -867,8 +855,7 @@ machine fill_active_ops_and_reverse_reqs_40(
     cursor_index: u64
 )
     requires active_ops.length >= 40u64 && reqs.length >= 40u64 && cursor_index <= 40u64
-    terminates by 40u64 - cursor_index
-{
+    terminates by 40u64 - cursor_index {
     transition cursor_index == 40u64 {
         true -> {},
         false -> {
@@ -903,8 +890,7 @@ public machine test_admit_planned_guards_heapsort_and_bsearch_80(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let program: |grd|::BoundInstalledEntry = |grd|::BoundInstalledEntry { psi: 9001u64, target: 7u32, machine_id: 10u32 };
     let entry_exec: |grd|::InstalledEntryExecution = |grd|::InstalledEntryExecution {
         present: true,
@@ -973,8 +959,7 @@ machine init_300_arrival_entries_loop(
     idx: u64
 )
     requires entries.length == 300u64 && idx <= 300u64
-    terminates by 300u64 - idx
-{
+    terminates by 300u64 - idx {
     transition idx < 300u64 {
         false -> {},
         true -> {
@@ -1014,8 +999,7 @@ public machine test_simultaneous_placements_csr_above_256_entries(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 300 entries (> old 256 cap):
     // - idx 2 (NMI, placement 25) and idx 18 (MC, placement 185) are dedicated with distinct classes 1, 2
     // - idx % 3 == 0 (100 entries, including idx 18 -> 99 non-NMI/MC dedicated entries with class 3)

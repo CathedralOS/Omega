@@ -74,8 +74,7 @@ machine expected_dirs_strictly_ascending_slice_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     transition (idx == arr.length) {
         true -> true,
         false -> {
@@ -107,8 +106,7 @@ machine expected_leaves_valid_and_sorted_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     transition (idx >= arr.length) {
         true -> true,
         false -> {
@@ -135,8 +133,7 @@ machine check_dest_components_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= kinds.length
-    terminates by kinds.length - idx
-{
+    terminates by kinds.length - idx {
     transition (idx >= kinds.length) {
         true -> true,
         false -> {
@@ -177,8 +174,7 @@ machine clear_bool_slice_loop(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         true -> {
             buf[idx] = false;
@@ -196,8 +192,7 @@ machine bsearch_u64_slice_loop(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (lo >= hi) {
         true -> arr.length,
         false -> {
@@ -241,8 +236,7 @@ machine bsearch_leaf_slice_loop(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (lo >= hi) {
         true -> arr.length,
         false -> {
@@ -299,8 +293,7 @@ machine verify_shape_cursor_slice_loop(
     requires matched_leaves <= idx
     requires cursor_hits <= idx
     requires fallback_searches <= idx
-    terminates by captured.length - idx
-{
+    terminates by captured.length - idx {
     transition (idx >= captured.length) {
         true -> {
             transition (matched_dirs == expected_dirs.length && matched_leaves == expected_leaves.length) {

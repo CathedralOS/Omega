@@ -55,8 +55,7 @@ machine static_proj_loop(
     i: u64
 ) -> bool
     requires i <= path.length
-    terminates by path.length - i
-{
+    terminates by path.length - i {
     match i < path.length {
         false -> true,
         _ -> {
@@ -80,8 +79,7 @@ machine addr_proj_loop(
     i: u64
 ) -> bool
     requires i <= path.length
-    terminates by path.length - i
-{
+    terminates by path.length - i {
     match i < path.length {
         false -> true,
         _ -> {
@@ -317,8 +315,7 @@ machine walk_borrowed_loop(
     i: u64
 ) -> ProjectionWalkResult
     requires cur_idx < decls.length && i <= path.length
-    terminates by path.length - i
-{
+    terminates by path.length - i {
     match i < path.length {
         false ->
             match has_payload {
@@ -422,8 +419,7 @@ machine check_referents_for_access(
     i: u64
 ) -> bool
     requires i <= path.length
-    terminates by path.length - i
-{
+    terminates by path.length - i {
     match i < path.length {
         false -> true,
         _ ->
@@ -487,8 +483,7 @@ machine check_referents_and_ceiling(
     i: u64
 ) -> CeilingResult
     requires i <= path.length
-    terminates by path.length - i
-{
+    terminates by path.length - i {
     match i < path.length {
         false -> CeilingResult { ok: true, ceiling: ceiling },
         _ ->

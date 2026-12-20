@@ -14,7 +14,9 @@ use {psi_tokens}/keywords.omg;
 public data Realization [copy] {
     generation: u32;
     provider: u32;
+
     machine: u32;
+
     root_index: u64;
     name: |ids|::Identifier;
     entry: |ids|::Identifier;

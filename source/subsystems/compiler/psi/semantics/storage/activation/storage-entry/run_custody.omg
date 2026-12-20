@@ -60,8 +60,7 @@ machine clear_zero_marks_step(
 )
     requires type_cursor <= types_len
     requires types_len <= marks.length
-    terminates by types_len - type_cursor
-{
+    terminates by types_len - type_cursor {
     transition type_cursor == types_len {
         true -> {},
         false -> {
@@ -81,8 +80,7 @@ machine find_zero_type_unique_step(
 ) -> u64
     requires type_cursor <= types_len
     requires types_len <= types.length
-    terminates by types_len - type_cursor
-{
+    terminates by types_len - type_cursor {
     transition type_cursor == types_len {
         true -> {
             transition found_count == 1u64 {
@@ -111,8 +109,7 @@ machine find_zero_type_step(
     target_type_id: u32
 ) -> u64
     requires type_cursor <= types_len
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     transition target_type_id == 0u32 {
         true -> types.length,
         false -> find_zero_type_unique_step(types, type_cursor, types_len, target_type_id, 0u64, types.length)
@@ -149,8 +146,7 @@ machine push_zero_frame(
     frames: @mutable [ZeroFrame],
     stack_pointer: u64
 ) -> bool
-    requires stack_pointer < frames.length
-{
+    requires stack_pointer < frames.length {
     transition row.shape == RC_SHAPE_FIXED_ARRAY {
         true -> {
             frames[stack_pointer] = ZeroFrame {
@@ -195,8 +191,7 @@ machine count_zero_work_step(
 ) -> u64
     requires type_cursor <= types_len
     requires types_len <= types.length
-    terminates by types_len - type_cursor
-{
+    terminates by types_len - type_cursor {
     transition type_cursor == types_len {
         true -> accumulated_work,
         false -> {
@@ -235,8 +230,7 @@ machine zero_dfs_step(
     requires frames.length <= MAX_UNBOUNDED_ZERO_TYPES
     requires remaining_unvisited <= MAX_UNBOUNDED_ZERO_TYPES
     requires remaining_work <= MAX_UNBOUNDED_ZERO_WORK
-    terminates by 2u64 * remaining_unvisited + remaining_work + stack_pointer
-{
+    terminates by 2u64 * remaining_unvisited + remaining_work + stack_pointer {
     transition stack_pointer == 0u64 {
         true -> ZERO_OK,
         false -> {
@@ -471,8 +465,7 @@ public machine validate_zero_initializable_type_with_scratch(
     marks: @mutable [u8],
     frames: @mutable [ZeroFrame]
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     let root_position: u64 = find_zero_type_step(types, 0u64, types_len, root_type_id);
     transition root_position < types_len {
         false -> ZERO_ERR_MISSING_DECL,
@@ -527,8 +520,7 @@ public machine validate_zero_initializable_type(
     fields: @[ZeroInitFieldRow],
     root_type_id: u32
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     mutable marks: [u8; 64];
     mutable frames: [ZeroFrame; 64];
     validate_zero_initializable_type_with_scratch(types, types_len, fields, root_type_id, @mutable marks[..], @mutable frames[..])

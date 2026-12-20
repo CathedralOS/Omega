@@ -31,8 +31,7 @@ public EfiLoadedImageLayout satisfies |layout|::Layout<EfiLoadedImage> {
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget
     ) -> |layout|::LayoutPlan
-        reaches none
-    {
+        reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,
@@ -147,8 +146,7 @@ public EfiSystemTableViewLayout satisfies |layout|::Layout<EfiSystemTableView> {
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget
     ) -> |layout|::LayoutPlan
-        reaches none
-    {
+        reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,

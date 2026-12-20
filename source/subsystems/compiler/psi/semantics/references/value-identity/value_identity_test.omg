@@ -10,8 +10,7 @@ public trait ValueIdentityTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -21,16 +20,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_acyclic_cut_and_identity_operations()
     satisfies ValueIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact identity-operation predicate.
     require_true(|vi|::is_identity_operation(|vi|::OP_MOVE_STRUCTURAL_VALUE));
     require_true(|vi|::is_identity_operation(|vi|::OP_MOVE_STRUCTURAL_FIELD));
@@ -112,8 +109,7 @@ public machine test_acyclic_cut_and_identity_operations()
 
 public machine test_value_identity_propagation_and_rejections()
     satisfies ValueIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Locations: loc 0 (type 10), loc 1 (type 10), loc 2 (type 10), loc 3 (type 20).
     let loc_types: [u32; 4] = [10u32, 10u32, 10u32, 20u32];
 
@@ -400,8 +396,7 @@ public machine test_value_identity_propagation_and_rejections()
 
 public machine test_csr_acyclic_parity_and_rejections()
     satisfies ValueIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edges: [|vi|::CutEdge; 5] = [
         |vi|::CutEdge {
             src: 0u64,
@@ -544,8 +539,7 @@ public machine test_csr_acyclic_parity_and_rejections()
 
 public machine test_value_identity_entrypoints_wiring()
     satisfies ValueIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entry|::is_identity_operation(|vi|::OP_MOVE_STRUCTURAL_VALUE));
     require_true(!|entry|::is_identity_operation(|vi|::OP_OTHER));
     require_true(|entry|::bit_u64(3u64) == 8u64);
@@ -556,8 +550,7 @@ public machine test_value_identity_entrypoints_wiring()
 
 public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
     satisfies ValueIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 positions and 72 edges: 0 -> 1 -> ... -> 71 plus an optional backedge 71 -> 35 at index 71.
     // Exceeds MAX_POSITIONS (16), MAX_EDGES (32), and the 64-bit bitmask ceiling (64).
     let loc_types: [u32; 4] = [10u32, 10u32, 10u32, 20u32];
@@ -779,8 +772,7 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -802,8 +794,7 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
         idx: u64
     )
         requires idx <= buf.length && buf.length <= 72u64
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -829,8 +820,7 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -847,8 +837,7 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
         idx: u64
     )
         requires indegree.length == 72u64 && offsets.length == 73u64 && targets.length == 72u64 && idx <= 72u64
-        terminates by 72u64 - idx
-    {
+        terminates by 72u64 - idx {
         transition idx < 72u64 {
             false -> {},
             true -> {

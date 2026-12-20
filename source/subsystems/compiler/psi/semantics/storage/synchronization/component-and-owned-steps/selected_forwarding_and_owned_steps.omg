@@ -111,8 +111,7 @@ machine clear_visiting_loop(
     idx: u64
 )
     requires limit <= visiting.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -131,8 +130,7 @@ machine resolve_chain_scratch_loop(
     hops: u64
 ) -> WaitResolveResult
     requires nodes.length <= visiting.length && hops <= nodes.length
-    terminates by nodes.length - hops
-{
+    terminates by nodes.length - hops {
     transition (current < nodes.length) {
         false -> {
             WaitResolveResult {

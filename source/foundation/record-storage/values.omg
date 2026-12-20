@@ -365,8 +365,7 @@ machine cmp_spans_loop(
     requires left_start <= blob.length && left_length <= blob.length - left_start
     requires right_start <= blob.length && right_length <= blob.length - right_start
     requires byte_offset <= left_length && byte_offset <= right_length
-    terminates by left_length - byte_offset
-{
+    terminates by left_length - byte_offset {
     match byte_offset < left_length {
         false ->
             match byte_offset < right_length {
@@ -433,8 +432,7 @@ machine init_order_loop(
     entry_index: u64
 )
     requires entry_index <= count && count <= order.length
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         true -> {
             order[entry_index] = entry_index;
@@ -468,8 +466,7 @@ machine sift_down_order(
 )
     requires heap_count <= order.length
     requires root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -513,8 +510,7 @@ machine heapify_order(
 )
     requires count <= order.length
     requires next_cursor <= count
-    terminates by next_cursor
-{
+    terminates by next_cursor {
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -532,8 +528,7 @@ machine extract_order(
     heap_count: u64
 )
     requires heap_count <= order.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -554,8 +549,7 @@ machine sort_order_heapsort(
     count: u64
 )
     requires count <= spans.length
-    requires count <= order.length
-{
+    requires count <= order.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -579,8 +573,7 @@ machine all_key_spans_valid(
     idx: u64
 ) -> bool
     requires idx <= count && count <= spans.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -598,8 +591,7 @@ machine all_entry_key_spans_valid(
     idx: u64
 ) -> bool
     requires idx <= count && count <= entries.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -617,8 +609,7 @@ machine spans_already_sorted_loop(
     entry_index: u64
 ) -> bool
     requires entry_index <= count && count <= spans.length
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true ->
@@ -681,8 +672,7 @@ machine check_distinct_loop(
     entry_index: u64
 ) -> bool
     requires count <= spans.length && entry_index <= last_index && last_index < order.length
-    terminates by last_index - entry_index
-{
+    terminates by last_index - entry_index {
     match entry_index < last_index {
         false -> true,
         true -> {
@@ -726,8 +716,7 @@ public machine sort_keyed_entries_in_place(
         idx: u64
     ) -> bool
         requires idx <= count && count <= entries.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> true,
             true ->
@@ -759,8 +748,7 @@ public machine sort_keyed_entries_in_place(
     )
         requires heap_count <= entries.length
         requires root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -802,8 +790,7 @@ public machine sort_keyed_entries_in_place(
     )
         requires count <= entries.length
         requires next_cursor <= count
-        terminates by next_cursor
-    {
+        terminates by next_cursor {
         match next_cursor == 0u64 {
             true -> {},
             false -> {
@@ -820,8 +807,7 @@ public machine sort_keyed_entries_in_place(
         heap_count: u64
     )
         requires heap_count <= entries.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -840,8 +826,7 @@ public machine sort_keyed_entries_in_place(
         entries: @mutable [KeyedEntry],
         count: u64
     )
-        requires count <= entries.length
-    {
+        requires count <= entries.length {
         match count <= 1u64 {
             true -> {},
             false -> {
@@ -875,8 +860,7 @@ machine write_u32_direct_loop(
     off: u64
 ) -> u64
     requires idx <= items.length && off <= buf.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx < items.length {
         false -> off,
         true ->
@@ -942,8 +926,7 @@ machine read_u32_direct_loop(
     off: u64
 ) -> u64
     requires idx <= count && count <= out.length && off <= bytes.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> off,
         true ->
@@ -1007,8 +990,7 @@ machine write_u64_direct_loop(
     off: u64
 ) -> u64
     requires idx <= items.length && off <= buf.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx < items.length {
         false -> off,
         true ->
@@ -1078,8 +1060,7 @@ machine read_u64_direct_loop(
     off: u64
 ) -> u64
     requires idx <= count && count <= out.length && off <= bytes.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> off,
         true ->
@@ -1144,8 +1125,7 @@ machine write_bool_direct_loop(
 )
     requires idx <= items.length
     requires base <= buf.length && items.length <= buf.length - base
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx < items.length {
         false -> {},
         true -> {
@@ -1202,8 +1182,7 @@ machine read_bool_direct_loop(
 ) -> |lim|::RecordStatus
     requires idx <= count && count <= out.length
     requires base <= bytes.length && count <= bytes.length - base
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> |lim|::status_ok(base + count),
         true -> {

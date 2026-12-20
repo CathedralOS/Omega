@@ -79,8 +79,7 @@ machine find_nul_or_end_loop(
 ) -> u64
     requires byte_index <= raw_bytes.length
     ensures result <= raw_bytes.length
-    terminates by raw_bytes.length - byte_index
-{
+    terminates by raw_bytes.length - byte_index {
     match byte_index < raw_bytes.length {
         true ->
             match raw_bytes[byte_index] == 0u8 {
@@ -98,8 +97,7 @@ machine contains_colon_loop(
 ) -> bool
     requires effective_length <= raw_bytes.length
     requires byte_index <= effective_length
-    terminates by effective_length - byte_index
-{
+    terminates by effective_length - byte_index {
     match byte_index < effective_length {
         true ->
             match raw_bytes[byte_index] == 58u8 {
@@ -119,8 +117,7 @@ machine find_next_separator_loop(
     requires scan_index <= end_offset
     ensures result >= scan_index
     ensures result <= end_offset
-    terminates by end_offset - scan_index
-{
+    terminates by end_offset - scan_index {
     match scan_index < end_offset {
         true ->
             match is_windows_path_separator(raw_bytes[scan_index]) {
@@ -142,8 +139,7 @@ machine copy_component_bytes_loop(
     requires component_end <= raw_bytes.length
     requires destination_index <= output_buffer.length
     ensures result <= output_buffer.length
-    terminates by component_end - source_index
-{
+    terminates by component_end - source_index {
     match source_index < component_end && destination_index < output_buffer.length {
         true -> {
             output_buffer[destination_index] = raw_bytes[source_index];
@@ -163,8 +159,7 @@ machine normalize_windows_components_loop(
     requires trimmed_end <= raw_bytes.length
     requires component_start <= trimmed_end
     requires output_length <= output_buffer.length
-    terminates by trimmed_end - component_start
-{
+    terminates by trimmed_end - component_start {
     let component_end: u64 = find_next_separator_loop(raw_bytes, trimmed_end, component_start);
     let component_length: u64 = component_end - component_start;
     match component_start >= component_end {
@@ -535,8 +530,7 @@ machine find_free_win_handle_loop(
     requires active_len <= slots.length
     requires idx <= active_len
     ensures result <= active_len
-    terminates by active_len - idx
-{
+    terminates by active_len - idx {
     match idx >= active_len {
         true -> active_len,
         false ->
@@ -557,8 +551,7 @@ public machine issue_windows_guest_handle(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-{
+    ensures result.table_state.first_free_slot <= result.table_state.active_length {
     let free_idx: u64 = find_free_win_handle_loop(@slots[..], table_state.active_length, table_state.first_free_slot);
     match free_idx < table_state.active_length {
         true ->
@@ -616,8 +609,7 @@ public machine lookup_windows_guest_handle(
     guest_handle: i64,
     require_writable: bool
 ) -> WindowsHandleLookupResult
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match guest_handle < FIRST_WINDOWS_GUEST_HANDLE {
         true -> WindowsHandleLookupResult {
                 error_code: WIN32_ERROR_INVALID_HANDLE,
@@ -678,8 +670,7 @@ public machine close_windows_guest_handle(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-{
+    ensures result.table_state.first_free_slot <= result.table_state.active_length {
     match guest_handle < FIRST_WINDOWS_GUEST_HANDLE {
         true -> WindowsHandleCloseResult {
                 ok: false,
@@ -792,8 +783,7 @@ machine child_name_has_forbidden_char_loop(
     idx: u64
 ) -> bool
     requires idx <= child_bytes.length
-    terminates by child_bytes.length - idx
-{
+    terminates by child_bytes.length - idx {
     match idx >= child_bytes.length {
         true -> false,
         false -> {
@@ -874,8 +864,7 @@ machine zero_bytes_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx >= buf.length {
         true -> {},
         false -> {

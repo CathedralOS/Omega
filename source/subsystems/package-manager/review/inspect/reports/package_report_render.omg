@@ -140,8 +140,7 @@ machine effective_bound(
     max_bytes: u64
 ) -> u64
     ensures result <= buf_len
-    reaches none
-{
+    reaches none {
     match max_bytes <= buf_len {
         true -> max_bytes,
         false -> buf_len
@@ -152,8 +151,7 @@ machine fail_output(
     out: @mutable |prep|::BoundedOutput,
     code: u8
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             out.failed = true;
@@ -169,8 +167,7 @@ machine push_span_raw(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             transition span.start <= pool.length && span.len <= pool.length - span.start {
@@ -190,8 +187,7 @@ machine push_span_quoted(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             transition span.start <= pool.length && span.len <= pool.length - span.start {
@@ -210,8 +206,7 @@ machine push_bool(
     buf: @mutable [u8],
     value: bool
 )
-    reaches none
-{
+    reaches none {
     match value {
         true -> {
             _ = |prep|::bounded_push(out, buf, "true");
@@ -227,8 +222,7 @@ machine push_root_role_debug(
     buf: @mutable [u8],
     role: u8
 )
-    reaches none
-{
+    reaches none {
     match role {
         0u8 -> {
             _ = |prep|::bounded_push(out, buf, "Package");
@@ -250,8 +244,7 @@ machine push_purpose_name(
     buf: @mutable [u8],
     purpose: u8
 )
-    reaches none
-{
+    reaches none {
     match purpose == |ren|::PURPOSE_BUILD {
         true -> {
             _ = |prep|::bounded_push(out, buf, "build");
@@ -271,8 +264,7 @@ machine render_package_key_bounded(
     pool: @[u8],
     lineage: @|ren|::SourceLineageView
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             transition name_span.start <= pool.length && name_span.len <= pool.length - name_span.start {
@@ -306,8 +298,7 @@ machine render_resolution_bounded(
     prefix: @[u8],
     res: @|ren|::ResolutionView
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             let cap: u64 = effective_bound(buf.length, out.maximum_bytes);
@@ -331,8 +322,7 @@ machine render_checked_context_bounded(
     exec_span: |ren|::TextSpan,
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             let target_ok: bool = target_span.start <= pool.length && target_span.len <= pool.length - target_span.start;
@@ -384,8 +374,7 @@ public machine render_package_dependency_path(
     steps: @[InspectionPathStep],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             transition !present {
@@ -411,8 +400,7 @@ public machine render_package_dependency_path(
     )
         requires step_index <= all_steps.length
         reaches none
-        terminates by all_steps.length - step_index
-    {
+        terminates by all_steps.length - step_index {
         transition step_index < all_steps.length && !inner_out.failed {
             true -> {
                 let item: InspectionPathStep = all_steps[step_index];
@@ -439,8 +427,7 @@ public machine render_package_inspection_graph(
     edges: @[GraphEdgeRow],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             let pkgs_ok: bool = summary.package_offset <= packages.length && summary.package_count <= packages.length - summary.package_offset;
@@ -476,8 +463,7 @@ public machine render_package_inspection_graph(
     )
         requires package_index <= nodes.length
         reaches none
-        terminates by nodes.length - package_index
-    {
+        terminates by nodes.length - package_index {
         transition package_index < nodes.length && !inner_out.failed {
             true -> {
                 let node: GraphPackageNode = nodes[package_index];
@@ -498,8 +484,7 @@ public machine render_package_inspection_graph(
     )
         requires edge_index <= all_edges.length
         reaches none
-        terminates by all_edges.length - edge_index
-    {
+        terminates by all_edges.length - edge_index {
         transition edge_index < all_edges.length && !inner_out.failed {
             true -> {
                 let edge: GraphEdgeRow = all_edges[edge_index];
@@ -534,8 +519,7 @@ machine find_line_end(
     requires pos <= text.length
     ensures result >= pos && result <= text.length
     reaches none
-    terminates by text.length - pos
-{
+    terminates by text.length - pos {
     transition pos < text.length {
         true -> {
             transition text[pos] == 10u8 {
@@ -556,8 +540,7 @@ machine emit_indented_historical_lines(
 )
     requires pos <= text.length
     reaches none
-    terminates by max_lines
-{
+    terminates by max_lines {
     transition pos < text.length && max_lines > 0u64 && !out.failed {
         true -> {
             let line_end: u64 = find_line_end(text, pos);
@@ -582,8 +565,7 @@ machine emit_accepted_rows_loop(
 )
     requires row_index <= rows.length
     reaches none
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length && !out.failed {
         true -> {
             let row: AcceptedHistoricalRow = rows[row_index];
@@ -618,8 +600,7 @@ machine emit_accepted_occurrences_loop(
 )
     requires occ_index <= occurrences.length
     reaches none
-    terminates by occurrences.length - occ_index
-{
+    terminates by occurrences.length - occ_index {
     transition occ_index < occurrences.length && !out.failed {
         true -> {
             let occ: AcceptedOccurrenceRow = occurrences[occ_index];
@@ -657,8 +638,7 @@ machine emit_accepted_packages_loop(
 )
     requires package_index <= packages.length
     reaches none
-    terminates by packages.length - package_index
-{
+    terminates by packages.length - package_index {
     transition package_index < packages.length && !out.failed {
         true -> {
             let pkg: GraphPackageNode = packages[package_index];
@@ -709,8 +689,7 @@ machine emit_snapshot_record(
     pool: @[u8],
     verbose: bool
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             let settled_ok: bool = snap.settled_offset <= settled_paths.length && snap.settled_count <= settled_paths.length - snap.settled_offset;
@@ -747,8 +726,7 @@ machine emit_install_reach_loop(
 )
     requires entry_index <= entries.length
     reaches none
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     transition entry_index < entries.length && !out.failed {
         true -> {
             let item: PreparationReachEntry = entries[entry_index];
@@ -776,8 +754,7 @@ machine emit_preparations_loop(
 )
     requires stage_index <= stages.length
     reaches none
-    terminates by stages.length - stage_index
-{
+    terminates by stages.length - stage_index {
     transition stage_index < stages.length && !out.failed {
         true -> {
             let st: PreparationStageRow = stages[stage_index];
@@ -815,8 +792,7 @@ machine emit_fresh_occurrences_loop(
 )
     requires review_index <= reviews.length
     reaches none
-    terminates by reviews.length - review_index
-{
+    terminates by reviews.length - review_index {
     transition review_index < reviews.length && !out.failed {
         true -> {
             let rev: FreshReviewOccurrenceRow = reviews[review_index];
@@ -881,8 +857,7 @@ machine emit_fresh_packages_loop(
 )
     requires package_index <= packages.length
     reaches none
-    terminates by packages.length - package_index
-{
+    terminates by packages.length - package_index {
     transition package_index < packages.length && !out.failed {
         true -> {
             let pkg: GraphPackageNode = packages[package_index];
@@ -966,8 +941,7 @@ public machine render_package_inspection_report(
     maximum_bytes: u64,
     out_buf: @mutable [u8]
 ) -> PackageInspectionReportResult
-    reaches none
-{
+    reaches none {
     transition {
         input.has_accepted && !input.accepted_target_matches ->
             PackageInspectionReportResult {

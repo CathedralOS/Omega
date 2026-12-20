@@ -77,8 +77,7 @@ machine verify_nominals_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match (idx < w.nominal_count) && (idx < 4u64) {
         false -> true,
         true -> {
@@ -112,8 +111,7 @@ machine aggregate_machines_loop(
     acc_unproved: u64
 ) -> WitnessCheckOutcome
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match (idx < w.machine_count) && (idx < 4u64) {
         false -> WitnessCheckOutcome { status: 0u64, unproved_total: acc_unproved },
         true -> {
@@ -181,8 +179,7 @@ machine check_all_loop(
     first_err: u64
 ) -> WitnessCheckOutcome
     requires idx <= witnesses.length
-    terminates by witnesses.length - idx
-{
+    terminates by witnesses.length - idx {
     match (idx < count) && (idx < witnesses.length) {
         false ->
             match first_err != 0u64 {

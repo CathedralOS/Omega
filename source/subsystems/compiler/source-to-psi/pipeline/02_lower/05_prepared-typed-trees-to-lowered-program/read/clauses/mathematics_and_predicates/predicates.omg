@@ -69,8 +69,7 @@ machine formal_scalar_loop(
     idx: u64
 ) -> bool
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx < slots.length {
         false -> false,
         true -> {
@@ -91,8 +90,7 @@ machine formal_place_root_loop(
 ) -> bool
     requires idx <= slots.length
     requires place_counter <= idx
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx < slots.length {
         false -> false,
         true -> {
@@ -131,8 +129,7 @@ machine contains_u64(
 ) -> bool
     requires len <= items.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -152,8 +149,7 @@ machine walk_parent_chain(
 ) -> u64
     requires chain_len <= chain.length
     ensures result <= chain.length
-    terminates by chain.length - chain_len
-{
+    terminates by chain.length - chain_len {
     match current >= defs.length {
         true -> chain_len,
         false -> {
@@ -189,8 +185,7 @@ machine append_chain_rev(
     requires pos <= chain.length
     requires anc_len <= ancestors.length
     ensures result <= ancestors.length
-    terminates by pos
-{
+    terminates by pos {
     match pos == 0u64 {
         true -> anc_len,
         false -> {
@@ -224,8 +219,7 @@ machine ancestor_members_loop(
     requires idx <= members.length
     requires anc_len <= ancestors.length
     ensures result.out_len <= ancestors.length
-    terminates by members.length - idx
-{
+    terminates by members.length - idx {
     match idx < members.length {
         false -> AncestorResult { status: PRED_OK, out_len: anc_len },
         true -> {
@@ -247,8 +241,7 @@ public machine collect_ancestor_domains(
     chain_scratch: @mutable [u64],
     ancestors_out: @mutable [u64]
 ) -> AncestorResult
-    ensures result.out_len <= ancestors_out.length
-{
+    ensures result.out_len <= ancestors_out.length {
     match members.length == 0u64 {
         true -> AncestorResult { status: PRED_OK, out_len: 0u64 },
         false -> ancestor_members_loop(defs, members, 0u64, chain_scratch, ancestors_out, 0u64)
@@ -266,8 +259,7 @@ machine contains_expanded(
     requires len <= expanded_dom.length
     requires len <= expanded_nested.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -293,8 +285,7 @@ machine visiting_has_dom(
 ) -> bool
     requires sp <= frames.length
     requires idx <= sp
-    terminates by sp - idx
-{
+    terminates by sp - idx {
     match idx < sp {
         false -> false,
         true ->
@@ -330,8 +321,7 @@ machine collect_stack_loop(
     ensures result.out_len <= out_facts.length
     ensures result.expanded_len <= expanded_dom.length
     ensures result.expanded_len <= expanded_nested.length
-    terminates by PREDICATE_UNPUSHED_WEIGHT * rem_unpushed + rem_stack_facts + sp
-{
+    terminates by PREDICATE_UNPUSHED_WEIGHT * rem_unpushed + rem_stack_facts + sp {
     match sp == 0u64 {
         true -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
         false -> {
@@ -649,8 +639,7 @@ public machine collect_domain_one(
     requires out_len <= out_facts.length
     ensures result.out_len <= out_facts.length
     ensures result.expanded_len <= expanded_dom.length
-    ensures result.expanded_len <= expanded_nested.length
-{
+    ensures result.expanded_len <= expanded_nested.length {
     match contains_expanded(@expanded_dom[..], @expanded_nested[..], exp_len, dom, nested, 0u64) {
         true -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
         false ->

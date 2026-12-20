@@ -11,8 +11,7 @@ machine assert_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_field_openings_lookup_recording_and_refusals()
     satisfies Stage05StorageViewsAndPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let existing_records: [|field_openings_and_views|::FieldOpeningRecord; 2] = [
         |field_openings_and_views|::FieldOpeningRecord {
             key: |field_openings_and_views|::FieldOpeningKey {
@@ -225,8 +223,7 @@ public machine test_field_openings_lookup_recording_and_refusals()
 
 public machine test_source_view_dispatch_and_refusals()
     satisfies Stage05StorageViewsAndPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Negative: missing slice type reference reports ForeignIdentity.
     let missing_reference: |field_openings_and_views|::SourceViewOutcome = |field_openings_and_views|::resolve_source_view(|field_openings_and_views|::SourceViewInput {
         has_slice_reference: false,
@@ -285,8 +282,7 @@ public machine test_source_view_dispatch_and_refusals()
 
 public machine test_calling_storage_metadata_and_refusals()
     satisfies Stage05StorageViewsAndPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let substitutions: [|storage_metadata_and_paths|::CallingSubstitutionEntry; 4] = [
         |storage_metadata_and_paths|::CallingSubstitutionEntry {
             parameter_symbol: 10u64,
@@ -475,8 +471,7 @@ public machine test_calling_storage_metadata_and_refusals()
 
 public machine test_storage_path_walk_captures_and_refusals()
     satisfies Stage05StorageViewsAndPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build: Payload(SavedSubject(1)) where capture 1 -> Index(Field(Slot(3)))
     let nodes: [|storage_metadata_and_paths|::StorageExpressionNode; 6] = [
         |storage_metadata_and_paths|::StorageExpressionNode {
@@ -711,8 +706,7 @@ public machine test_storage_path_walk_captures_and_refusals()
 
 public machine test_remap_scalar_value_leaf_and_dedup_memberships()
     satisfies Stage05StorageViewsAndPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_remap: [|storage_metadata_and_paths|::ValueRemapPair; 0] = [];
     assert_true(|storage_metadata_and_paths|::remap_scalar_value_leaf(42u64, @empty_remap[..], 0u64) == 42u64);
 
@@ -740,8 +734,7 @@ machine insert_carriers_loop(
     limit: u64
 )
     requires step <= limit && limit <= 48u64
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step < limit {
         false -> {},
         true -> {
@@ -761,8 +754,7 @@ machine verify_carriers_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step < limit {
         false -> {},
         true -> {
@@ -775,8 +767,7 @@ machine verify_carriers_loop(
 
 public machine test_primitive_carrier_table_min_id_across_rehash()
     satisfies Stage05StorageViewsAndPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable carriers: |storage_metadata_and_paths|::PrimitiveCarrierTable = |storage_metadata_and_paths|::primitive_carrier_table_empty();
     insert_carriers_loop(@mutable carriers, 0u64, 30u64);
     assert_true(carriers.entry_count == 30u64 && carriers.use_slots);
@@ -787,8 +778,7 @@ public machine test_primitive_carrier_table_min_id_across_rehash()
 
 public machine test_wired_all_views_and_paths_entrypoints()
     satisfies Stage05StorageViewsAndPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // field_openings_and_views.omg through facade
     let k1: |field_openings_and_views|::FieldOpeningKey = |field_openings_and_views|::FieldOpeningKey {
         machine_id: 1u64,
@@ -811,8 +801,7 @@ public machine test_wired_all_views_and_paths_entrypoints()
 
 public machine test_unbounded_primitive_carrier_slices()
     satisfies Stage05StorageViewsAndPathsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Insert 96 distinct scalar keys (> legacy 64 cap) with min-id updates across 16 -> 64 -> 128 -> 256 growth.
     mutable st: |storage_metadata_and_paths|::PrimitiveCarrierSliceState = |ep|::primitive_carrier_slice_empty();
     mutable entries: [|storage_metadata_and_paths|::PrimitiveCarrierEntry; 96] = zero_value::<[|storage_metadata_and_paths|::PrimitiveCarrierEntry; 96]>();
@@ -849,8 +838,7 @@ public machine test_unbounded_primitive_carrier_slices()
     )
         requires n <= 96u64 && i <= n
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -872,8 +860,7 @@ public machine test_unbounded_primitive_carrier_slices()
     )
         requires n <= 96u64 && i <= n
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {

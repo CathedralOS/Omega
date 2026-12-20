@@ -24,8 +24,7 @@ public trait CopyAndExtensionTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -33,8 +32,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -68,8 +66,7 @@ public machine test_copy_removal_admit_apply_and_rejections(
     bufs: @mutable TestBufs
 )
     satisfies CopyAndExtensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // v0: input, v1: copy output, v2: consumer result, v3: unrelated spilled vreg
     bufs.vregs[0u64] = |cr|::VirtualRegister {
         id: 0u32,
@@ -399,8 +396,7 @@ public machine test_redundant_extension_matrix_and_admission(
     bufs: @mutable TestBufs
 )
     satisfies CopyAndExtensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z8: |re|::ExtensionForm = |re|::extension_of_kind(|re|::IK_ZERO_EXTEND_U8);
     let z32: |re|::ExtensionForm = |re|::extension_of_kind(|re|::IK_ZERO_EXTEND_U32);
     let s8: |re|::ExtensionForm = |re|::extension_of_kind(|re|::IK_SIGN_EXTEND_I8);
@@ -597,8 +593,7 @@ public machine test_copied_call_operand_roster_views_and_rewrite(
     bufs: @mutable TestBufs
 )
     satisfies CopyAndExtensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|cco|::declared_call_consumer(|cco|::SEM_CALL_SCALAR));
     require_true(!|cco|::declared_call_consumer(|cco|::SEM_COPY_I64));
 
@@ -798,8 +793,7 @@ public machine test_wired_all_copy_and_extension_rewrites_entrypoints(
     _bufs: @mutable TestBufs
 )
     satisfies CopyAndExtensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entry|::copy_and_extension_copied_call_result_roster(|cco|::SEM_COPY_I64, |cco|::SEM_CALL_SCALAR) == |cco|::ROSTER_SCALAR);
     let lr: |cr|::LowerRegResult = |entry|::copy_and_extension_lower_register(5u32, 2u32);
     require_true(lr.ok && lr.value == 4u32);
@@ -812,8 +806,7 @@ machine init_280_vregs_loop(
     idx: u64
 )
     requires vregs.length == 280u64 && idx <= 280u64
-    terminates by 280u64 - idx
-{
+    terminates by 280u64 - idx {
     transition idx < 280u64 {
         false -> {},
         true -> {
@@ -854,8 +847,7 @@ public machine test_copy_removal_into_exceeding_256_vregs(
     bufs: @mutable TestBufs
 )
     satisfies CopyAndExtensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable vregs280: [|cr|::VirtualRegister; 280];
     init_280_vregs_loop(@mutable vregs280[..], 0u64);
 

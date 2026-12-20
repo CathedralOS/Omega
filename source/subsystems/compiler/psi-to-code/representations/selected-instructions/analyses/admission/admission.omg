@@ -31,8 +31,7 @@ public machine adm_try_build_early_clobbers_csr(
     write_cursors: @mutable [u64],
     flat_early_indices: @mutable [u64]
 ) -> |leg|::EarlyClobberCsrResult
-    requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length
-{
+    requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length {
     |leg|::try_build_early_clobbers_csr(reg_count, early_regs, early_count, early_offsets, write_cursors, flat_early_indices)
 }
 
@@ -45,8 +44,7 @@ public machine adm_build_early_clobbers_csr(
     flat_early_indices: @mutable [u64]
 ) -> u64
     requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length
-    requires early_count <= flat_early_indices.length
-{
+    requires early_count <= flat_early_indices.length {
     |leg|::build_early_clobbers_csr(reg_count, early_regs, early_count, early_offsets, write_cursors, flat_early_indices)
 }
 

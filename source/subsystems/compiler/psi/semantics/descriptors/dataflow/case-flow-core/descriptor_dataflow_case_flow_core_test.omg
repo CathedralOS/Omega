@@ -10,8 +10,7 @@ public trait DescriptorDataflowCaseFlowCoreTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_case_set_union_and_unique()
     satisfies DescriptorDataflowCaseFlowCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s1: |cs|::CaseSet8 = |cs|::case_set_singleton(5u64);
     let s2: |cs|::CaseSet8 = |cs|::case_set_singleton(2u64);
     let u_same: |cs|::CaseSet8 = |cs|::case_set_union(s1, s1);
@@ -45,8 +43,7 @@ public machine test_case_set_union_and_unique()
 
 public machine test_survival_feasibility_and_join_unowned()
     satisfies DescriptorDataflowCaseFlowCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cs|::classify_survival(false, 0u64, true) == 1u64);
     assert_true(|cs|::classify_survival(true, 0u64, false) == 0u64);
     assert_true(|cs|::classify_survival(true, 2u64, true) == 2u64);
@@ -71,8 +68,7 @@ public machine test_survival_feasibility_and_join_unowned()
 
 public machine test_destination_overlap_index_rules()
     satisfies DescriptorDataflowCaseFlowCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let e: |doi|::DerivationPair = |doi|::empty_derivation();
 
     // Exact duplicate (source, dest) is disjoint; conflicting source on same dest overlaps;
@@ -138,8 +134,7 @@ public machine test_destination_overlap_index_rules()
 
 public machine test_wired_all_case_flow_core_entrypoints()
     satisfies DescriptorDataflowCaseFlowCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // case_set_and_survival through facade
     let empty: |cs|::CaseSet8 = |ep|::case_set_empty();
     let single: |cs|::CaseSet8 = |ep|::case_set_singleton(7u64);
@@ -167,8 +162,7 @@ public machine test_wired_all_case_flow_core_entrypoints()
 
 public machine test_unbounded_case_set_and_destination_overlap_csr()
     satisfies DescriptorDataflowCaseFlowCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unbounded sorted CaseSet slices past 8 elements (union of 12 even + 12 overlapping -> 20 unique cases).
     mutable left_cases: [u64; 12];
     mutable right_cases: [u64; 12];
@@ -225,8 +219,7 @@ public machine test_unbounded_case_set_and_destination_overlap_csr()
         idx: u64
     )
         requires left.length == 12u64 && right.length == 12u64 && idx <= 12u64
-        terminates by 12u64 - idx
-    {
+        terminates by 12u64 - idx {
         transition idx < 12u64 {
             false -> {},
             true -> {
@@ -244,8 +237,7 @@ public machine test_unbounded_case_set_and_destination_overlap_csr()
         limit: u64
     )
         requires limit <= segs.length && limit <= 64u64 && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -262,8 +254,7 @@ public machine test_unbounded_case_set_and_destination_overlap_csr()
         step: u64
     )
         requires base <= 114u64 && pool.length == 120u64 && step <= 6u64
-        terminates by 6u64 - step
-    {
+        terminates by 6u64 - step {
         transition step < 6u64 {
             false -> {},
             true -> {
@@ -282,8 +273,7 @@ public machine test_unbounded_case_set_and_destination_overlap_csr()
         idx: u64
     )
         requires pool.length == 120u64 && spans.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx
-    {
+        terminates by 20u64 - idx {
         transition idx < 20u64 {
             false -> {},
             true -> {

@@ -10,8 +10,7 @@ public trait SubjectRequestsAndConstructionTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -54,8 +53,7 @@ machine make_source_id(
 
 public machine test_root_and_source_identity_validation()
     satisfies SubjectRequestsAndConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bundled_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_BUNDLED, 10u64, 1u64, 0u64);
     let bundled_src: |req|::SourceIdentityInfo = make_source_id(100u64, bundled_lin, |req|::RES_BUNDLED, 10u64);
     mutable b: |req|::RecoveryBudget = |req|::budget_new(512u64);
@@ -225,8 +223,7 @@ public machine test_root_and_source_identity_validation()
 
 public machine test_dependency_request_and_selection_validation()
     satisfies SubjectRequestsAndConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable b: |req|::RecoveryBudget = |req|::budget_new(256u64);
     let empty_alias_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
         kind: |req|::DEP_REQ_PATH,
@@ -309,8 +306,7 @@ public machine test_dependency_request_and_selection_validation()
 
 public machine test_recovery_budget_and_single_pass_subject_construction()
     satisfies SubjectRequestsAndConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable b: |req|::RecoveryBudget = |req|::budget_new(100u64);
     assert_true(|req|::budget_reserve(@mutable b, 4u64, 16u64) == |req|::VALID_OK);
     assert_true(|req|::budget_copy_string(@mutable b, 36u64) == |req|::VALID_OK);
@@ -635,8 +631,7 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
 
 public machine test_wired_subject_requests_and_construction_entrypoints()
     satisfies SubjectRequestsAndConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::subject_requests_resolution_matches_lineage(|req|::LINEAGE_GIT, |req|::RES_GIT) == 1u64);
     assert_true(|ep|::subject_requests_resolution_matches_lineage(|req|::LINEAGE_GIT, |req|::RES_BUNDLED) == 0u64);
 
@@ -658,8 +653,7 @@ machine fill_forty_reverse_pkgs_and_deps(
     idx: u64
 )
     requires 40u64 <= pkgs.length && 40u64 <= deps.length && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx == 40u64 {
         true -> {},
         false -> {
@@ -692,8 +686,7 @@ machine verify_forty_sorted_pkgs_and_deps(
     idx: u64
 ) -> bool
     requires 40u64 <= pkgs.length && 40u64 <= deps.length && 40u64 <= navs.length && 40u64 <= projs.length && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx == 40u64 {
         true -> true,
         false -> {
@@ -715,8 +708,7 @@ machine verify_forty_sorted_pkgs_and_deps(
 
 public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
     satisfies SubjectRequestsAndConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |scb|::SubjectLimits = |scb|::SubjectLimits {
         maximum_record_bytes: 1048576u64,
         maximum_packages: 100u64,

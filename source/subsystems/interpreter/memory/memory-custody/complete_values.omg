@@ -19,8 +19,7 @@ machine covering_component(
     region: |af|::PathKey
 ) -> u64
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition {
         index == entries.length -> entries.length,
         entries[index].place != place -> entries.length,
@@ -42,8 +41,7 @@ machine count_claims(
 ) -> CompleteComponentPrefix
     requires index <= claims.length
     requires whole_count <= index && component_count <= index
-    terminates by claims.length - index
-{
+    terminates by claims.length - index {
     transition {
         index == claims.length ->
             CompleteComponentPrefix {
@@ -109,8 +107,7 @@ public machine resolve_complete_component_prefix_slice(
     place: u64,
     region: |af|::PathKey
 ) -> CompleteComponentPrefix
-    requires frontier_count <= frontier_entries.length
-{
+    requires frontier_count <= frontier_entries.length {
     let start: u64 = |af|::lower_bound_place(@frontier_entries[..frontier_count], place);
     let slot: u64 = match start < frontier_count {
         true -> covering_component(@frontier_entries[..frontier_count], start, place, region),

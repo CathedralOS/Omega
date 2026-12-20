@@ -110,8 +110,7 @@ machine read_receivers(
     remaining: u64,
     row: @mutable Decoded
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -149,8 +148,7 @@ machine read_methods(
     remaining: u32,
     row: @mutable Decoded
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -284,8 +282,7 @@ machine write_receivers(
     remaining: u32,
     cursor: @mutable |method|::Written
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && cursor.status == |codec|::CODEC_OK {
         false -> {},
         true -> {
@@ -322,8 +319,7 @@ machine write_methods(
     remaining: u32,
     cursor: @mutable |method|::Written
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && cursor.status == |codec|::CODEC_OK {
         false -> {},
         true -> {

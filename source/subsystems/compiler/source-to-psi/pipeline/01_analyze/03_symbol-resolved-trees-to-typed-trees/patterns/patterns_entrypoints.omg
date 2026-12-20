@@ -10,8 +10,7 @@ public machine subject_type_allows_shared_read(
     start_index: u32,
     initially_shared: bool
 ) -> bool
-    requires types.length <= 1048576u64
-{
+    requires types.length <= 1048576u64 {
     |ex_ss|::classify_shared_read_type(types, start_index, initially_shared)
 }
 
@@ -19,8 +18,7 @@ public machine subject_type_is_scalar_value(
     types: @[|ex_ss|::SubjectTypeNode],
     start_index: u32
 ) -> bool
-    requires types.length <= 1048576u64
-{
+    requires types.length <= 1048576u64 {
     |ex_ss|::classify_scalar_value_type(types, start_index)
 }
 

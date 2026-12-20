@@ -100,8 +100,7 @@ machine binary_search_machine_span(
     span: u64
 ) -> u64
     requires lo <= funcs.length && span <= funcs.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> funcs.length,
         false -> {
@@ -142,8 +141,7 @@ machine has_duplicate_or_unsorted_machines_loop(
     idx: u64
 ) -> bool
     requires idx <= funcs.length
-    terminates by funcs.length - idx
-{
+    terminates by funcs.length - idx {
     match funcs.length > 1u64 && idx < funcs.length - 1u64 {
         false -> false,
         true -> {
@@ -160,8 +158,7 @@ machine has_duplicate_or_unsorted_privates_loop(
     idx: u64
 ) -> bool
     requires idx <= privates.length
-    terminates by privates.length - idx
-{
+    terminates by privates.length - idx {
     match privates.length > 1u64 && idx < privates.length - 1u64 {
         false -> false,
         true -> {
@@ -180,8 +177,7 @@ machine lookup_private_demand_span(
     span: u64
 ) -> u64
     requires lo <= privates.length && span <= privates.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> privates.length,
         false -> {
@@ -236,8 +232,7 @@ machine eval_callbacks_loop(
     has_hosted_instruction: bool
 ) -> CallbackAccum
     requires cb_idx <= cb_end && cb_end <= callback_ids.length
-    terminates by cb_end - cb_idx
-{
+    terminates by cb_end - cb_idx {
     match cb_idx < cb_end {
         false ->
             CallbackAccum {
@@ -303,8 +298,7 @@ machine eval_foreign_calls_loop(
     has_hosted_instruction: bool
 ) -> ForeignAccum
     requires idx <= end && end <= foreign_calls.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false ->
             ForeignAccum {
@@ -532,8 +526,7 @@ machine dfs_stack_loop(
     budget: u64
 ) -> DfsOutcome
     requires funcs.length == states.length && funcs.length == peaks.length && funcs.length == peak_callees.length && sp <= stack.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 {
         true ->
             DfsOutcome {
@@ -843,8 +836,7 @@ machine clear_dfs_scratch_loop(
     idx: u64
 )
     requires states.length == peaks.length && states.length == peak_callees.length && idx <= states.length
-    terminates by states.length - idx
-{
+    terminates by states.length - idx {
     match idx < states.length {
         false -> {},
         true -> {
@@ -866,8 +858,7 @@ machine trace_peak_path_loop(
 ) -> u64
     requires funcs.length == peak_callees.length && limit <= out_path.length && written <= limit
     ensures result <= out_path.length
-    terminates by limit - written
-{
+    terminates by limit - written {
     match cur < funcs.length && written < limit {
         false -> written,
         true -> {
@@ -896,8 +887,7 @@ public machine derive_physical_stack_demand(
     out_peak_path: @mutable [u32],
     budget: u64
 ) -> StackDemandSummary
-    requires funcs.length == states.length && funcs.length == peaks.length && funcs.length == peak_callees.length
-{
+    requires funcs.length == states.length && funcs.length == peaks.length && funcs.length == peak_callees.length {
     match requested_entry != program_entry {
         true ->
             StackDemandSummary {

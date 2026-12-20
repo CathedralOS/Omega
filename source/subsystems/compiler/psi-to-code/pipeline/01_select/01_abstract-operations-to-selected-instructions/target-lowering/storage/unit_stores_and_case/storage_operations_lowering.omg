@@ -225,8 +225,7 @@ public data StorageLoweringOut [copy] {
 
 public machine live_storage_counts_init(
 ) -> LiveStorageCounts
-    ensures result.home_count == 0u64 && result.view_count == 0u64 && result.ref_count == 0u64 && result.path_seg_count == 0u64 && result.trivial_count == 0u64
-{
+    ensures result.home_count == 0u64 && result.view_count == 0u64 && result.ref_count == 0u64 && result.path_seg_count == 0u64 && result.trivial_count == 0u64 {
     LiveStorageCounts {
         home_count: 0u64,
         view_count: 0u64,
@@ -349,8 +348,7 @@ machine copy_path_segs_loop(
     idx: u64
 )
     requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -366,8 +364,7 @@ machine path_slice_starts_with_loop(
     idx: u64
 ) -> bool
     requires prefix.length <= haystack.length && idx <= prefix.length
-    terminates by prefix.length - idx
-{
+    terminates by prefix.length - idx {
     transition idx < prefix.length {
         false -> true,
         true ->
@@ -417,8 +414,7 @@ machine path_slice_contains_referent_from_loop(
     idx: u64
 ) -> bool
     requires idx <= p.length
-    terminates by p.length - idx
-{
+    terminates by p.length - idx {
     transition idx < p.length {
         false -> false,
         true ->
@@ -467,8 +463,7 @@ machine find_home_slice_loop(
 ) -> u64
     requires home_count <= homes.length && idx <= home_count
     ensures result <= home_count
-    terminates by home_count - idx
-{
+    terminates by home_count - idx {
     transition idx < home_count {
         false -> home_count,
         true ->
@@ -487,8 +482,7 @@ machine find_view_slice_loop(
 ) -> u64
     requires view_count <= views.length && idx <= view_count
     ensures result <= view_count
-    terminates by view_count - idx
-{
+    terminates by view_count - idx {
     transition idx < view_count {
         false -> view_count,
         true ->
@@ -506,8 +500,7 @@ machine has_any_flat_ref_for_carrier_loop(
     idx: u64
 ) -> bool
     requires ref_count <= refs.length && idx <= ref_count
-    terminates by ref_count - idx
-{
+    terminates by ref_count - idx {
     transition idx < ref_count {
         false -> false,
         true ->
@@ -526,8 +519,7 @@ machine find_root_reading_flat_ref_loop(
 ) -> u64
     requires ref_count <= refs.length && idx <= ref_count
     ensures result <= ref_count
-    terminates by ref_count - idx
-{
+    terminates by ref_count - idx {
     transition idx < ref_count {
         false -> ref_count,
         true ->
@@ -548,8 +540,7 @@ machine has_non_referent_flat_ref_under_loop(
     idx: u64
 ) -> u8
     requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= ref_count
-    terminates by ref_count - idx
-{
+    terminates by ref_count - idx {
     transition idx < ref_count {
         false -> REF_SCAN_NONE,
         true -> {
@@ -583,8 +574,7 @@ machine discard_flat_refs_under_loop(
     idx: u64
 ) -> bool
     requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= ref_count
-    terminates by ref_count - idx
-{
+    terminates by ref_count - idx {
     transition idx < ref_count {
         false -> true,
         true -> {
@@ -620,8 +610,7 @@ machine find_trivial_slice_loop(
 ) -> u64
     requires trivial_count <= trivials.length && idx <= trivial_count
     ensures result <= trivial_count
-    terminates by trivial_count - idx
-{
+    terminates by trivial_count - idx {
     transition idx < trivial_count {
         false -> trivial_count,
         true ->
@@ -660,8 +649,7 @@ machine remove_home_slice_if_present(
     home_count: u64,
     place: u64
 )
-    requires home_count <= homes.length
-{
+    requires home_count <= homes.length {
     let idx: u64 = find_home_slice_loop(homes, home_count, place, 0u64);
     match idx < home_count {
         true -> {
@@ -781,8 +769,7 @@ machine unpack_legacy_live_refs_loop(
     seg_cursor: u64
 ) -> UnpackLiveRefsOutcome
     requires ref_limit <= MAX_LIVE_REFS && ref_limit <= flat_refs.length && idx <= ref_limit && seg_cursor <= path_segs.length
-    terminates by ref_limit - idx
-{
+    terminates by ref_limit - idx {
     transition idx < ref_limit {
         false -> UnpackLiveRefsOutcome { counts: counts_from_legacy_live(live, seg_cursor), ok: true },
         true -> {
@@ -827,8 +814,7 @@ machine unpack_legacy_live_refs(
     flat_refs: @mutable [FlatLiveRefEntry],
     path_segs: @mutable [PathSegment]
 ) -> UnpackLiveRefsOutcome
-    requires flat_refs.length == MAX_LIVE_REFS
-{
+    requires flat_refs.length == MAX_LIVE_REFS {
     let ref_limit: u64 = match live.ref_count <= MAX_LIVE_REFS {
         true -> live.ref_count,
         false -> MAX_LIVE_REFS
@@ -843,8 +829,7 @@ machine sync_legacy_ref_active_loop(
     idx: u64
 )
     requires ref_count <= MAX_LIVE_REFS && ref_count <= flat_refs.length && idx <= ref_count
-    terminates by ref_count - idx
-{
+    terminates by ref_count - idx {
     transition idx < ref_count {
         false -> {},
         true -> {
@@ -1911,8 +1896,7 @@ machine flat_consumed_overlaps_loop(
     idx: u64
 ) -> u8
     requires consumed_count <= consumed.length && idx <= consumed_count
-    terminates by consumed_count - idx
-{
+    terminates by consumed_count - idx {
     transition idx < consumed_count {
         false -> REF_SCAN_NONE,
         true -> {
@@ -1941,8 +1925,7 @@ machine check_flat_operands_loop(
 ) -> FlatRecordAcc
     requires acc.consumed_count <= consumed_scratch.length && acc.reloc_count <= idx && idx <= operands.length
     ensures result.consumed_count <= consumed_scratch.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     transition idx < operands.length {
         false -> acc,
         true -> {
@@ -2119,8 +2102,7 @@ machine remove_flat_consumed_homes_loop(
     idx: u64
 )
     requires home_count <= homes.length && consumed_count <= consumed.length && idx <= consumed_count
-    terminates by consumed_count - idx
-{
+    terminates by consumed_count - idx {
     transition idx < consumed_count {
         false -> {},
         true -> {
@@ -2251,8 +2233,7 @@ machine unpack_legacy_operands_loop(
 ) -> UnpackOperandsOutcome
     requires count <= MAX_OPERANDS && count <= flat_operands.length && idx <= count && seg_cursor <= op_segs.length
     ensures result.seg_count <= op_segs.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> UnpackOperandsOutcome { seg_count: seg_cursor, ok: true },
         true -> {
@@ -2623,8 +2604,7 @@ machine check_window_origins_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= origins.length
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     transition idx < origins.length {
         false -> has_omega || has_native,
         true -> {

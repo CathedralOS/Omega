@@ -59,8 +59,7 @@ machine skip_ws_loop(
     requires idx <= limit
     ensures result >= idx
     ensures result <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> idx,
         true ->
@@ -80,8 +79,7 @@ machine skip_non_ws_loop(
     requires idx <= limit
     ensures result >= idx
     ensures result <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> idx,
         true ->
@@ -100,8 +98,7 @@ machine parse_u64_token_loop(
 ) -> OptionalU64
     requires end <= bytes.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> OptionalU64 { found: true, value: acc },
         true -> {
@@ -132,8 +129,7 @@ machine parse_u64_token(
     end: u64
 ) -> OptionalU64
     requires end <= bytes.length
-    requires start <= end
-{
+    requires start <= end {
     match start == end {
         true -> OptionalU64 { found: false, value: 0u64 },
         false -> parse_u64_token_loop(bytes, start, end, 0u64)
@@ -147,8 +143,7 @@ machine find_line_end_loop(
     requires idx <= bytes.length
     ensures result <= bytes.length
     ensures result >= idx
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> bytes.length,
         true ->
@@ -165,8 +160,7 @@ machine line_has_vm_hwm_prefix(
     line_end: u64
 ) -> bool
     requires line_end <= bytes.length
-    requires start <= line_end
-{
+    requires start <= line_end {
     // "VmHWM:" = [86, 109, 72, 87, 77, 58]
     match line_end >= 6u64 {
         false -> false,
@@ -191,8 +185,7 @@ machine parse_vm_hwm_lines_loop(
     remaining: u64
 ) -> OptionalU64
     requires line_start <= bytes.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining > 0u64 && line_start < bytes.length {
         false -> OptionalU64 { found: false, value: 0u64 },
         true -> {
@@ -229,8 +222,7 @@ machine find_last_rparen_loop(
     requires idx <= bytes.length
     requires !found || last_pos < bytes.length
     ensures !result.found || result.value < bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> OptionalU64 { found: found, value: last_pos },
         true ->
@@ -250,8 +242,7 @@ machine parse_stat_fields_loop(
 ) -> ProcPageFaults
     requires idx <= bytes.length
     requires field_index <= 10u64
-    terminates by 10u64 - field_index
-{
+    terminates by 10u64 - field_index {
     let tok_start: u64 = skip_ws_loop(bytes, idx, bytes.length);
     match tok_start < bytes.length {
         false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },

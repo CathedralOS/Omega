@@ -232,8 +232,7 @@ machine digest_is_zero(
         byte_index: u64
     ) -> bool
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true ->
                 match bytes[byte_index] != 0u8 {
@@ -260,8 +259,7 @@ public machine digests_equal(
         byte_index: u64
     ) -> bool
         requires byte_index <= lhs.length && lhs.length == rhs.length
-        terminates by lhs.length - byte_index
-    {
+        terminates by lhs.length - byte_index {
         transition byte_index < lhs.length {
             true ->
                 match lhs[byte_index] == rhs[byte_index] {
@@ -303,8 +301,7 @@ machine compare_bytes(
         byte_index: u64
     ) -> i8
         requires byte_index <= limit && limit <= lhs.length && limit <= rhs.length
-        terminates by limit - byte_index
-    {
+        terminates by limit - byte_index {
         transition byte_index < limit {
             true ->
                 match lhs[byte_index] < rhs[byte_index] {
@@ -1219,8 +1216,7 @@ public machine sort_and_dedup_entry_range_provenance(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             false -> {},
@@ -1256,8 +1252,7 @@ public machine sort_and_dedup_entry_range_provenance(
         next_pos: u64
     )
         requires heap_len <= arr.length && next_pos <= heap_len
-        terminates by next_pos
-    {
+        terminates by next_pos {
         transition next_pos > 0u64 {
             true -> {
                 sift_down(arr, next_pos - 1u64, heap_len);
@@ -1272,8 +1267,7 @@ public machine sort_and_dedup_entry_range_provenance(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -1294,8 +1288,7 @@ public machine sort_and_dedup_entry_range_provenance(
         write_index: u64
     ) -> u64
         requires write_index > 0u64 && write_index <= read_index && read_index <= total && total <= arr.length
-        terminates by total - read_index
-    {
+        terminates by total - read_index {
         transition read_index < total {
             true ->
                 match compare_entry_range_provenance(arr[read_index], arr[write_index - 1u64]) != 0i8 {
@@ -1333,8 +1326,7 @@ public machine sort_and_dedup_entry_order_provenance(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             false -> {},
@@ -1370,8 +1362,7 @@ public machine sort_and_dedup_entry_order_provenance(
         next_pos: u64
     )
         requires heap_len <= arr.length && next_pos <= heap_len
-        terminates by next_pos
-    {
+        terminates by next_pos {
         transition next_pos > 0u64 {
             true -> {
                 sift_down(arr, next_pos - 1u64, heap_len);
@@ -1386,8 +1377,7 @@ public machine sort_and_dedup_entry_order_provenance(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -1408,8 +1398,7 @@ public machine sort_and_dedup_entry_order_provenance(
         write_index: u64
     ) -> u64
         requires write_index > 0u64 && write_index <= read_index && read_index <= total && total <= arr.length
-        terminates by total - read_index
-    {
+        terminates by total - read_index {
         transition read_index < total {
             true ->
                 match compare_entry_order_provenance(arr[read_index], arr[write_index - 1u64]) != 0i8 {
@@ -1447,8 +1436,7 @@ public machine sort_and_dedup_sealed_site_facts(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             false -> {},
@@ -1484,8 +1472,7 @@ public machine sort_and_dedup_sealed_site_facts(
         next_pos: u64
     )
         requires heap_len <= arr.length && next_pos <= heap_len
-        terminates by next_pos
-    {
+        terminates by next_pos {
         transition next_pos > 0u64 {
             true -> {
                 sift_down(arr, next_pos - 1u64, heap_len);
@@ -1500,8 +1487,7 @@ public machine sort_and_dedup_sealed_site_facts(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -1522,8 +1508,7 @@ public machine sort_and_dedup_sealed_site_facts(
         write_index: u64
     ) -> u64
         requires write_index > 0u64 && write_index <= read_index && read_index <= total && total <= arr.length
-        terminates by total - read_index
-    {
+        terminates by total - read_index {
         transition read_index < total {
             true ->
                 match compare_sealed_site_fact(arr[read_index], arr[write_index - 1u64]) != 0i8 {
@@ -1556,8 +1541,7 @@ public machine sort_sealed_index_orders(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             false -> {},
@@ -1593,8 +1577,7 @@ public machine sort_sealed_index_orders(
         next_pos: u64
     )
         requires heap_len <= arr.length && next_pos <= heap_len
-        terminates by next_pos
-    {
+        terminates by next_pos {
         transition next_pos > 0u64 {
             true -> {
                 sift_down(arr, next_pos - 1u64, heap_len);
@@ -1609,8 +1592,7 @@ public machine sort_sealed_index_orders(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -1648,8 +1630,7 @@ public machine sort_and_dedup_subjects(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             false -> {},
@@ -1685,8 +1666,7 @@ public machine sort_and_dedup_subjects(
         next_pos: u64
     )
         requires heap_len <= arr.length && next_pos <= heap_len
-        terminates by next_pos
-    {
+        terminates by next_pos {
         transition next_pos > 0u64 {
             true -> {
                 sift_down(arr, next_pos - 1u64, heap_len);
@@ -1701,8 +1681,7 @@ public machine sort_and_dedup_subjects(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -1723,8 +1702,7 @@ public machine sort_and_dedup_subjects(
         write_index: u64
     ) -> u64
         requires write_index > 0u64 && write_index <= read_index && read_index <= total && total <= arr.length
-        terminates by total - read_index
-    {
+        terminates by total - read_index {
         transition read_index < total {
             true ->
                 match compare_subject(arr[read_index], arr[write_index - 1u64]) != 0i8 {
@@ -1762,8 +1740,7 @@ public machine sort_and_dedup_retained_proofs(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             false -> {},
@@ -1799,8 +1776,7 @@ public machine sort_and_dedup_retained_proofs(
         next_pos: u64
     )
         requires heap_len <= arr.length && next_pos <= heap_len
-        terminates by next_pos
-    {
+        terminates by next_pos {
         transition next_pos > 0u64 {
             true -> {
                 sift_down(arr, next_pos - 1u64, heap_len);
@@ -1815,8 +1791,7 @@ public machine sort_and_dedup_retained_proofs(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -1837,8 +1812,7 @@ public machine sort_and_dedup_retained_proofs(
         write_index: u64
     ) -> u64
         requires write_index > 0u64 && write_index <= read_index && read_index <= total && total <= arr.length
-        terminates by total - read_index
-    {
+        terminates by total - read_index {
         transition read_index < total {
             true ->
                 match compare_retained_proof(arr[read_index], arr[write_index - 1u64]) != 0i8 {
@@ -1871,8 +1845,7 @@ machine sort_pending_batches(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             false -> {},
@@ -1908,8 +1881,7 @@ machine sort_pending_batches(
         next_pos: u64
     )
         requires heap_len <= arr.length && next_pos <= heap_len
-        terminates by next_pos
-    {
+        terminates by next_pos {
         transition next_pos > 0u64 {
             true -> {
                 sift_down(arr, next_pos - 1u64, heap_len);
@@ -1924,8 +1896,7 @@ machine sort_pending_batches(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -1954,8 +1925,7 @@ public machine find_sorted_subject(
         span: u64
     ) -> u64
         requires low_index <= arr.length && span <= arr.length - low_index
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2052,8 +2022,7 @@ public machine merge_carrier_origin_batches(
     ) -> u64
         requires cursor <= total && total <= batches.length
         ensures result >= cursor && result <= total
-        terminates by total - cursor
-    {
+        terminates by total - cursor {
         transition cursor < total && batches[cursor].machine_id == group_machine && physical_carrier_eq(batches[cursor].carrier, group_carrier) {
             true -> find_group_end(batches, total, cursor + 1u64, group_machine, group_carrier),
             _ -> cursor
@@ -2070,8 +2039,7 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool
     )
         requires src_start <= src_pos && src_pos <= src_end && src_end <= src.length
-        terminates by src_end - src_pos
-    {
+        terminates by src_end - src_pos {
         transition src_pos < src_end && $ok_flag {
             true ->
                 match $dst_count < dst.length {
@@ -2098,8 +2066,7 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool
     )
         requires group_cursor <= group_end && group_end <= batches.length
-        terminates by group_end - group_cursor
-    {
+        terminates by group_end - group_cursor {
         transition group_cursor < group_end && $ok_flag {
             true -> {
                 let batch: PendingCarrierBatch = batches[group_cursor];
@@ -2132,8 +2099,7 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool
     )
         requires proof_start <= proof_pos && proof_pos <= proof_end && proof_end <= raw_prfs.length
-        terminates by proof_end - proof_pos
-    {
+        terminates by proof_end - proof_pos {
         transition proof_pos < proof_end && $ok_flag {
             true -> {
                 let original_proof: RetainedProofIdentity = raw_prfs[proof_pos];
@@ -2209,8 +2175,7 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool
     )
         requires group_cursor <= group_end && group_end <= batches.length
-        terminates by group_end - group_cursor
-    {
+        terminates by group_end - group_cursor {
         transition group_cursor < group_end && $ok_flag {
             true -> {
                 let batch: PendingCarrierBatch = batches[group_cursor];
@@ -2251,8 +2216,7 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool
     )
         requires src_pos <= src_len && src_len <= src.length
-        terminates by src_len - src_pos
-    {
+        terminates by src_len - src_pos {
         transition src_pos < src_len && $ok_flag {
             true ->
                 match $dst_count < dst.length {
@@ -2278,8 +2242,7 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool
     )
         requires src_pos <= src_len && src_len <= src.length
-        terminates by src_len - src_pos
-    {
+        terminates by src_len - src_pos {
         transition src_pos < src_len && $ok_flag {
             true ->
                 match $dst_count < dst.length {
@@ -2312,8 +2275,7 @@ public machine merge_carrier_origin_batches(
         subject_cnt: @mutable u64,
         proof_cnt: @mutable u64
     )
-        requires group_start < group_end && group_end <= batches.length
-    {
+        requires group_start < group_end && group_end <= batches.length {
         let group_machine: u64 = batches[group_start].machine_id;
         let group_carrier: PhysicalCarrier = batches[group_start].carrier;
         mutable merged_subj_count: u64 = 0u64;
@@ -2382,8 +2344,7 @@ public machine merge_carrier_origin_batches(
         proof_cnt: @mutable u64
     )
         requires cursor <= total && total <= batches.length
-        terminates by total - cursor
-    {
+        terminates by total - cursor {
         transition cursor < total && $ok_flag {
             true -> {
                 let next_end: u64 = find_group_end(batches, total, cursor + 1u64, batches[cursor].machine_id, batches[cursor].carrier);
@@ -2454,8 +2415,7 @@ public machine entry_range_provenance_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2486,8 +2446,7 @@ public machine entry_range_provenance_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2528,8 +2487,7 @@ public machine machine_entry_range_provenance_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2557,8 +2515,7 @@ public machine machine_entry_range_provenance_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2610,8 +2567,7 @@ public machine entry_order_provenance_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2644,8 +2600,7 @@ public machine entry_order_provenance_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2686,8 +2641,7 @@ public machine sealed_site_facts_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2715,8 +2669,7 @@ public machine sealed_site_facts_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2756,8 +2709,7 @@ public machine sealed_index_orders_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2785,8 +2737,7 @@ public machine sealed_index_orders_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2822,8 +2773,7 @@ public machine find_carrier_entry(
         span: u64
     ) -> CarrierEntryLookup
         requires low <= arr.length && span <= arr.length - low
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2873,8 +2823,7 @@ public machine machine_carrier_entries_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2902,8 +2851,7 @@ public machine machine_carrier_entries_span(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -2961,8 +2909,7 @@ public machine verify_table_canonical_identities(
         row_index: u64
     ) -> FactTransportIntegrityError
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 let row: EntryContractRangeProvenance = rows[row_index];
@@ -2989,8 +2936,7 @@ public machine verify_table_canonical_identities(
         row_index: u64
     ) -> FactTransportIntegrityError
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 let row: EntryContractOrderProvenance = rows[row_index];
@@ -3016,8 +2962,7 @@ public machine verify_table_canonical_identities(
         site_index: u64
     ) -> FactTransportIntegrityError
         requires site_index <= facts.length
-        terminates by facts.length - site_index
-    {
+        terminates by facts.length - site_index {
         transition site_index < facts.length {
             true -> {
                 let site_fact: SealedSiteFact = facts[site_index];
@@ -3047,8 +2992,7 @@ public machine verify_table_canonical_identities(
         end: u64
     ) -> FactTransportIntegrityError
         requires pos <= end && end <= all_subjects.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos < end {
             true -> {
                 let subj: |ft|::FactSubjectIdentity = all_subjects[pos];
@@ -3084,8 +3028,7 @@ public machine verify_table_canonical_identities(
         end: u64
     ) -> FactTransportIntegrityError
         requires pos <= end && end <= all_proofs.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos < end {
             true -> {
                 let proof: RetainedProofIdentity = all_proofs[pos];
@@ -3172,8 +3115,7 @@ public machine verify_table_canonical_identities(
         entry_index: u64
     ) -> FactTransportIntegrityError
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index < entries.length {
             true -> {
                 let err: FactTransportIntegrityError = check_one_carrier(entries[entry_index], all_subjects, all_proofs);
@@ -3240,8 +3182,7 @@ public machine verify_proved_ranges_transport_integrity(
         machine_index: u64
     ) -> FactTransportIntegrityError
         requires limit <= |vr|::VR_MAX_MACHINES && machine_index >= 1u64 && machine_index <= limit
-        terminates by limit - machine_index
-    {
+        terminates by limit - machine_index {
         transition machine_index < limit {
             true ->
                 match ranges.rows[machine_index - 1u64].machine_id == ranges.rows[machine_index].machine_id {
@@ -3279,8 +3220,7 @@ public machine verify_proved_ranges_transport_integrity(
         param_index: u64
     ) -> FactTransportIntegrityError
         requires param_limit <= |vr|::VR_MAX_PARAMS && param_index <= param_limit
-        terminates by param_limit - param_index
-    {
+        terminates by param_limit - param_index {
         transition param_index < param_limit {
             true -> {
                 let entry: |vr|::ParamRangeEntry = m_ranges.params[param_index];
@@ -3339,8 +3279,7 @@ public machine verify_proved_ranges_transport_integrity(
         machine_index: u64
     ) -> FactTransportIntegrityError
         requires limit <= |vr|::VR_MAX_MACHINES && machine_index <= limit
-        terminates by limit - machine_index
-    {
+        terminates by limit - machine_index {
         transition machine_index < limit {
             true -> {
                 let row: |vr|::MachineRangesRow = ranges.rows[machine_index];
@@ -3384,8 +3323,7 @@ public machine verify_proved_ranges_transport_integrity(
         order_index: u64
     ) -> FactTransportIntegrityError
         requires order_index <= orders.length
-        terminates by orders.length - order_index
-    {
+        terminates by orders.length - order_index {
         transition order_index < orders.length {
             true -> {
                 let order: |vr|::SealedIndexOrder = orders[order_index];
@@ -3604,8 +3542,7 @@ public machine sorted_subjects_is_subset(
     ) -> u64
         requires avail_index <= avail.length
         ensures result <= avail.length
-        terminates by avail.length - avail_index
-    {
+        terminates by avail.length - avail_index {
         transition avail_index < avail.length && compare_subject(avail[avail_index], target) < 0i8 {
             true -> advance_available(avail, target, avail_index + 1u64),
             _ -> avail_index
@@ -3619,8 +3556,7 @@ public machine sorted_subjects_is_subset(
         avail_index: u64
     ) -> bool
         requires req_index <= req.length && avail_index <= avail.length
-        terminates by req.length - req_index
-    {
+        terminates by req.length - req_index {
         transition req_index < req.length {
             true -> {
                 let next_avail: u64 = advance_available(avail, req[req_index], avail_index);
@@ -3722,8 +3658,7 @@ machine find_downstream_carrier_proof(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -3751,8 +3686,7 @@ machine find_downstream_carrier_proof(
         pos: u64
     ) -> DownstreamProofMatch
         requires pos <= down_proofs.length
-        terminates by down_proofs.length - pos
-    {
+        terminates by down_proofs.length - pos {
         transition pos < down_proofs.length && compare_exact_prefix(down_proofs[pos], up_proof) == 0i8 {
             true ->
                 match carrier_proof_matches_exact(up_subjs, up_proof, down_subjs, down_proofs[pos]) {
@@ -3771,8 +3705,7 @@ machine find_downstream_carrier_proof(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -3798,8 +3731,7 @@ machine find_downstream_carrier_proof(
         pos: u64
     ) -> DownstreamProofMatch
         requires pos <= down_proofs.length
-        terminates by down_proofs.length - pos
-    {
+        terminates by down_proofs.length - pos {
         transition pos < down_proofs.length && down_proofs[pos].obligation_id == up_proof.obligation_id {
             true ->
                 match compare_optional_operation(down_proofs[pos].has_operation, down_proofs[pos].operation_id, up_proof.has_operation, up_proof.operation_id) == 0i8 {
@@ -3887,8 +3819,7 @@ machine ledger_push_multi_subject(
         dst_cnt: @mutable u64
     )
         requires pos <= src.length
-        terminates by src.length - pos
-    {
+        terminates by src.length - pos {
         transition pos < src.length && $dst_cnt < dst.length {
             true -> {
                 dst[$dst_cnt] = src[pos];
@@ -3963,8 +3894,7 @@ machine lookup_parameter_order(
         pos: u64
     ) -> |vr|::ValueOrder
         requires pos <= arr.length
-        terminates by arr.length - pos
-    {
+        terminates by arr.length - pos {
         transition pos < arr.length {
             true -> {
                 let item: |vr|::ParameterOrder = arr[pos];
@@ -4020,8 +3950,7 @@ machine find_downstream_sealed_index_order(
         span: u64
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -4055,8 +3984,7 @@ machine find_downstream_sealed_index_order(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -4119,8 +4047,7 @@ machine find_downstream_entry_range(
         span: u64
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -4170,8 +4097,7 @@ machine find_downstream_entry_range(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -4199,8 +4125,7 @@ machine find_downstream_entry_range(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -4263,8 +4188,7 @@ machine find_downstream_entry_order(
         span: u64
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -4314,8 +4238,7 @@ machine find_downstream_entry_order(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -4343,8 +4266,7 @@ machine find_downstream_entry_order(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -4397,8 +4319,7 @@ machine find_downstream_sealed_site_fact(
         span: u64
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -4431,8 +4352,7 @@ machine find_downstream_sealed_site_fact(
     ) -> u64
         requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -4748,8 +4668,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool
     )
         requires p_limit <= |vr|::VR_MAX_PARAMS && p_idx <= p_limit
-        terminates by p_limit - p_idx
-    {
+        terminates by p_limit - p_idx {
         transition p_idx < p_limit {
             true -> {
                 account_one_param(enc, machine_id, m_ranges.params[p_idx], down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
@@ -4847,8 +4766,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool
     )
         requires m_limit <= |vr|::VR_MAX_MACHINES && m_idx <= m_limit
-        terminates by m_limit - m_idx
-    {
+        terminates by m_limit - m_idx {
         transition m_idx < m_limit {
             true -> {
                 let row: |vr|::MachineRangesRow = up_ranges.rows[m_idx];
@@ -4966,8 +4884,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool
     )
         requires order_index <= up_orders.length
-        terminates by up_orders.length - order_index
-    {
+        terminates by up_orders.length - order_index {
         transition order_index < up_orders.length {
             true -> {
                 account_one_param_order(enc, up_orders[order_index], down_orders, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
@@ -5054,8 +4971,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool
     )
         requires order_index <= up_orders.length
-        terminates by up_orders.length - order_index
-    {
+        terminates by up_orders.length - order_index {
         transition order_index < up_orders.length {
             true -> {
                 account_one_sealed_index_order(up_orders[order_index], down_orders, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
@@ -5158,8 +5074,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool
     )
         requires row_index <= up_rows.length
-        terminates by up_rows.length - row_index
-    {
+        terminates by up_rows.length - row_index {
         transition row_index < up_rows.length {
             true -> {
                 account_one_entry_range(enc, up_rows[row_index], down_rows, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
@@ -5276,8 +5191,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool
     )
         requires row_index <= up_rows.length
-        terminates by up_rows.length - row_index
-    {
+        terminates by up_rows.length - row_index {
         transition row_index < up_rows.length {
             true -> {
                 account_one_entry_order(enc, up_rows[row_index], down_rows, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
@@ -5368,8 +5282,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool
     )
         requires site_index <= up_facts.length
-        terminates by up_facts.length - site_index
-    {
+        terminates by up_facts.length - site_index {
         transition site_index < up_facts.length {
             true -> {
                 account_one_sealed_site(enc, up_facts[site_index], down_facts, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
@@ -5396,8 +5309,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool
     )
         requires subj_index <= up_subjects.length
-        terminates by up_subjects.length - subj_index
-    {
+        terminates by up_subjects.length - subj_index {
         transition subj_index < up_subjects.length {
             true -> {
                 let subj: |ft|::FactSubjectIdentity = up_subjects[subj_index];
@@ -5685,8 +5597,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool
     )
         requires proof_index <= up_proofs.length
-        terminates by up_proofs.length - proof_index
-    {
+        terminates by up_proofs.length - proof_index {
         transition proof_index < up_proofs.length {
             true -> {
                 account_one_carrier_proof(
@@ -5881,8 +5792,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool
     )
         requires entry_index <= up_entries.length
-        terminates by up_entries.length - entry_index
-    {
+        terminates by up_entries.length - entry_index {
         transition entry_index < up_entries.length {
             true -> {
                 account_one_carrier_entry(

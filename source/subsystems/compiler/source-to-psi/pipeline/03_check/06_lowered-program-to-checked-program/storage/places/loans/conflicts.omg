@@ -186,8 +186,7 @@ machine occ_is_sorted_loop(
 ) -> bool
     requires count <= rows.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false ->
@@ -204,8 +203,7 @@ machine occ_sift_down(
     heap_len: u64
 )
     requires heap_len <= rows.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     transition root < remaining_after_root {
         true -> {
@@ -245,8 +243,7 @@ machine occ_heapify_loop(
     count: u64
 )
     requires count <= rows.length && idx <= count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -262,8 +259,7 @@ machine occ_extract_loop(
     end: u64
 )
     requires end <= rows.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -283,8 +279,7 @@ machine sort_occ_step(
     _idx: u64
 ) -> u64
     requires count <= rows.length
-    requires _idx <= count
-{
+    requires _idx <= count {
     match count > 1u64 && !occ_is_sorted_loop(rows, count, 1u64) {
         true -> {
             occ_heapify_loop(rows, count / 2u64, count);
@@ -302,8 +297,7 @@ machine init_next_cursors(
 ) -> u64
     requires count <= next.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             next[idx] = idx;
@@ -320,8 +314,7 @@ machine occ_rows_sorted(
 ) -> bool
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         false -> true,
         true ->
@@ -342,8 +335,7 @@ public machine build_loan_occurrences(
     count: u64
 ) -> u64
     requires count <= rows.length
-    requires count <= next.length
-{
+    requires count <= next.length {
     let _s: u64 = match count > 1u64 && !occ_rows_sorted(rows, count, 0u64) {
         true -> sort_occ_step(rows, count, 1u64),
         false -> count
@@ -365,8 +357,7 @@ machine lower_bound_occ(
     requires max_bound <= rows.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -396,8 +387,7 @@ public machine take_loan_occurrence(
     access: u64
 ) -> LoanTakeResult
     requires count <= rows.length
-    requires count <= next.length
-{
+    requires count <= next.length {
     let probe: LoanOccurrenceRow = LoanOccurrenceRow {
         point_block: point_block,
         point_pos: point_pos,
@@ -458,8 +448,7 @@ machine advance_occ_group_end(
     requires count <= rows.length
     requires idx <= count
     ensures idx <= result && result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             let cur: LoanOccurrenceRow = rows[idx];
@@ -482,8 +471,7 @@ machine first_unclaimed_step(
     requires count <= rows.length
     requires count <= next.length
     requires group_start <= count
-    terminates by count - group_start
-{
+    terminates by count - group_start {
     match group_start < count {
         false -> best,
         true -> {
@@ -515,8 +503,7 @@ public machine first_unclaimed_loan_occurrence(
     count: u64
 ) -> u64
     requires count <= rows.length
-    requires count <= next.length
-{
+    requires count <= next.length {
     first_unclaimed_step(rows, next, count, 0u64, ABSENT_U64)
 }
 
@@ -551,8 +538,7 @@ machine paths_overlap_step(
     requires right_len <= segments.length - right_start
     requires offset <= left_len
     requires offset <= right_len
-    terminates by left_len - offset
-{
+    terminates by left_len - offset {
     match offset < left_len && offset < right_len {
         false -> true,
         true -> {

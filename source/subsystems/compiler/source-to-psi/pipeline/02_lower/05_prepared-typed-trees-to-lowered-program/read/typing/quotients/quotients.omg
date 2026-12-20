@@ -100,8 +100,7 @@ machine find_quotient_loop(
     pos: u64
 ) -> u64
     requires pos <= table.length
-    terminates by table.length - pos
-{
+    terminates by table.length - pos {
     match pos >= table.length {
         true -> NOT_FOUND,
         false ->
@@ -135,8 +134,7 @@ machine all_children_ok_loop(
     requires pos <= len
     requires start <= ok_flags.length
     requires len <= ok_flags.length - start
-    terminates by len - pos
-{
+    terminates by len - pos {
     match pos >= len {
         true -> true,
         false ->
@@ -156,8 +154,7 @@ machine check_carrier_arena_loop(
 ) -> u64
     requires pos <= nodes.length
     requires nodes.length <= out_ok.length
-    terminates by nodes.length - pos
-{
+    terminates by nodes.length - pos {
     match pos >= nodes.length {
         true ->
             match nodes.length > 0u64 {
@@ -226,8 +223,7 @@ machine count_true_loop(
     requires pos <= flags.length
     requires acc <= pos
     ensures result <= flags.length
-    terminates by flags.length - pos
-{
+    terminates by flags.length - pos {
     match pos >= flags.length {
         true -> acc,
         false -> {

@@ -8,16 +8,14 @@ public trait FixedActivationsTests {
 public data FixedActivationsTestFn = machine() crashes? Trap;
 
 public machine run_fixed_activations_test<const Test: FixedActivationsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_x86_and_aarch64_call_branch_and_retarget()
     satisfies FixedActivationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Forward (+1) and backward (-12) x86_64 calls.
     mutable x86: [u8; 13] = [
         0x90u8,
@@ -104,8 +101,7 @@ public machine test_x86_and_aarch64_call_branch_and_retarget()
 
 public machine test_rejects_corrupted_fields_and_validates_layouts()
     satisfies FixedActivationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable prepop: [u8; 5] = [0xe8u8, 1u8, 0u8, 0u8, 0u8];
     assert_true(!|fa|::resolve_call(|fa|::ARCH_X86_64, @mutable prepop[..], 1u64, 0u64));
     assert_true(prepop[1u64] == 1u8);
@@ -131,8 +127,7 @@ public machine test_rejects_corrupted_fields_and_validates_layouts()
 
 public machine test_fixed_call_soa_sorted_and_unsorted_unique_lookup()
     satisfies FixedActivationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted `(machine, text_offset)` columns with a duplicate at `(2, 16)`.
     let sm: [u64; 6] = [1u64, 1u64, 2u64, 2u64, 2u64, 5u64];
     let so: [u64; 6] = [4u64, 20u64, 16u64, 16u64, 32u64, 8u64];

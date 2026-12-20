@@ -8,8 +8,7 @@ public trait WorkspacePathAndAcceptanceTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -101,8 +100,7 @@ machine empty_pkg(
 
 public machine test_normalize_member_path_sibling_and_escape_rules()
     satisfies WorkspacePathAndAcceptanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // requester = "pkgs/a" (6 bytes), location = "../b" (4 bytes) -> ["pkgs", "b"]
     mutable req: [u8; 64] = zero64();
     req[0u64] = 112u8;
@@ -198,8 +196,7 @@ public machine test_normalize_member_path_sibling_and_escape_rules()
 
 public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
     satisfies WorkspacePathAndAcceptanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable cur: [|wpa|::PackageEntry; 4] = [empty_pkg(), empty_pkg(), empty_pkg(), empty_pkg()];
     mutable acc: [|wpa|::PackageEntry; 4] = [empty_pkg(), empty_pkg(), empty_pkg(), empty_pkg()];
 
@@ -258,8 +255,7 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
 
 public machine test_case_insensitive_blake3_pin_decode_zero_alloc()
     satisfies WorkspacePathAndAcceptanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable hex: [u8; 64] = [
         48u8,
         49u8,
@@ -348,8 +344,7 @@ machine fill_deep_requester_loop(
     seg_count: u64
 )
     requires seg_count <= 12u64 && seg_idx <= seg_count && buf.length >= 84u64
-    terminates by seg_count - seg_idx
-{
+    terminates by seg_count - seg_idx {
     transition (seg_idx >= seg_count) {
         true -> {},
         false -> {
@@ -373,8 +368,7 @@ machine fill_deep_requester_loop(
 
 public machine test_normalize_member_path_into_beyond_8_segments_and_64_bytes()
     satisfies WorkspacePathAndAcceptanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 12 segments * 6 bytes + 11 slashes = 83 bytes (> 64 bytes and > 8 segments)
     mutable req_buf: [u8; 96] = [
         0u8,
@@ -519,8 +513,7 @@ machine fill_sorted_packages_loop(
     idx: u64
 )
     requires count <= 1000u64 && count <= pkgs.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -544,8 +537,7 @@ machine copy_reversed_packages_loop(
     idx: u64
 )
     requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -605,8 +597,7 @@ machine zero_pkg_40(
 
 public machine test_require_current_acceptance_in_slice_40_packages()
     satisfies WorkspacePathAndAcceptanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable cur: [|wpa|::PackageEntry; 40] = zero_pkg_40();
     mutable acc: [|wpa|::PackageEntry; 40] = zero_pkg_40();
     fill_sorted_packages_loop(@mutable cur[..], 40u64, 0u64);
@@ -649,8 +640,7 @@ public machine test_require_current_acceptance_in_slice_40_packages()
 
 public machine test_decode_hex_digest_ignore_case_slice()
     satisfies WorkspacePathAndAcceptanceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable padded: [u8; 80] = [
         48u8,
         48u8,

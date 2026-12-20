@@ -47,8 +47,7 @@ machine zero_range(
     end: u64
 )
     requires start <= end && end <= dst.length
-    reaches none
-{
+    reaches none {
     loop (dst, start, end)
 
     machine loop(
@@ -58,8 +57,7 @@ machine zero_range(
     )
         requires i <= end && end <= dst.length
         reaches none
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             true -> {
                 dst[i] = 0u8;
@@ -76,8 +74,7 @@ machine copy_at(
     pos: u64
 )
     requires src.length <= dst.length && pos <= dst.length - src.length
-    reaches none
-{
+    reaches none {
     loop (src, dst, pos, 0u64)
 
     machine loop(
@@ -88,8 +85,7 @@ machine copy_at(
     )
         requires i <= src.length && dst_pos <= dst.length
         reaches none
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length && dst_pos < dst.length {
             true -> {
                 dst[dst_pos] = src[i];
@@ -105,8 +101,7 @@ machine fail_emit(
     output_too_small: bool
 ) -> PeEmitResult
     ensures result.bytes_written == 0u64
-    reaches none
-{
+    reaches none {
     PeEmitResult {
         ok: false,
         output_too_small: output_too_small,
@@ -128,8 +123,7 @@ public machine emit_pe_container(
     reloc_bytes: @[u8],
     out: @mutable [u8]
 ) -> PeEmitResult
-    ensures result.bytes_written <= out.length
-{
+    ensures result.bytes_written <= out.length {
     let plan: |sec|::PeSectionsPlan = |sec|::plan_pe_sections(text_bytes.length, rdata_bytes.length, data_bytes.length, reloc_bytes.length, spec.bss_size);
     match !plan.ok {
         true -> fail_emit(plan, false),
@@ -322,8 +316,7 @@ public machine apply_data_export_patches(
     data_rva: u32,
     patches: @[|sc|::DataExportPatch]
 ) -> bool
-    reaches none
-{
+    reaches none {
     patch_loop(rdata, export_directory_rdata_offset, data_rva, patches, 0u64)
 
     machine patch_loop(
@@ -335,8 +328,7 @@ public machine apply_data_export_patches(
     ) -> bool
         requires index <= patches.length
         reaches none
-        terminates by patches.length - index
-    {
+        terminates by patches.length - index {
         transition index < patches.length {
             false -> true,
             true -> {
@@ -369,8 +361,7 @@ public machine apply_data_export_patches(
         value: u32
     )
         requires buf.length >= 4u64 && off <= buf.length - 4u64
-        reaches none
-    {
+        reaches none {
         let encoded: [u8; 4] = |cb|::u32_to_le_bytes(value);
         buf[off] = encoded[0];
         buf[off + 1u64] = encoded[1];
@@ -406,8 +397,7 @@ public data PeEmitWithImportsResult [copy] {
 
 machine empty_pe_sections_plan(
 ) -> |sec|::PeSectionsPlan
-    reaches none
-{
+    reaches none {
     |sec|::PeSectionsPlan {
         ok: false,
         section_count: 0u64,
@@ -441,8 +431,7 @@ machine fail_emit_with_imports(
     plan: |sec|::PeSectionsPlan
 ) -> PeEmitWithImportsResult
     ensures result.bytes_written == 0u64
-    reaches none
-{
+    reaches none {
     PeEmitWithImportsResult {
         ok: false,
         status: status,
@@ -485,8 +474,7 @@ public machine emit_pe_executable_with_imports(
     out: @mutable [u8]
 ) -> PeEmitWithImportsResult
     requires text_length <= text_bytes.length
-    ensures result.bytes_written <= out.length
-{
+    ensures result.bytes_written <= out.length {
     let empty_plan: |sec|::PeSectionsPlan = empty_pe_sections_plan();
     let empty_section: [u8; 0] = [];
     match imports.length == 0u64 {

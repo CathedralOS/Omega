@@ -13,8 +13,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_stage_source_demand_files_and_authored_completions()
     satisfies CompilerDriverStageSourceAndNativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roots: [u64; 1] = [10u64];
     let selected: [|stage_mod|::SelectedSourceFileDescriptor; 4] = [
         |stage_mod|::SelectedSourceFileDescriptor {
@@ -113,8 +111,7 @@ public machine test_stage_source_demand_files_and_authored_completions()
 
 public machine test_native_bindings_attachment_and_missing_evaluation_refusal()
     satisfies CompilerDriverStageSourceAndNativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable supplies: |native_mod|::NativeBuildSupplyTable;
     supplies.status = |native_mod|::NATIVE_ATTACH_OK;
     supplies.count = 0u64;
@@ -140,8 +137,7 @@ public machine test_native_bindings_attachment_and_missing_evaluation_refusal()
 
 public machine test_stage_source_demand_preserves_the_selection_page()
     satisfies CompilerDriverStageSourceAndNativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: [|stage_mod|::SelectedSourceFileDescriptor; 0] = [];
     mutable ids: [u64; |stage_mod|::MAX_DEMAND_FILES + 1];
     let capacity: u64 = |stage_mod|::MAX_DEMAND_FILES;
@@ -163,8 +159,7 @@ public machine test_stage_source_demand_preserves_the_selection_page()
         index: u64
     )
         requires index <= ids.length
-        terminates by ids.length - index
-    {
+        terminates by ids.length - index {
         transition index == ids.length {
             true -> {},
             false -> {
@@ -177,8 +172,7 @@ public machine test_stage_source_demand_preserves_the_selection_page()
 
 public machine test_wired_all_stage_source_and_native_bindings_entrypoints()
     satisfies CompilerDriverStageSourceAndNativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // native_bindings.omg through facade
     let sel_ids: [u64; 1] = [42u64];
     mutable supply_tbl: |native_mod|::NativeBuildSupplyTable;
@@ -201,8 +195,7 @@ public machine test_wired_all_stage_source_and_native_bindings_entrypoints()
 
 public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
     satisfies CompilerDriverStageSourceAndNativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. collect_product_subject_files_into and collect_product_extra_files_into with 80 unique IDs (> 64).
     let empty_files: [|stage_mod|::SelectedSourceFileDescriptor; 0] = [];
     mutable ids_80: [u64; 80];
@@ -291,8 +284,7 @@ public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
         requires idx <= dst.length
         requires dst.length <= 80u64
         requires base_val <= 1000u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {
@@ -311,8 +303,7 @@ public machine test_stage_source_and_native_bindings_into_exceed_legacy_caps()
         requires entries.length == 16u64
         requires idx <= 16u64
         requires count <= entries.length
-        terminates by 16u64 - idx
-    {
+        terminates by 16u64 - idx {
         match idx == 16u64 {
             true -> count,
             false -> {

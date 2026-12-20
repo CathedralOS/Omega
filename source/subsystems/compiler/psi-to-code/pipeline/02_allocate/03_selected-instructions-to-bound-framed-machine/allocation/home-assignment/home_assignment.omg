@@ -249,8 +249,7 @@ public machine ha_collect_x86_64_two_address_preferences_csr(
     conflict_neighbors: @[u32],
     edges_out: @mutable [|pl|::TwoAddressPreferenceEdge]
 ) -> u64
-    ensures result <= edges_out.length
-{
+    ensures result <= edges_out.length {
     |pl|::collect_x86_64_two_address_preferences_csr(insts, conflict_offsets, conflict_neighbors, edges_out)
 }
 
@@ -269,8 +268,7 @@ public machine ha_build_prepared_affinities_weighted(
     offsets: @mutable [u32],
     entries: @mutable [|pa|::DomainAffinity]
 ) -> u64
-    requires offsets.length > domain_count
-{
+    requires offsets.length > domain_count {
     |pa|::build_prepared_affinities_weighted(domain_count, domain_of, affinities, block_depths, offsets, entries)
 }
 
@@ -289,8 +287,7 @@ public machine ha_propagate_entry_arg_views_csr(
     requires domain_count < affinity_offsets.length
     requires domain_count <= candidates_masks.length
     requires domain_count <= entry_masks_out.length
-    requires domain_count <= pending_scratch.length
-{
+    requires domain_count <= pending_scratch.length {
     |pa|::propagate_entry_arg_views_csr(
         domain_count,
         affinity_offsets,
@@ -361,8 +358,7 @@ public machine ha_same_home_leader(
     vreg: u32
 ) -> u32
     requires reg_count <=
-    registers.length
-{
+    registers.length {
     |sh|::same_home_leader(registers, reg_count, root_by_id, vreg)
 }
 
@@ -372,8 +368,7 @@ public machine ha_same_home_has_multiple_members(
     member_offsets: @[u32],
     vreg: u32
 ) -> bool
-    requires member_offsets.length > reg_count
-{
+    requires member_offsets.length > reg_count {
     |sh|::same_home_has_multiple_members(reg_count, root_by_id, member_offsets, vreg)
 }
 
@@ -579,8 +574,7 @@ public machine ha_build_two_address_csr(
     offsets: @mutable [u32],
     entries: @mutable [|pt|::TwoAddressHint]
 ) -> u64
-    requires offsets.length > domain_count
-{
+    requires offsets.length > domain_count {
     |pt|::build_two_address_csr(domain_count, raw_edges, offsets, entries)
 }
 
@@ -591,8 +585,7 @@ public machine ha_build_domain_conflict_csr(
     row_ends: @mutable [u32],
     entries: @mutable [u32]
 )
-    requires offsets.length > domain_count && row_ends.length >= domain_count
-{
+    requires offsets.length > domain_count && row_ends.length >= domain_count {
     |pc|::build_domain_conflict_csr(domain_count, edges, offsets, row_ends, entries);
 }
 
@@ -610,7 +603,6 @@ public machine ha_propagate_singleton_domains_csr_worklist(
     requires row_ends.length >= domain_count
     requires domain_masks.length >= domain_count
     requires queue.length >= domain_count
-    requires processed.length >= domain_count
-{
+    requires processed.length >= domain_count {
     |pc|::propagate_singleton_domains_csr_worklist(domain_count, offsets, row_ends, neighbors, conflict_masks_flat, domain_masks, queue, processed)
 }

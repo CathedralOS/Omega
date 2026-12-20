@@ -16,8 +16,7 @@ machine assert_condition(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -155,8 +154,7 @@ machine make_disjunction_fact(
 
 public machine test_exact_128bit_integer_and_interval_arithmetic()
     satisfies BoundsAndImagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact roundtrips across i64::MIN, i64::MAX, and u64::MAX.
     let i64_min_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_i64(|linear_prover|::I64_MIN_VALUE);
     let i64_min_back: |linear_prover|::OptionalI64 = |bounds_prover|::exact_to_i64(i64_min_exact);
@@ -232,8 +230,7 @@ public machine test_exact_128bit_integer_and_interval_arithmetic()
 
 public machine test_carrier_endpoints_direction_and_strict_stepping()
     satisfies BoundsAndImagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let signed_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(8u64);
     let unsigned_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(8u64);
     let signed_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(64u64);
@@ -292,8 +289,7 @@ public machine test_carrier_endpoints_direction_and_strict_stepping()
 
 public machine test_interval_images_exact_wrap_sat_div_rem_shift_bitwise_casts()
     satisfies BoundsAndImagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsigned_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(8u64);
     let signed_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(8u64);
     let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
@@ -474,8 +470,7 @@ public machine test_interval_images_exact_wrap_sat_div_rem_shift_bitwise_casts()
 
 public machine test_carrier_range_safety_proofs()
     satisfies BoundsAndImagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let signed_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(8u64);
     let unsigned_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(8u64);
 
@@ -562,8 +557,7 @@ public machine test_carrier_range_safety_proofs()
 
 public machine test_offset_isolation_projection_and_progress()
     satisfies BoundsAndImagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
     let math_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_mathematical();
 
@@ -632,8 +626,7 @@ public machine test_offset_isolation_projection_and_progress()
 
 public machine test_bound_solver_definitions_disjunctions_offsets_and_cycles()
     satisfies BoundsAndImagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsigned_8: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(8u64);
     let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
 
@@ -748,8 +741,7 @@ public machine test_bound_solver_definitions_disjunctions_offsets_and_cycles()
 
 public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
     satisfies BoundsAndImagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
     let signed_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_signed(64u64);
     let math_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_mathematical();
@@ -887,8 +879,7 @@ public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
 
 public machine test_positive_strict_difference_lower_bound()
     satisfies BoundsAndImagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
 
     // Values: 0: lo (u64 in [0, 10]), 1: hi (u64 in [0, 10]), 2: strict_diff = hi - lo, 3: weak_diff = hi - lo.
@@ -935,8 +926,7 @@ public machine test_positive_strict_difference_lower_bound()
 
 public machine test_unbounded_bounds_and_images_slices()
     satisfies BoundsAndImagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_deep_traversal_closed_offset_and_math_isolate();
     test_unbounded_settle_and_prove_slices();
 
@@ -946,8 +936,7 @@ public machine test_unbounded_bounds_and_images_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -963,8 +952,7 @@ public machine test_unbounded_bounds_and_images_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -980,8 +968,7 @@ public machine test_unbounded_bounds_and_images_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -997,8 +984,7 @@ public machine test_unbounded_bounds_and_images_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -1017,8 +1003,7 @@ public machine test_unbounded_bounds_and_images_slices()
         end_excl: u64
     )
         requires start >= 1u64 && start <= end_excl && end_excl <= nodes.length
-        terminates by end_excl - start
-    {
+        terminates by end_excl - start {
         transition start < end_excl {
             true -> {
                 nodes[start] = make_binary_term(kind, carrier, left_leaf, start - 1u64);
@@ -1029,8 +1014,7 @@ public machine test_unbounded_bounds_and_images_slices()
     }
 
     machine test_deep_traversal_closed_offset_and_math_isolate()
-        crashes? Trap
-    {
+        crashes? Trap {
         let u64_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
         let math_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_mathematical();
         // Arena with 160 active nodes (> 128 legacy ceiling) plus scratch space for math-offset rebuilds.
@@ -1118,8 +1102,7 @@ public machine test_unbounded_bounds_and_images_slices()
     }
 
     machine test_unbounded_settle_and_prove_slices()
-        crashes? Trap
-    {
+        crashes? Trap {
         let u64_carrier: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
         // Part A: 70 value slots (> 64 legacy MAX_VALUE_SLOTS) and 144 nodes (> 128 legacy MAX_TERM_NODES).
         mutable carriers: [|bounds_prover|::IntegerCarrierSpec; 70];
@@ -1360,8 +1343,7 @@ public machine test_unbounded_bounds_and_images_slices()
             idx: u64
         )
             requires idx <= carriers.length
-            terminates by carriers.length - idx
-        {
+            terminates by carriers.length - idx {
             transition idx < carriers.length {
                 true -> {
                     carriers[idx] = c;
@@ -1377,8 +1359,7 @@ public machine test_unbounded_bounds_and_images_slices()
             idx: u64
         )
             requires nodes.length >= 70u64 && idx <= 70u64
-            terminates by 70u64 - idx
-        {
+            terminates by 70u64 - idx {
             transition idx < 70u64 {
                 true -> {
                     nodes[idx] = make_value_term(idx, c);
@@ -1395,8 +1376,7 @@ public machine test_unbounded_bounds_and_images_slices()
             end_excl: u64
         )
             requires idx <= end_excl && end_excl <= nodes.length
-            terminates by end_excl - idx
-        {
+            terminates by end_excl - idx {
             transition idx < end_excl {
                 true -> {
                     nodes[idx] = make_literal_term(|bounds_prover|::exact_from_u64(idx), c);

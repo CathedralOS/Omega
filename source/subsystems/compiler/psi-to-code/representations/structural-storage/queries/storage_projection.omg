@@ -150,8 +150,7 @@ machine resolve_path_loop(
     i: u64
 ) -> |sch|::OptTypeId
     requires cur_idx < decls.length && i <= path.length
-    terminates by path.length - i
-{
+    terminates by path.length - i {
     match i < path.length {
         false ->
             match has_payload {

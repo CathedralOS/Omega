@@ -130,8 +130,7 @@ public machine function_index(
         remaining_span: u64
     ) -> OptIndex
         requires low_index <= functions.length && remaining_span <= functions.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -191,8 +190,7 @@ public machine boundary_machine_index(
         i: u64
     ) -> OptIndex
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 transition rows[i].boundary_id == boundary_id {
@@ -235,8 +233,7 @@ public machine block_index(
         requires low_index <=
         blocks.length && remaining_span <=
         blocks.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -296,8 +293,7 @@ public machine structural_place_index(
         i: u64
     ) -> OptIndex
         requires i <= places.length
-        terminates by places.length - i
-    {
+        terminates by places.length - i {
         transition i < places.length {
             true -> {
                 transition places[i].place_id == place_id {
@@ -323,8 +319,7 @@ public machine find_edge(
         i: u64
     ) -> OptIndex
         requires i <= edges.length
-        terminates by edges.length - i
-    {
+        terminates by edges.length - i {
         transition i < edges.length {
             true -> {
                 transition edges[i].psi_edge == psi_edge {
@@ -349,8 +344,7 @@ public machine find_binding(
         i: u64
     ) -> OptIndex
         requires i <= bindings.length
-        terminates by bindings.length - i
-    {
+        terminates by bindings.length - i {
         transition i < bindings.length {
             true -> {
                 transition bindings[i].parameter_id == parameter_id {
@@ -389,8 +383,7 @@ public machine find_root_producer(
         i: u64
     ) -> RootProducer
         requires i <= nodes.length
-        terminates by nodes.length - i
-    {
+        terminates by nodes.length - i {
         transition i < nodes.length {
             true -> {
                 let n: ProducerNodeRow = nodes[i];
@@ -466,8 +459,7 @@ public machine declared_structural_type(
         i: u64
     ) -> OptU64
         requires i <= params.length
-        terminates by params.length - i
-    {
+        terminates by params.length - i {
         transition i < params.length {
             true -> {
                 transition params[i].place_id == place_id {

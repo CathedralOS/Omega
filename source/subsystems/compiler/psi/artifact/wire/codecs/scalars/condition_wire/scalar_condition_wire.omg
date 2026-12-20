@@ -186,8 +186,7 @@ machine write_words_loop(
     idx: u64
 ) -> DecodeCursor
     requires idx <= words.length
-    terminates by words.length - idx
-{
+    terminates by words.length - idx {
     match idx >= words.length {
         true -> DecodeCursor { code: OK, offset: offset },
         false -> {
@@ -235,8 +234,7 @@ machine read_words_loop(
     rem: u64,
     last_word: u64
 ) -> DecodeU64
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> DecodeU64 { code: OK, value: last_word, offset: offset },
         false -> {
@@ -666,8 +664,7 @@ machine decode_steps_loop(
     offset: u64,
     rem: u64
 ) -> DecodeCursor
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> DecodeCursor { code: OK, offset: offset },
         false -> {

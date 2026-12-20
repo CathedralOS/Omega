@@ -33,8 +33,7 @@ machine fnv1a_slice_step(
 ) -> u64
     requires byte_index <= end
     requires end <= bytes.length
-    terminates by end - byte_index
-{
+    terminates by end - byte_index {
     transition byte_index == end {
         true -> hash,
         false -> fnv1a_slice_step(fnv1a_byte(hash, bytes[byte_index]), bytes, byte_index + 1u64, end)
@@ -48,8 +47,7 @@ public machine fnv1a_length_prefixed(
     length: u64
 ) -> u64
     requires start <= bytes.length
-    requires length <= bytes.length - start
-{
+    requires length <= bytes.length - start {
     let h1: u64 = fnv1a_u64_le(hash, length);
     fnv1a_slice_step(h1, bytes, start, start + length)
 }
@@ -113,8 +111,7 @@ machine hash_family_tuple_step(
 ) -> u64
     requires tuple_index <= end
     requires end <= tuple_ids.length
-    terminates by end - tuple_index
-{
+    terminates by end - tuple_index {
     transition tuple_index == end {
         true -> hash,
         false -> {
@@ -135,8 +132,7 @@ machine hash_rows_step(
 ) -> u64
     requires row_index <= end
     requires end <= rows.length
-    terminates by end - row_index
-{
+    terminates by end - row_index {
     transition row_index == end {
         true -> hash,
         false -> {

@@ -56,8 +56,7 @@ machine read_expr_node(
     idx: u64
 ) -> ExprNodeRow
     requires node_count <= nodes.length
-    requires idx < node_count
-{
+    requires idx < node_count {
     nodes[idx]
 }
 
@@ -68,8 +67,7 @@ machine zero_anon_visited(
 )
     requires word_count <= visited.length
     requires idx <= word_count
-    terminates by word_count - idx
-{
+    terminates by word_count - idx {
     match idx < word_count {
         false -> {},
         true -> {
@@ -93,8 +91,7 @@ machine wholly_anonymous_loop(
     requires stack.length <= MAX_ANON_WORK_STACK
     requires sp <= stack.length
     requires rem_unvisited <= node_count
-    terminates by 2u64 * rem_unvisited + sp
-{
+    terminates by 2u64 * rem_unvisited + sp {
     match sp == 0u64 {
         true -> AnonWalkOut { is_anonymous: true, stack_pushes: pushes },
         false -> {
@@ -155,8 +152,7 @@ public machine wholly_anonymous_into(
     stack: @mutable [u64],
     visited: @mutable [u64]
 ) -> AnonWalkOut
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     match root < node_count {
         false -> AnonWalkOut { is_anonymous: false, stack_pushes: 0u64 },
         true -> {
@@ -198,8 +194,7 @@ public machine wholly_anonymous(
     root: u64,
     stack: @mutable [u64]
 ) -> AnonWalkOut
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     mutable visited: [u64; 16];
     wholly_anonymous_into(nodes, node_count, root, stack, @mutable visited[..])
 }

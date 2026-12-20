@@ -98,8 +98,7 @@ machine copy_into(
 )
     requires source.length <= destination.length
     requires index <= source.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     transition index < source.length {
         true -> {
             destination[index] = source[index];
@@ -122,7 +121,7 @@ public data Access<'library> [copy] {
 // in capture order, before service declarations and ordinary imports.
 public data Entries<'stage> [copy] {
     case Empty;
-    case Captured(files: @'stage[|custody|::SourceFile], bytes: @'stage[u8], primary: u64);
+    case Captured(files: @'stage [|custody|::SourceFile], bytes: @'stage [u8], primary: u64);
 }
 
 public data Origin<'stage, 'library> [copy] {
@@ -133,8 +132,8 @@ public data Origin<'stage, 'library> [copy] {
 
 public machine with_entries<'stage, 'library>(
     origin: Origin<'stage, 'library>,
-    files: @'stage[|custody|::SourceFile],
-    bytes: @'stage[u8],
+    files: @'stage [|custody|::SourceFile],
+    bytes: @'stage [u8],
     primary: u64
 ) -> Origin<'stage, 'library> {
     match origin {
@@ -174,8 +173,7 @@ machine reserve_files(
     index: u64
 ) -> bool
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition {
         index == files.length -> true,
         index == primary -> reserve_files(files, bytes, primary, requests, implementations, index + 1),
@@ -251,8 +249,7 @@ public machine retain<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable empty_extras: ExtraMembers;
     blocks? retain_with_extra(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, @empty_extras)
 }
@@ -272,8 +269,7 @@ public machine retain_with_extra<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let product: bool = !(origin in Origin::Build);
     workspace.child = false;
     workspace.successors.reservations = Reservations {
@@ -346,8 +342,7 @@ public machine retain_with_extra<'stage, 'library>(
         index: u64
     ) -> bool
         requires index <= extras.count
-        terminates by extras.count - index
-    {
+        terminates by extras.count - index {
         transition {
             index == extras.count -> true,
             index >= extras.rows.length || extras.used > extras.text.length -> false,
@@ -406,8 +401,7 @@ machine discover<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let limit: u64 = workspace.requests.local_count;
     let base: u64 = match workspace.captured.product {
         true -> 1,
@@ -449,8 +443,7 @@ public machine read<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition {
         slot == imports.local_count -> true,
         slot >= captured.files.length || slot >= imports.local_paths.length || slot >= imports.owners.length || captured.used > pool.length -> false,
@@ -535,8 +528,7 @@ machine bound_file(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let root: |custody|::TextSpan = inputs.files[0].path;
     let prior: u64 = |authored|::local_slot(@inputs.requests, name);
     let reserved: u64 = |authored|::local_slot(@inputs.successors.reservations.requests, name);
@@ -585,8 +577,7 @@ machine admit_pages<'stage, 'library>(
     end: u64
 ) -> |batch|::BatchResult
     requires cursor <= limit
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         limit > workspace.captured.files.length -> |batch|::BatchResult::PageCapacity,
         workspace.captured.product && !|prelude|::install_product_locals(@workspace.captured.files[..limit], @mutable workspace.files[..], cursor) ->
@@ -718,8 +709,7 @@ public machine restart_root(
     workspace: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     let size: u64 = workspace.original.length;
     let used: u64 = workspace.original.used;
     transition {
@@ -826,8 +816,7 @@ public machine retain_successor(
     slabs: @mutable |page_slabs|::PageSlabs
 ) -> |batch|::BatchResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     workspace.source_length = 0;
     workspace.retained = 0;
     let used: u64 = workspace.successors.captured.used;
@@ -854,8 +843,7 @@ public machine retain_child(
     slabs: @mutable |page_slabs|::PageSlabs
 ) -> |batch|::BatchResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     workspace.source_length = 0;
     workspace.retained = 0;
     workspace.original.length = 0;
@@ -882,7 +870,7 @@ public machine retain_child(
 
 data Retained<'source, 'catalog> [copy] {
     case Local;
-    case Bundled(bytes: @'source[u8], entries: @'catalog[|member|::Entry]);
+    case Bundled(bytes: @'source [u8], entries: @'catalog [|member|::Entry]);
 }
 
 machine store_captured(
@@ -914,8 +902,7 @@ machine parse_retained<'source, 'catalog>(
     slabs: @mutable |page_slabs|::PageSlabs
 ) -> |batch|::BatchResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     workspace.captured.product = false;
     workspace.requests = |authored|::EntryImports { .. };
     workspace.prepared = |prelude|::PreparedSources { .. };
@@ -950,8 +937,7 @@ machine discover_retained<'source, 'catalog>(
     cursor: u64
 ) -> |batch|::BatchResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let limit: u64 = workspace.requests.local_count;
     let first: u64 = match cursor == 0 {
         true -> 1,
@@ -986,8 +972,7 @@ machine load_retained<'source, 'catalog>(
     slot: u64
 ) -> bool
     requires slot <= requests.local_count
-    terminates by requests.local_count - slot
-{
+    terminates by requests.local_count - slot {
     transition {
         slot == requests.local_count -> true,
         slot >= requests.local_paths.length -> false,
@@ -1029,8 +1014,7 @@ public machine scan_pages<'stage, 'library>(
     index: u64,
     end: u64
 ) -> bool
-    requires index <= end
-{
+    requires index <= end {
     let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
     scan_pages_loop(origin, workspace, additional, index, end)
 }
@@ -1043,8 +1027,7 @@ machine scan_pages_loop<'stage, 'library>(
     end: u64
 ) -> bool
     requires index <= end
-    terminates by end - index
-{
+    terminates by end - index {
     transition {
         index == end -> true,
         index == 0 || index >= end || index >= workspace.files.length || index > additional.length -> false,
@@ -1074,8 +1057,7 @@ public machine page_imports<'stage, 'library>(
     i: u64
 ) -> bool
     requires i <= |authored|::IMPORT_CAPACITY
-    terminates by |authored|::IMPORT_CAPACITY - i
-{
+    terminates by |authored|::IMPORT_CAPACITY - i {
     let product: bool = !(origin in Origin::Build);
     transition {
         i == roots.import_count -> true,
@@ -1137,8 +1119,7 @@ machine scan_literals(
     index: u64
 ) -> bool
     requires index <= |values|::EXPRESSION_CAPACITY
-    terminates by |values|::EXPRESSION_CAPACITY - index
-{
+    terminates by |values|::EXPRESSION_CAPACITY - index {
     let used: u64 = parsed.tokens.decoded_byte_len;
     transition {
         index == parsed.roots.tables.expressions.count -> true,
@@ -1183,8 +1164,7 @@ machine capture_successors(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition {
         slot == workspace.successors.reservations.requests.local_count -> true,
         slot >= workspace.successors.reservations.requests.local_paths.length || slot >= workspace.successors.captured.files.length || slot >= workspace.successors.absent.length ->
@@ -1249,8 +1229,7 @@ machine capture_file(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let prior: u64 = |authored|::local_slot(active, name);
     transition {
         slot >= future.files.length || future.used > pool.length || length > bytes.length -> |local|::Stored::Capacity,
@@ -1275,8 +1254,7 @@ machine scan_successor(
     page: @mutable |syntax|::ParsedText,
     slot: u64
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     transition slot < future.captured.files.length {
         false -> false,
         true -> {
@@ -1307,8 +1285,7 @@ machine select_range(
     index: u64
 )
     requires index <= end && end <= selection.flags.length
-    terminates by end - index
-{
+    terminates by end - index {
     transition index < end {
         true -> {
             selection.flags[index] = index >= first;
@@ -1327,8 +1304,7 @@ public machine parse_supplied(
     selection: @|sources|::SourceSelection,
     prepared: @mutable |prelude|::PreparedSources
 ) -> |batch|::BatchResult
-    crashes? Trap
-{
+    crashes? Trap {
     let first: u64 = workspace.prepared.file_count;
     let end: u64 = prepared.file_count;
     let used: u64 = prepared.byte_count;
@@ -1367,8 +1343,7 @@ public machine parse_supplied(
         end: u64
     ) -> u8
         requires id <= end
-        terminates by end - id
-    {
+        terminates by end - id {
         transition {
             id == end -> |prelude|::PRELUDE_OK,
             id == 0 || id >= workspace.files.length || id > additional.length -> |prelude|::PRELUDE_INVALID_SOURCE,
@@ -1403,8 +1378,7 @@ public machine parse_range(
     end: u64,
     used: u64
 ) -> |batch|::BatchResult
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pending: |sources|::SourceSelection;
     let additional: @mutable [|batch|::ParsedSource] = |run|::Run::as_mut_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@mutable slabs.additional);
     transition {
@@ -1445,8 +1419,7 @@ machine prepare_product<'stage, 'library>(
     slabs: @mutable |page_slabs|::PageSlabs,
     complete: |batch|::BatchResult
 ) -> |batch|::BatchResult
-    crashes? Trap
-{
+    crashes? Trap {
     let count: u64 = workspace.retained;
     let offset: u64 = workspace.captured.used;
     transition {
@@ -1539,8 +1512,7 @@ public machine prepare(
     workspace: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs
 ) -> |batch|::BatchResult
-    crashes? Trap
-{
+    crashes? Trap {
     workspace.prepared = |prelude|::PreparedSources { .. };
     let first: u64 = workspace.retained;
     let length: u64 = workspace.source_length;
@@ -1804,8 +1776,7 @@ machine admitted_machine(
     index: u64
 ) -> |execution|::TypedMachineCandidate
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index >= rows.length -> |execution|::TypedMachineCandidate { .. },
         rows[index].symbol_id == id -> rows[index],

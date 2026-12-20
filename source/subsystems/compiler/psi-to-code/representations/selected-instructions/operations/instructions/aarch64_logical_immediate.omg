@@ -18,8 +18,7 @@ public data OptionalU64 [copy] {
 machine popcount_u64(
     x: u64
 ) -> u32
-    ensures result <= 64u32
-{
+    ensures result <= 64u32 {
     count_rec(x, 0u32)
 
     machine count_rec(
@@ -28,8 +27,7 @@ machine popcount_u64(
     ) -> u32
         requires acc <= 64u32
         ensures result <= 64u32
-        terminates by 64u32 - acc
-    {
+        terminates by 64u32 - acc {
         transition rem != 0u64 && acc < 64u32 {
             true -> count_rec(rem & (rem - 1u64), acc + 1u32),
             _ -> acc
@@ -40,8 +38,7 @@ machine popcount_u64(
 machine trailing_zeros_u64(
     x: u64
 ) -> u32
-    ensures result <= 64u32
-{
+    ensures result <= 64u32 {
     match x == 0u64 {
         true -> 64u32,
         _ -> tz_rec(x, 0u32)
@@ -53,8 +50,7 @@ machine trailing_zeros_u64(
     ) -> u32
         requires acc <= 64u32
         ensures result <= 64u32
-        terminates by 64u32 - acc
-    {
+        terminates by 64u32 - acc {
         transition (rem & 1u64) == 0u64 && acc < 64u32 {
             true -> tz_rec(rem >> 1u64, acc + 1u32),
             _ -> acc
@@ -65,8 +61,7 @@ machine trailing_zeros_u64(
 machine leading_zeros_u64(
     x: u64
 ) -> u32
-    ensures result <= 64u32
-{
+    ensures result <= 64u32 {
     match x == 0u64 {
         true -> 64u32,
         _ -> lz_rec(x, 0u32)
@@ -78,8 +73,7 @@ machine leading_zeros_u64(
     ) -> u32
         requires acc <= 64u32
         ensures result <= 64u32
-        terminates by 64u32 - acc
-    {
+        terminates by 64u32 - acc {
         transition ((rem >> 63u64) & 1u64) == 0u64 && acc < 64u32 {
             true -> lz_rec(rem <<% 1u64, acc + 1u32),
             _ -> acc
@@ -90,8 +84,7 @@ machine leading_zeros_u64(
 machine leading_zeros_u32(
     x: u32
 ) -> u32
-    ensures result <= 32u32
-{
+    ensures result <= 32u32 {
     match x == 0u32 {
         true -> 32u32,
         _ -> lz_rec(x, 0u32)
@@ -103,8 +96,7 @@ machine leading_zeros_u32(
     ) -> u32
         requires acc <= 32u32
         ensures result <= 32u32
-        terminates by 32u32 - acc
-    {
+        terminates by 32u32 - acc {
         transition ((rem >> 31u32) & 1u32) == 0u32 && acc < 32u32 {
             true -> lz_rec(rem <<% 1u32, acc + 1u32),
             _ -> acc
@@ -123,8 +115,7 @@ machine reduce_element(
 ) -> ReducedElement
     requires size == 2u32 || size == 4u32 || size == 8u32 || size == 16u32 || size == 32u32 || size == 64u32
     ensures result.size >= 2u32 && result.size <= 64u32
-    terminates by size
-{
+    terminates by size {
     transition size > 2u32 {
         true -> {
             let half: u32 = match size {
@@ -248,8 +239,7 @@ public data MaterializationSeed [copy] {
 machine nonzero_lane(
     value: u64
 ) -> u32
-    ensures result <= 1u32
-{
+    ensures result <= 1u32 {
     match value != 0u64 {
         true -> 1u32,
         _ -> 0u32
@@ -269,8 +259,7 @@ machine consider_logical_seed(
     shift: u64,
     best: MaterializationSeed
 ) -> MaterializationSeed
-    requires shift <= 48u64
-{
+    requires shift <= 48u64 {
     let seed: u64 = (rotated <<% shift) | (rotated >>((64u64 - shift) & 63u64));
     let words: u32 = seed_words(value ^ seed);
     transition words < best.words {
@@ -328,8 +317,7 @@ machine consider_narrow_seed(
 machine single_transition(
     edges: u64
 ) -> u32
-    ensures result <= 1u32
-{
+    ensures result <= 1u32 {
     match edges != 0u64 && (edges & (edges -% 1u64)) == 0u64 {
         true -> 1u32,
         _ -> 0u32
@@ -366,8 +354,7 @@ machine consider_mask_patches(
     best: MaterializationSeed
 ) -> MaterializationSeed
     requires shift <= 48u64
-    terminates by 48u64 - shift
-{
+    terminates by 48u64 - shift {
     let pair: u64 = rotated & 0xFFFFFFFFu64;
     let repeated: u64 = pair | (pair <<% 32u64);
     let periodic: MaterializationSeed = consider_logical_seed(value, register, repeated, shift, best);
@@ -438,8 +425,7 @@ machine replicate_element(
     remaining: u32
 ) -> u64
     requires esize >= 2u32 && esize <= 64u32 && shift <= 64u32
-    terminates by remaining
-{
+    terminates by remaining {
     transition shift < 64u32 && remaining > 0u32 {
         true -> {
             transition shift + esize <= 64u32 {

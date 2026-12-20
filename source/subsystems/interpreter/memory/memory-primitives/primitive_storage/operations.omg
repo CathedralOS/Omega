@@ -114,8 +114,7 @@ public data ReenteredRetirementOutcome [copy] {
 public machine validate_primitive_establishment(
     input: PrimitiveEstablishInput
 ) -> u8
-    reaches none
-{
+    reaches none {
     let ok: bool = input.has_structural_result && input.local_type_matches_result && input.producer_matches_operation && !input.place_already_occupied
         && input.shape_is_primitive_scalar && input.scalar_matches_expected && input.scalar_belongs_to_type && (!input.has_restriction || input.scalar_satisfies_restriction);
     match ok {
@@ -128,8 +127,7 @@ public machine validate_primitive_establishment(
 public machine validate_scalar_field_at_carrier(
     input: ScalarFieldCarrierInput
 ) -> u8
-    reaches none
-{
+    reaches none {
     match input.view_tip_kind == VIEW_TIP_SCALAR_REGION || input.view_tip_kind == VIEW_TIP_AGGREGATE_NON_SCALAR {
         true ->
             match input.view_tip_kind == VIEW_TIP_AGGREGATE_NON_SCALAR && !input.view_backing_matches_carrier {
@@ -180,8 +178,7 @@ public machine validate_scalar_field_read_coercion(
     callable_structural_widens: bool,
     observed_stored_matches_requested: bool
 ) -> ScalarFieldReadCoercionResult
-    reaches none
-{
+    reaches none {
     match !stored_value_present {
         true -> ScalarFieldReadCoercionResult {
                 status: PSO_ERR_SCALAR_FIELD_MISSING,
@@ -210,8 +207,7 @@ public machine validate_read_primitive_argument_route(
     current_type_matches_param: bool,
     param_shape_is_expected_scalar: bool
 ) -> ReadPrimitiveArgRouteResult
-    reaches none
-{
+    reaches none {
     let access_ok: bool = argument_access == ACCESS_OWNED || argument_access == ACCESS_SHARED_BORROW || argument_access == ACCESS_MUTABLE_BORROW;
     match !access_ok {
         true -> ReadPrimitiveArgRouteResult { status: PSO_ERR_MALFORMED, route: 0u8 },
@@ -237,8 +233,7 @@ public machine extract_case_tag_byte(
     tag_value: u64,
     is_little_endian: bool
 ) -> CaseTagByteOutcome
-    reaches none
-{
+    reaches none {
     match !is_resolved_target_sum || !case_owner_matches || !case_tag_found || tag_byte_size == 0u64 || tag_byte_size > 8u64 || byte_index >= tag_byte_size {
         true -> CaseTagByteOutcome { status: PSO_ERR_MALFORMED, byte_value: 0u8 },
         false -> {
@@ -257,8 +252,7 @@ public machine extract_case_tag_byte(
 public machine validate_read_primitive_storage_dispatch(
     input: ReadStorageDispatchInput
 ) -> ReadStorageDispatchOutcome
-    reaches none
-{
+    reaches none {
     match input.expected_scalar_type != input.storage_scalar_type {
         true -> ReadStorageDispatchOutcome { status: PSO_ERR_MALFORMED, dispatch_kind: 0u8 },
         false ->
@@ -347,8 +341,7 @@ machine utf8_step_byte(
     state: u8,
     byte: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match state == 0u8 {
         true ->
             match byte <= 127u8 {
@@ -450,8 +443,7 @@ machine validate_utf8_write_loop(
     requires length <= bytes.length
     requires index <= length
     terminates by length - index
-    reaches none
-{
+    reaches none {
     match index < length {
         false ->
             match state == 0u8 {
@@ -483,8 +475,7 @@ public machine validate_utf8_primitive_write(
     replacement: u8
 ) -> u8
     requires length <= bytes.length
-    reaches none
-{
+    reaches none {
     match !path_ends_with_fixed_index || !array_is_literal_fixed_array || !replacement_is_u8 || written_index >= length {
         true -> PSO_ERR_MALFORMED,
         false -> validate_utf8_write_loop(bytes, length, written_index, replacement, 0u64, 0u8)
@@ -498,8 +489,7 @@ public machine validate_commit_primitive_store_endpoint(
     scalar_field_cell_present: bool,
     scalar_is_unsigned_byte: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match endpoint_kind == |ps|::ENDPOINT_OWNED_ARRAY_ELEMENT {
         true ->
             match owned_array_backing_present {
@@ -542,8 +532,7 @@ machine collect_reentered_retirements_loop(
     requires index <= entry_count
     requires written <= out_retired_places.length
     terminates by entry_count - index
-    reaches none
-{
+    reaches none {
     match index < entry_count {
         false -> ReenteredRetirementOutcome {
                 status: PSO_OK,
@@ -589,8 +578,7 @@ public machine collect_and_check_reentered_retirements(
     out_retired_places: @mutable [u64]
 ) -> ReenteredRetirementOutcome
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     match !target_block_exists {
         true -> ReenteredRetirementOutcome {
                 status: PSO_ERR_MALFORMED,

@@ -82,8 +82,7 @@ public machine pat_parse_positional_pattern(
     generation: u32,
     rows: @mutable [|values|::TableMatchField]
 ) -> |pat_pos|::PositionalPatternResult
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
-{
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
     |pat_pos|::parse_positional_pattern(stream, source, start, end, source_id, generation, rows)
 }
 
@@ -93,7 +92,6 @@ public machine pat_parse_property_brackets(
     start: u64,
     end: u64
 ) -> |pat_prop|::DataPropertiesResult
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
-{
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
     |pat_prop|::parse_property_brackets(stream, source, start, end)
 }

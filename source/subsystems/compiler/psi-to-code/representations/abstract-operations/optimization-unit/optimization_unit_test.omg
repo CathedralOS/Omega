@@ -20,8 +20,7 @@ public data OuTestBufs {
 public data OuTestFn = machine(bufs: @mutable OuTestBufs) crashes? Trap;
 
 public machine with_ou_bufs<const Test: OuTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: OuTestBufs;
     Test(@mutable bufs);
 }
@@ -36,8 +35,7 @@ public trait OptimizationUnitTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -53,8 +51,7 @@ machine fill_chain65(
     i: u64
 )
     requires i <= 65u64 && 65u64 <= chain_blocks.length && 66u64 <= chain_offsets.length && 64u64 <= chain_sources.length
-    terminates by 65u64 - i
-{
+    terminates by 65u64 - i {
     transition i < 65u64 {
         true -> {
             chain_blocks[i] = 101u64 + i * 3u64;
@@ -80,8 +77,7 @@ machine check_chain65(
 )
     requires b <= 65u64 && 65u64 <= chain_blocks.length
     crashes? Trap
-    terminates by 65u64 - b
-{
+    terminates by 65u64 - b {
     transition b < 65u64 {
         true -> {
             require_ok((sets.rows[b * 2u64 + 1u64] >> 1u64) == 0u64);
@@ -103,8 +99,7 @@ public machine test_dominance_diamond_loop_and_word_boundary(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Graph:
     //   10 (entry) -> 20, 30
     //   20 -> 40
@@ -157,8 +152,7 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable fp1: [u8; 32];
     mutable fp2: [u8; 32];
     mutable bundle_fp: [u8; 32];
@@ -384,8 +378,7 @@ public machine test_seed_order_unoptimized_and_structural_descent(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(bufs.sets.block_count == 0u64);
     let good_fns: [|pg|::SeedFunctionHeader; 2] = [
         |pg|::SeedFunctionHeader { machine: 1u64, block_offset: 0u64, block_count: 2u64 },
@@ -508,8 +501,7 @@ public machine test_graph_queries_and_producers(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense + fallback lookups for functions, boundary machines, blocks, and places.
     let funcs: [|gq|::FunctionIndexRow; 3] = [
         |gq|::FunctionIndexRow { machine_id: 1u64, entry_block_id: 1u64 },
@@ -655,8 +647,7 @@ public machine test_seed_construction_ordering_effects_and_dedup(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unit machine ordering check.
     let ordered_machines: [u64; 3] = [1u64, 4u64, 9u64];
     let order_ok: |sc|::SeedOrderCheck = |sc|::validate_unit_machine_order(@ordered_machines[..]);
@@ -798,8 +789,7 @@ public machine test_identity_encoding_and_unoptimized_guards(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_FIXED, false) == 1u8);
     require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_FIXED, true) == 2u8);
     require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_ADDRESS, false) == 3u8);
@@ -876,8 +866,7 @@ public machine test_identity_encoding_and_unoptimized_guards(
         byte_index: u64
     )
         requires byte_index <= buf.length
-        terminates by buf.length - byte_index
-    {
+        terminates by buf.length - byte_index {
         transition byte_index < buf.length {
             false -> {},
             true -> {
@@ -900,8 +889,7 @@ machine ou_digests_equal(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i >= 32u64 {
             true -> true,
             _ -> {
@@ -918,8 +906,7 @@ public machine test_proposition_and_scalar_term_identity_codecs(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dom: [u8; 4] = [80u8, 82u8, 79u8, 80u8];
     let u64_t: |pi|::WireIntType = |pi|::WireIntType { carrier: |iu|::CARRIER_FIXED, is_signed: false, bits: 64u16 };
     let i64_t: |pi|::WireIntType = |pi|::WireIntType { carrier: |iu|::CARRIER_FIXED, is_signed: true, bits: 64u16 };
@@ -1300,8 +1287,7 @@ public machine test_atomic_and_operation_identity_codecs(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dom: [u8; 4] = [65u8, 84u8, 79u8, 77u8];
     let u64_t: |pi|::WireIntType = |pi|::WireIntType { carrier: |iu|::CARRIER_FIXED, is_signed: false, bits: 64u16 };
     let sc_u64: |pi|::WireScalarType = |pi|::WireScalarType {
@@ -1515,8 +1501,7 @@ public machine test_unit_facts_and_access_view_plans_codecs(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z32: [u8; 32] = [
         11u8,
         22u8,
@@ -1633,8 +1618,7 @@ public machine test_wired_all_optimization_unit_entrypoints(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. dominance + graph_queries
     mutable dsets: |dom|::DominatorSets;
     dsets.block_count = 0u64;
@@ -1664,8 +1648,7 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
     bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(bufs.sets.block_count <= 1000000u64);
     // 1. Single-word fast path (4-block diamond: 0 -> {1, 2} -> 3, with empty next_row slice!).
     let d_blocks: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
@@ -1759,8 +1742,7 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
     )
         requires
         blocks.length == 192u64 && inc_off.length == 193u64 && inc_src.length == 193u64 && i <= 192u64
-        terminates by 192u64 - i
-    {
+        terminates by 192u64 - i {
         transition i < 192u64 {
             true -> {
                 blocks[i] = 101u64 + i * 3u64;
@@ -1808,8 +1790,7 @@ public machine test_seed_reconstruction_unbounded_over_64(
     _bufs: @mutable OuTestBufs
 )
     satisfies OptimizationUnitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 blocks (1 op each), 80 entry claims (reversed order), 80 operations (> legacy MAX_SEED_ENTRIES = 64).
     mutable blocks: [|sc|::SeedBlockInput; 80];
     mutable claims: [|sc|::SeedEntryClaim; 80];
@@ -1882,8 +1863,7 @@ public machine test_seed_reconstruction_unbounded_over_64(
     )
         requires
         blocks.length == 80u64 && claims.length == 80u64 && ops.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i
-    {
+        terminates by 80u64 - i {
         match i < 80u64 {
             false -> {},
             true -> {

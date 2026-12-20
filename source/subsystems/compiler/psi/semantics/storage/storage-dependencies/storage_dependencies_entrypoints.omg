@@ -9,8 +9,7 @@ public machine storage_deps_observed_field_carrier(
     types: @[|sd|::StructuralTypeNode],
     types_len: u64
 ) -> u64
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     |sd|::observed_field_carrier(carrier_id, types, types_len)
 }
 
@@ -19,8 +18,7 @@ public machine storage_deps_element_view_carrier(
     types: @[|sd|::StructuralTypeNode],
     types_len: u64
 ) -> |sd|::ElementCarrierLookup
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     |sd|::element_view_carrier(descriptor_type, types, types_len)
 }
 

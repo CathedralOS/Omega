@@ -12,8 +12,7 @@ public trait Stage05CompilationTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine check_u64_at(
     idx: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match idx < slice.length && slice[idx] == expected {
         true -> {},
         false -> {
@@ -39,8 +37,7 @@ machine check_u64_at(
 
 public machine test_identity_flattening_and_scalar_lowering()
     satisfies Stage05CompilationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let decl_add: |idt|::ClauseDeclaration = |idt|::ClauseDeclaration {
         kind: |idt|::DECL_SOURCE,
         decl_id: 10u64,
@@ -234,8 +231,7 @@ public machine test_identity_flattening_and_scalar_lowering()
 
 public machine test_identity_table_forwarded_binders_and_laws()
     satisfies Stage05CompilationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let abs_t: |idt|::ClauseCarrier = |idt|::ClauseCarrier { kind: |idt|::CARRIER_ABSTRACT, id: 1u64 };
     let scalar_u64: |idt|::ClauseCarrier = |idt|::ClauseCarrier { kind: |idt|::CARRIER_SCALAR, id: 64u64 };
     let op_add_sup1: |idt|::ClauseDeclaration = |idt|::ClauseDeclaration {
@@ -531,8 +527,7 @@ public machine test_identity_table_forwarded_binders_and_laws()
 
 public machine test_mathematics_conformance_closure()
     satisfies Stage05CompilationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable machines: [|math|::MathMachineSpec; 7];
     machines[0u64] = |math|::MathMachineSpec {
         symbol: 10u64,
@@ -681,8 +676,7 @@ public machine test_mathematics_conformance_closure()
 
 public machine test_mathematics_natural_fuel_lemmas()
     satisfies Stage05CompilationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable machines: [|math|::MathMachineSpec; 5];
     machines[0u64] = |math|::MathMachineSpec {
         symbol: 100u64,
@@ -793,8 +787,7 @@ machine insert_reverse_templates_step(
 ) -> u64
     requires remaining <= 40u64
     requires slots.length > 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> 0u64,
         false -> {
@@ -807,8 +800,7 @@ machine insert_reverse_templates_step(
 
 public machine test_indexed_template_set_inline_and_open_spill()
     satisfies Stage05CompilationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_key: |idt|::IndexedTemplateKey = |idt|::IndexedTemplateKey { arena_index: 0u32, generation: 0u32 };
     mutable entries: [|idt|::IndexedTemplateKey; 48] = [
         zero_key,
@@ -957,8 +949,7 @@ public machine test_indexed_template_set_inline_and_open_spill()
 
 public machine test_wired_resident_and_activation_primitives_subpackage()
     satisfies Stage05CompilationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Present non-rigid ref with nonzero domain mask -> Ok (0); zero domain mask -> Violation (2); missing ref -> ForeignIdentity (3).
     require_true(|comp_ep|::resident_storage_placement_status(10u64, 1u64, 10u64) == 0u64);
     require_true(|comp_ep|::resident_storage_placement_status(10u64, 0u64, 10u64) == 2u64);
@@ -967,8 +958,7 @@ public machine test_wired_resident_and_activation_primitives_subpackage()
 
 public machine test_wired_compilation_sibling_modules()
     satisfies Stage05CompilationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // identity_tables.omg
     require_true(|comp_ep|::compilation_identity_bit_mask(3u64) == 8u64);
     require_true(|comp_ep|::compilation_identity_bit_mask(64u64) == 0u64);
@@ -984,8 +974,7 @@ machine fill_bool_slice_step(
     idx: u64
 )
     requires idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     match idx == dst.length {
         true -> {},
         false -> {
@@ -1005,8 +994,7 @@ machine init_scalar_chain_step(
     requires idx <= count
     requires count <= nodes.length
     requires count <= node_args.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1049,8 +1037,7 @@ machine init_clause_chain_step(
     requires idx <= count
     requires count <= values.length
     requires count <= args.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1106,8 +1093,7 @@ machine init_law_inputs_step(
     requires scalar_params.length >= 72u64
     requires nodes.length >= 72u64
     requires values.length >= 72u64
-    terminates by 72u64 - idx
-{
+    terminates by 72u64 - idx {
     match idx == 72u64 {
         true -> {},
         false -> {
@@ -1167,8 +1153,7 @@ machine init_wide_domains_step(
     requires idx <= count
     requires count <= 1024u64
     requires count <= domains.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1188,8 +1173,7 @@ machine init_many_contracts_step(
     requires count <= 1024u64
     requires count <= binding_instances.length
     requires count <= contracts.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1212,8 +1196,7 @@ machine init_many_contracts_step(
 
 public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
     satisfies Stage05CompilationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let decl_step: |idt|::ClauseDeclaration = |idt|::ClauseDeclaration {
         kind: |idt|::DECL_SOURCE,
         decl_id: 21u64,
@@ -1374,8 +1357,7 @@ public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
 
 public machine test_identity_tables_unbounded_slice_laws_and_table()
     satisfies Stage05CompilationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let decl_op: |idt|::ClauseDeclaration = |idt|::ClauseDeclaration {
         kind: |idt|::DECL_SOURCE,
         decl_id: 77u64,
@@ -1596,8 +1578,7 @@ machine init_filler_math_machines_step(
     requires count <= machines.length
     requires count <= 1000000u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1622,8 +1603,7 @@ machine init_filler_math_machines_step(
 
 public machine test_mathematics_unbounded_closure_and_capacity_twins()
     satisfies Stage05CompilationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 machines (>64) with source IDs 70 and 75 (>64).
     mutable machines: [|math|::MathMachineSpec; 72];
     init_filler_math_machines_step(@mutable machines[..], 72u64, 0u64);

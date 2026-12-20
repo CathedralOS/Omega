@@ -10,8 +10,7 @@ public machine vdotq_zero_u32(
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16
 ) -> |reg|::Uint32x4
-    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
-{
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd) {
     mutable output: [u32; 4];
     vudot(@write output, left, right);
     |reg|::Uint32x4 { lanes: output }
@@ -22,8 +21,7 @@ asm machine vudot(
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16
 )
-    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
-{
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd) {
     vudot $destination, left.lanes, right.lanes;
     ret;
 }
@@ -35,8 +33,7 @@ public machine vdotq_u32(
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16
 ) -> |reg|::Uint32x4
-    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
-{
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd) {
     mutable output: [u32; 4];
     vudot_add(@write output, left, right, accumulator);
     |reg|::Uint32x4 { lanes: output }
@@ -48,8 +45,7 @@ asm machine vudot_add(
     right: @|reg|::Uint8x16,
     third: @|reg|::Uint32x4
 )
-    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
-{
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd) {
     vudot_add $destination, left.lanes, right.lanes, third.lanes;
     ret;
 }
@@ -61,8 +57,7 @@ public machine vdotq_s32(
     left: @|reg|::Int8x16,
     right: @|reg|::Int8x16
 ) -> |reg|::Int32x4
-    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
-{
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd) {
     mutable output: [i32; 4];
     vsdot_add(@write output, left, right, accumulator);
     |reg|::Int32x4 { lanes: output }
@@ -74,8 +69,7 @@ asm machine vsdot_add(
     right: @|reg|::Int8x16,
     third: @|reg|::Int32x4
 )
-    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
-{
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd) {
     vsdot_add $destination, left.lanes, right.lanes, third.lanes;
     ret;
 }

@@ -49,8 +49,7 @@ public machine from_le_bytes(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<u64, 4>
-    requires source.length >= 32u64 && offset <= source.length - 32u64
-{
+    requires source.length >= 32u64 && offset <= source.length - 32u64 {
     let lo: |simd|::Lanes<u64, 2> = |u64x2|::from_le_bytes(source, offset);
     let hi: |simd|::Lanes<u64, 2> = |u64x2|::from_le_bytes(source, offset + 16u64);
     from_halves(@lo, @hi)
@@ -61,8 +60,7 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<u64, 4>
 )
-    requires destination.length >= 32u64 && offset <= destination.length - 32u64
-{
+    requires destination.length >= 32u64 && offset <= destination.length - 32u64 {
     let lo: |simd|::Lanes<u64, 2> = low(value);
     let hi: |simd|::Lanes<u64, 2> = high(value);
     |u64x2|::store_le_bytes(destination, offset, @lo);
@@ -205,8 +203,7 @@ public machine bit_not(
 public machine shift_left<const Count: u64>(
     input: @|simd|::Lanes<u64, 4>
 ) -> |simd|::Lanes<u64, 4>
-    requires Count < 64u64
-{
+    requires Count < 64u64 {
     let l0: |simd|::Lanes<u64, 2> = low(input);
     let l1: |simd|::Lanes<u64, 2> = high(input);
     let o0: |simd|::Lanes<u64, 2> = |u64x2|::shift_left::<Count>(@l0);
@@ -217,8 +214,7 @@ public machine shift_left<const Count: u64>(
 public machine shift_right<const Count: u64>(
     input: @|simd|::Lanes<u64, 4>
 ) -> |simd|::Lanes<u64, 4>
-    requires Count < 64u64
-{
+    requires Count < 64u64 {
     let l0: |simd|::Lanes<u64, 2> = low(input);
     let l1: |simd|::Lanes<u64, 2> = high(input);
     let o0: |simd|::Lanes<u64, 2> = |u64x2|::shift_right::<Count>(@l0);
@@ -230,8 +226,7 @@ public machine cmp_eq(
     left: @|simd|::Lanes<u64, 4>,
     right: @|simd|::Lanes<u64, 4>
 ) -> |mask|::Mask<u64, 4>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
     let l0: |simd|::Lanes<u64, 2> = low(left);
     let r0: |simd|::Lanes<u64, 2> = low(right);
     let l1: |simd|::Lanes<u64, 2> = high(left);
@@ -245,8 +240,7 @@ public machine cmp_ne(
     left: @|simd|::Lanes<u64, 4>,
     right: @|simd|::Lanes<u64, 4>
 ) -> |mask|::Mask<u64, 4>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
     let eq: |mask|::Mask<u64, 4> = cmp_eq(left, right);
     |mask|::not_u64x4(@eq)
 }

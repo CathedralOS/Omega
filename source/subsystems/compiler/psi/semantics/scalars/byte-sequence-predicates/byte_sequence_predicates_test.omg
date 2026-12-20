@@ -11,8 +11,7 @@ public trait PsiSemanticsByteSequencePredicatesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine all_byte_predicate_pairs()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_pair(0)
 
     machine check_pair(
@@ -32,8 +30,7 @@ public machine all_byte_predicate_pairs()
     )
         crashes? Trap
         requires pair <= 256
-        terminates by 256u64 - pair
-    {
+        terminates by 256u64 - pair {
         transition pair < 256 {
             false -> {},
             true -> {
@@ -54,8 +51,7 @@ public machine all_byte_predicate_pairs()
 
 public machine test_predicate_implication_requirement_and_join()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ascii: u8 = |predicates|::BP_ASCII_ONLY;
     let utf8: u8 = |predicates|::BP_VALID_UTF8;
     let no_nul: u8 = |predicates|::BP_NO_NUL;
@@ -70,8 +66,7 @@ public machine test_predicate_implication_requirement_and_join()
 
 public machine test_byte_qualification_strict_order_and_theory()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable domains: [|bps|::ByteDomainRow; 9];
     mutable qualifications: [u64; 9];
     fill(@mutable domains[..], @mutable qualifications[..], 0);
@@ -101,8 +96,7 @@ public machine test_byte_qualification_strict_order_and_theory()
         position: u64
     )
         requires position <= domains.length && domains.length == qualifications.length
-        terminates by domains.length - position
-    {
+        terminates by domains.length - position {
         transition position < domains.length {
             false -> {},
             true -> {
@@ -124,8 +118,7 @@ public machine test_byte_qualification_strict_order_and_theory()
 
 public machine byte_domain_theory_and_identity_test()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable direct: |bps|::ByteDomainRow = |bps|::ByteDomainRow {
         domain_id: 1,
         carrier_type_id: 10,
@@ -209,8 +202,7 @@ machine incoming(
 
 public machine test_scalar_constants_contiguous_fast_path_and_cycles()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|sc|::ScalarConstant; 7] = zero_value::<[|sc|::ScalarConstant; 7]>();
     mutable table: |sc|::ScalarConstants = |sc|::ScalarConstants { .. };
     |sc|::register_value(@mutable table, @mutable rows[..], 10, literal(7));
@@ -232,8 +224,7 @@ public machine test_scalar_constants_contiguous_fast_path_and_cycles()
 
 public machine scalar_constants_sparse_handles()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|sc|::ScalarConstant; 4] = zero_value::<[|sc|::ScalarConstant; 4]>();
     mutable table: |sc|::ScalarConstants = |sc|::ScalarConstants { .. };
     assert_true(|sc|::lookup_value_handle(@rows[..0], 100) == 0);
@@ -261,8 +252,7 @@ public machine scalar_constants_sparse_handles()
 
 public machine scalar_constants_exhaustion()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|sc|::ScalarConstant; 3] = zero_value::<[|sc|::ScalarConstant; 3]>();
     mutable table: |sc|::ScalarConstants = |sc|::ScalarConstants { .. };
     |sc|::register_value(@mutable table, @mutable rows[..], 1, incoming(2, 3));
@@ -288,8 +278,7 @@ public machine scalar_constants_exhaustion()
 
 public machine scalar_constants_deep_chain()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|sc|::ScalarConstant; 33] = zero_value::<[|sc|::ScalarConstant; 33]>();
     mutable table: |sc|::ScalarConstants = |sc|::ScalarConstants { .. };
     fill(@mutable table, @mutable rows[..], 1);
@@ -303,8 +292,7 @@ public machine scalar_constants_deep_chain()
         id: u64
     )
         requires id <= 33
-        terminates by 33u64 - id
-    {
+        terminates by 33u64 - id {
         transition id < 33 {
             true -> {
                 |sc|::register_value(table, rows, id, incoming(id + 1, id + 1));
@@ -319,8 +307,7 @@ public machine scalar_constants_deep_chain()
 // propagates `ByteSequencePredicate(result) == true` from authenticated callee `ensures`.
 public machine test_byte_result_predicates_with_callee_ensures()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let domains: [|bps|::ByteDomainRow; 1] = [|bps|::ByteDomainRow { domain_id: 10u64, carrier_type_id: 1u64, complete_predicate_theory: true, has_byte_predicate: true, byte_predicate_bit: |predicates|::BP_NON_EMPTY, has_no_required_memberships: true, theory_kind: |bps|::THEORY_TRUTH,.. }];
     let quals: [u64; 1] = [10u64];
     let ensures_rows: [|bps|::ClauseBytePredicateRow; 5] = [
@@ -389,8 +376,7 @@ public machine test_byte_result_predicates_with_callee_ensures()
 
 public machine test_wired_byte_sequence_predicates_entrypoints()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::byte_sequence_predicates_set_implies(1u8, 1u8));
     assert_true(!|ep|::byte_sequence_predicates_set_implies(0u8, 1u8));
 

@@ -58,8 +58,7 @@ public machine uleb128_encoded_len(
     value: u64
 ) -> u64
     ensures result >= 1u64 && result <= 10u64
-    reaches none
-{
+    reaches none {
     loop (value, 1u64)
 
     machine loop(
@@ -69,8 +68,7 @@ public machine uleb128_encoded_len(
         requires acc >= 1u64 && acc <= 10u64
         ensures result >= 1u64 && result <= 10u64
         reaches none
-        terminates by 10u64 - acc
-    {
+        terminates by 10u64 - acc {
         transition v >= 128u64 && acc < 10u64 {
             true -> loop (v >> 7u64, acc + 1u64),
             _ -> acc
@@ -84,8 +82,7 @@ public machine read_canonical_uleb128(
 ) -> UlebReadResult
     requires cursor <= bytes.length
     ensures result.next_cursor <= bytes.length
-    reaches none
-{
+    reaches none {
     loop (bytes, cursor, 0u64, 0u64)
 
     machine loop(
@@ -97,8 +94,7 @@ public machine read_canonical_uleb128(
         requires cur <= bytes.length && shift <= 63u64
         ensures result.next_cursor <= bytes.length
         reaches none
-        terminates by 63u64 - shift
-    {
+        terminates by 63u64 - shift {
         transition cur < bytes.length {
             false -> UlebReadResult { ok: false, value: 0u64, next_cursor: cur },
             true -> {
@@ -171,8 +167,7 @@ public machine encode_export_trie_slice(
     out: @mutable [u8]
 ) -> ExportEncodeResult
     ensures result.bytes_written <= out.length
-    reaches none
-{
+    reaches none {
     let off_cap: u64 = match offsets.length <= next_offsets.length {
         true -> offsets.length,
         false -> next_offsets.length
@@ -238,8 +233,7 @@ public machine encode_export_trie_slice(
     ) -> u64
         requires visited <= EXPORT_TRIE_MAX_NODE_EDGES
         reaches none
-        terminates by EXPORT_TRIE_MAX_NODE_EDGES - visited
-    {
+        terminates by EXPORT_TRIE_MAX_NODE_EDGES - visited {
         transition visited < EXPORT_TRIE_MAX_NODE_EDGES && edge_idx < edges.length {
             false -> EDGE_NONE,
             true ->
@@ -271,8 +265,7 @@ public machine encode_export_trie_slice(
             && edge_count <= edge_cap
         ensures result.node < node_cap && result.node_count >= 1u64 && result.node_count <= node_cap && result.edge_count <= edge_cap
         reaches none
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 && pos < pool.length {
             false -> InsertBytesResult {
                     status: EXPORT_OK,
@@ -358,8 +351,7 @@ public machine encode_export_trie_slice(
             && edge_count <= edge_cap
         ensures result.node_count >= 1u64 && result.node_count <= node_cap
         reaches none
-        terminates by exports.length - idx
-    {
+        terminates by exports.length - idx {
         transition idx < exports.length {
             false -> BuildState { status: EXPORT_OK, node_count: node_count },
             true -> {
@@ -396,8 +388,7 @@ public machine encode_export_trie_slice(
     )
         requires count <= arr.length && i <= count
         reaches none
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 arr[i] = 0u64;
@@ -417,8 +408,7 @@ public machine encode_export_trie_slice(
     ) -> u64
         requires node_cap <= nodes.length && node_cap <= offsets.length && edge_cap <= edges.length && node_idx < node_cap
         ensures result <= 4096u64
-        reaches none
-    {
+        reaches none {
         let node: TrieNode = nodes[node_idx];
         let header: u64 = node.fixed_len as u64;
         edge_bytes(edges, offsets, node_cap, edge_cap, node.first_edge, 0u64, header)
@@ -435,8 +425,7 @@ public machine encode_export_trie_slice(
             requires node_cap <= offsets.length && edge_cap <= edges.length && visited <= 255u64 && acc <= 4096u64
             ensures result <= 4096u64
             reaches none
-            terminates by 255u64 - visited
-        {
+            terminates by 255u64 - visited {
             transition visited < 255u64 && edge_idx < edge_cap {
                 false -> acc,
                 true -> {
@@ -475,8 +464,7 @@ public machine encode_export_trie_slice(
             && idx <= node_count
             && cursor <= EXPORT_TRIE_MAX_TOTAL_BYTES
         reaches none
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx < node_count {
             false -> ConvergeResult { ok: true, total_bytes: cursor },
             true -> {
@@ -499,8 +487,7 @@ public machine encode_export_trie_slice(
     ) -> bool
         requires node_count <= offsets.length && node_count <= next_offsets.length && idx <= node_count
         reaches none
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx < node_count {
             false -> all_eq,
             true -> {
@@ -529,8 +516,7 @@ public machine encode_export_trie_slice(
             && node_count <= node_cap
             && iter <= max_iters
         reaches none
-        terminates by max_iters - iter
-    {
+        terminates by max_iters - iter {
         transition iter < max_iters {
             false -> ConvergeResult { ok: false, total_bytes: 0u64 },
             true -> {
@@ -556,8 +542,7 @@ public machine encode_export_trie_slice(
     ) -> u64
         requires edge_cap <= edges.length && sorted_edges.length >= 255u64 && count <= 255u64
         ensures result <= 255u64
-        reaches none
-    {
+        reaches none {
         let total: u64 = gather_edges(edges, sorted_edges, edge_cap, edge_idx, count);
         match total > 1u64 && !edges_sorted(@sorted_edges[..], total, 1u64) {
             true -> heapsort_edges(sorted_edges, total),
@@ -575,8 +560,7 @@ public machine encode_export_trie_slice(
             requires edge_cap <= edges.length && sorted_edges.length >= 255u64 && written <= 255u64
             ensures result <= 255u64
             reaches none
-            terminates by 255u64 - written
-        {
+            terminates by 255u64 - written {
             transition cursor < edge_cap && written < 255u64 {
                 false -> written,
                 true -> {
@@ -594,8 +578,7 @@ public machine encode_export_trie_slice(
         ) -> bool
             requires len <= arr.length && idx >= 1u64 && idx <= len
             reaches none
-            terminates by len - idx
-        {
+            terminates by len - idx {
             transition idx < len {
                 false -> true,
                 true ->
@@ -613,8 +596,7 @@ public machine encode_export_trie_slice(
         )
             requires heap_len <= arr.length && root_index < heap_len
             reaches none
-            terminates by heap_len - root_index
-        {
+            terminates by heap_len - root_index {
             let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
             transition root_index < remaining_after_root {
                 true -> {
@@ -651,8 +633,7 @@ public machine encode_export_trie_slice(
         )
             requires len <= arr.length && remaining <= len
             reaches none
-            terminates by remaining
-        {
+            terminates by remaining {
             match remaining == 0u64 {
                 true -> {},
                 false -> {
@@ -669,8 +650,7 @@ public machine encode_export_trie_slice(
         )
             requires heap_len <= arr.length
             reaches none
-            terminates by heap_len
-        {
+            terminates by heap_len {
             match heap_len <= 1u64 {
                 true -> {},
                 false -> {
@@ -689,8 +669,7 @@ public machine encode_export_trie_slice(
             len: u64
         )
             requires len <= arr.length
-            reaches none
-        {
+            reaches none {
             match len <= 1u64 {
                 true -> {},
                 false -> {
@@ -708,8 +687,7 @@ public machine encode_export_trie_slice(
     ) -> EmitPosResult
         requires pos <= out.length
         ensures result.pos <= out.length
-        reaches none
-    {
+        reaches none {
         let need: u64 = uleb128_encoded_len(value);
         match need <= out.length - pos {
             false -> EmitPosResult { ok: false, pos: 0u64 },
@@ -732,8 +710,7 @@ public machine encode_export_trie_slice(
         requires node_cap <= offsets.length && count <= sorted_edges.length && count <= 255u64 && edge_index <= count && pos <= out.length
         ensures result.pos <= out.length
         reaches none
-        terminates by count - edge_index
-    {
+        terminates by count - edge_index {
         transition edge_index < count {
             false -> EmitPosResult { ok: true, pos: pos },
             true ->
@@ -779,8 +756,7 @@ public machine encode_export_trie_slice(
             && pos <= out.length
         ensures result.pos <= out.length
         reaches none
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         transition node_index < node_count {
             false -> EmitPosResult { ok: true, pos: pos },
             true -> {
@@ -827,8 +803,7 @@ public machine encode_export_trie(
     out: @mutable [u8]
 ) -> ExportEncodeResult
     ensures result.bytes_written <= out.length
-    reaches none
-{
+    reaches none {
     encode_export_trie_slice(
         name_pool,
         exports,
@@ -894,8 +869,7 @@ public machine validate_export_trie_structure_slice(
     extents: @mutable [TrieExtent],
     first_bytes: @mutable [bool]
 ) -> ExportValidateResult
-    reaches none
-{
+    reaches none {
     let stack_cap: u64 = match stack_off.length <= stack_prefix_len.length {
         true -> stack_off.length,
         false -> stack_prefix_len.length
@@ -937,8 +911,7 @@ public machine validate_export_trie_structure_slice(
     )
         requires count <= arr.length && i <= count
         reaches none
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 arr[i] = false;
@@ -955,8 +928,7 @@ public machine validate_export_trie_structure_slice(
         requires cur <= bytes.length
         ensures result <= bytes.length
         reaches none
-        terminates by bytes.length - cur
-    {
+        terminates by bytes.length - cur {
         transition cur < bytes.length {
             false -> bytes.length,
             true ->
@@ -986,8 +958,7 @@ public machine validate_export_trie_structure_slice(
             && sp <= stack_cap
         ensures result.next_cursor <= bytes.length && result.next_sp <= stack_cap
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> EdgeParseResult { status: EXPORT_OK, next_cursor: cur, next_sp: sp },
             true -> {
@@ -1068,8 +1039,7 @@ public machine validate_export_trie_structure_slice(
             && ext_count <= ext_cap
         ensures result.extent_count <= ext_cap
         reaches none
-        terminates by ext_cap - ext_count
-    {
+        terminates by ext_cap - ext_count {
         transition sp > 0u64 {
             false -> WalkResult {
                     status: EXPORT_OK,
@@ -1215,8 +1185,7 @@ public machine validate_export_trie_structure_slice(
     ) -> bool
         requires count <= arr.length && idx >= 1u64 && idx <= count
         reaches none
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> true,
             true ->
@@ -1234,8 +1203,7 @@ public machine validate_export_trie_structure_slice(
     )
         requires heap_len <= arr.length && root_index < heap_len
         reaches none
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -1272,8 +1240,7 @@ public machine validate_export_trie_structure_slice(
     )
         requires len <= arr.length && remaining <= len
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -1290,8 +1257,7 @@ public machine validate_export_trie_structure_slice(
     )
         requires heap_len <= arr.length
         reaches none
-        terminates by heap_len
-    {
+        terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             false -> {
@@ -1310,8 +1276,7 @@ public machine validate_export_trie_structure_slice(
         len: u64
     )
         requires len <= arr.length
-        reaches none
-    {
+        reaches none {
         match len <= 1u64 {
             true -> {},
             false -> {
@@ -1329,8 +1294,7 @@ public machine validate_export_trie_structure_slice(
     ) -> CoverageResult
         requires count <= arr.length && idx <= count
         reaches none
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> CoverageResult { ok: true, end: expected_start },
             true ->
@@ -1347,8 +1311,7 @@ public machine validate_export_trie_structure(
     bytes: @[u8],
     scratch: @mutable ExportValidateScratch
 ) -> ExportValidateResult
-    reaches none
-{
+    reaches none {
     validate_export_trie_structure_slice(
         bytes,
         @mutable scratch.visited[..],

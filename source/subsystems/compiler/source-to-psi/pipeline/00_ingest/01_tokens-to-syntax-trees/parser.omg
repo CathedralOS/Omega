@@ -78,8 +78,7 @@ public data ParseResult [copy] {
 public machine clear(
     roots: @mutable ParsedRootItems
 )
-    ensures roots.count == 0, roots.used == 0u32, roots.import_count == 0
-{
+    ensures roots.count == 0, roots.used == 0u32, roots.import_count == 0 {
     roots.count = 0;
     roots.signatures.used = 0;
     roots.conformances.used = 0;
@@ -102,8 +101,7 @@ public machine parse_into(
     allow_primitives: bool,
     roots: @mutable ParsedRootItems
 ) -> ParseResult
-    crashes? Trap
-{
+    crashes? Trap {
     clear(roots);
     transition generation != 0u32 && stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && (stream.source_len as u64) == source.length {
         true -> {
@@ -210,8 +208,7 @@ machine parse_definition(
     roots: @mutable ParsedRootItems,
     ref_stack: @mutable |refs|::Stack
 ) -> DefinitionResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         word == |items|::ITEM_WORD_MEASURE -> {
             transition |measures|::parse_measure_definition(source, stream, cursor, generation, @mutable roots.parameters, @mutable roots.tables, ref_stack) {
@@ -340,8 +337,7 @@ machine parse_input_items(
 ) -> ParseResult
     requires roots.count <= roots.items.length
     terminates by roots.items.length - roots.count
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: u64 = roots.count;
     let used: u32 = roots.used;
     let has_public: bool = |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
@@ -612,8 +608,7 @@ machine resolve_root_operands(
         i: u64
     ) -> bool
         requires i <= items.length
-        terminates by items.length - i
-    {
+        terminates by items.length - i {
         transition i == items.length {
             true -> false,
             false -> {
@@ -640,8 +635,7 @@ machine resolve_root_operands(
         i: u64
     )
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> {},
             true -> {

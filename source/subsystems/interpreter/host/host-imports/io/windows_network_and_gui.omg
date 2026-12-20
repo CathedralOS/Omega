@@ -71,8 +71,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     match byte_index < left.length {
         true ->
             match left[byte_index] == right[byte_index] {
@@ -545,8 +544,7 @@ machine verify_layout_requirements_loop(
 ) -> bool
     requires requirements.length == observations.length
     requires argument_index <= requirements.length
-    terminates by requirements.length - argument_index
-{
+    terminates by requirements.length - argument_index {
     match argument_index < requirements.length {
         true ->
             match satisfies_structural_layout_requirement(requirements[argument_index], observations[argument_index]) {
@@ -1031,8 +1029,7 @@ machine verify_network_scalars_loop(
     idx: u64
 ) -> bool
     requires idx <= scalars.length
-    terminates by scalars.length - idx
-{
+    terminates by scalars.length - idx {
     match idx >= scalars.length {
         true -> true,
         false ->
@@ -1049,8 +1046,7 @@ machine verify_network_layouts_loop(
     idx: u64
 ) -> bool
     requires idx <= observations.length
-    terminates by observations.length - idx
-{
+    terminates by observations.length - idx {
     match idx >= observations.length {
         true -> true,
         false -> {
@@ -1069,8 +1065,7 @@ machine verify_gui_scalars_loop(
     idx: u64
 ) -> bool
     requires idx <= scalars.length
-    terminates by scalars.length - idx
-{
+    terminates by scalars.length - idx {
     match idx >= scalars.length {
         true -> true,
         false ->
@@ -1087,8 +1082,7 @@ machine verify_gui_layouts_loop(
     idx: u64
 ) -> bool
     requires idx <= observations.length
-    terminates by observations.length - idx
-{
+    terminates by observations.length - idx {
     match idx >= observations.length {
         true -> true,
         false -> {
@@ -1229,8 +1223,7 @@ machine find_unique_storage_slot_loop(
     found_slot: u64
 ) -> StorageSlotLookupResult
     requires idx <= argument_indices.length
-    terminates by argument_indices.length - idx
-{
+    terminates by argument_indices.length - idx {
     match idx >= argument_indices.length {
         true ->
             match found {
@@ -1278,8 +1271,7 @@ public machine compute_windows_recv_staged_bytes(
 public machine decode_windows_addrlen_le(
     bytes: @[u8]
 ) -> i32
-    requires bytes.length >= 4u64
-{
+    requires bytes.length >= 4u64 {
     let raw: u32 = (bytes[0u64] as u32) | ((bytes[1u64] as u32) << 8u32) | ((bytes[2u64] as u32) << 16u32) | ((bytes[3u64] as u32) << 24u32);
     match raw < 2147483648u32 {
         true -> raw as i32,
@@ -1295,8 +1287,7 @@ public machine encode_windows_addrlen_le(
     addrlen: i32,
     out_bytes: @mutable [u8]
 )
-    requires out_bytes.length >= 4u64
-{
+    requires out_bytes.length >= 4u64 {
     let raw: u32 = match addrlen < 0i32 {
         true -> {
             let unsigned_wide: i64 = (addrlen as i64) + 4294967296i64;

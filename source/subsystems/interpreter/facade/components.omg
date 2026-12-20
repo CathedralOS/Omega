@@ -88,8 +88,7 @@ machine find_component_slot_loop(
     scan_index: u64
 ) -> u64
     requires scan_index <= MAX_RUNTIME_COMPONENTS
-    terminates by MAX_RUNTIME_COMPONENTS - scan_index
-{
+    terminates by MAX_RUNTIME_COMPONENTS - scan_index {
     match scan_index >= table.component_count || scan_index >= MAX_RUNTIME_COMPONENTS {
         true -> MAX_RUNTIME_COMPONENTS,
         false -> {
@@ -181,8 +180,7 @@ machine push_component_children_loop(
     child_index: u64
 ) -> u8
     requires child_index <= MAX_COMPONENT_CHILDREN
-    terminates by MAX_COMPONENT_CHILDREN - child_index
-{
+    terminates by MAX_COMPONENT_CHILDREN - child_index {
     match child_index >= component.child_count || child_index >= MAX_COMPONENT_CHILDREN {
         true -> |hb|::RUNTIME_ERR_OK,
         false ->
@@ -207,8 +205,7 @@ machine record_direct_children_loop(
     child_index: u64
 )
     requires child_index <= MAX_COMPONENT_CHILDREN
-    terminates by MAX_COMPONENT_CHILDREN - child_index
-{
+    terminates by MAX_COMPONENT_CHILDREN - child_index {
     match child_index >= component.child_count || child_index >= MAX_COMPONENT_CHILDREN {
         true -> {},
         false -> {
@@ -225,8 +222,7 @@ machine prepare_component_worklist_loop(
     stack: @mutable ComponentWorkStack,
     remaining_steps: u64
 ) -> u8
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack.entry_count == 0u64 {
         true -> |hb|::RUNTIME_ERR_OK,
         false ->
@@ -454,8 +450,7 @@ machine find_component_slot_slice_loop(
     requires component_limit <= components.length
     requires scan_index <= component_limit
     ensures result <= component_limit
-    terminates by component_limit - scan_index
-{
+    terminates by component_limit - scan_index {
     transition scan_index >= component_limit {
         true -> component_limit,
         false -> {
@@ -557,8 +552,7 @@ machine push_component_children_slice_loop(
     requires child_offset <= child_count
     requires stack_entry_count <= work_stack.length
     ensures result.next_entry_count <= work_stack.length
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     transition child_offset >= child_count {
         true -> ComponentWorkPushOutcome {
                 error_code: |hb|::RUNTIME_ERR_OK,
@@ -601,8 +595,7 @@ machine record_direct_children_slice_loop(
     requires child_count <= child_component_ids.length - child_start
     requires child_count <= bound_child_ids.length
     requires child_offset <= child_count
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     transition child_offset >= child_count {
         true -> {},
         false -> {
@@ -625,8 +618,7 @@ machine prepare_component_worklist_slice_loop(
 ) -> ComponentWorklistOutcome
     requires component_limit <= components.length
     requires stack_entry_count <= work_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_entry_count == 0u64 {
         true -> ComponentWorklistOutcome {
                 error_code: |hb|::RUNTIME_ERR_OK,
@@ -934,8 +926,7 @@ machine clear_component_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> {},
         true -> {
@@ -953,8 +944,7 @@ machine insert_component_index_entry(
     comp_idx: u64,
     component_id: u64
 )
-    requires component_limit <= components.length && comp_idx < component_limit
-{
+    requires component_limit <= components.length && comp_idx < component_limit {
     transition slots.length == 0u64 {
         true -> {},
         false -> probe(components, component_limit, slots, comp_idx, component_id, hash_component_id(component_id) % slots.length, slots.length)
@@ -970,8 +960,7 @@ machine insert_component_index_entry(
         remaining: u64
     )
         requires component_limit <= components.length && comp_idx < component_limit && slot < slots.length && remaining <= slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -1009,8 +998,7 @@ machine build_component_index_loop(
     idx: u64
 )
     requires component_limit <= components.length && idx <= component_limit
-    terminates by component_limit - idx
-{
+    terminates by component_limit - idx {
     transition idx < component_limit {
         false -> {},
         true -> {
@@ -1031,8 +1019,7 @@ machine lookup_component_slot_indexed(
     component_id: u64
 ) -> u64
     requires component_limit <= components.length
-    ensures result <= component_limit
-{
+    ensures result <= component_limit {
     transition slots.length == 0u64 {
         true -> component_limit,
         false -> probe(components, component_limit, slots, component_id, hash_component_id(component_id) % slots.length, slots.length)
@@ -1048,8 +1035,7 @@ machine lookup_component_slot_indexed(
     ) -> u64
         requires component_limit <= components.length && slot < slots.length && remaining <= slots.length
         ensures result <= component_limit
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> component_limit,
             false -> {
@@ -1100,8 +1086,7 @@ machine prepare_component_worklist_indexed_loop(
 ) -> ComponentWorklistOutcome
     requires component_limit <= components.length
     requires stack_entry_count <= work_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_entry_count == 0u64 {
         true -> ComponentWorklistOutcome {
                 error_code: |hb|::RUNTIME_ERR_OK,

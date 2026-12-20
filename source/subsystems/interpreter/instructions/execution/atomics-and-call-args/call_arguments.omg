@@ -102,8 +102,7 @@ machine partition_loop(
 ) -> PartitionOutcome
     requires idx <= MAX_CALL_PARAMS
     requires count <= MAX_CALL_PARAMS
-    terminates by MAX_CALL_PARAMS - idx
-{
+    terminates by MAX_CALL_PARAMS - idx {
     transition (idx >= count || idx >= MAX_CALL_PARAMS) {
         true ->
             PartitionOutcome {
@@ -161,8 +160,7 @@ machine contains_place(
     place: u64
 ) -> bool
     requires idx <= MAX_CALL_PARAMS
-    terminates by MAX_CALL_PARAMS - idx
-{
+    terminates by MAX_CALL_PARAMS - idx {
     transition (idx >= len || idx >= MAX_CALL_PARAMS) {
         true -> false,
         false -> {
@@ -202,8 +200,7 @@ machine validate_partition_loop(
 ) -> bool
     requires idx <= MAX_CALL_PARAMS
     requires opaque_cursor <= MAX_CALL_PARAMS
-    terminates by MAX_CALL_PARAMS - idx
-{
+    terminates by MAX_CALL_PARAMS - idx {
     transition (idx >= count || idx >= MAX_CALL_PARAMS) {
         true -> {
             opaque_cursor == part.opaque_len
@@ -259,8 +256,7 @@ machine partition_call_arguments_slice_loop(
     requires param_index <= param_count
     requires opaque_len <= out_opaque_places.length
     requires array_len <= out_array_places.length
-    terminates by param_count - param_index
-{
+    terminates by param_count - param_index {
     transition (param_index >= param_count) {
         true -> PartitionSliceOutcome {
                 status: ARG_OK,
@@ -366,8 +362,7 @@ machine contains_place_slice(
 ) -> bool
     requires entry_count <= places.length
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition (entry_index >= entry_count) {
         true -> false,
         false -> {
@@ -394,8 +389,7 @@ machine validate_partition_slice_loop(
     requires opaque_len <= opaque_places.length
     requires array_len <= array_places.length
     requires opaque_cursor <= opaque_len
-    terminates by param_count - param_index
-{
+    terminates by param_count - param_index {
     transition (param_index >= param_count) {
         true -> opaque_cursor == opaque_len,
         false -> {

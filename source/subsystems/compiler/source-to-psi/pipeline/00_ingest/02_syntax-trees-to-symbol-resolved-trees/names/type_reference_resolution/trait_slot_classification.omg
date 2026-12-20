@@ -80,8 +80,7 @@ public machine lookup_trait_slot_range(
         remaining_span: u64
     ) -> TraitSlotRangeResult
         requires low_index <= ranges.length && remaining_span <= ranges.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 },
             false -> {
@@ -150,8 +149,7 @@ public machine resolve_type_role_symbol(
         top_level_fallback: u32
     ) -> u32
         requires remaining_count <= local_parameters.length
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 {
             true -> top_level_fallback,
             false -> {
@@ -183,8 +181,7 @@ public machine resolve_value_in_type_role_symbol(
         top_level_fallback: u32
     ) -> u32
         requires parameter_index <= local_parameters.length
-        terminates by local_parameters.length - parameter_index
-    {
+        terminates by local_parameters.length - parameter_index {
         transition parameter_index < local_parameters.length {
             false -> top_level_fallback,
             true -> {

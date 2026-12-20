@@ -61,8 +61,7 @@ public machine riscv64_constant_into(
     value: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |enc|::rv_constant_into(out, count, destination, value)
 }
 
@@ -83,8 +82,7 @@ public machine riscv64_collect_reg_mask_into(
     mask: u32,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |bnd|::rv_collect_reg_mask_into(mask, out)
 }
 
@@ -95,8 +93,7 @@ public machine riscv64_bind_address_into(
     offset: i64
 ) -> |bnd|::RvAddressResult
     requires count <= out.length
-    ensures result.emitted_count <= out.length
-{
+    ensures result.emitted_count <= out.length {
     |bnd|::rv_bind_address_into(out, count, base, offset)
 }
 
@@ -109,8 +106,7 @@ public machine riscv64_bind_enter_leave_into(
     saved_float: @[|bnd|::RvSavedSlot]
 ) -> u64
     requires count <= out.length && frame_size >= 0i64 && frame_size <= 1073741824i64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |bnd|::rv_bind_enter_leave_into(out, count, entering, frame_size, saved_int, saved_float)
 }
 
@@ -120,8 +116,7 @@ public machine riscv64_emit_bound_into(
     inst: |bnd|::RvBoundInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |bnd|::rv_emit_bound_into(out, count, inst)
 }
 
@@ -133,8 +128,7 @@ public machine riscv64_bind_adjust_into(
     offset: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |bnd|::rv_bind_adjust_into(out, count, destination, base, offset)
 }
 
@@ -147,8 +141,7 @@ public machine riscv64_bind_stack_int_into(
     offset: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |bnd|::rv_bind_stack_int_into(out, count, is_load, reg_num, base, offset)
 }
 
@@ -161,8 +154,7 @@ public machine riscv64_bind_stack_float_into(
     offset: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |bnd|::rv_bind_stack_float_into(out, count, is_load, reg_num, base, offset)
 }
 
@@ -174,8 +166,7 @@ public machine riscv64_optimize_fallthrough_jumps(
     code: @[|bnd|::RvSelectedInst]
 ) -> |prog|::RvProgramOptimizeResult
     requires block_count <=
-    blocks.length
-{
+    blocks.length {
     |prog|::rv_optimize_fallthrough_jumps(machine_id, prologue_len, blocks, block_count, code)
 }
 
@@ -194,8 +185,7 @@ public machine riscv64_select_normalize_into(
     is_signed: bool
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |prog|::rv_select_normalize_into(out, count, dest, src, bits, is_signed)
 }
 
@@ -209,8 +199,7 @@ public machine riscv64_select_float_compare_into(
     right: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |prog|::rv_select_float_compare_into(out, count, dest, precision, cmp_op, left, right)
 }
 
@@ -221,8 +210,7 @@ public machine riscv64_select_float_copy_into(
     src: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |prog|::rv_select_float_copy_into(out, count, dest, src)
 }
 
@@ -234,8 +222,7 @@ public machine riscv64_select_float_constant_into(
     bits: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |prog|::rv_select_float_constant_into(out, count, dest, precision, bits)
 }
 
@@ -262,8 +249,7 @@ public machine riscv64_select_float_predicate_into(
     pred_op: u8
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |fsel|::rv_select_float_predicate_into(out, count, dest, src, precision, pred_op)
 }
 
@@ -275,8 +261,7 @@ public machine riscv64_select_float_classify_word_into(
     dest: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |fsel|::rv_select_float_classify_word_into(out, count, precision, src, dest)
 }
 
@@ -291,8 +276,7 @@ public machine riscv64_select_float_result_policy_into(
     label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |fsel|::rv_select_float_result_policy_into(out, count, precision, policy_kind, raw, eligible, dest, label_id)
 }
 
@@ -307,8 +291,7 @@ public machine riscv64_select_float_minmax_into(
     done_label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |fsel|::rv_select_float_minmax_into(out, count, is_min, precision, dest, left, right, done_label_id)
 }
 
@@ -323,8 +306,7 @@ public machine riscv64_select_truncate_float_to_integer_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |fsel|::rv_select_truncate_float_to_integer_into(out, count, dest, precision, carrier, domain, src, label_base)
 }
 
@@ -340,8 +322,7 @@ public machine riscv64_select_float_nearest_op_into(
     arg2: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |fsel|::rv_select_float_nearest_op_into(out, count, arith_op, precision, rounding, dest, arg0, arg1, arg2)
 }
 
@@ -358,8 +339,7 @@ public machine riscv64_outgoing_stack_area_bytes(
     locations: @[|csel|::RvAbiLocation],
     count: u64
 ) -> i64
-    requires count <= locations.length
-{
+    requires count <= locations.length {
     |csel|::rv_outgoing_stack_area_bytes(locations, count)
 }
 
@@ -378,8 +358,7 @@ public machine riscv64_select_outgoing_scalar_into(
     is_signed: bool
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_outgoing_scalar_into(out, count, dest, src, bits, is_signed)
 }
 
@@ -392,8 +371,7 @@ public machine riscv64_select_store_chunk_from_int_into(
     byte_size: u32
 ) -> u64
     requires count <= out.length && byte_size <= 8u32 && offset >= -1073741824i64 && offset <= 1073741824i64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_store_chunk_from_int_into(out, count, base, offset, source, byte_size)
 }
 
@@ -406,8 +384,7 @@ public machine riscv64_select_load_chunk_to_int_into(
     byte_size: u32
 ) -> u64
     requires count <= out.length && byte_size <= 8u32 && offset >= -1073741824i64 && offset <= 1073741824i64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_load_chunk_to_int_into(out, count, dest, base, offset, byte_size)
 }
 
@@ -422,8 +399,7 @@ public machine riscv64_select_scalar_parameter_into(
     loc: |csel|::RvScalarLocation
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_scalar_parameter_into(out, count, dest_value_id, is_float, precision, int_bits, is_signed, loc)
 }
 
@@ -466,8 +442,7 @@ public machine riscv64_select_binary_integer_into(
     is_signed: bool
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |isel|::rv_select_binary_integer_into(out, count, alu_op, dest, left, right, bits, is_signed)
 }
 
@@ -483,8 +458,7 @@ public machine riscv64_select_integer_compare_into(
     done_label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |isel|::rv_select_integer_compare_into(out, count, dest, predicate, left_signed, right_signed, left, right, done_label_id)
 }
 
@@ -497,8 +471,7 @@ public machine riscv64_select_swap_bytes_into(
     is_signed: bool
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |isel|::rv_select_swap_bytes_into(out, count, dest, operand, bits, is_signed)
 }
 
@@ -512,8 +485,7 @@ public machine riscv64_select_trapping_convert_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |isel|::rv_select_trapping_convert_into(out, count, dest, operand, src_carrier, dst_carrier, label_base)
 }
 
@@ -545,8 +517,7 @@ public machine riscv64_select_copy_bytes_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_copy_bytes_into(out, count, dst, src, byte_size, label_base)
 }
 
@@ -558,8 +529,7 @@ public machine riscv64_select_zero_bytes_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_zero_bytes_into(out, count, dst, byte_size, label_base)
 }
 
@@ -575,8 +545,7 @@ public machine riscv64_select_case_membership_into(
     done_label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_case_membership_into(out, count, dest, base, tag_byte_offset, tag_byte_size, is_zero_sentinel, case_tag, done_label_id)
 }
 
@@ -590,8 +559,7 @@ public machine riscv64_select_byte_sequence_predicate_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_byte_sequence_predicate_into(out, count, dest, ptr, len, predicate, label_base)
 }
 
@@ -612,8 +580,7 @@ public machine riscv64_select_scalar_edge_into(
     base_stage_slot: u64
 ) -> |bsel|::RvEdgeEmitResult
     requires count <= out.length && binding_count <= bindings.length && binding_count <= 1073741824u64 && base_stage_slot <= 1073741824u64
-    ensures result.emitted_count <= out.length
-{
+    ensures result.emitted_count <= out.length {
     |bsel|::rv_select_scalar_edge_into(out, count, machine_id, target_block_id, bindings, binding_count, base_stage_slot)
 }
 
@@ -637,8 +604,7 @@ public machine riscv64_select_conditional_into(
         && true_count <= 1073741824u64
         && false_count <= 1073741824u64
         && base_stage_slot <= 1073741824u64
-    ensures result.emitted_count <= out.length
-{
+    ensures result.emitted_count <= out.length {
     |bsel|::rv_select_conditional_into(
         out,
         count,
@@ -661,8 +627,7 @@ public machine riscv64_select_hosted_write_byte_into(
     source_reg: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |bsel|::rv_select_hosted_write_byte_into(out, count, source_reg)
 }
 
@@ -672,8 +637,7 @@ public machine riscv64_select_hosted_exit_into(
     code_reg: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |bsel|::rv_select_hosted_exit_into(out, count, code_reg)
 }
 
@@ -751,8 +715,7 @@ public machine riscv64_resolve_place_alias(
     alias_count: u64,
     place: u64
 ) -> u64
-    requires alias_count <= aliases.length
-{
+    requires alias_count <= aliases.length {
     |vsel|::rv_resolve_place_alias(aliases, alias_count, place)
 }
 
@@ -761,8 +724,7 @@ public machine riscv64_fuse_map_vmacc(
     expr_count: u64
 ) -> u64
     requires expr_count <= exprs.length && expr_count <= |vsel|::MAX_RVV_VREGS
-    ensures result <= expr_count
-{
+    ensures result <= expr_count {
     |vsel|::rv_fuse_map_vmacc(exprs, expr_count)
 }
 
@@ -784,8 +746,7 @@ public machine riscv64_select_rvv_loop_into(
         && broadcast_count <= 31u64
         && expr_count <= exprs.length
         && expr_count <= |vsel|::MAX_RVV_VREGS
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |vsel|::rv_select_rvv_loop_into(out, count, plan, places, place_count, broadcasts, broadcast_count, exprs, expr_count)
 }
 
@@ -797,8 +758,7 @@ public machine riscv64_select_add_scaled_index_into(
     stride: u32
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_add_scaled_index_into(out, count, dest, index, stride)
 }
 
@@ -809,8 +769,7 @@ public machine riscv64_select_div_unsigned_stride_into(
     stride: u32
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_div_unsigned_stride_into(out, count, reg, stride)
 }
 
@@ -822,8 +781,7 @@ public machine riscv64_select_address_of_place_into(
     dest: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_address_of_place_into(out, count, slot_index, is_indirect_pointer, dest)
 }
 
@@ -835,8 +793,7 @@ public machine riscv64_select_path_steps_into(
     step_count: u64
 ) -> u64
     requires count <= out.length && step_count <= steps.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_path_steps_into(out, count, dest, steps, step_count)
 }
 
@@ -851,8 +808,7 @@ public machine riscv64_select_load_scalar_from_addr_into(
     is_signed: bool
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_load_scalar_from_addr_into(out, count, dest, base, offset, scalar_kind, bits, is_signed)
 }
 
@@ -866,8 +822,7 @@ public machine riscv64_select_store_scalar_to_addr_into(
     bits: u16
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_store_scalar_to_addr_into(out, count, base, offset, source, scalar_kind, bits)
 }
 
@@ -880,8 +835,7 @@ public machine riscv64_select_element_view_subslice_into(
     stride: u32
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_element_view_subslice_into(out, count, dst_slot, start_reg, end_reg, stride)
 }
 
@@ -894,8 +848,7 @@ public machine riscv64_select_byte_sequence_equal_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ssel|::rv_select_byte_sequence_equal_into(out, count, dest, left_len, right_len, label_base)
 }
 
@@ -908,8 +861,7 @@ public machine riscv64_select_trap_if_out_of_narrow_into(
     ok_label: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits < 64u8
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |isel|::rv_select_trap_if_out_of_narrow_into(out, count, operand, bits, is_signed, ok_label)
 }
 
@@ -923,8 +875,7 @@ public machine riscv64_select_clamp_narrow_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |isel|::rv_select_clamp_narrow_into(out, count, value, is_signed, min_val, max_val, label_base)
 }
 
@@ -939,8 +890,7 @@ public machine riscv64_select_saturating_binary_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |isel|::rv_select_saturating_binary_into(out, count, dest, carrier, operator, left, right, label_base)
 }
 
@@ -955,8 +905,7 @@ public machine riscv64_select_trapping_binary_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |isel|::rv_select_trapping_binary_into(out, count, dest, carrier, operator, left, right, label_base)
 }
 
@@ -969,8 +918,7 @@ public machine riscv64_select_leading_zeros_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551605u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |isel|::rv_select_leading_zeros_into(out, count, dest, operand, bits, label_base)
 }
 
@@ -983,8 +931,7 @@ public machine riscv64_select_trailing_zeros_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551605u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |isel|::rv_select_trailing_zeros_into(out, count, dest, operand, bits, label_base)
 }
 
@@ -996,8 +943,7 @@ public machine riscv64_select_structural_parameter_into(
     loc_count: u64
 ) -> u64
     requires count <= out.length && loc_count <= locations.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_structural_parameter_into(out, count, slot_index, locations, loc_count)
 }
 
@@ -1010,8 +956,7 @@ public machine riscv64_select_return_scalar_into(
     is_signed: bool
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_return_scalar_into(out, count, ret_kind, src_value_id, int_bits, is_signed)
 }
 
@@ -1023,8 +968,7 @@ public machine riscv64_select_return_structural_into(
     loc_count: u64
 ) -> u64
     requires count <= out.length && loc_count <= locations.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_return_structural_into(out, count, sret_slot, locations, loc_count)
 }
 
@@ -1039,8 +983,7 @@ public machine riscv64_select_call_scalar_arg_into(
     loc: |csel|::RvScalarLocation
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_call_scalar_arg_into(out, count, src_value_id, is_float, precision, int_bits, is_signed, loc)
 }
 
@@ -1051,8 +994,7 @@ public machine riscv64_select_marshal_structural_arg_into(
     loc_count: u64
 ) -> u64
     requires count <= out.length && loc_count <= locations.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_marshal_structural_arg_into(out, count, locations, loc_count)
 }
 
@@ -1065,8 +1007,7 @@ public machine riscv64_select_call_site_into(
     sret_local_slot: u64
 ) -> u64
     requires count <= out.length && stack_bytes >= 0i64 && stack_bytes <= |csel|::MAX_CALL_STACK_BYTES
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_call_site_into(out, count, callee_machine_id, stack_bytes, has_sret, sret_local_slot)
 }
 
@@ -1082,8 +1023,7 @@ public machine riscv64_select_call_result_into(
     structural_loc_count: u64
 ) -> u64
     requires count <= out.length && structural_loc_count <= structural_locs.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_call_result_into(out, count, ret_kind, dest_value_id, int_bits, is_signed, result_slot, structural_locs, structural_loc_count)
 }
 
@@ -1103,8 +1043,7 @@ public machine riscv64_select_syscall_into(
     bounds_label_id: u64
 ) -> u64
     requires count <= out.length && buf_source_offset >= 0i64 && buf_source_offset <= |csel|::MAX_CALL_STACK_BYTES
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |csel|::rv_select_syscall_into(
         out,
         count,

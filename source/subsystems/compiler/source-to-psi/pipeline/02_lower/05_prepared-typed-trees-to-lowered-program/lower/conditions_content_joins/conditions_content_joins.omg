@@ -42,8 +42,7 @@ public machine canonicalize_content_contract_sides(
     right_len: u64
 ) -> |eq|::CanonicalSidesResult
     requires left_len <= left_parts.length
-    requires right_len <= right_parts.length
-{
+    requires right_len <= right_parts.length {
     |eq|::canonicalize_content_contract_sides(left_parts, left_len, right_parts, right_len)
 }
 
@@ -52,8 +51,7 @@ public machine is_machine_covered_sorted(
     count: u64,
     machine_id: u64
 ) -> bool
-    requires count <= covered.length
-{
+    requires count <= covered.length {
     |eq|::is_machine_covered_sorted(covered, count, machine_id)
 }
 

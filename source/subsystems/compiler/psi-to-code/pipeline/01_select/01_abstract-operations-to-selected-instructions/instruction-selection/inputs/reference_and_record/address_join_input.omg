@@ -95,8 +95,7 @@ public data OptLoanDecl [copy] {
 public machine is_exclusive_borrow(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
 
@@ -106,8 +105,7 @@ public machine find_address_join(
     arrivals: @[ArrivalParamRow],
     place: u64
 ) -> OptAddressJoin
-    reaches none
-{
+    reaches none {
     scan(entry_block, arrivals, place, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -120,8 +118,7 @@ public machine find_address_join(
     ) -> OptAddressJoin
         requires idx <= rows.length && (matches == 0u64 || first_idx < rows.length)
         terminates by rows.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rows.length {
             true ->
                 match matches == 1u64 {
@@ -176,8 +173,7 @@ public machine find_address_join(
 public machine carrier_shape(
     is_scalar_storage: bool
 ) -> CarrierShape
-    reaches none
-{
+    reaches none {
     match is_scalar_storage {
         true -> CarrierShape { byte_size: 16u32, alignment: 8u16 },
         false -> CarrierShape { byte_size: 8u32, alignment: 8u16 }
@@ -192,8 +188,7 @@ public machine storage_base(
     pointers: @[PointerBindingRow],
     local_slots: @[LocalStorageSlotRow]
 ) -> AddressBaseResult
-    reaches none
-{
+    reaches none {
     let ptr_idx: u64 = find_pointer(pointers, place, 0u64);
     match ptr_idx < pointers.length {
         true ->
@@ -215,8 +210,7 @@ public machine storage_base(
         requires idx <= ps.length
         ensures result <= ps.length
         terminates by ps.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ps.length {
             true -> ps.length,
             false ->
@@ -238,8 +232,7 @@ public machine storage_base(
     ) -> AddressBaseResult
         requires idx <= slots.length && (matches == 0u64 || first_idx < slots.length)
         terminates by slots.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= slots.length {
             true ->
                 match matches == 1u64 {
@@ -307,8 +300,7 @@ public machine projection_base(
     element_views: @[ViewHomeRow],
     byte_views: @[ViewHomeRow]
 ) -> AddressBaseResult
-    reaches none
-{
+    reaches none {
     let ev_idx: u64 = find_view(element_views, place, 0u64);
     let bv_idx: u64 = find_view(byte_views, place, 0u64);
     let has_view: bool = ev_idx < element_views.length || bv_idx < byte_views.length;
@@ -350,8 +342,7 @@ public machine projection_base(
         requires idx <= vs.length
         ensures result <= vs.length
         terminates by vs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= vs.length {
             true -> vs.length,
             false ->
@@ -395,8 +386,7 @@ public data RootTypeSpec [copy] {
 public machine resolve_root_type(
     spec: RootTypeSpec
 ) -> OptTypeId
-    reaches none
-{
+    reaches none {
     match is_exclusive_borrow(spec.requested_access) {
         true ->
             match spec.has_agg_home {
@@ -473,8 +463,7 @@ public machine find_loan_declaration(
     place: u64,
     requested_access: u8
 ) -> OptLoanDecl
-    reaches none
-{
+    reaches none {
     let p_idx: u64 = find_sig(sig_params, place, 0u64);
     match p_idx < sig_params.length {
         true -> {
@@ -526,8 +515,7 @@ public machine find_loan_declaration(
         requires idx <= ps.length
         ensures result <= ps.length
         terminates by ps.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ps.length {
             true -> ps.length,
             false ->
@@ -591,8 +579,7 @@ public machine compute_address_join_projection(
     element_views: @[ViewHomeRow],
     byte_views: @[ViewHomeRow]
 ) -> AddressJoinProjectionResult
-    reaches none
-{
+    reaches none {
     let empty_base: AddressBaseResult = AddressBaseResult { .. };
     let fail: AddressJoinProjectionResult = AddressJoinProjectionResult {
         transport_kind: TRANSPORT_NONE,

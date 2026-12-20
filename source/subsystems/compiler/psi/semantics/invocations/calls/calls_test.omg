@@ -9,8 +9,7 @@ public trait CallsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -20,16 +19,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_folded_nominal_types_match()
     satisfies CallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edges: [|c|::FoldedNominalEdge; 5] = [
         |c|::FoldedNominalEdge { caller: 1u64, actual: 1u64, expected: 2u64, validated: true },
         |c|::FoldedNominalEdge { caller: 1u64, actual: 2u64, expected: 1u64, validated: true },
@@ -52,8 +49,7 @@ public machine test_folded_nominal_types_match()
 
 public machine test_dependent_argument_and_view_access()
     satisfies CallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // ElementView access widening rules.
     require_true(|c|::element_view_access_admits(|c|::ACCESS_MUTABLE, |c|::ACCESS_NONE, |c|::ACCESS_MUTABLE));
     require_true(!|c|::element_view_access_admits(|c|::ACCESS_SHARED, |c|::ACCESS_NONE, |c|::ACCESS_MUTABLE));
@@ -255,8 +251,7 @@ public machine test_dependent_argument_and_view_access()
 
 public machine test_wired_invocations_calls_subpackages()
     satisfies CallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. call-composition-and-layout-target
     require_true(|ce|::calls_allows_stored_view_field_presentation(0u64, 0u64, false, false, true, 2u64));
     require_true(!|ce|::calls_allows_stored_view_field_presentation(0u64, 0u64, false, true, true, 2u64));
@@ -331,8 +326,7 @@ machine fill_folded_chain(
     idx: u64
 )
     requires idx <= edges.length && edges.length <= 100u64
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         false -> {},
         true -> {
@@ -356,8 +350,7 @@ machine fill_ref_chain(
     offset: u64
 )
     requires base_idx <= types.length && count <= types.length - base_idx && offset <= count && id_base <= 1000000u64 && count <= 1000u64
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset < count {
         false -> {},
         true -> {
@@ -376,8 +369,7 @@ machine fill_ref_chain(
 
 public machine test_unbounded_calls_past_legacy_caps()
     satisfies CallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Folded nominal reachability past the legacy 64-node cap (80 nodes, with backedge 70 -> 5).
     mutable edges: [|c|::FoldedNominalEdge; 81];
     fill_folded_chain(@mutable edges[0u64..79u64], 0u64);

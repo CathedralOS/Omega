@@ -48,8 +48,7 @@ machine sift_down_key_rows(
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -86,8 +85,7 @@ machine build_key_rows_heap(
 )
     requires heap_length <= rows.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -103,8 +101,7 @@ machine extract_key_rows_heap(
     heap_length: u64
 )
     requires heap_length <= rows.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -122,8 +119,7 @@ machine sort_key_rows_heapsort(
     rows: @mutable [FloatIntKeyRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -143,8 +139,7 @@ machine dedup_earliest_key_rows(
     requires write_count <= read_index
     requires row_count <= rows.length
     ensures result <= row_count
-    terminates by row_count - read_index
-{
+    terminates by row_count - read_index {
     match read_index >= row_count {
         true -> write_count,
         false -> {
@@ -171,8 +166,7 @@ public machine compact_earliest_key_rows(
     row_count: u64
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     match row_count <= 1u64 {
         true -> row_count,
         false -> {
@@ -191,8 +185,7 @@ machine lower_bound_key_row(
 ) -> u64
     requires upper_bound <= sorted_rows.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -217,8 +210,7 @@ public machine find_earliest_fact_by_key(
     row_count: u64,
     target_key: u64
 ) -> u64
-    requires row_count <= sorted_rows.length
-{
+    requires row_count <= sorted_rows.length {
     let pos: u64 = lower_bound_key_row(sorted_rows, row_count, target_key, 0u64, row_count);
     match pos < row_count && sorted_rows[pos].key == target_key {
         true -> sorted_rows[pos].fact_index,
@@ -237,8 +229,7 @@ public machine plan_float_integer_conversion(
     subject_count: u64
 ) -> FloatIntCandidatePlan
     requires precondition_count <= sorted_preconditions.length
-    requires subject_count <= sorted_subjects.length
-{
+    requires subject_count <= sorted_subjects.length {
     let direct: u64 = find_earliest_fact_by_key(sorted_preconditions, precondition_count, goal.goal_key);
     match direct != NO_FACT_INDEX {
         true -> FloatIntCandidatePlan {

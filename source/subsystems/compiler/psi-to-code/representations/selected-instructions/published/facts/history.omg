@@ -46,11 +46,9 @@ machine copy_u32_iter(
     idx: u64
 )
     requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[dst_start + idx] = src[src_start + idx];
             copy_u32_iter(src, src_start, dst, dst_start, len, idx + 1u64)

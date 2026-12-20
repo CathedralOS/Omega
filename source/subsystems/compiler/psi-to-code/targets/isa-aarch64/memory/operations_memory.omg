@@ -41,8 +41,7 @@ public data SelectedMemoryFootprint [copy] {
 
 machine failed_footprint(
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length == 0u64
-{
+    ensures result.encoded_length == 0u64 {
     SelectedMemoryFootprint {
         ok: false,
         encoded_length: 0u64,
@@ -61,8 +60,7 @@ machine slices_equal(
     byte_index: u64
 ) -> bool
     requires left.length == right.length && byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true ->
@@ -125,8 +123,7 @@ public machine encode_selected_frame_form_with_footprint(
     byte_offset: u32,
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length
-{
+    ensures result.encoded_length <= output.length {
     transition frame_slot_policy_valid(frame_kind, slot_class, displacement, alignment_bytes, byte_offset) {
         false -> failed_footprint(),
         true -> {
@@ -239,8 +236,7 @@ public machine encode_selected_frame_pair_with_footprint(
     byte_offset: u32,
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length
-{
+    ensures result.encoded_length <= output.length {
     let slot_ok: bool = match slot_class {
         FrameSlotClass::ActivationBaseSlot -> false,
         FrameSlotClass::IncomingSlot -> is_load,
@@ -305,8 +301,7 @@ public machine encode_selected_indexed_memory_with_footprint(
     value_or_destination_gpr: u8,
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length
-{
+    ensures result.encoded_length <= output.length {
     transition displacement == 0i64 && byte_offset == 0u32 && !(scaled_legacy_load && sign_extend) {
         false -> failed_footprint(),
         true -> {
@@ -371,8 +366,7 @@ public machine encode_selected_pointer_memory_with_footprint(
     value_or_destination_gpr: u8,
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length
-{
+    ensures result.encoded_length <= output.length {
     transition displacement >= 0i64 && displacement <= 4294967295i64 && (displacement as u32) == byte_offset {
         false -> failed_footprint(),
         true -> {

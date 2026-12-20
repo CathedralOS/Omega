@@ -10,8 +10,7 @@ public trait Stage04TemplateCopyValidationTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine make_symbol(
 
 public machine test_binder_uniqueness_and_nested_child_binder_validation()
     satisfies Stage04TemplateCopyValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable unique_binders: [|tcv|::SymbolKey; 3] = [
         make_symbol(30u32, 1u32),
         make_symbol(10u32, 1u32),
@@ -77,8 +75,7 @@ public machine test_binder_uniqueness_and_nested_child_binder_validation()
 
 public machine test_plain_interface_gate_custody_and_symbol_rebinding()
     satisfies Stage04TemplateCopyValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_flags: |tcv|::MachineInterfaceFlags = |tcv|::MachineInterfaceFlags {
         body_is_present: true,
         has_bodyless_signature: false,
@@ -198,8 +195,7 @@ public machine test_plain_interface_gate_custody_and_symbol_rebinding()
 
 public machine test_bound_operand_fast_path_equation_gate_and_callable_lookup()
     satisfies Stage04TemplateCopyValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bound_list: [|tcv|::SymbolKey; 2] = [make_symbol(10u32, 1u32), make_symbol(20u32, 1u32)];
 
     assert_true(!|tcv|::is_symbol_in_bound_operands(@bound_list[..], 0u64, make_symbol(10u32, 1u32)));

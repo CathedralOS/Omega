@@ -32,8 +32,7 @@ public machine budget_new(
     commits: u64,
     iterations: u64
 ) -> BudgetResult
-    reaches none
-{
+    reaches none {
     let zero_axis: bool = rule_evaluations == 0u64 || candidates == 0u64 || validation_steps == 0u64 || commits == 0u64 || iterations == 0u64;
     transition zero_axis {
         true ->
@@ -65,8 +64,7 @@ public machine budget_equals(
     a: OptimizationWorkBudget,
     b: OptimizationWorkBudget
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.rule_evaluations == b.rule_evaluations && a.candidates == b.candidates && a.validation_steps == b.validation_steps && a.commits == b.commits
         && a.iterations == b.iterations
 }
@@ -76,8 +74,7 @@ machine saturating_mul_u64(
     a: u64,
     b: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let mask32: u64 = 4294967295u64;
     let a_lo: u64 = a & mask32;
     let a_hi: u64 = a >> 32u64;
@@ -109,8 +106,7 @@ public machine budget_for_extent(
     budget: OptimizationWorkBudget,
     extent: u64
 ) -> OptimizationWorkBudget
-    reaches none
-{
+    reaches none {
     let multiple: u64 = match extent == 0u64 {
         true -> 1u64,
         false -> ((extent - 1u64) / OPTIMIZATION_REFERENCE_EXTENT) + 1u64
@@ -126,8 +122,7 @@ public machine budget_for_extent(
 
 public machine usage_default(
 ) -> OptimizationWorkUsage
-    reaches none
-{
+    reaches none {
     OptimizationWorkUsage {
         rule_evaluations: 0u64,
         candidates: 0u64,
@@ -141,8 +136,7 @@ public machine usage_within(
     usage: OptimizationWorkUsage,
     budget: OptimizationWorkBudget
 ) -> bool
-    reaches none
-{
+    reaches none {
     usage.rule_evaluations <= budget.rule_evaluations && usage.candidates <= budget.candidates && usage.validation_steps <= budget.validation_steps
         && usage.commits <= budget.commits && usage.iterations <= budget.iterations
 }
@@ -154,8 +148,7 @@ machine encode_work_counters(
     c3: u64,
     c4: u64
 ) -> [u8; 40]
-    reaches none
-{
+    reaches none {
     mutable out: [u8; 40];
     write_le_u64(@mutable out[..], 0u64, c0);
     write_le_u64(@mutable out[..], 8u64, c1);
@@ -170,8 +163,7 @@ machine encode_work_counters(
         value: u64
     )
         requires offset <= 32u64, buf.length == 40u64
-        reaches none
-    {
+        reaches none {
         step(buf, offset, value, 0u64);
 
         machine step(
@@ -182,16 +174,14 @@ machine encode_work_counters(
         )
             requires idx <= 8u64, offset <= 32u64, buf.length == 40u64
             reaches none
-            terminates by 8u64 - idx
-        {
+            terminates by 8u64 - idx {
             transition idx < 8u64 {
                 true -> {
                     let shift: u64 = idx * 8u64;
                     buf[offset + idx] = ((value >> shift) & 255u64) as u8;
                     step(buf, offset, value, idx + 1u64)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -200,15 +190,13 @@ machine encode_work_counters(
 public machine budget_encode(
     budget: OptimizationWorkBudget
 ) -> [u8; 40]
-    reaches none
-{
+    reaches none {
     encode_work_counters(budget.rule_evaluations, budget.candidates, budget.validation_steps, budget.commits, budget.iterations)
 }
 
 public machine usage_encode(
     usage: OptimizationWorkUsage
 ) -> [u8; 40]
-    reaches none
-{
+    reaches none {
     encode_work_counters(usage.rule_evaluations, usage.candidates, usage.validation_steps, usage.commits, usage.iterations)
 }

@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_equal_bool(
 // 1. Member namespace collision detection preserves source order across cases, nested data, and attached domains.
 public machine test_member_namespace_collision_detection()
     satisfies Stage02NamespaceValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable members: [|member_and_public_namespaces|::DataMemberEntryRow; 4];
     // Attached domain `Signal::Ready` (start 40) collides with earlier `case Ready` (start 10) on owner 5.
     // Distinct owner 6 with same name `Ready` does NOT collide.
@@ -84,8 +81,7 @@ public machine test_member_namespace_collision_detection()
 // 2. Public-interface private exposure detection across generic arguments and empty-private fast skip.
 public machine test_public_interface_private_exposure_and_empty_fast_skip()
     satisfies Stage02NamespaceValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Symbol 1: public generic Box (package 1)
     // Symbol 2: private Secret (package 1) -- bit 2 set in private bitmap
     // Symbol 3: private ForeignSecret (package 2) -- bit 3 set in private bitmap, different package -> ignored
@@ -208,8 +204,7 @@ public machine test_public_interface_private_exposure_and_empty_fast_skip()
 // 3. Machine entry selection prefers leaf-named state over implicit `entry` and filters Build imports.
 public machine test_machine_entry_selection_and_build_import_filtering()
     satisfies Stage02NamespaceValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable states: [|evidence_and_imports|::MachineStateNameRow; 2];
     states[0u64] = |evidence_and_imports|::MachineStateNameRow { state_symbol: 10u32, state_name_hash: 100u64 };
     states[1u64] = |evidence_and_imports|::MachineStateNameRow { state_symbol: 20u32, state_name_hash: 200u64 };
@@ -231,8 +226,7 @@ public machine test_machine_entry_selection_and_build_import_filtering()
 // 4. Evidence requirement closure in diamond inheritance and binder child alignment.
 public machine test_evidence_requirement_closure_and_child_alignment()
     satisfies Stage02NamespaceValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Trait 0 (Child) refines Trait 1 (Base) and requires Trait 2 (Extra); both 1 and 2 require Trait 3 (Root).
     mutable traits: [|evidence_and_imports|::EvidenceTraitNode; 4];
     traits[0u64] = |evidence_and_imports|::EvidenceTraitNode {
@@ -342,8 +336,7 @@ public machine test_evidence_requirement_closure_and_child_alignment()
 // 5. Leaf-trait evidence collection copies direct requirements without touching visited bitmap or work stack.
 public machine test_evidence_leaf_trait_fast_path_bypasses_traversal_scratch()
     satisfies Stage02NamespaceValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable traits: [|evidence_and_imports|::EvidenceTraitNode; 1];
     traits[0u64] = |evidence_and_imports|::EvidenceTraitNode {
         requirement_start: 0u32,
@@ -383,8 +376,7 @@ public machine test_evidence_leaf_trait_fast_path_bypasses_traversal_scratch()
 // 6. Evidence collection fails closed when visited bitmap, work stack, output buffer, or indices exceed capacity.
 public machine test_evidence_collection_fails_closed_on_capacity_and_bounds()
     satisfies Stage02NamespaceValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable traits: [|evidence_and_imports|::EvidenceTraitNode; 2];
     traits[0u64] = |evidence_and_imports|::EvidenceTraitNode {
         requirement_start: 0u32,
@@ -459,8 +451,7 @@ public machine test_evidence_collection_fails_closed_on_capacity_and_bounds()
 
 public machine test_wired_namespace_validation_entrypoints()
     satisfies Stage02NamespaceValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|ep|::namespace_validation_should_register_file_import(true, true, true), true);
     assert_equal_bool(|ep|::namespace_validation_should_register_file_import(false, true, false), false);
 
@@ -472,8 +463,7 @@ public machine test_wired_namespace_validation_entrypoints()
 // 7. Caller-supplied visited bitmap lifts the legacy 1024-node cap in public-interface private exposure checks.
 public machine test_private_exposure_with_visited_above_1024_nodes()
     satisfies Stage02NamespaceValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable custody: [|member_and_public_namespaces|::PublicInterfaceSymbolCustody; 4];
     custody[2u64] = |member_and_public_namespaces|::PublicInterfaceSymbolCustody { has_source: true, package_id: 1u32 };
 

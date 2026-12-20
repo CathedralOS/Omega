@@ -195,8 +195,7 @@ machine query_type_name_positions(
         child_remaining: u64,
         stack_depth: u64
     ) -> u64
-        terminates by child_remaining
-    {
+        terminates by child_remaining {
         transition child_remaining == 0u64 || child_index >= children.length {
             true -> stack_depth,
             false -> {
@@ -288,8 +287,7 @@ machine query_type_name_positions(
         stack_depth: u64,
         remaining_steps: u64
     ) -> u32
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 || stack_depth == 0u64 {
             true -> TOKEN_BINDING_ABSENT,
             false -> {
@@ -448,8 +446,7 @@ machine scan_operands_for_query(
     binding_package_id: u32,
     work_stack: @mutable [u32]
 ) -> u32
-    terminates by operand_remaining
-{
+    terminates by operand_remaining {
     transition operand_remaining == 0u64 || operand_index >= operands.length {
         true -> TOKEN_BINDING_ABSENT,
         false -> {
@@ -520,8 +517,7 @@ machine compute_operand_shape_hash(
         scratch: @mutable [BinderOrdinalSlot],
         write_count: u64
     ) -> u64
-        terminates by source_remaining
-    {
+        terminates by source_remaining {
         transition source_remaining == 0u64 || source_index >= source_binders.length || write_count >= scratch.length {
             true -> write_count,
             false -> {
@@ -542,8 +538,7 @@ machine compute_operand_shape_hash(
         next_ordinal: u32
     ) -> u32
         requires slot_index <= scratch.length
-        terminates by scratch.length - slot_index
-    {
+        terminates by scratch.length - slot_index {
         transition slot_index >= active_count || slot_index >= scratch.length {
             true -> TOKEN_BINDING_ABSENT,
             false -> {
@@ -572,8 +567,7 @@ machine compute_operand_shape_hash(
         stack_depth: u64
     ) -> u64
         requires child_start <= 4294967295u64 && remaining_count <= 4294967295u64
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 {
             true -> stack_depth,
             false -> {
@@ -603,8 +597,7 @@ machine compute_operand_shape_hash(
         dependent_callable: bool,
         remaining_steps: u64
     ) -> ShapeHashOutcome
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 || stack_depth == 0u64 {
             true -> ShapeHashOutcome {
                     shape_hash: running_hash,
@@ -736,8 +729,7 @@ machine compute_operand_shape_hash(
         running_hash: u64,
         dependent_callable: bool
     ) -> ShapeHashOutcome
-        terminates by operand_remaining
-    {
+        terminates by operand_remaining {
         transition operand_remaining == 0u64 || operand_index >= operand_table.length {
             true -> ShapeHashOutcome {
                     shape_hash: running_hash,
@@ -796,8 +788,7 @@ machine compute_operand_shape_hash(
         assigned_count: u32
     ) -> u32
         requires slot_index <= scratch.length
-        terminates by scratch.length - slot_index
-    {
+        terminates by scratch.length - slot_index {
         transition slot_index >= active_count || slot_index >= scratch.length {
             true -> assigned_count,
             false -> {
@@ -855,8 +846,7 @@ public machine reject_duplicate_direct_token_bindings(
         duplicate_symbol: u32
     ) -> PendingTokenShapeComparisonRow
         requires recorded_index <= recorded.length
-        terminates by recorded.length - recorded_index
-    {
+        terminates by recorded.length - recorded_index {
         transition recorded_index >= recorded_count || recorded_index >= recorded.length {
             true -> PendingTokenShapeComparisonRow {
                     earlier_symbol: duplicate_symbol,
@@ -916,8 +906,7 @@ public machine reject_duplicate_direct_token_bindings(
         pending_count: u64
     ) -> TokenBindingAuditResult
         requires binding_index <= binding_table.length
-        terminates by binding_table.length - binding_index
-    {
+        terminates by binding_table.length - binding_index {
         transition binding_index >= binding_table.length {
             true ->
                 TokenBindingAuditResult {

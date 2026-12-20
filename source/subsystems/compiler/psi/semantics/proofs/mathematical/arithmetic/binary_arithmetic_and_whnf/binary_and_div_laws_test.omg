@@ -25,8 +25,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -41,8 +40,7 @@ machine push_stub_decls_step(
     type_zero_term: u32,
     remaining_decls: u64
 )
-    terminates by remaining_decls
-{
+    terminates by remaining_decls {
     transition remaining_decls == 0u64 {
         true -> {},
         false -> {
@@ -64,8 +62,7 @@ machine push_stub_decls_step(
 
 public machine test_executable_binary_arith_and_order_parity()
     satisfies BinaryAndDivLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: BinaryAndDivTestBufs;
     let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     let lit1: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(1u64, @mutable bufs.bin_nodes[..], 0u64);
@@ -150,8 +147,7 @@ public machine test_executable_binary_arith_and_order_parity()
 
 public machine test_executable_trunc_wrap_and_floor_div_laws()
     satisfies BinaryAndDivLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: BinaryAndDivTestBufs;
     let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     let _unused_len: u64 = bufs.bin_nodes.length;
@@ -206,8 +202,7 @@ public machine test_executable_trunc_wrap_and_floor_div_laws()
 
 public machine test_emit_binary_ops_and_literals_closed()
     satisfies BinaryAndDivLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: BinaryAndDivTestBufs;
     let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
@@ -251,8 +246,7 @@ public machine test_emit_binary_ops_and_literals_closed()
 
 public machine test_emit_binary_arith_ops_closed()
     satisfies BinaryAndDivLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: BinaryAndDivTestBufs;
     let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
@@ -291,8 +285,7 @@ public machine test_emit_binary_arith_ops_closed()
 
 public machine test_emit_binary_order_laws_closed()
     satisfies BinaryAndDivLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: BinaryAndDivTestBufs;
     let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
@@ -318,8 +311,7 @@ public machine test_emit_binary_order_laws_closed()
 
 public machine test_emit_wrap_and_floor_div_laws_closed()
     satisfies BinaryAndDivLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: BinaryAndDivTestBufs;
     let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
@@ -455,8 +447,7 @@ public machine test_emit_wrap_and_floor_div_laws_closed()
 
 public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
     satisfies BinaryAndDivLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: BinaryAndDivTestBufs;
     let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     // 1. Construct a 140-bit positive numeral `n = 2^140 - 1` (all 1-bits, > 128 bits!).
@@ -644,8 +635,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
         rem: u64
     ) -> u64
         requires acc <= 1024u64 && rem <= 1024u64
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> acc,
             false -> {
@@ -669,8 +659,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
         rem: u64
     ) -> |badl|::BinPosOpResult
         requires slot <= nodes.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> |badl|::BinPosOpResult { succeeded: true, root: cur, next_slot: slot },
             false ->
@@ -691,8 +680,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
         cur: u32,
         rem: u64
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> cur,
             false -> {
@@ -707,8 +695,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
         cur: u32,
         rem: u64
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> cur,
             false -> {

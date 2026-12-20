@@ -157,8 +157,7 @@ machine cands_is_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
@@ -175,8 +174,7 @@ machine insert_cand_step(
     key: CandidateRow
 )
     requires j < arr.length
-    terminates by j
-{
+    terminates by j {
     transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
         true -> {
             arr[j] = arr[j - 1];
@@ -194,8 +192,7 @@ machine sort_cands_loop(
     n: u64
 )
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let key: CandidateRow = arr[i];
@@ -212,8 +209,7 @@ machine sel_is_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].requirement_id < arr[i - 1].requirement_id {
@@ -230,8 +226,7 @@ machine insert_sel_step(
     key: SelectedAdapterRow
 )
     requires j < arr.length
-    terminates by j
-{
+    terminates by j {
     transition j > 0 && key.requirement_id < arr[j - 1].requirement_id {
         true -> {
             arr[j] = arr[j - 1];
@@ -249,8 +244,7 @@ machine sort_sel_loop(
     n: u64
 )
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let key: SelectedAdapterRow = arr[i];
@@ -269,8 +263,7 @@ machine pp_sel_lt(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -295,8 +288,7 @@ machine pp_sel_eq(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -321,8 +313,7 @@ machine chunk_end_boundary(
 ) -> u64
     requires i <= n && n <= arr.length
     ensures result <= n && result >= i
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n && arr[i].boundary_id == bid {
         true -> chunk_end_boundary(arr, i + 1, n, bid),
         _ -> i
@@ -336,8 +327,7 @@ machine chunk_req_uniform(
     req: u64
 ) -> bool
     requires i <= end && end <= arr.length
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true ->
             match arr[i].requirement_id != req {
@@ -355,8 +345,7 @@ machine selected_range_matches_cand(
     cand: CandidateRow
 ) -> bool
     requires j <= end && end <= sel.length
-    terminates by end - j
-{
+    terminates by end - j {
     transition j < end {
         true ->
             match sel[j].provider_declaration == cand.provider_declaration && sel[j].provider_identity == cand.provider_identity && sel[j].machine_identity == cand.candidate_identity {
@@ -382,8 +371,7 @@ machine find_exact_candidates_in_chunk(
     acc: ExactMatchAcc
 ) -> ExactMatchAcc
     requires i <= end && end <= cands.length && s_start <= s_end && s_end <= sel.length && acc.count <= i
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true ->
             match selected_range_matches_cand(sel, s_start, s_end, cands[i]) {
@@ -409,8 +397,7 @@ machine select_chunks_loop(
     out: @mutable InstallResult
 ) -> u64
     requires i <= cands_n && cands_n <= cands.length && sel_n <= sel.length
-    terminates by cands_n - i
-{
+    terminates by cands_n - i {
     transition i < cands_n {
         true -> {
             let bid: u64 = cands[i].boundary_id;
@@ -549,8 +536,7 @@ machine rows_has_dup_inner(
     n: u64
 ) -> bool
     requires j <= n && n <= rows.length
-    terminates by n - j
-{
+    terminates by n - j {
     transition j < n {
         true ->
             match rows[j].boundary_id == target_bid {
@@ -567,8 +553,7 @@ machine rows_has_dup_boundary(
     n: u64
 ) -> bool
     requires i <= n && n <= rows.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match rows_has_dup_inner(rows, rows[i].boundary_id, i + 1, n) {
@@ -587,8 +572,7 @@ machine find_calling_by_abi(
     acc: ExactMatchAcc
 ) -> ExactMatchAcc
     requires i <= n && n <= apps.length && acc.count <= i
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match apps[i].abi_id == abi_id {
@@ -613,8 +597,7 @@ machine settle_nb_rows_loop(
     out: @mutable NativeBindingResult
 ) -> u64
     requires i <= rows_n && rows_n <= 16 && calling_n <= 16
-    terminates by rows_n - i
-{
+    terminates by rows_n - i {
     transition i < rows_n {
         true -> {
             let row: RetainedNativeBindingRow = input.rows[i];
@@ -784,8 +767,7 @@ machine copy_cands_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -802,8 +784,7 @@ machine copy_sel_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -820,8 +801,7 @@ machine copy_calling_loop(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -838,8 +818,7 @@ machine copy_row_boundary_ids_loop(
     n: u64
 )
     requires i <= n && n <= rows.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = rows[i].boundary_id;
@@ -857,8 +836,7 @@ machine sift_down_cands(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= arr.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
@@ -899,8 +877,7 @@ machine heapify_cands_loop(
     n: u64
 )
     requires rem <= n && n <= arr.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0 {
         true -> {
             let idx: u64 = rem - 1;
@@ -916,8 +893,7 @@ machine drain_heap_cands_loop(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1 {
         true -> {
             let last: u64 = end - 1;
@@ -935,8 +911,7 @@ machine heapsort_cands(
     arr: @mutable [CandidateRow],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     transition n > 1 {
         true -> {
             heapify_cands_loop(arr, n / 2, n);
@@ -954,8 +929,7 @@ machine sift_down_sel(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= arr.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
@@ -996,8 +970,7 @@ machine heapify_sel_loop(
     n: u64
 )
     requires rem <= n && n <= arr.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0 {
         true -> {
             let idx: u64 = rem - 1;
@@ -1013,8 +986,7 @@ machine drain_heap_sel_loop(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1 {
         true -> {
             let last: u64 = end - 1;
@@ -1032,8 +1004,7 @@ machine heapsort_sel(
     arr: @mutable [SelectedAdapterRow],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     transition n > 1 {
         true -> {
             heapify_sel_loop(arr, n / 2, n);
@@ -1051,8 +1022,7 @@ machine sift_down_u64(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= arr.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
@@ -1093,8 +1063,7 @@ machine heapify_u64_loop(
     n: u64
 )
     requires rem <= n && n <= arr.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0 {
         true -> {
             let idx: u64 = rem - 1;
@@ -1110,8 +1079,7 @@ machine drain_heap_u64_loop(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1 {
         true -> {
             let last: u64 = end - 1;
@@ -1129,8 +1097,7 @@ machine heapsort_u64(
     arr: @mutable [u64],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     transition n > 1 {
         true -> {
             heapify_u64_loop(arr, n / 2, n);
@@ -1148,8 +1115,7 @@ machine calling_is_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].abi_id < arr[i - 1].abi_id {
@@ -1166,8 +1132,7 @@ machine sift_down_calling(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= arr.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
@@ -1208,8 +1173,7 @@ machine heapify_calling_loop(
     n: u64
 )
     requires rem <= n && n <= arr.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0 {
         true -> {
             let idx: u64 = rem - 1;
@@ -1225,8 +1189,7 @@ machine drain_heap_calling_loop(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1 {
         true -> {
             let last: u64 = end - 1;
@@ -1244,8 +1207,7 @@ machine heapsort_calling(
     arr: @mutable [InstalledCallingApp],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     transition n > 1 {
         true -> {
             heapify_calling_loop(arr, n / 2, n);
@@ -1263,8 +1225,7 @@ machine pp_calling_lt(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -1287,8 +1248,7 @@ machine rows_boundary_strictly_increasing(
     n: u64
 ) -> bool
     requires i <= n && n <= rows.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && rows[i].boundary_id <= rows[i - 1].boundary_id {
@@ -1305,8 +1265,7 @@ machine u64_has_adjacent_dup(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i] == arr[i - 1] {
@@ -1329,8 +1288,7 @@ machine select_chunks_unbounded_loop(
     summary: @mutable UnboundedInstallSummary
 ) -> u64
     requires i <= cands_n && cands_n <= cands.length && sel_n <= sel.length
-    terminates by cands_n - i
-{
+    terminates by cands_n - i {
     transition i < cands_n {
         true -> {
             let bid: u64 = cands[i].boundary_id;
@@ -1424,8 +1382,7 @@ machine run_select_unbounded_with_active(
     flags: u64,
     out_selections: @mutable [AdmittedSelection]
 ) -> UnboundedInstallSummary
-    requires cands_n <= active_cands.length && sel_n <= active_sel.length
-{
+    requires cands_n <= active_cands.length && sel_n <= active_sel.length {
     mutable summary: UnboundedInstallSummary;
     summary.flags = flags;
     let st: u64 = select_chunks_unbounded_loop(active_cands, 0, cands_n, active_sel, sel_n, out_selections, @mutable summary);
@@ -1546,8 +1503,7 @@ machine settle_nb_rows_unbounded_loop(
     summary: @mutable UnboundedNativeBindingSummary
 ) -> u64
     requires i <= rows_n && rows_n <= rows.length && calling_n <= sorted_calling.length
-    terminates by rows_n - i
-{
+    terminates by rows_n - i {
     transition i < rows_n {
         true -> {
             let row: RetainedNativeBindingRow = rows[i];
@@ -1676,8 +1632,7 @@ machine run_settle_nb_with_calling(
     flags: u64,
     out_settled: @mutable [SettledNativeBinding]
 ) -> UnboundedNativeBindingSummary
-    requires rows_n <= rows.length && calling_n <= active_calling.length
-{
+    requires rows_n <= rows.length && calling_n <= active_calling.length {
     mutable summary: UnboundedNativeBindingSummary;
     summary.flags = flags;
     let st: u64 = settle_nb_rows_unbounded_loop(

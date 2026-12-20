@@ -58,8 +58,7 @@ machine close_uses(
     tables: @|trees|::SyntaxTreeTables,
     pending: @mutable |qualifiers|::Pending
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
     let extent: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
     |qualifiers|::close_declaration(pending, tables, first, extent, extent, |spans|::SyntaxSpan { .. }, |ids|::ident_missing())
@@ -81,8 +80,7 @@ public machine parse(
     pending: @mutable |qualifiers|::Pending,
     page: @mutable |decl|::ConformancePage
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition header(source, stream, cursor, visible, generation, tables, ref_stack, pending) {
         Result::Parsed { declaration, rest } -> {
             let base: u32 = page.used;
@@ -103,8 +101,7 @@ machine header(
     stack: @mutable |refs|::Stack,
     pending: @mutable |qualifiers|::Pending
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
@@ -191,8 +188,7 @@ machine members(
     index: u32
 ) -> Result
     terminates by 4294967295u32 - index
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         code == |input|::PUNCT_RIGHT_BRACE -> {
@@ -327,8 +323,7 @@ machine selection(
     tables: @mutable |trees|::SyntaxTreeTables,
     pending: @mutable |qualifiers|::Pending
 ) -> MemberResult
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
     transition !|tokens|::compact_is_identifier_for_parser(code) && code != |input|::PUNCT_PIPE {
@@ -370,8 +365,7 @@ machine selection_target(
     requirement: |ids|::Identifier,
     equal: |input|::ParserCursor
 ) -> MemberResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::cursor_code(stream, equal) == EQUAL {
         false -> MemberResult::Refused { error: |expected|::token(stream, equal, EQUAL) },
         true -> {

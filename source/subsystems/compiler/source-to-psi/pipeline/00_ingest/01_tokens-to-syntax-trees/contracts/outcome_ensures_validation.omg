@@ -40,8 +40,7 @@ public machine scan_ambiguous_outcome_ensures_guard(
         saw_group_open: bool
     ) -> u32
         requires token_index <= token_classes.length
-        terminates by token_classes.length - token_index
-    {
+        terminates by token_classes.length - token_index {
         transition token_index >= token_classes.length {
             true -> ENSURES_GUARD_NOT_AMBIGUOUS,
             false -> {

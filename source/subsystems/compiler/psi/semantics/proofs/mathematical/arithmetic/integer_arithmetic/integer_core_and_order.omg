@@ -361,8 +361,7 @@ public machine integer_theory_reset(
 public machine proof_term_child_count(
     tag: u8
 ) -> u64
-    ensures result <= 4u64
-{
+    ensures result <= 4u64 {
     match tag {
         3u8 -> 2u64,
         4u8 -> 2u64,
@@ -927,8 +926,7 @@ machine push_shift_children(
     requires child_count >= 1u64 && child_count <= 4u64
     requires work_kind.length >= 4u64 && work_handle.length == work_kind.length && work_cutoff.length == work_kind.length
     requires base_depth <= work_kind.length - 4u64
-    ensures result <= work_kind.length
-{
+    ensures result <= work_kind.length {
     let binder_inc: u32 = proof_term_child_binder_increment(current_node.tag, 1u64);
     let slot_one_cutoff: u32 = match binder_inc > 0u32 && current_cutoff < U32_MAXIMUM {
         true -> current_cutoff + 1u32,
@@ -988,8 +986,7 @@ machine rebuild_shifted_node(
     value_depth: u64
 ) -> RebuildNodeResult
     requires value_depth <= value_stack.length
-    ensures result.next_value_depth <= value_stack.length
-{
+    ensures result.next_value_depth <= value_stack.length {
     let child_count: u64 = proof_term_child_count(original_node.tag);
     match child_count >= 1u64 && value_depth >= child_count {
         false -> RebuildNodeResult { ok: false, next_value_depth: value_depth },
@@ -1061,8 +1058,7 @@ machine shift_term_step(
     requires work_kind.length >= 5u64 && work_handle.length == work_kind.length && work_cutoff.length == work_kind.length
     requires work_depth <= work_kind.length
     requires value_depth <= value_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition work_depth == 0u64 {
         true ->
             match value_depth > 0u64 {
@@ -1499,8 +1495,7 @@ machine wrap_int_pis(
     binder_count: u8
 ) -> u32
     requires binder_count <= 32u8
-    terminates by binder_count as u64
-{
+    terminates by binder_count as u64 {
     transition binder_count == 0u8 {
         true -> inner_term,
         false -> {
@@ -1517,8 +1512,7 @@ machine wrap_lambdas(
     binder_count: u8
 ) -> u32
     requires binder_count <= 32u8
-    terminates by binder_count as u64
-{
+    terminates by binder_count as u64 {
     transition binder_count == 0u8 {
         true -> body_term,
         false -> {
@@ -1536,8 +1530,7 @@ machine push_int_id_theorem(
     binder_count: u8,
     layer_tag: u8
 ) -> u32
-    requires binder_count <= 32u8
-{
+    requires binder_count <= 32u8 {
     let id_goal: u32 = term_id(arena, int_term, left_term, right_term);
     let theorem_type: u32 = wrap_int_pis(arena, int_term, id_goal, binder_count);
     let proof_core: u32 = term_refl(arena, int_term, left_term);
@@ -1554,8 +1547,7 @@ machine push_arrow1_theorem(
     layer_tag: u8,
     conclusion_kind: u8
 ) -> u32
-    requires int_binders <= 20u8
-{
+    requires int_binders <= 20u8 {
     let arrow_type: u32 = term_arrow(arena, hypothesis_term, conclusion_term);
     let theorem_type: u32 = wrap_int_pis(arena, int_term, arrow_type, int_binders);
     let var_zero: u32 = term_variable(arena, 0u32);
@@ -1574,8 +1566,7 @@ machine push_arrow2_theorem(
     layer_tag: u8,
     conclusion_kind: u8
 ) -> u32
-    requires int_binders <= 20u8
-{
+    requires int_binders <= 20u8 {
     let arrow_type: u32 = term_arrow2(arena, first_hypothesis, second_hypothesis, conclusion_term);
     let theorem_type: u32 = wrap_int_pis(arena, int_term, arrow_type, int_binders);
     let var_zero: u32 = term_variable(arena, 0u32);
@@ -3696,8 +3687,7 @@ machine push_eq_children(
     requires child_count >= 1u64 && child_count <= 4u64
     requires left_stack.length >= 4u64 && right_stack.length == left_stack.length
     requires base_depth <= left_stack.length - 4u64
-    ensures result <= left_stack.length
-{
+    ensures result <= left_stack.length {
     match child_count {
         1u64 -> {
             left_stack[base_depth] = left_node.first_child;
@@ -3743,8 +3733,7 @@ machine struct_eq_step(
 ) -> bool
     requires left_stack.length >= 4u64 && right_stack.length == left_stack.length
     requires stack_depth <= left_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_depth == 0u64 {
         true -> true,
         false -> {
@@ -3835,8 +3824,7 @@ machine peel_pi_step(
     binder_count: u8,
     remaining_steps: u64
 ) -> PiStripResult
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     let term_index: u64 = current_term as u64;
     transition term_index < arena.term_count && term_index < INTEGER_TERM_CAPACITY {
         false -> PiStripResult {
@@ -3959,8 +3947,7 @@ machine push_closed_children(
     requires child_count >= 1u64 && child_count <= 4u64
     requires term_stack.length >= 4u64 && depth_stack.length == term_stack.length
     requires base_depth <= term_stack.length - 4u64
-    ensures result <= term_stack.length
-{
+    ensures result <= term_stack.length {
     let binder_inc: u32 = proof_term_child_binder_increment(current_node.tag, 1u64);
     let slot_one_depth: u32 = match binder_inc > 0u32 && current_depth < U32_MAXIMUM {
         true -> current_depth + 1u32,
@@ -4012,8 +3999,7 @@ machine verify_closed_step(
 ) -> u8
     requires term_stack.length >= 4u64 && depth_stack.length == term_stack.length
     requires stack_depth <= term_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_depth == 0u64 {
         true -> ARITH_STATUS_OK,
         false -> {
@@ -4142,8 +4128,7 @@ machine push_term_children_only(
     requires child_count >= 1u64 && child_count <= 4u64
     requires term_stack.length >= 4u64
     requires base_depth <= term_stack.length - 4u64
-    ensures result <= term_stack.length
-{
+    ensures result <= term_stack.length {
     match child_count {
         1u64 -> {
             term_stack[base_depth] = current_node.first_child;
@@ -4177,8 +4162,7 @@ machine zero_bool_prefix_step(
 )
     requires count <= flags.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -4200,8 +4184,7 @@ machine collect_term_constants_step(
     requires term_stack.length >= 4u64 && term_depth <= term_stack.length
     requires decl_depth <= decl_stack.length
     ensures result <= decl_stack.length || result == INTEGER_ASSUMPTION_ERR
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition term_depth == 0u64 {
         true -> decl_depth,
         false -> {
@@ -4314,8 +4297,7 @@ machine collect_body_constants(
 ) -> u64
     requires term_stack.length >= 4u64
     requires decl_depth <= decl_stack.length
-    ensures result <= decl_stack.length || result == INTEGER_ASSUMPTION_ERR
-{
+    ensures result <= decl_stack.length || result == INTEGER_ASSUMPTION_ERR {
     term_stack[0u64] = body_term;
     collect_term_constants_step(arena, term_stack, 1u64, visited_decls, decl_stack, decl_depth, term_step_budget)
 }
@@ -4333,8 +4315,7 @@ machine assumption_closure_step(
     requires term_stack.length >= 4u64
     requires decl_depth <= decl_stack.length
     requires assumption_count <= INTEGER_DECL_CAPACITY
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition decl_depth == 0u64 {
         true -> assumption_count,
         false -> {
@@ -4468,8 +4449,7 @@ machine verify_signature_step(
 ) -> VerificationReport
     requires total_declarations <= INTEGER_DECL_CAPACITY
     requires declaration_index <= total_declarations
-    terminates by total_declarations - declaration_index
-{
+    terminates by total_declarations - declaration_index {
     transition declaration_index == total_declarations {
         true -> VerificationReport {
                 status: ARITH_STATUS_OK,

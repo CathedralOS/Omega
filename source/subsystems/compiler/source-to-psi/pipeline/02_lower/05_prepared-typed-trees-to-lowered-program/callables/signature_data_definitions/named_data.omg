@@ -207,8 +207,7 @@ machine check_match_arms_loop(
     covered: @mutable [bool]
 ) -> u64
     requires idx <= arms.length
-    terminates by arms.length - idx
-{
+    terminates by arms.length - idx {
     match idx < arm_count && idx < arms.length {
         true -> {
             let a: MatchArmDesc = arms[idx];
@@ -247,8 +246,7 @@ machine zero_bool_prefix(
 )
     requires idx <= limit
     requires limit <= buf.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -264,8 +262,7 @@ machine all_cases_covered_loop(
     idx: u64
 ) -> bool
     requires idx <= covered.length
-    terminates by covered.length - idx
-{
+    terminates by covered.length - idx {
     match idx < case_count && idx < covered.length {
         true ->
             match !covered[idx] {

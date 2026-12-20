@@ -37,8 +37,7 @@ public machine record_calling_instance(
     count: u64,
     incoming: |cl|::CallingInstanceRow
 ) -> |cl|::RecordInstanceResult
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     |cl|::record_calling_instance(rows, count, incoming)
 }
 
@@ -51,8 +50,7 @@ public machine admit_entry_nominations(
     entry_count: u64
 ) -> |cl|::EntryAdmitResult
     requires instance_count <= admitted_instances.length
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     |cl|::admit_entry_nominations(nominations, admitted_instances, instance_count, seen_targets, entries, entry_count)
 }
 
@@ -64,8 +62,7 @@ public machine collect_vacuous_or_nodes(
     work: @mutable [u64],
     out_ors: @mutable [u64]
 ) -> u64
-    ensures result <= out_ors.length
-{
+    ensures result <= out_ors.length {
     |sop|::collect_vacuous_or_nodes(nodes, root, work, out_ors)
 }
 

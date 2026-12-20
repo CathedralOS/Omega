@@ -70,8 +70,7 @@ machine find_root_walk(
     rem_nodes: u64
 ) -> u64
     requires rem_nodes <= parents.length
-    terminates by rem_nodes
-{
+    terminates by rem_nodes {
     match rem_nodes == 0u64 || cur >= parents.length {
         true -> cur,
         false -> {
@@ -91,8 +90,7 @@ machine compress_path(
     rem_nodes: u64
 )
     requires rem_nodes <= parents.length
-    terminates by rem_nodes
-{
+    terminates by rem_nodes {
     match rem_nodes == 0u64 || cur >= parents.length {
         true -> {},
         false -> {

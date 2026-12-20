@@ -57,8 +57,7 @@ machine read_paths(
     frame: @mutable Frame,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> true,
         false -> {
@@ -103,8 +102,7 @@ machine read_field(
     path: @mutable |homes|::FieldPath,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     let depth: u64 = path.len;
     transition {
@@ -144,8 +142,7 @@ public machine covers_call(
         first: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             index >= table.count || index >= table.rows.length -> false,

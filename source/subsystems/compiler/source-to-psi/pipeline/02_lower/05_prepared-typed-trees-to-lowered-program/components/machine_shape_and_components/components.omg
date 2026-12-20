@@ -84,8 +84,7 @@ machine find_binder_loop(
 ) -> u64
     requires idx <= count && count <= binders.length
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> count,
         false ->
@@ -111,8 +110,7 @@ machine build_math_scope_range_loop(
     requires binder_count <= math_binders.length
     ensures result.scope_count <= out_scope.length
     ensures result.binder_count <= math_binders.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur >= end {
         true -> GenericScopeResult {
                 status: |sh|::STATUS_OK,
@@ -188,8 +186,7 @@ machine build_nonmath_scope_range_loop(
     requires cur <= end && end <= params.length
     requires scope_count <= out_scope.length
     ensures result.scope_count <= out_scope.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur >= end {
         true -> GenericScopeResult {
                 status: |sh|::STATUS_OK,
@@ -234,8 +231,7 @@ public machine build_generic_scope(
 ) -> GenericScopeResult
     requires initial_binder_count <= math_binders.length
     ensures result.scope_count <= out_scope.length
-    ensures result.binder_count <= math_binders.length
-{
+    ensures result.binder_count <= math_binders.length {
     let own_bad: bool = own_start > params.length || own_len > params.length - own_start;
     let enc_bad: bool = has_enclosing && (enc_start > params.length || enc_len > params.length - enc_start);
     match own_bad || enc_bad {
@@ -365,8 +361,7 @@ machine select_private_loop(
     requires helper_count <= out_helpers.length
     ensures result.private_count <= out_private.length
     ensures result.helper_count <= out_helpers.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true ->
             match any_invalid_target {
@@ -491,8 +486,7 @@ public machine select_private_input_contracts(
     out_helpers: @mutable [u64]
 ) -> PrivateContractsResult
     ensures result.private_count <= out_private.length
-    ensures result.helper_count <= out_helpers.length
-{
+    ensures result.helper_count <= out_helpers.length {
     select_private_loop(rows, 0u64, is_witness_scope, out_private, 0u64, out_helpers, 0u64, false)
 }
 
@@ -508,8 +502,7 @@ machine select_outcomes_loop(
     requires idx <= rows.length
     requires count <= out_outcomes.length
     ensures result.outcome_count <= out_outcomes.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> OutcomesResult { status: |sh|::STATUS_OK, outcome_count: count },
         false -> {
@@ -543,7 +536,6 @@ public machine select_local_outcome_bodies(
     is_witness_scope: bool,
     out_outcomes: @mutable [u64]
 ) -> OutcomesResult
-    ensures result.outcome_count <= out_outcomes.length
-{
+    ensures result.outcome_count <= out_outcomes.length {
     select_outcomes_loop(rows, 0u64, is_witness_scope, out_outcomes, 0u64)
 }

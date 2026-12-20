@@ -103,8 +103,7 @@ machine is_pure_value_projection_step(
     pos: u64
 ) -> bool
     requires pos <= steps.length
-    terminates by steps.length - pos
-{
+    terminates by steps.length - pos {
     match pos < steps.length {
         false -> true,
         true -> {
@@ -130,8 +129,7 @@ machine clear_visited_bools(
     i: u64
 )
     requires i <= visited.length
-    terminates by visited.length - i
-{
+    terminates by visited.length - i {
     match i < visited.length {
         false -> {},
         true -> {
@@ -175,8 +173,7 @@ machine push_composite_fields(
 ) -> u64
     requires base_offset <= field_edges.length && field_len <= field_edges.length - base_offset
     requires offset <= field_len
-    terminates by field_len - offset
-{
+    terminates by field_len - offset {
     match offset < field_len {
         false -> top,
         true -> {
@@ -205,8 +202,7 @@ machine extent_descriptor_dfs(
     rem_unvisited: u64
 ) -> bool
     requires nodes.length <= visited.length && stack.length <= 1048576u64 && top <= stack.length && rem_unvisited <= 1048576u64
-    terminates by 1048577u64 * rem_unvisited + top
-{
+    terminates by 1048577u64 * rem_unvisited + top {
     match top == 0u64 {
         true -> true,
         false -> {
@@ -313,8 +309,7 @@ machine find_package_site_step(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= catalog.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo < hi {
         false -> |idx|::NOT_FOUND,
         true -> {
@@ -384,8 +379,7 @@ machine pair_record_fields_step(
 ) -> PackageFieldMoveOutcome
     requires supplied.length == declared.length
     requires i <= supplied.length
-    terminates by supplied.length - i
-{
+    terminates by supplied.length - i {
     match i < supplied.length {
         false -> PackageFieldMoveOutcome { status: PKG_MOVE_OK, emitted: emitted },
         true -> {

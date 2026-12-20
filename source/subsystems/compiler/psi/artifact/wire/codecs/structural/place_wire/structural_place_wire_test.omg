@@ -12,8 +12,7 @@ public trait StructuralCleanupWireTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine test_cleanup_actions_and_retired_borrowed_tags()
     satisfies StructuralCleanupWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 64];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable reader: |wire|::WireReader = |wire|::reader_new();
@@ -58,8 +56,7 @@ public machine test_cleanup_actions_and_retired_borrowed_tags()
 
 public machine test_residual_discard_and_bounded_arg_counts()
     satisfies StructuralCleanupWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 48];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable reader: |wire|::WireReader = |wire|::reader_new();
@@ -87,8 +84,7 @@ public machine test_residual_discard_and_bounded_arg_counts()
 
 public machine test_owned_obligation_advances_past_identity()
     satisfies StructuralCleanupWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 64];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable reader: |wire|::WireReader = |wire|::reader_new();
@@ -118,8 +114,7 @@ public machine test_owned_obligation_advances_past_identity()
 machine owned_fixture(
     bytes: @mutable [u8]
 )
-    requires bytes.length >= 85
-{
+    requires bytes.length >= 85 {
     bytes[0] = 6;
     bytes[1] = 1;
     bytes[9] = 1;
@@ -141,8 +136,7 @@ machine owned_fixture(
 
 public machine test_owned_path_transfer_and_proof_bytes()
     satisfies StructuralCleanupWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 85];
     owned_fixture(@mutable bytes[..]);
     mutable output: [u8; 112];
@@ -182,8 +176,7 @@ public machine test_owned_path_transfer_and_proof_bytes()
     ) -> bool
         requires length <= left.length
         requires length <= right.length
-        terminates by length
-    {
+        terminates by length {
         transition {
             length == 0 -> true,
             left[length - 1] != right[length - 1] -> false,
@@ -194,8 +187,7 @@ public machine test_owned_path_transfer_and_proof_bytes()
 
 public machine test_owned_cleanup_refuses_partial_and_malformed_rows()
     satisfies StructuralCleanupWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 85];
     owned_fixture(@mutable bytes[..]);
     assert_true(reject_prefixes(@bytes[..], 85));
@@ -226,8 +218,7 @@ public machine test_owned_cleanup_refuses_partial_and_malformed_rows()
         expected: u8
     ) -> bool
         requires claims <= 1
-        requires proofs <= 1
-    {
+        requires proofs <= 1 {
         mutable reader: |wire|::WireReader = |wire|::reader_new();
         mutable action: |spw|::AffineCleanupAction;
         mutable transfers: [|spw|::ClaimTransfer; 1];
@@ -247,8 +238,7 @@ public machine test_owned_cleanup_refuses_partial_and_malformed_rows()
         length: u64
     ) -> bool
         requires length <= input.length
-        terminates by length
-    {
+        terminates by length {
         transition {
             length == 0 -> true,
             !reject(@input[..length - 1], 1, 1, |codec|::CODEC_ERR_UNEXPECTED_END) -> false,
@@ -259,8 +249,7 @@ public machine test_owned_cleanup_refuses_partial_and_malformed_rows()
 
 public machine test_cleanup_writer_refuses_missing_or_invalid_payloads()
     satisfies StructuralCleanupWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable action: |spw|::AffineCleanupAction;
     mutable transfers: [|spw|::ClaimTransfer; 1];
     mutable obligations: [u64; 1];

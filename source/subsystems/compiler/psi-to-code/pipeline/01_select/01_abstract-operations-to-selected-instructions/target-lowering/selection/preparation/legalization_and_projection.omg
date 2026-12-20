@@ -296,8 +296,7 @@ machine project_indices_and_optional_obligation(
     index_count: u64,
     output_indices: @mutable [|geometry_bindings|::LegalizedIndexRow]
 ) -> ProjectionStatus
-    requires fact_count <= facts.length && index_count <= indices.length
-{
+    requires fact_count <= facts.length && index_count <= indices.length {
     let index_resolution: |geometry_bindings|::IndexResolutionResult = |geometry_bindings|::resolve_retained_runtime_indices(
         facts,
         fact_count,
@@ -362,8 +361,7 @@ public machine project_retained_instruction(
     index_count: u64,
     output_indices: @mutable [|geometry_bindings|::LegalizedIndexRow]
 ) -> ProjectionStatus
-    requires fact_count <= facts.length && index_count <= indices.length
-{
+    requires fact_count <= facts.length && index_count <= indices.length {
     match row.has_source_metadata {
         false -> ProjectionStatus {
                 ok: false,
@@ -742,8 +740,7 @@ machine edge_in_successors_loop(
     cursor: u64
 ) -> bool
     requires successor_count <= successor_edges.length && cursor <= successor_count
-    terminates by successor_count - cursor
-{
+    terminates by successor_count - cursor {
     transition cursor < successor_count {
         false -> false,
         _ ->
@@ -766,8 +763,7 @@ machine validate_cleanup_suffix_loop(
     requires operation_count <= block_operations.length
     requires successor_count <= successor_edges.length
     requires cursor <= operation_count
-    terminates by operation_count - cursor
-{
+    terminates by operation_count - cursor {
     transition cursor < operation_count {
         false -> PROJECTION_OK,
         _ -> {
@@ -837,8 +833,7 @@ public machine project_block_terminator_and_cleanups(
     successor_count: u64
 ) -> u8
     requires operation_count <= block_operations.length
-    requires successor_count <= successor_edges.length
-{
+    requires successor_count <= successor_edges.length {
     match terminator.terminator_kind <= TERMINATOR_KIND_PRIVILEGE_EXIT {
         false -> PROJECTION_ERR_INVALID_TERMINATOR_KIND,
         _ -> {
@@ -868,8 +863,7 @@ machine machine_seen_earlier_loop(
     cursor: u64
 ) -> bool
     requires current_index <= abis.length && cursor <= current_index
-    terminates by current_index - cursor
-{
+    terminates by current_index - cursor {
     transition cursor < current_index {
         false -> false,
         _ ->
@@ -889,8 +883,7 @@ machine validate_function_abis_loop(
 ) -> u8
     requires abi_count <= abis.length && publication_count <= publication_machines.length
     requires abi_count == publication_count && cursor <= abi_count
-    terminates by abi_count - cursor
-{
+    terminates by abi_count - cursor {
     transition cursor < abi_count {
         false -> PROJECTION_OK,
         _ -> {
@@ -926,8 +919,7 @@ public machine validate_function_abis_and_rosters(
     publication_machines: @[u32],
     publication_count: u64
 ) -> u8
-    requires abi_count <= abis.length && publication_count <= publication_machines.length
-{
+    requires abi_count <= abis.length && publication_count <= publication_machines.length {
     match abi_count == publication_count {
         false -> PROJECTION_ERR_ROSTER_ORDER_MISMATCH,
         _ -> validate_function_abis_loop(abis, abi_count, publication_machines, publication_count, 0u64)

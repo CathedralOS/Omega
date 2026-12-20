@@ -43,8 +43,7 @@ public machine from_le_bytes(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<f64, 2>
-    requires source.length >= 16u64 && offset <= source.length - 16u64
-{
+    requires source.length >= 16u64 && offset <= source.length - 16u64 {
     let raw: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
     load_le_bytes_array(raw)
 }
@@ -54,8 +53,7 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<f64, 2>
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64
-{
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
     let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     mutable encoded: [u8; 16];
     vstore_le_f64x2(@write encoded, value);
@@ -171,8 +169,7 @@ public machine fma(
     b: @|simd|::Lanes<f64, 2>,
     c: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
     mutable values: [f64; 2];
     vfmaddpd(@write values, a, b, c);
     |simd|::Lanes { values: values }
@@ -184,8 +181,7 @@ asm machine vfmaddpd(
     right: @|simd|::Lanes<f64, 2>,
     third: @|simd|::Lanes<f64, 2>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
-{
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
     vfmaddpd $destination, left.values, right.values, third.values;
     ret;
 }

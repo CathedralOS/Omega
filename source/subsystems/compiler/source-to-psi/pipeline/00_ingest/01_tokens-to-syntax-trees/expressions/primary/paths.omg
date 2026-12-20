@@ -162,8 +162,7 @@ machine append_members(
     remaining: u64
 ) -> PathResult
     requires head_tokens <= 5
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u32 = table.path_count;
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { expected: |tokens|::KIND_IDENTIFIER, site: cursor },
@@ -308,8 +307,7 @@ machine copy_tokens(
     start: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     let first: u64 = span.start as u64;
     let end: u64 = span.end as u64;
@@ -333,8 +331,7 @@ machine copy_bytes(
     index: u64
 )
     requires index <= source.length, source.length <= out.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     transition index < source.length {
         true -> {
             out[index] = source[index];

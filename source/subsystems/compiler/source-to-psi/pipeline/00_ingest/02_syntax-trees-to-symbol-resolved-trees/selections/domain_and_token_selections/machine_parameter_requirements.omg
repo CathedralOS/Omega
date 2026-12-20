@@ -124,8 +124,7 @@ machine clear_visited_bitmap(
     word_index: u64
 )
     requires word_index <= visited_bitmap.length
-    terminates by visited_bitmap.length - word_index
-{
+    terminates by visited_bitmap.length - word_index {
     transition word_index >= visited_bitmap.length {
         true -> {},
         false -> {
@@ -256,8 +255,7 @@ machine resolve_trait_requirement_unique(
         requirement_remaining: u64,
         accumulated: RequirementSearchState
     ) -> RequirementSearchState
-        terminates by requirement_remaining
-    {
+        terminates by requirement_remaining {
         transition requirement_remaining == 0u64 {
             true -> accumulated,
             false ->
@@ -301,8 +299,7 @@ machine resolve_trait_requirement_unique(
         edge_remaining: u64,
         stack_depth: u64
     ) -> PushParentsResult
-        terminates by edge_remaining
-    {
+        terminates by edge_remaining {
         transition edge_remaining == 0u64 {
             true -> PushParentsResult { stack_depth: stack_depth, overflow: false },
             false ->
@@ -327,8 +324,7 @@ machine resolve_trait_requirement_unique(
         accumulated: RequirementSearchState,
         remaining_steps: u64
     ) -> RequirementSearchState
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_depth == 0u64 {
             true -> accumulated,
             false ->
@@ -454,8 +450,7 @@ public machine normalize_nominal_machine_parameter_requirements(
         replacement_count: u64
     ) -> u32
         requires replacement_index <= replacements.length
-        terminates by replacements.length - replacement_index
-    {
+        terminates by replacements.length - replacement_index {
         transition replacement_index >= replacement_count || replacement_index >= replacements.length {
             true -> clamp_u64_to_u32(replacement_count),
             false -> {
@@ -495,8 +490,7 @@ public machine normalize_nominal_machine_parameter_requirements(
         staged_count: u64
     ) -> RequirementNormalizationResult
         requires parameter_index <= target_parameters.length
-        terminates by target_parameters.length - parameter_index
-    {
+        terminates by target_parameters.length - parameter_index {
         transition parameter_index >= parameter_total || parameter_index >= target_parameters.length {
             true -> {
                 let applied: u32 = match staged_count == 0u64 {
@@ -587,8 +581,7 @@ machine is_forwarded_callable_info_binder(
     enclosing_remaining: u64,
     target_symbol: u32
 ) -> bool
-    terminates by enclosing_remaining
-{
+    terminates by enclosing_remaining {
     transition target_symbol == PARAMETER_REQUIREMENT_ABSENT || enclosing_remaining == 0u64 || enclosing_start >= type_parameters.length {
         true -> false,
         false -> {
@@ -647,8 +640,7 @@ public machine normalize_trait_machine_requirement_arguments(
         replacement_count: u64
     ) -> u32
         requires replacement_index <= replacements.length
-        terminates by replacements.length - replacement_index
-    {
+        terminates by replacements.length - replacement_index {
         transition replacement_index >= replacement_count || replacement_index >= replacements.length {
             true -> clamp_u64_to_u32(replacement_count),
             false -> {
@@ -691,8 +683,7 @@ public machine normalize_trait_machine_requirement_arguments(
         staged_count: u64
     ) -> RequirementNormalizationResult
         requires pair_offset <= pair_count && pair_count <= 4294967295u64
-        terminates by pair_count - pair_offset
-    {
+        terminates by pair_count - pair_offset {
         transition pair_offset >= pair_count {
             true ->
                 RequirementNormalizationResult {
@@ -882,8 +873,7 @@ public machine normalize_trait_machine_requirement_arguments(
         staged_count: u64
     ) -> RequirementNormalizationResult
         requires conformance_index <= conformance_table.length
-        terminates by conformance_table.length - conformance_index
-    {
+        terminates by conformance_table.length - conformance_index {
         transition conformance_index >= conformance_table.length {
             true -> {
                 let applied: u32 = match staged_count == 0u64 {

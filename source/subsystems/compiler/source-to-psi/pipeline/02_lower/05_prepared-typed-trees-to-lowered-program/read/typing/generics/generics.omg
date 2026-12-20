@@ -31,8 +31,7 @@ public machine insert_retained_binding(
     binding_id: u64
 ) -> |sc|::BindingInsertOutcome
     requires count <= entries.length
-    ensures result.new_count <= entries.length
-{
+    ensures result.new_count <= entries.length {
     |sc|::insert_retained_binding(entries, count, arena_index, generation, binding_id)
 }
 
@@ -41,8 +40,7 @@ public machine dedup_keep_last_targets(
     count: u64
 ) -> u64
     requires count <= rows.length
-    ensures result <= count
-{
+    ensures result <= count {
     |sc|::dedup_keep_last_targets(rows, count)
 }
 
@@ -52,8 +50,7 @@ public machine dedup_keep_last_targets_with_scratch(
     scratch: @mutable [|sc|::CallSiteTargetRow]
 ) -> u64
     requires count <= rows.length && count <= scratch.length
-    ensures result <= count
-{
+    ensures result <= count {
     |sc|::dedup_keep_last_targets_with_scratch(rows, count, scratch)
 }
 
@@ -98,7 +95,6 @@ public machine template_body_requires_lowering(
     machine_idx: u64,
     machines: @[|tmpl|::MachineTemplateMeta]
 ) -> bool
-    requires machine_idx < machines.length
-{
+    requires machine_idx < machines.length {
     |tmpl|::template_body_requires_lowering(machine_idx, machines)
 }

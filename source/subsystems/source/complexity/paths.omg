@@ -205,8 +205,7 @@ machine find_machine_index(
 ) -> FindOutcome
     requires machine_count <= machines.length
     requires cursor <= machine_count
-    terminates by machine_count - cursor
-{
+    terminates by machine_count - cursor {
     transition cursor == machine_count {
         true -> FindOutcome { found: false, index: 0u64 },
         false -> {
@@ -227,8 +226,7 @@ machine find_block_index(
     requires end_index <=
     blocks.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> FindOutcome { found: false, index: 0u64 },
         false -> {
@@ -248,8 +246,7 @@ machine slice_contains_block(
 ) -> bool
     requires end_index <= cycle_blocks.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> false,
         false -> {
@@ -269,8 +266,7 @@ machine stack_contains_machine(
 ) -> bool
     requires active_count <= call_frames.length
     requires cursor <= active_count
-    terminates by active_count - cursor
-{
+    terminates by active_count - cursor {
     transition cursor == active_count {
         true -> false,
         false -> {
@@ -297,8 +293,7 @@ machine block_is_simple_header(
 ) -> bool
     requires end_index <= operations.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> true,
         false -> {
@@ -324,8 +319,7 @@ machine collect_header_lengths(
     requires current_length_count <= current_lengths.length
     requires written_count <= 8u64
     ensures result <= 8u64
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index || written_count >= 8u64 {
         true -> written_count,
         false -> {
@@ -361,8 +355,7 @@ machine mark_header_parameters(
 ) -> |inputs_and_estimate|::FactSetOutcome
     requires end_index <= header_params.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> |inputs_and_estimate|::FactSetOutcome { status: |work_algebra|::STATUS_OK, fuel: fuel },
         false -> {
@@ -404,8 +397,7 @@ machine copy_block_ops_window(
     requires count <= operations.length - start_index
     requires cursor <= count
     ensures result <= 16u64
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> count,
         false -> {
@@ -427,8 +419,7 @@ machine copy_header_params_window(
     requires count <= header_params.length - start_index
     requires cursor <= count
     ensures result <= 16u64
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> count,
         false -> {
@@ -450,8 +441,7 @@ machine collect_call_summary_args(
     requires start_index <= scalar_args.length
     requires count <= scalar_args.length - start_index
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> {},
         false -> {
@@ -485,8 +475,7 @@ machine collect_call_summary_lengths(
     requires count <= view_args.length - start_index
     requires length_count <= lengths.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> {},
         false -> {
@@ -518,8 +507,7 @@ machine bind_invocation_scalar_params(
     requires param_count <= header_params.length - params_start
     requires arg_count <= summary_args.length
     requires cursor <= param_count
-    terminates by param_count - cursor
-{
+    terminates by param_count - cursor {
     transition cursor == param_count {
         true -> |inputs_and_estimate|::FactSetOutcome { status: |work_algebra|::STATUS_OK, fuel: fuel },
         false -> {
@@ -572,8 +560,7 @@ machine bind_invocation_view_lengths(
     requires cursor <= param_count
     requires current_count <= 8u64
     ensures result.count <= 8u64
-    terminates by param_count - cursor
-{
+    terminates by param_count - cursor {
     transition cursor == param_count {
         true -> BindingOutcome {
                 status: |work_algebra|::STATUS_OK,
@@ -637,8 +624,7 @@ machine bind_successor_scalar_params(
     requires args_start <= edge_scalar_args.length
     requires args_count <= edge_scalar_args.length - args_start
     requires cursor <= param_count
-    terminates by param_count - cursor
-{
+    terminates by param_count - cursor {
     transition cursor == param_count {
         true -> |inputs_and_estimate|::FactSetOutcome { status: |work_algebra|::STATUS_OK, fuel: fuel },
         false -> {
@@ -713,8 +699,7 @@ machine bind_successor_view_lengths(
     requires cursor <= param_count
     requires current_count <= 8u64
     ensures result.count <= 8u64
-    terminates by param_count - cursor
-{
+    terminates by param_count - cursor {
     transition cursor == param_count {
         true -> BindingOutcome {
                 status: |work_algebra|::STATUS_OK,
@@ -772,8 +757,7 @@ machine count_active_facts(
     requires cursor <= facts.length
     requires total_count <= cursor
     ensures result <= facts.length
-    terminates by facts.length - cursor
-{
+    terminates by facts.length - cursor {
     transition cursor == facts.length {
         true -> total_count,
         false -> {
@@ -795,8 +779,7 @@ machine charge_machine_structure_fuel(
     requires end_index <=
     blocks.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> |work_algebra|::FuelOutcome { status: |work_algebra|::STATUS_OK, fuel: fuel },
         false -> {
@@ -936,8 +919,7 @@ machine enclosing_loop_serial(
     active_loops: @[LoopEntry],
     active_loop_count: u64
 ) -> u64
-    requires active_loop_count <= active_loops.length
-{
+    requires active_loop_count <= active_loops.length {
     transition active_loop_count > 0u64 {
         true -> active_loops[active_loop_count - 1u64].serial,
         false -> 0u64
@@ -974,8 +956,7 @@ machine prepare_invocation(
     requires length_arg_count <= 8u64
     requires active_loop_count <= active_loops.length
     requires call_depth <= call_frames.length
-    requires walk_depth <= walk_frames.length
-{
+    requires walk_depth <= walk_frames.length {
     transition next_depth > depth_limit {
         true -> fail_invoke(STATUS_DEPTH, call_depth, walk_depth, fuel, serial),
         false -> {
@@ -1274,8 +1255,7 @@ machine copy_summary_args_into(
     requires count <= 8u64
     requires count <= source.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> {},
         false -> {
@@ -1294,8 +1274,7 @@ machine copy_summary_lengths_into(
     requires count <= 8u64
     requires count <= source.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> {},
         false -> {
@@ -1386,8 +1365,7 @@ machine pop_walk_frame(
     remember_summary: bool
 ) -> StepOutcome
     requires call_frame.summary_arg_count <= 8u64
-    requires call_frame.summary_length_count <= 8u64
-{
+    requires call_frame.summary_length_count <= 8u64 {
     let next_call_depth: u64 = match frame.is_invocation_root &&
     state.call_depth > 0u64 {
         true -> {
@@ -1436,8 +1414,7 @@ machine step_enter_header_backedge(
     requires frame.length_count <= 8u64
     requires call_frame.header_length_count <= 8u64
     requires call_frame.summary_arg_count <= 8u64
-    requires call_frame.summary_length_count <= 8u64
-{
+    requires call_frame.summary_length_count <= 8u64 {
     transition !call_frame.traversal.found || !frame.repeat {
         true -> step_fail(|work_algebra|::STATUS_UNSUPPORTED, state, paid_fuel, state.serial, state.cleanup_call_notes),
         false -> {
@@ -1519,8 +1496,7 @@ machine step_enter_start_block(
 ) -> StepOutcome
     requires call_index < call_frames.length
     requires top_index < walk_frames.length
-    requires frame_in.length_count <= 8u64
-{
+    requires frame_in.length_count <= 8u64 {
     mutable frame: WalkFrame = frame_in;
     mutable call_frame: CallFrameState = call_frame_in;
     let cycle_fuel_cost: u64 = match !call_frame.has_header {
@@ -1704,8 +1680,7 @@ machine step_enter_block(
     requires frame.length_count <= 8u64
     requires call_frame.header_length_count <= 8u64
     requires call_frame.summary_arg_count <= 8u64
-    requires call_frame.summary_length_count <= 8u64
-{
+    requires call_frame.summary_length_count <= 8u64 {
     transition frame.depth > depth_limit {
         true -> step_fail(STATUS_DEPTH, state, state.fuel, state.serial, state.cleanup_call_notes),
         false -> {
@@ -1813,8 +1788,7 @@ machine step_recognize_header_and_advance(
     state: WalkerState
 ) -> StepOutcome
     requires call_index < call_frames.length
-    requires top_index < walk_frames.length
-{
+    requires top_index < walk_frames.length {
     mutable frame: WalkFrame = frame_in;
     mutable call_frame: CallFrameState = call_frame_in;
     transition !frame.starts_cycle {
@@ -1985,8 +1959,7 @@ machine step_invoke_module_call(
     requires frame_in.length_count <= 8u64
     requires state.call_depth <= call_frames.length
     requires state.walk_depth <= walk_frames.length
-    requires state.active_loop_count <= active_loops.length
-{
+    requires state.active_loop_count <= active_loops.length {
     mutable frame: WalkFrame = frame_in;
     let paid_call1: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(base_fuel, 1u64 +% args_count);
     let paid_call: |work_algebra|::FuelOutcome = match paid_call1.status == |work_algebra|::STATUS_OK {
@@ -2124,8 +2097,7 @@ machine step_run_operations(
     requires frame_in.length_count <= 8u64
     requires state.call_depth <= call_frames.length
     requires state.walk_depth <= walk_frames.length
-    requires state.active_loop_count <= active_loops.length
-{
+    requires state.active_loop_count <= active_loops.length {
     mutable frame: WalkFrame = frame_in;
     transition frame.op_cursor >= current_block.ops_count {
         true ->
@@ -2322,8 +2294,7 @@ machine step_after_op_call(
     requires top_index < walk_frames.length
     requires frame_in.length_count <= 8u64
     requires call_frame.summary_arg_count <= 8u64
-    requires call_frame.summary_length_count <= 8u64
-{
+    requires call_frame.summary_length_count <= 8u64 {
     mutable frame: WalkFrame = frame_in;
     let combined: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(frame.paths, state.child_channels);
     transition combined.status != |work_algebra|::STATUS_OK {
@@ -2416,8 +2387,7 @@ machine step_terminator(
     requires frame_in.length_count <= 8u64
     requires state.call_depth <= call_frames.length
     requires state.walk_depth <= walk_frames.length
-    requires state.active_loop_count <= active_loops.length
-{
+    requires state.active_loop_count <= active_loops.length {
     mutable frame: WalkFrame = frame_in;
     let charged_term: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(
         frame.paths,
@@ -2498,6 +2468,7 @@ machine step_terminator(
         }
     }
 }
+
 machine step_cleanup_invoke(
     frame_in: WalkFrame,
     callee_machine_id: u64,
@@ -2521,8 +2492,7 @@ machine step_cleanup_invoke(
     requires top_index < walk_frames.length
     requires state.call_depth <= call_frames.length
     requires state.walk_depth <= walk_frames.length
-    requires state.active_loop_count <= active_loops.length
-{
+    requires state.active_loop_count <= active_loops.length {
     mutable frame: WalkFrame = frame_in;
     let paid_call: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(base_fuel, 1u64);
     transition paid_call.status != |work_algebra|::STATUS_OK {
@@ -2594,8 +2564,7 @@ machine step_return_cleanup(
     requires top_index < walk_frames.length
     requires state.call_depth <= call_frames.length
     requires state.walk_depth <= walk_frames.length
-    requires state.active_loop_count <= active_loops.length
-{
+    requires state.active_loop_count <= active_loops.length {
     mutable frame: WalkFrame = frame_in;
     let is_after_call: bool = frame.phase == PHASE_AFTER_RETURN_CLEANUP_CALL;
     let next_notes: u64 = match is_after_call && frame.pending_cleanup_note {
@@ -2687,8 +2656,7 @@ machine step_after_invoke_no_normal(
     top_index: u64,
     state: WalkerState
 ) -> StepOutcome
-    requires top_index < walk_frames.length
-{
+    requires top_index < walk_frames.length {
     mutable frame: WalkFrame = frame_in;
     let total: |work_algebra|::BoundOutcome = |work_algebra|::channels_total(state.child_channels);
     transition total.status != |work_algebra|::STATUS_OK {
@@ -2724,8 +2692,7 @@ machine step_successor_loop(
     state: WalkerState
 ) -> StepOutcome
     requires top_index < walk_frames.length
-    requires state.active_loop_count <= active_loops.length
-{
+    requires state.active_loop_count <= active_loops.length {
     mutable frame: WalkFrame = frame_in;
     transition frame.edge_cursor >= current_block.edges_count {
         true -> {
@@ -2847,8 +2814,7 @@ machine step_push_successor_walk(
 ) -> StepOutcome
     requires top_index < walk_frames.length
     requires frame_in.length_count <= 8u64
-    requires state.walk_depth <= walk_frames.length
-{
+    requires state.walk_depth <= walk_frames.length {
     mutable frame: WalkFrame = frame_in;
     transition state.walk_depth < walk_frames.length {
         false -> step_fail(|lengths_and_summaries|::TABLE_ERR_CAPACITY, state, state.fuel, state.serial, next_notes),
@@ -3169,8 +3135,7 @@ machine step_successor_cleanup(
     requires frame_in.length_count <= 8u64
     requires state.call_depth <= call_frames.length
     requires state.walk_depth <= walk_frames.length
-    requires state.active_loop_count <= active_loops.length
-{
+    requires state.active_loop_count <= active_loops.length {
     mutable frame: WalkFrame = frame_in;
     let is_after_call: bool = frame.phase == PHASE_AFTER_SUCCESSOR_CLEANUP_CALL;
     let next_notes: u64 = match is_after_call && frame.pending_cleanup_note {
@@ -3299,8 +3264,7 @@ machine step_after_successor_walk(
     top_index: u64,
     state: WalkerState
 ) -> StepOutcome
-    requires top_index < walk_frames.length
-{
+    requires top_index < walk_frames.length {
     mutable frame: WalkFrame = frame_in;
     let next_loop_count: u64 = match frame.edge_pushed_loop &&
     state.active_loop_count > 0u64 {
@@ -3347,8 +3311,7 @@ machine step_finish_block(
 ) -> StepOutcome
     requires call_index < call_frames.length
     requires call_frame_in.summary_arg_count <= 8u64
-    requires call_frame_in.summary_length_count <= 8u64
-{
+    requires call_frame_in.summary_length_count <= 8u64 {
     mutable call_frame: CallFrameState = call_frame_in;
     let finished: |work_algebra|::ChannelsOutcome = match frame.starts_cycle {
         true -> {
@@ -3460,8 +3423,7 @@ machine dispatch_walker_step(
     requires call_frame.summary_length_count <= 8u64
     requires state.call_depth <= call_frames.length
     requires state.walk_depth <= walk_frames.length
-    requires state.active_loop_count <= active_loops.length
-{
+    requires state.active_loop_count <= active_loops.length {
     transition frame.phase == PHASE_ENTER_BLOCK {
         true ->
             step_enter_block(
@@ -3648,8 +3610,7 @@ machine run_walker_steps(
     requires state.call_depth <= call_frames.length
     requires state.walk_depth <= walk_frames.length
     requires state.active_loop_count <= active_loops.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition state.walk_depth == 0u64 {
         true ->
             WalkOutcome {
@@ -3841,8 +3802,7 @@ public machine analyze_machine_paths_slice(
     requires initial_arg_count <= initial_args.length
     requires initial_arg_count <= 8u64
     requires initial_length_count <= initial_lengths.length
-    requires initial_length_count <= 8u64
-{
+    requires initial_length_count <= 8u64 {
     let pushed: PushInvokeOutcome = prepare_invocation(
         machines,
         machine_count,
@@ -3948,8 +3908,7 @@ public machine analyze_machine_paths(
     requires initial_arg_count <= initial_args.length
     requires initial_arg_count <= 8u64
     requires initial_length_count <= initial_lengths.length
-    requires initial_length_count <= 8u64
-{
+    requires initial_length_count <= 8u64 {
     mutable call_frames: [CallFrameState; 16];
     mutable walk_frames: [WalkFrame; 24];
     mutable active_loops: [LoopEntry; 16];

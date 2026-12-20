@@ -197,8 +197,7 @@ public machine copy_bytes_loop(
     idx: u64
 ) -> WireCursor
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx == src.length {
         true -> WireCursor { code: OK, offset: dst_offset },
         false ->
@@ -269,8 +268,7 @@ machine has_package_identity(
     byte_index: u64
 ) -> bool
     requires byte_index <= digest.length
-    terminates by digest.length - byte_index
-{
+    terminates by digest.length - byte_index {
     transition {
         byte_index == digest.length -> false,
         digest[byte_index] != 0 -> true,
@@ -437,8 +435,7 @@ public machine decode_application_args_loop(
     remaining: u64
 ) -> DecodeApplicationSummary
     requires filled <= out.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true ->
             match filled > 4294967295u64 {

@@ -13,16 +13,14 @@ public trait AdmitFoldedEntryAndSettlementsTests {
 public data AdmitFoldedEntryAndSettlementsTestFn = machine() crashes? Trap;
 
 public machine run_admit_folded_entry_and_settlements_test<const Test: AdmitFoldedEntryAndSettlementsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -33,8 +31,7 @@ machine assert_true(
 
 public machine test_folded_entry_capture_and_closure()
     satisfies AdmitFoldedEntryAndSettlementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_library_machines: [|fe|::MachineBodySummary; 2] = [
         |fe|::MachineBodySummary { machine_identifier: 1u64, block_count: 0u64 },
         |fe|::MachineBodySummary { machine_identifier: 2u64, block_count: 3u64 }
@@ -306,8 +303,7 @@ public machine test_folded_entry_capture_and_closure()
 
 public machine test_selected_logical_body_agreement()
     satisfies AdmitFoldedEntryAndSettlementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let logical: [|fe|::BodyBindingPair; 2] = [
         |fe|::BodyBindingPair { boundary_id: 1u64, machine_id: 11u64 },
         |fe|::BodyBindingPair { boundary_id: 2u64, machine_id: 22u64 }
@@ -342,8 +338,7 @@ public machine test_selected_logical_body_agreement()
 
 public machine test_prepared_provider_settlement_and_callback_scoping()
     satisfies AdmitFoldedEntryAndSettlementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let settlements: [|folded_entry_and_settlements|::SettlementRecord; 3] = [
         |folded_entry_and_settlements|::SettlementRecord {
             requirement_identifier: 7001u64,
@@ -391,8 +386,7 @@ public machine test_prepared_provider_settlement_and_callback_scoping()
 
 public machine test_wired_all_folded_entry_and_settlements_entrypoints()
     satisfies AdmitFoldedEntryAndSettlementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. folded_entry.omg
     let empty_bind: |fe|::BodyBindingPair = |folded_entry_and_settlements|::fes_empty_body_binding();
     assert_true(|folded_entry_and_settlements|::fes_body_binding_eq(empty_bind, empty_bind));

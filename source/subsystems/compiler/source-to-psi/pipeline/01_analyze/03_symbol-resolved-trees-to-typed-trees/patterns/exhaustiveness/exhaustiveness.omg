@@ -34,7 +34,6 @@ public machine exhaustiveness_classify_shared_read_type(
     start_index: u32,
     initially_shared: bool
 ) -> bool
-    requires types.length <= 1048576u64
-{
+    requires types.length <= 1048576u64 {
     |ss|::classify_shared_read_type(types, start_index, initially_shared)
 }

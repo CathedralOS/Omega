@@ -45,8 +45,7 @@ public machine validate_provider_selection_rows(
     ) -> bool
         requires current_index <= rows.length
         requires previous_index <= current_index
-        terminates by current_index - previous_index
-    {
+        terminates by current_index - previous_index {
         transition previous_index == current_index {
             true -> false,
             false -> {
@@ -71,8 +70,7 @@ public machine validate_provider_selection_rows(
         row_index: u64
     ) -> u32
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index == rows.length {
             true -> PROVIDER_VALIDATION_OK,
             false -> {
@@ -166,8 +164,7 @@ public machine validate_provider_selection_rows_with_scratch(
         idx_a: u64,
         idx_b: u64
     ) -> bool
-        requires idx_a < rs.length && idx_b < rs.length
-    {
+        requires idx_a < rs.length && idx_b < rs.length {
         let a: SourceProviderRow = rs[idx_a];
         let b: SourceProviderRow = rs[idx_b];
         let ka: u32 = normalized_kind(a);
@@ -200,8 +197,7 @@ public machine validate_provider_selection_rows_with_scratch(
     ) -> u64
         requires rs.length <= order.length && i <= rs.length
         ensures result <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i == rs.length {
             true -> i,
             false -> {
@@ -226,8 +222,7 @@ public machine validate_provider_selection_rows_with_scratch(
         end: u64
     )
         requires end <= order.length && root_index < end
-        terminates by end - root_index
-    {
+        terminates by end - root_index {
         let remaining_after_root: u64 = (end - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -267,8 +262,7 @@ public machine validate_provider_selection_rows_with_scratch(
         next_i: u64
     )
         requires len <= order.length && next_i <= len
-        terminates by next_i
-    {
+        terminates by next_i {
         transition next_i > 0u64 {
             false -> {},
             true -> {
@@ -285,8 +279,7 @@ public machine validate_provider_selection_rows_with_scratch(
         end: u64
     )
         requires end <= order.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             false -> {},
             true -> {
@@ -310,8 +303,7 @@ public machine validate_provider_selection_rows_with_scratch(
         requires len <= rs.length && len <= order.length && best_dup <= len
         requires i >= 1u64 && i <= len
         ensures result <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i >= len {
             true -> best_dup,
             false -> {
@@ -347,8 +339,7 @@ public machine lookup_machine_by_realization_symbol(
     ) -> u32
         requires high <= sorted_entries.length
         requires low <= high
-        terminates by high - low
-    {
+        terminates by high - low {
         match low == high {
             true -> SELECTION_ABSENT,
             false -> {

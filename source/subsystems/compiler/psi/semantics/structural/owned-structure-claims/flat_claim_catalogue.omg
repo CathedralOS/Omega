@@ -28,8 +28,7 @@ machine compare_claim_path_slices_at(
 ) -> i8
     requires idx <= a.length
     requires idx <= b.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     match idx < a.length && idx < b.length {
         true -> {
             let sa: u64 = a[idx];
@@ -67,8 +66,7 @@ public machine compare_claim_paths(
     b: |ctc|::ClaimPath4
 ) -> i8
     requires a.len <= 4u64
-    requires b.len <= 4u64
-{
+    requires b.len <= 4u64 {
     compare_claim_path_slices(@a.segs[0u64..a.len], @b.segs[0u64..b.len])
 }
 
@@ -79,8 +77,7 @@ machine insert_claim_path_csr(
     result: CanonicalCatalogueResult
 ) -> CanonicalCatalogueResult
     requires cursor < paths.length
-    terminates by cursor
-{
+    terminates by cursor {
     match cursor == 0u64 {
         true -> result,
         false -> {
@@ -113,8 +110,7 @@ machine canonicalize_csr_from(
     result: CanonicalCatalogueResult
 ) -> CanonicalCatalogueResult
     requires cursor <= paths.length
-    terminates by paths.length - cursor
-{
+    terminates by paths.length - cursor {
     match cursor < paths.length {
         true -> {
             let updated: CanonicalCatalogueResult = insert_claim_path_csr(pool, paths, cursor, result);
@@ -132,8 +128,7 @@ public machine canonicalize_claim_catalogue_csr(
     len: u64,
     maximum: u64
 ) -> CanonicalCatalogueResult
-    requires len <= paths.length
-{
+    requires len <= paths.length {
     let ordered: CanonicalCatalogueResult = CanonicalCatalogueResult { status: CAT_OK, fast_path: true };
     transition {
         len > maximum -> CanonicalCatalogueResult { status: CAT_ERR_LIMIT, fast_path: false },
@@ -155,8 +150,7 @@ public machine sorted_catalogue_has_overlap_csr(
     paths: @[ClaimPathSpan],
     len: u64
 ) -> bool
-    requires len <= paths.length
-{
+    requires len <= paths.length {
     match len <= 1u64 {
         true -> false,
         false -> scan(pool, paths, len, 0u64)
@@ -171,8 +165,7 @@ public machine sorted_catalogue_has_overlap_csr(
         requires n <= xs.length
         requires n >= 2u64
         requires idx <= n - 1u64
-        terminates by n - idx
-    {
+        terminates by n - idx {
         match idx < n - 1u64 {
             true -> {
                 let a: ClaimPathSpan = xs[idx];
@@ -198,8 +191,7 @@ public machine catalogue_contains_path_csr(
     len: u64,
     target: @[u64]
 ) -> bool
-    requires len <= expected.length
-{
+    requires len <= expected.length {
     search(pool, expected, target, 0u64, len)
 
     machine search(
@@ -211,8 +203,7 @@ public machine catalogue_contains_path_csr(
     ) -> bool
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> false,
             false -> {
@@ -252,8 +243,7 @@ machine insert_claim_path(
     result: CanonicalCatalogueResult
 ) -> CanonicalCatalogueResult
     requires cursor < paths.length
-    terminates by cursor
-{
+    terminates by cursor {
     match cursor == 0u64 {
         true -> result,
         false -> {
@@ -285,8 +275,7 @@ machine canonicalize_from(
     result: CanonicalCatalogueResult
 ) -> CanonicalCatalogueResult
     requires cursor <= paths.length
-    terminates by paths.length - cursor
-{
+    terminates by paths.length - cursor {
     match cursor < paths.length {
         true -> {
             let updated: CanonicalCatalogueResult = insert_claim_path(paths, cursor, result);
@@ -303,8 +292,7 @@ public machine canonicalize_claim_catalogue(
     len: u64,
     maximum: u64
 ) -> CanonicalCatalogueResult
-    requires len <= paths.length
-{
+    requires len <= paths.length {
     let ordered: CanonicalCatalogueResult = CanonicalCatalogueResult { status: CAT_OK, fast_path: true };
     transition {
         len > maximum -> CanonicalCatalogueResult { status: CAT_ERR_LIMIT, fast_path: false },
@@ -318,8 +306,7 @@ public machine sorted_catalogue_has_overlap(
     paths: @[|ctc|::ClaimPath4],
     len: u64
 ) -> bool
-    requires len <= paths.length
-{
+    requires len <= paths.length {
     match len <= 1u64 {
         true -> false,
         false -> scan(paths, len, 0u64)
@@ -333,8 +320,7 @@ public machine sorted_catalogue_has_overlap(
         requires n <= xs.length
         requires n >= 2u64
         requires idx <= n - 1u64
-        terminates by n - idx
-    {
+        terminates by n - idx {
         match idx < n - 1u64 {
             true -> {
                 let a: |ctc|::ClaimPath4 = xs[idx];
@@ -360,8 +346,7 @@ public machine catalogue_contains_path(
     target: |ctc|::ClaimPath4
 ) -> bool
     requires len <= expected.length
-    requires target.len <= 4u64
-{
+    requires target.len <= 4u64 {
     search(expected, target, 0u64, len)
 
     machine search(
@@ -373,8 +358,7 @@ public machine catalogue_contains_path(
         requires t.len <= 4u64
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> false,
             false -> {

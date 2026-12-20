@@ -420,7 +420,6 @@ public machine stage04_plan_record_close_emission(
     has_lexical_owner: bool,
     included_field_count: u64
 ) -> |pass_rfr|::RecordClosePlan
-    requires included_field_count <= 1048576u64
-{
+    requires included_field_count <= 1048576u64 {
     |pass_entry|::pass_plan_record_close_emission(operation, static_arg_count, value_arg_count, callback_has_own_args, has_lexical_owner, included_field_count)
 }

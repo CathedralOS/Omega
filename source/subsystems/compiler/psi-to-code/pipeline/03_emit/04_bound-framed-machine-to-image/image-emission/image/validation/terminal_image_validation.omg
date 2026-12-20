@@ -171,8 +171,7 @@ machine count_import_symbols_loop(
     acc: u64
 ) -> u64
     requires idx <= symbol_kinds.length && acc <= idx
-    terminates by symbol_kinds.length - idx
-{
+    terminates by symbol_kinds.length - idx {
     transition idx < symbol_kinds.length {
         false -> acc,
         true -> {
@@ -191,8 +190,7 @@ machine count_compiler_regions_loop(
     acc: u64
 ) -> u64
     requires idx <= regions.length && acc <= idx
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     transition idx < regions.length {
         false -> acc,
         true -> {
@@ -214,8 +212,7 @@ machine count_matching_compiler_region_loop(
     acc: u64
 ) -> u64
     requires idx <= regions.length && acc <= idx
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     transition idx < regions.length {
         false -> acc,
         true -> {
@@ -242,8 +239,7 @@ machine sum_private_expected_regions_loop(
     acc: u64
 ) -> ExpectedRegionCountRes
     requires idx <= privates.length
-    terminates by privates.length - idx
-{
+    terminates by privates.length - idx {
     transition idx < privates.length {
         false -> ExpectedRegionCountRes { ok: true, count: acc },
         true -> {
@@ -272,8 +268,7 @@ machine validate_root_function_regions_loop(
     idx: u64
 ) -> u8
     requires idx <= root_functions.length
-    terminates by root_functions.length - idx
-{
+    terminates by root_functions.length - idx {
     transition idx < root_functions.length {
         false -> TIV_OK,
         true -> {
@@ -298,8 +293,7 @@ machine validate_private_helpers_loop(
     count: u64
 ) -> u8
     requires start <= helpers.length && count <= helpers.length - start && slot <= count
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition slot < count {
         false -> TIV_OK,
         true -> {
@@ -366,8 +360,7 @@ machine validate_private_functions_loop(
     idx: u64
 ) -> u8
     requires idx <= privates.length
-    terminates by privates.length - idx
-{
+    terminates by privates.length - idx {
     transition idx < privates.length {
         false -> TIV_OK,
         true -> {
@@ -579,8 +572,7 @@ machine validate_namespaces_loop(
     idx: u64
 ) -> TargetCheckStatus
     requires idx <= namespaces.length
-    terminates by namespaces.length - idx
-{
+    terminates by namespaces.length - idx {
     transition idx < namespaces.length {
         false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
         true -> {

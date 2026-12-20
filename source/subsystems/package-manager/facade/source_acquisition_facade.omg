@@ -124,30 +124,26 @@ public data VerifiedSourceEntryHeader [copy] {
 
 public machine git_sources_lane_name(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "git-sources"
 }
 
 public machine workspace_members_lane_name(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "workspace-members"
 }
 
 public machine external_local_sources_lane_name(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "external-local-sources"
 }
 
 public machine resolver_require_primary_git(
     state: SourceResolverCustodyState
 ) -> u8
-    reaches none
-{
+    reaches none {
     match state.has_primary_git {
         true -> ACQ_OK,
         false -> ACQ_ERR_GIT_UNAVAILABLE
@@ -158,8 +154,7 @@ public machine resolver_verify_path_identity(
     state: SourceResolverCustodyState,
     enforce_sibling_parent: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !state.root_identity_ok {
         true -> ACQ_ERR_STORAGE_REPLACED,
         false ->
@@ -178,8 +173,7 @@ machine read_u64_le_window(
     window: @[u8]
 ) -> u64
     requires window.length >= 8u64
-    reaches none
-{
+    reaches none {
     (window[0u64] as u64) | ((window[1u64] as u64) << 8u64) | ((window[2u64] as u64) << 16u64) | ((window[3u64] as u64) << 24u64) | ((window[4u64] as u64) << 32u64) | ((window[5u64] as u64) << 40u64) | ((window[6u64] as u64) << 48u64) | ((window[7u64] as u64) << 56u64)
 }
 
@@ -187,8 +181,7 @@ public machine take_framed_bytes_le(
     input_bytes: @[u8],
     offset: u64
 ) -> FramedSliceDecodeResult
-    reaches none
-{
+    reaches none {
     let total_len: u64 = input_bytes.length;
     match offset <= total_len {
         false -> FramedSliceDecodeResult {
@@ -243,8 +236,7 @@ public machine take_framed_bytes_le(
 public machine project_bounded_process_error(
     process_error_kind: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match process_error_kind {
         0u8 -> ACQ_ERR_GIT_COMMAND,
         1u8 -> ACQ_ERR_GIT_COMMAND,
@@ -266,8 +258,7 @@ public machine check_git_exit_status(
     exit_success: bool,
     budget_status: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !exit_success {
         true -> ACQ_ERR_GIT_COMMAND,
         false -> budget_status
@@ -282,8 +273,7 @@ public machine check_retained_snapshot_publication(
     entry_is_symlink: bool,
     entry_is_directory: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !directory_identity_ok {
         true -> SNAPSHOT_ERR_IDENTITY_DRIFT,
         false ->
@@ -303,8 +293,7 @@ public machine check_retained_snapshot_publication(
 public machine validate_requested_git_oid(
     oid_bytes: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match oid_bytes.length != 40u64 && oid_bytes.length != 64u64 {
         true -> ACQ_ERR_OBJECT_INVALID,
         false -> scan_hex(oid_bytes, 0u64)
@@ -316,8 +305,7 @@ public machine validate_requested_git_oid(
     ) -> u8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index
-        reaches none
-    {
+        reaches none {
         match byte_index == bytes.length {
             true -> ACQ_OK,
             false -> {
@@ -336,8 +324,7 @@ machine slice_matches(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left_bytes.length != right_bytes.length {
         true -> false,
         false -> compare_loop(left_bytes, right_bytes, 0u64)
@@ -350,8 +337,7 @@ machine slice_matches(
     ) -> bool
         requires left_slice.length == right_slice.length && byte_index <= left_slice.length
         terminates by left_slice.length - byte_index
-        reaches none
-    {
+        reaches none {
         match byte_index == left_slice.length {
             true -> true,
             false ->
@@ -369,8 +355,7 @@ machine find_byte(
     needle: u8
 ) -> u64
     requires start_offset <= bytes.length
-    reaches none
-{
+    reaches none {
     scan_loop(bytes, start_offset, needle)
 
     machine scan_loop(
@@ -380,8 +365,7 @@ machine find_byte(
     ) -> u64
         requires byte_index <= slice.length
         terminates by slice.length - byte_index
-        reaches none
-    {
+        reaches none {
         match byte_index == slice.length {
             true -> slice.length,
             false ->
@@ -401,8 +385,7 @@ public data DecimalParseResult [copy] {
 machine parse_decimal_u64(
     digits: @[u8]
 ) -> DecimalParseResult
-    reaches none
-{
+    reaches none {
     match digits.length == 0u64 || digits.length > 20u64 {
         true -> DecimalParseResult { ok: false, value: 0u64 },
         false -> parse_loop(digits, 0u64, 0u64)
@@ -415,8 +398,7 @@ machine parse_decimal_u64(
     ) -> DecimalParseResult
         requires byte_index <= slice.length
         terminates by slice.length - byte_index
-        reaches none
-    {
+        reaches none {
         match byte_index == slice.length {
             true -> DecimalParseResult { ok: true, value: accumulated },
             false -> {
@@ -448,8 +430,7 @@ public machine parse_batch_check_response(
     exit_success: bool,
     stdout_bytes: @[u8]
 ) -> ExactObjectAvailabilityResult
-    reaches none
-{
+    reaches none {
     let oid_status: u8 = validate_requested_git_oid(expected_oid);
     match oid_status != ACQ_OK {
         true -> ExactObjectAvailabilityResult {
@@ -593,8 +574,7 @@ public machine parse_batch_check_response(
 public machine exact_revision_allows_network_fetch(
     acquisition_mode: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     acquisition_mode == EXACT_REV_ALLOW_FETCH
 }
 
@@ -605,8 +585,7 @@ machine write_u64_le_window(
     value: u64
 )
     requires window.length >= 8u64
-    reaches none
-{
+    reaches none {
     window[0u64] = (value & 255u64) as u8;
     window[1u64] = ((value >> 8u64) & 255u64) as u8;
     window[2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -622,8 +601,7 @@ public machine append_framed_bytes_le(
     write_offset: u64,
     payload: @[u8]
 ) -> DigestFrameWriteResult
-    reaches none
-{
+    reaches none {
     let total_cap: u64 = output_buffer.length;
     match write_offset <= total_cap {
         false -> DigestFrameWriteResult { status: ACQ_ERR_BUFFER_FULL, written_length: write_offset },
@@ -657,8 +635,7 @@ public machine append_framed_bytes_le(
     )
         requires base_offset <= inner_output.length && inner_payload.length <= inner_output.length - base_offset && byte_index <= inner_payload.length
         terminates by inner_payload.length - byte_index
-        reaches none
-    {
+        reaches none {
         match byte_index == inner_payload.length {
             true -> {},
             false -> {
@@ -673,8 +650,7 @@ machine hex_nibble(
     nibble: u8
 ) -> u8
     requires nibble < 16u8
-    reaches none
-{
+    reaches none {
     match nibble < 10u8 {
         true -> 48u8 + nibble,
         false -> 87u8 + nibble
@@ -685,8 +661,7 @@ public machine format_lowercase_hex(
     input_bytes: @[u8],
     output_buffer: @mutable [u8]
 ) -> DigestFrameWriteResult
-    reaches none
-{
+    reaches none {
     match input_bytes.length <= 4611686018427387903u64 && input_bytes.length * 2u64 <= output_buffer.length {
         false -> DigestFrameWriteResult { status: ACQ_ERR_BUFFER_FULL, written_length: 0u64 },
         true -> {
@@ -703,8 +678,7 @@ public machine format_lowercase_hex(
     )
         requires byte_index <= source.length && output_index <= destination.length
         terminates by source.length - byte_index
-        reaches none
-    {
+        reaches none {
         match byte_index == source.length {
             true -> {},
             false ->

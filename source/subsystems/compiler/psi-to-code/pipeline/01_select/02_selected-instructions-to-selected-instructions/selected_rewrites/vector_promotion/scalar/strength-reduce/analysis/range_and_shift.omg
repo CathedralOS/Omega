@@ -237,8 +237,7 @@ machine walk_fallthrough_acyclic(
     b2_idx: u64,
     fallthrough_next: @[u64]
 ) -> bool
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition cursor == NONE_IDX {
         true -> true,
         false -> {
@@ -297,8 +296,7 @@ public machine can_assign_folded_fallthrough(
     requires b1_idx < fallthrough_next.length
     requires b2_idx < fallthrough_next.length
     requires target_idx < dead_blocks.length
-    requires target_idx < fallthrough_pred_counts.length
-{
+    requires target_idx < fallthrough_pred_counts.length {
     transition target_idx >= fallthrough_next.length || target_idx == b1_idx || target_idx == b2_idx || target_idx == entry_idx || dead_blocks[target_idx] != 0u8 {
         true -> false,
         false -> {
@@ -374,8 +372,7 @@ public machine compute_flags_live_on_entry_into(
         idx: u64
     ) -> bool
         requires idx <= bs.length
-        terminates by bs.length - idx
-    {
+        terminates by bs.length - idx {
         transition idx < bs.length {
             false -> true,
             true ->
@@ -392,8 +389,7 @@ public machine compute_flags_live_on_entry_into(
         val: bool
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -409,8 +405,7 @@ public machine compute_flags_live_on_entry_into(
         idx: u64
     )
         requires idx <= bs.length && bs.length <= live.length
-        terminates by bs.length - idx
-    {
+        terminates by bs.length - idx {
         transition idx < bs.length {
             false -> {},
             true -> {
@@ -430,8 +425,7 @@ public machine compute_flags_live_on_entry_into(
         changed: bool
     ) -> bool
         requires idx <= bs.length && bs.length <= live.length
-        terminates by bs.length - idx
-    {
+        terminates by bs.length - idx {
         transition idx < bs.length {
             false -> changed,
             true -> {
@@ -464,8 +458,7 @@ public machine compute_flags_live_on_entry_into(
         rem: u64
     )
         requires bs.length <= live.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> {},
             true ->
@@ -575,8 +568,7 @@ machine is_settlement_blocked_loop(
 ) -> bool
     requires s_count <= settlements.length
     requires settlement_index <= s_count
-    terminates by s_count - settlement_index
-{
+    terminates by s_count - settlement_index {
     transition settlement_index >= s_count {
         true -> false,
         false -> {
@@ -625,8 +617,7 @@ machine is_intervening_blocked_loop(
     requires k <= insts.length
     requires k <= deleted.length
     requires scan_index <= k
-    terminates by k - scan_index
-{
+    terminates by k - scan_index {
     transition scan_index >= k {
         true -> false,
         false -> {
@@ -654,8 +645,7 @@ machine find_shift_producer_rev(
 ) -> u64
     requires p_plus1 <= insts.length
     requires p_plus1 <= deleted.length
-    terminates by p_plus1
-{
+    terminates by p_plus1 {
     transition p_plus1 == 0u64 {
         true -> NONE_IDX,
         false -> {
@@ -723,8 +713,7 @@ machine try_fuse_alu_operand(
 ) -> bool
     requires k < insts.length
     requires k < deleted.length
-    requires settlement_count <= settlements.length
-{
+    requires settlement_count <= settlements.length {
     transition sh_reg == other_reg || get_u32_at(defs, sh_reg) != 1u32 || get_u32_at(uses, sh_reg) != 1u32 {
         true -> false,
         false -> {
@@ -799,8 +788,7 @@ machine try_fuse_ubfx_at(
 ) -> bool
     requires k < insts.length
     requires k < deleted.length
-    requires settlement_count <= settlements.length
-{
+    requires settlement_count <= settlements.length {
     let inst: FuseInst = insts[k];
     let width: u8 = ubfx_mask_width(inst);
     transition !is_aarch64 || width == 0u8 || inst.op_count != 2u8 || inst.is_pinned_or_mem {
@@ -863,8 +851,7 @@ machine reset_u8_loop(
 ) -> u64
     requires count <= buf.length
     requires elem_index <= count
-    terminates by count - elem_index
-{
+    terminates by count - elem_index {
     transition elem_index >= count {
         true -> 0u64,
         false -> {
@@ -902,8 +889,7 @@ machine build_prefix_and_compact(
     requires len < prefix_map.length
     requires write_index <= read_index
     requires read_index <= len
-    terminates by len - read_index
-{
+    terminates by len - read_index {
     transition read_index >= len {
         true -> {
             prefix_map[len] = write_index;
@@ -941,8 +927,7 @@ machine fuse_block_loop(
     requires settlement_count <= settlements.length
     requires fused_acc <= k
     requires k <= len
-    terminates by len - k
-{
+    terminates by len - k {
     transition k >= len {
         true -> fused_acc,
         false -> {
@@ -1087,8 +1072,7 @@ public machine fuse_block_shifted_alu_and_ubfx(
     requires len <= insts.length
     requires len <= deleted.length
     requires len < prefix_map.length
-    requires settlement_count <= settlements.length
-{
+    requires settlement_count <= settlements.length {
     transition len < 2u64 {
         true -> FuseResult { changed: false, new_len: len, fused_count: 0u64 },
         false -> {
@@ -1136,8 +1120,7 @@ machine find_definition(
 ) -> u64
     requires before <= insts.length
     requires before <= deleted.length
-    terminates by before
-{
+    terminates by before {
     match before {
         0u64 -> NONE_IDX,
         _ -> {
@@ -1161,8 +1144,7 @@ machine word_shift_at(
 ) -> WordShift
     requires before <= insts.length
     requires before <= deleted.length
-    terminates by before
-{
+    terminates by before {
     let missing: WordShift = WordShift {
         direction: SH_NONE,
         shift: 0u8,
@@ -1206,8 +1188,7 @@ machine low_word_direction(
     sh: WordShift
 ) -> u8
     requires sh.producer <= insts.length
-    requires sh.producer <= deleted.length
-{
+    requires sh.producer <= deleted.length {
     let valid_dir: bool = sh.direction == SH_LEFT || sh.direction == SH_RIGHT_U || sh.direction == SH_RIGHT_S;
     match {
         !valid_dir || sh.shift >= 32u8 -> SH_NONE,
@@ -1242,8 +1223,7 @@ machine settled_between(
 ) -> bool
     requires count <= settlements.length
     requires settlement_index <= count
-    terminates by count - settlement_index
-{
+    terminates by count - settlement_index {
     match settlement_index < count {
         true -> {
             let pos: u64 = settlements[settlement_index];
@@ -1267,8 +1247,7 @@ machine word_alu_operand(
     commuted: bool
 ) -> WordShift
     requires alu_pos < insts.length
-    requires alu_pos < deleted.length
-{
+    requires alu_pos < deleted.length {
     let row: FuseInst = insts[alu_pos];
     let pre_fused: bool = row.kind == IK_SHIFTED_ALU || row.kind == IK_ADD_SHIFTED_LEFT;
     match {
@@ -1319,8 +1298,7 @@ machine stable_operand(
     reg: u32
 ) -> bool
     requires end <= insts.length
-    requires end <= deleted.length
-{
+    requires end <= deleted.length {
     let pos: u64 = find_definition(insts, deleted, end, reg);
     pos == NONE_IDX || pos < start
 }
@@ -1342,8 +1320,7 @@ machine try_narrow_alu_pair(
     requires end < insts.length
     requires end < deleted.length
     requires alu_pos < end
-    requires settlement_count <= settlements.length
-{
+    requires settlement_count <= settlements.length {
     let alu: FuseInst = insts[alu_pos];
     let pre_fused: bool = alu.kind == IK_SHIFTED_ALU || alu.kind == IK_ADD_SHIFTED_LEFT;
     match !pre_fused && base == shifted {
@@ -1369,8 +1346,7 @@ machine try_narrow_fold(
 ) -> bool
     requires end < insts.length
     requires end < deleted.length
-    requires settlement_count <= settlements.length
-{
+    requires settlement_count <= settlements.length {
     let row: FuseInst = insts[end];
     match {
         row.is_pinned_or_mem -> false,
@@ -1445,8 +1421,7 @@ machine crosses_barrier(
 ) -> bool
     requires end <= insts.length
     requires pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     match moves_work && pos < end {
         true ->
             match insts[pos].kind == IK_BARRIER {
@@ -1473,8 +1448,7 @@ machine install_word_fold(
     requires end < deleted.length
     requires sh.producer <= alu_pos
     requires alu_pos < end
-    requires settlement_count <= settlements.length
-{
+    requires settlement_count <= settlements.length {
     let dir: u8 = low_word_direction(insts, deleted, sh);
     let row: FuseInst = insts[end];
     let prod: FuseInst = insts[sh.producer];
@@ -1546,8 +1520,7 @@ machine try_test_fold(
 ) -> bool
     requires end < insts.length
     requires end < deleted.length
-    requires settlement_count <= settlements.length
-{
+    requires settlement_count <= settlements.length {
     let row: FuseInst = insts[end];
     let producer: u64 = find_definition(insts, deleted, end, row.op0);
     match producer < end {
@@ -1628,8 +1601,7 @@ public machine propagate_single_def_copy_consts_csr(
     requires copy_offsets.length >= vreg_count + 1u64
     requires copy_targets.length >= copy_edges.length
     requires worklist.length >= vreg_count
-    ensures result <= vreg_count
-{
+    ensures result <= vreg_count {
     zero_u64_slice(copy_offsets, vreg_count + 1u64, 0u64);
     let seed_len: u64 = seed_const_vregs(vreg_count, has_const, worklist, 0u64, 0u64);
     match copy_edges.length > 0u64 && seed_len > 0u64 && seed_len <= worklist.length {
@@ -1650,8 +1622,7 @@ public machine propagate_single_def_copy_consts_csr(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -1671,8 +1642,7 @@ public machine propagate_single_def_copy_consts_csr(
         requires v_count <= 256u64 && known_flags.length >= v_count && wl.length >= v_count
         requires vreg_index <= v_count && len <= vreg_index
         ensures result <= v_count
-        terminates by v_count - vreg_index
-    {
+        terminates by v_count - vreg_index {
         transition vreg_index < v_count {
             false -> len,
             true ->
@@ -1695,8 +1665,7 @@ public machine propagate_single_def_copy_consts_csr(
     )
         requires v_count <= 256u64 && defs.length >= v_count && offsets.length >= v_count + 1u64
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> {},
             true -> {
@@ -1724,8 +1693,7 @@ public machine propagate_single_def_copy_consts_csr(
         running_sum: u64
     )
         requires v_count <= 256u64 && offsets.length >= v_count + 1u64 && vreg_index <= v_count
-        terminates by v_count - vreg_index
-    {
+        terminates by v_count - vreg_index {
         transition vreg_index < v_count {
             false -> {
                 offsets[v_count] = running_sum;
@@ -1748,8 +1716,7 @@ public machine propagate_single_def_copy_consts_csr(
     )
         requires v_count <= 256u64 && defs.length >= v_count && cursors.length >= v_count + 1u64
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> {},
             true -> {
@@ -1780,8 +1747,7 @@ public machine propagate_single_def_copy_consts_csr(
         offsets: @mutable [u64],
         v_count: u64
     )
-        requires v_count <= 256u64 && offsets.length >= v_count + 1u64
-    {
+        requires v_count <= 256u64 && offsets.length >= v_count + 1u64 {
         shift_back(offsets, v_count)
 
         machine shift_back(
@@ -1789,8 +1755,7 @@ public machine propagate_single_def_copy_consts_csr(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor
-        {
+            terminates by cursor {
             transition cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
@@ -1817,8 +1782,7 @@ public machine propagate_single_def_copy_consts_csr(
         requires v_count <= known_flags.length && v_count <= vals.length && v_count <= wl.length
         requires end_pos <= targets.length && pos <= end_pos && stack_len <= wl.length
         ensures result <= wl.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> stack_len,
             true -> {
@@ -1850,8 +1814,7 @@ public machine propagate_single_def_copy_consts_csr(
         requires v_count <= 256u64 && offsets.length >= v_count + 1u64
         requires known_flags.length >= v_count && vals.length >= v_count && wl.length >= v_count
         requires stack_len <= wl.length
-        terminates by budget
-    {
+        terminates by budget {
         transition stack_len == 0u64 || budget == 0u64 {
             true -> {},
             false -> {
@@ -1881,8 +1844,7 @@ public machine propagate_single_def_copy_consts_csr(
     ) -> u64
         requires v_count <= known_flags.length && vreg_index <= v_count && acc <= vreg_index
         ensures result <= v_count
-        terminates by v_count - vreg_index
-    {
+        terminates by v_count - vreg_index {
         transition vreg_index < v_count {
             false -> acc,
             true ->

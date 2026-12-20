@@ -18,8 +18,7 @@ machine clamp_u64(
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= v && result <= hi
-{
+    ensures result <= v && result <= hi {
     transition v <= hi {
         true -> v,
         false -> hi
@@ -30,16 +29,14 @@ machine fd_to_handle(
     fd: i32
 ) -> |net|::SocketHandle
     requires fd >= 0
-    reaches none
-{
+    reaches none {
     |net|::socket_handle_open((fd as u64) + 1)
 }
 
 machine decode_fd(
     h: @|net|::SocketHandle
 ) -> i32
-    reaches none
-{
+    reaches none {
     transition h.handle >= 1 && h.handle <= 2147483648 {
         true -> (h.handle - 1) as i32,
         false -> -1
@@ -49,8 +46,7 @@ machine decode_fd(
 machine errno_from_i64(
     n: i64
 ) -> |net|::NetworkErrorKind
-    reaches none
-{
+    reaches none {
     transition n >= -4095 && n < 0 {
         true -> |raw_net|::PosixNetworkTarget::error_kind(n as i32),
         false -> |net|::NetworkErrorKind::Other
@@ -61,8 +57,7 @@ machine encode_sockaddr(
     addr: @|net|::EndpointAddress,
     out: @mutable SockAddrBuf
 ) -> bool
-    reaches none
-{
+    reaches none {
     out.len = 0;
     transition addr.family {
         |net|::AddressFamily::Ipv4 -> encode_v4(addr, out),
@@ -141,8 +136,7 @@ machine encode_sockaddr(
 machine decode_sockaddr(
     raw: @[u8; 28]
 ) -> |net|::EndpointAddress
-    reaches none
-{
+    reaches none {
     let fam: i32 = match |raw_net|::PosixNetworkTarget::sockaddr_has_len_byte() {
         true -> raw[1] as i32,
         false -> (raw[0] as i32) | ((raw[1] as i32) << 8)
@@ -193,8 +187,7 @@ machine decode_sockaddr(
 machine family_domain(
     fam: |net|::AddressFamily
 ) -> i32
-    reaches none
-{
+    reaches none {
     transition fam {
         |net|::AddressFamily::Ipv4 -> |raw_net|::PosixNetworkTarget::af_inet(),
         |net|::AddressFamily::Ipv6 -> |raw_net|::PosixNetworkTarget::af_inet6(),
@@ -206,20 +199,19 @@ machine bytes_eq_lit(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length == b.length {
         true -> walk(a, b, a.length),
         false -> false
     }
+
     machine walk(
         a: @[u8],
         b: @[u8],
         remaining: u64
     ) -> bool
         requires a.length == b.length && remaining <= a.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             true ->
                 match a[remaining - 1] == b[remaining - 1] {
@@ -239,8 +231,7 @@ data Ipv4Parse [copy] {
 machine parse_ipv4_literal(
     s: @[u8]
 ) -> Ipv4Parse
-    reaches none
-{
+    reaches none {
     mutable out: Ipv4Parse;
     match s.length > 0 && s.length <= 15 {
         true -> {
@@ -260,8 +251,7 @@ machine parse_ipv4_literal(
         out: @mutable Ipv4Parse
     ) -> bool
         requires slot < 4 && acc <= 255
-        terminates by fuel
-    {
+        terminates by fuel {
         transition i < s.length && fuel > 0 {
             true -> {
                 let ch: u8 = s[i];
@@ -303,8 +293,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         family: |net|::AddressFamily
     ) -> |net|::ResolveOutcome
         blocks?
-        reaches |authority|::NetworkResolveName
-    {
+        reaches |authority|::NetworkResolveName {
         transition |net|::is_valid_hostname(hostname) {
             true -> blocks? try_local_or_host(hostname, port, family),
             false -> |net|::ResolveOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
@@ -316,8 +305,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             family: |net|::AddressFamily
         ) -> |net|::ResolveOutcome
             blocks?
-            reaches |authority|::NetworkResolveName
-        {
+            reaches |authority|::NetworkResolveName {
             let v4: Ipv4Parse = parse_ipv4_literal(hostname);
             transition {
                 v4.ok && !(family in |net|::AddressFamily::Ipv6) ->
@@ -338,8 +326,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             family: |net|::AddressFamily
         ) -> |net|::ResolveOutcome
             blocks?
-            reaches |authority|::NetworkResolveName
-        {
+            reaches |authority|::NetworkResolveName {
             mutable out_addr: [u8; 28];
             let dom: i32 = match family {
                 |net|::AddressFamily::Ipv4 -> |raw_net|::PosixNetworkTarget::af_inet(),
@@ -370,8 +357,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         peer: |net|::EndpointAddress
     ) -> |net|::FlowOutcome
         blocks?
-        reaches |authority|::NetworkInitiateContact
-    {
+        reaches |authority|::NetworkInitiateContact {
         mutable sa: SockAddrBuf;
         let dom: i32 = family_domain(peer.family);
         transition dom >= 0 && encode_sockaddr(@peer, @mutable sa) && sa.len <= 28 {
@@ -386,8 +372,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         ) -> |net|::FlowOutcome
             requires sa.len <= 28
             blocks?
-            reaches |authority|::NetworkInitiateContact
-        {
+            reaches |authority|::NetworkInitiateContact {
             let stype: i32 = |raw_net|::PosixNetworkTarget::sock_stream() | |raw_net|::PosixNetworkTarget::sock_cloexec();
             let fd: i32 = |raw_net|::PosixNetworkHost::socket_open(dom, stype, 0);
             transition fd >= 0 {
@@ -403,8 +388,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         ) -> |net|::FlowOutcome
             requires fd >= 0 && sa.len <= 28
             blocks?
-            reaches |authority|::NetworkInitiateContact
-        {
+            reaches |authority|::NetworkInitiateContact {
             let rc: i32 = blocks? |raw_net|::PosixNetworkHost::connect_raw(fd, @sa.bytes[0..sa.len]);
             transition rc == 0 {
                 true -> |net|::FlowOutcome::Ok {
@@ -423,8 +407,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         backlog: u32
     ) -> |net|::ListenerOutcome
         blocks?
-        reaches |authority|::NetworkServe
-    {
+        reaches |authority|::NetworkServe {
         mutable sa: SockAddrBuf;
         let dom: i32 = family_domain(local.family);
         transition dom >= 0 && encode_sockaddr(@local, @mutable sa) && sa.len <= 28 {
@@ -439,8 +422,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             backlog: u32
         ) -> |net|::ListenerOutcome
             requires sa.len <= 28
-            reaches |authority|::NetworkServe
-        {
+            reaches |authority|::NetworkServe {
             let stype: i32 = |raw_net|::PosixNetworkTarget::sock_stream() | |raw_net|::PosixNetworkTarget::sock_cloexec();
             let fd: i32 = |raw_net|::PosixNetworkHost::socket_open(dom, stype, 0);
             transition fd >= 0 {
@@ -456,8 +438,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             backlog: u32
         ) -> |net|::ListenerOutcome
             requires fd >= 0 && sa.len <= 28
-            reaches |authority|::NetworkServe
-        {
+            reaches |authority|::NetworkServe {
             _ = |raw_net|::PosixNetworkHost::setsockopt_reuseaddr(fd);
             let brc: i32 = |raw_net|::PosixNetworkHost::bind_raw(fd, @sa.bytes[0..sa.len]);
             transition brc == 0 {
@@ -475,8 +456,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             backlog: u32
         ) -> |net|::ListenerOutcome
             requires fd >= 0
-            reaches |authority|::NetworkServe
-        {
+            reaches |authority|::NetworkServe {
             let bl: i32 = match backlog == 0 {
                 true -> 128,
                 false ->
@@ -500,8 +480,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             fallback: |net|::EndpointAddress
         ) -> |net|::ListenerOutcome
             requires fd >= 0
-            reaches none
-        {
+            reaches none {
             mutable bound_raw: [u8; 28];
             let grc: i32 = |raw_net|::PosixNetworkHost::getsockname_raw(fd, @mutable bound_raw[..]);
             let decoded: |net|::EndpointAddress = decode_sockaddr(@bound_raw);
@@ -519,8 +498,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         listener: @|net|::ListenerSocket
     ) -> |net|::FlowOutcome
         blocks?
-        reaches |authority|::NetworkServe
-    {
+        reaches |authority|::NetworkServe {
         let lfd: i32 = decode_fd(@listener.socket);
         transition lfd >= 0 {
             true -> blocks? do_accept(lfd),
@@ -531,8 +509,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             lfd: i32
         ) -> |net|::FlowOutcome
             blocks?
-            reaches |authority|::NetworkServe
-        {
+            reaches |authority|::NetworkServe {
             mutable peer_raw: [u8; 28];
             let cfd: i32 = blocks? |raw_net|::PosixNetworkHost::accept_raw(lfd, @mutable peer_raw[..]);
             transition cfd >= 0 {
@@ -549,8 +526,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         bytes: @[u8]
     ) -> |net|::TransferOutcome
         blocks?
-        reaches |authority|::NetworkSend
-    {
+        reaches |authority|::NetworkSend {
         let fd: i32 = decode_fd(@flow.socket);
         transition fd >= 0 {
             true -> blocks? do_send(fd, bytes),
@@ -562,8 +538,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             bytes: @[u8]
         ) -> |net|::TransferOutcome
             blocks?
-            reaches |authority|::NetworkSend
-        {
+            reaches |authority|::NetworkSend {
             let flags: i32 = |raw_net|::PosixNetworkTarget::msg_nosignal();
             let n: i64 = blocks? |raw_net|::PosixNetworkHost::send_raw(fd, bytes, flags);
             transition n >= 0 {
@@ -579,8 +554,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         count: u64
     ) -> |net|::TransferOutcome
         blocks?
-        reaches |authority|::NetworkReceive
-    {
+        reaches |authority|::NetworkReceive {
         let fd: i32 = decode_fd(@flow.socket);
         transition fd >= 0 {
             true -> blocks? do_recv(fd, buffer, clamp_u64(count, buffer.length)),
@@ -594,8 +568,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         ) -> |net|::TransferOutcome
             requires want <= buffer.length
             blocks?
-            reaches |authority|::NetworkReceive
-        {
+            reaches |authority|::NetworkReceive {
             let n: i64 = blocks? |raw_net|::PosixNetworkHost::recv_raw(fd, @mutable buffer[0..want], want, 0);
             transition n >= 0 {
                 true -> |net|::TransferOutcome::Ok { count: n as u64 },
@@ -608,8 +581,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         local: |net|::EndpointAddress
     ) -> |net|::DatagramSocketOutcome
         blocks?
-        reaches |authority|::Network
-    {
+        reaches |authority|::Network {
         mutable sa: SockAddrBuf;
         let dom: i32 = family_domain(local.family);
         transition dom >= 0 && encode_sockaddr(@local, @mutable sa) && sa.len <= 28 {
@@ -623,8 +595,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             local: |net|::EndpointAddress
         ) -> |net|::DatagramSocketOutcome
             requires sa.len <= 28
-            reaches |authority|::Network
-        {
+            reaches |authority|::Network {
             let stype: i32 = |raw_net|::PosixNetworkTarget::sock_dgram() | |raw_net|::PosixNetworkTarget::sock_cloexec();
             let fd: i32 = |raw_net|::PosixNetworkHost::socket_open(dom, stype, 0);
             transition fd >= 0 {
@@ -639,8 +610,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             local: |net|::EndpointAddress
         ) -> |net|::DatagramSocketOutcome
             requires fd >= 0 && sa.len <= 28
-            reaches |authority|::Network
-        {
+            reaches |authority|::Network {
             let brc: i32 = |raw_net|::PosixNetworkHost::bind_raw(fd, @sa.bytes[0..sa.len]);
             transition brc == 0 {
                 true -> finish_dgram(fd, local),
@@ -656,8 +626,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             fallback: |net|::EndpointAddress
         ) -> |net|::DatagramSocketOutcome
             requires fd >= 0
-            reaches none
-        {
+            reaches none {
             mutable bound_raw: [u8; 28];
             let grc: i32 = |raw_net|::PosixNetworkHost::getsockname_raw(fd, @mutable bound_raw[..]);
             let decoded: |net|::EndpointAddress = decode_sockaddr(@bound_raw);
@@ -682,8 +651,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         peer: |net|::EndpointAddress
     ) -> |net|::DatagramSocketOutcome
         blocks?
-        reaches |authority|::NetworkInitiateContact
-    {
+        reaches |authority|::NetworkInitiateContact {
         mutable sa: SockAddrBuf;
         let fd: i32 = decode_fd(@socket.socket);
         let ok_sa: bool = encode_sockaddr(@peer, @mutable sa);
@@ -696,8 +664,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             socket: |net|::DatagramSocket,
             fd: i32
         ) -> |net|::DatagramSocketOutcome
-            reaches none
-        {
+            reaches none {
             transition fd >= 0 {
                 true -> {
                     _ = |raw_net|::PosixNetworkHost::close_raw(fd);
@@ -715,8 +682,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         ) -> |net|::DatagramSocketOutcome
             requires fd >= 0 && sa.len <= 28
             blocks?
-            reaches |authority|::NetworkInitiateContact
-        {
+            reaches |authority|::NetworkInitiateContact {
             let rc: i32 = blocks? |raw_net|::PosixNetworkHost::connect_raw(fd, @sa.bytes[0..sa.len]);
             transition rc == 0 {
                 true ->
@@ -741,8 +707,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         bytes: @[u8]
     ) -> |net|::TransferOutcome
         blocks?
-        reaches |authority|::NetworkSend
-    {
+        reaches |authority|::NetworkSend {
         let fd: i32 = decode_fd(@socket.socket);
         transition fd >= 0 && socket.connected {
             true -> blocks? do_send(fd, bytes),
@@ -760,8 +725,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
             bytes: @[u8]
         ) -> |net|::TransferOutcome
             blocks?
-            reaches |authority|::NetworkSend
-        {
+            reaches |authority|::NetworkSend {
             let flags: i32 = |raw_net|::PosixNetworkTarget::msg_nosignal();
             let n: i64 = blocks? |raw_net|::PosixNetworkHost::send_raw(fd, bytes, flags);
             transition n >= 0 && (n as u64) == bytes.length {
@@ -777,8 +741,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         bytes: @[u8]
     ) -> |net|::TransferOutcome
         blocks?
-        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
-    {
+        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend {
         mutable sa: SockAddrBuf;
         let fd: i32 = decode_fd(@socket.socket);
         transition fd >= 0 && encode_sockaddr(@peer, @mutable sa) && sa.len <= 28 {
@@ -793,8 +756,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         ) -> |net|::TransferOutcome
             requires sa.len <= 28
             blocks?
-            reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
-        {
+            reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend {
             let flags: i32 = |raw_net|::PosixNetworkTarget::msg_nosignal();
             let n: i64 = blocks? |raw_net|::PosixNetworkHost::sendto_raw(fd, bytes, flags, @sa.bytes[0..sa.len]);
             transition n >= 0 {
@@ -810,8 +772,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         count: u64
     ) -> |net|::DatagramReceiveOutcome
         blocks?
-        reaches |authority|::NetworkReceive
-    {
+        reaches |authority|::NetworkReceive {
         let fd: i32 = decode_fd(@socket.socket);
         transition fd >= 0 {
             true -> blocks? do_recvfrom(fd, buffer, clamp_u64(count, buffer.length)),
@@ -825,8 +786,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         ) -> |net|::DatagramReceiveOutcome
             requires want <= buffer.length
             blocks?
-            reaches |authority|::NetworkReceive
-        {
+            reaches |authority|::NetworkReceive {
             mutable src_raw: [u8; 28];
             let n: i64 = blocks? |raw_net|::PosixNetworkHost::recvfrom_raw(fd, @mutable buffer[0..want], want, 0, @mutable src_raw[..]);
             transition n >= 0 {
@@ -840,8 +800,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         flow: |net|::ConnectedFlow
     ) -> |net|::NetworkUnitOutcome
         reaches none
-        blocks?
-    {
+        blocks? {
         close_socket_handle(@flow.socket)
     }
 
@@ -849,8 +808,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         listener: |net|::ListenerSocket
     ) -> |net|::NetworkUnitOutcome
         reaches none
-        blocks?
-    {
+        blocks? {
         close_socket_handle(@listener.socket)
     }
 
@@ -858,8 +816,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         socket: |net|::DatagramSocket
     ) -> |net|::NetworkUnitOutcome
         reaches none
-        blocks?
-    {
+        blocks? {
         close_socket_handle(@socket.socket)
     }
 }
@@ -867,8 +824,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
 machine close_socket_handle(
     h: @|net|::SocketHandle
 ) -> |net|::NetworkUnitOutcome
-    reaches none
-{
+    reaches none {
     let fd: i32 = decode_fd(h);
     transition fd >= 0 {
         true -> {

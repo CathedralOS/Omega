@@ -102,22 +102,22 @@ machine p2_copy_slice_to_4k(
     rem: @[u8],
     dst_idx: u64
 )
-    terminates by rem -> Slice::Length
-{
+    terminates by rem -> Slice::Length {
     transition rem.length > 0u64 && dst_idx < 4096u64 {
         true -> step(buf, rem, dst_idx),
         false -> done()
     }
+
     machine step(
         buf: @mutable [u8; 4096],
         rem: @[u8],
         dst_idx: u64
     )
-        requires rem.length > 0u64, dst_idx < 4096u64
-    {
+        requires rem.length > 0u64, dst_idx < 4096u64 {
         buf[dst_idx] = rem[0u64];
         p2_copy_slice_to_4k(buf, rem[1..rem.length], dst_idx + 1u64);
     }
+
     machine done() {
     }
 }
@@ -126,8 +126,7 @@ machine p2_write_stdout_chunk(
     ptr: u32,
     len: u32
 ) -> bool
-    reaches |process|::StandardOutput
-{
+    reaches |process|::StandardOutput {
     mutable ret: [u32; 3];
     let ret_raw: u64 = address_of(@mutable ret) as u64;
     transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
@@ -143,12 +142,12 @@ machine p2_write_stdout_chunk(
             }
         }
     }
+
     machine cleanup_err(
         err_disc: u32,
         err_handle: u32
     ) -> bool
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         match err_disc == 0u32 {
             true -> Wasm32WasiP2ConsoleIo::drop_error_stdout(err_handle),
             false -> {}
@@ -161,8 +160,7 @@ machine p2_write_stderr_chunk(
     ptr: u32,
     len: u32
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable ret: [u32; 3];
     let ret_raw: u64 = address_of(@mutable ret) as u64;
     transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
@@ -178,12 +176,12 @@ machine p2_write_stderr_chunk(
             }
         }
     }
+
     machine cleanup_err(
         err_disc: u32,
         err_handle: u32
     ) -> bool
-        reaches |process|::StandardError
-    {
+        reaches |process|::StandardError {
         match err_disc == 0u32 {
             true -> Wasm32WasiP2ConsoleIo::drop_error_stderr(err_handle),
             false -> {}
@@ -197,20 +195,19 @@ machine p2_write_stdout_all(
     newline: bool
 )
     terminates by rem -> Slice::Length
-    reaches |process|::StandardOutput
-{
+    reaches |process|::StandardOutput {
     transition rem.length > 0u64 {
         true -> emit_chunk(rem, newline),
         false -> maybe_nl(newline)
     }
+
     machine emit_chunk(
         rem: @[u8],
         newline: bool
     )
         terminates by rem -> Slice::Length
         requires rem.length > 0u64
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         let take: u64 = match rem.length > 4096u64 {
             true -> 4096u64,
             false -> rem.length
@@ -226,18 +223,20 @@ machine p2_write_stdout_all(
             true -> p2_write_stdout_all(rem[take..rem.length], newline),
             false -> done_out()
         }
+
         machine done_out() {
         }
     }
+
     machine maybe_nl(
         newline: bool
     )
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         transition newline {
             true -> p2_write_byte_stdout(10i32),
             false -> done()
         }
+
         machine done() {
         }
     }
@@ -246,8 +245,7 @@ machine p2_write_stdout_all(
 machine p2_write_byte_stdout(
     byte: i32
 )
-    reaches |process|::StandardOutput
-{
+    reaches |process|::StandardOutput {
     mutable b: [u8; 1];
     b[0u64] = (byte & 255i32) as u8;
     let b_raw: u64 = address_of(@b) as u64;
@@ -264,20 +262,19 @@ machine p2_write_stderr_all(
     newline: bool
 )
     terminates by rem -> Slice::Length
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition rem.length > 0u64 {
         true -> emit_chunk(rem, newline),
         false -> maybe_nl(newline)
     }
+
     machine emit_chunk(
         rem: @[u8],
         newline: bool
     )
         terminates by rem -> Slice::Length
         requires rem.length > 0u64
-        reaches |process|::StandardError
-    {
+        reaches |process|::StandardError {
         let take: u64 = match rem.length > 4096u64 {
             true -> 4096u64,
             false -> rem.length
@@ -293,18 +290,20 @@ machine p2_write_stderr_all(
             true -> p2_write_stderr_all(rem[take..rem.length], newline),
             false -> done_err()
         }
+
         machine done_err() {
         }
     }
+
     machine maybe_nl(
         newline: bool
     )
-        reaches |process|::StandardError
-    {
+        reaches |process|::StandardError {
         transition newline {
             true -> p2_write_byte_stderr(10i32),
             false -> done()
         }
+
         machine done() {
         }
     }
@@ -313,8 +312,7 @@ machine p2_write_stderr_all(
 machine p2_write_byte_stderr(
     byte: i32
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable b: [u8; 1];
     b[0u64] = (byte & 255i32) as u8;
     let b_raw: u64 = address_of(@b) as u64;
@@ -331,20 +329,19 @@ machine p2_write_stdout_loop(
     written: u64
 ) -> |filesystem|::IoResult
     terminates by rem -> Slice::Length
-    reaches |process|::StandardOutput
-{
+    reaches |process|::StandardOutput {
     transition rem.length > 0u64 {
         true -> write_step(rem, written),
         false -> |filesystem|::IoResult::Ok { count: written }
     }
+
     machine write_step(
         rem: @[u8],
         written: u64
     ) -> |filesystem|::IoResult
         terminates by rem -> Slice::Length
         requires rem.length > 0u64
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         let take: u64 = match rem.length > 4096u64 {
             true -> 4096u64,
             false -> rem.length
@@ -361,6 +358,7 @@ machine p2_write_stdout_loop(
             false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
         }
     }
+
     machine advance(
         rem: @[u8],
         written: u64,
@@ -368,8 +366,7 @@ machine p2_write_stdout_loop(
     ) -> |filesystem|::IoResult
         terminates by rem -> Slice::Length
         requires n > 0u64, n <= rem.length
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         let total: u64 = match written <= 18446744073709551615u64 - n {
             true -> written + n,
             false -> 18446744073709551615u64
@@ -383,20 +380,19 @@ machine p2_write_stderr_loop(
     written: u64
 ) -> |filesystem|::IoResult
     terminates by rem -> Slice::Length
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition rem.length > 0u64 {
         true -> write_step(rem, written),
         false -> |filesystem|::IoResult::Ok { count: written }
     }
+
     machine write_step(
         rem: @[u8],
         written: u64
     ) -> |filesystem|::IoResult
         terminates by rem -> Slice::Length
         requires rem.length > 0u64
-        reaches |process|::StandardError
-    {
+        reaches |process|::StandardError {
         let take: u64 = match rem.length > 4096u64 {
             true -> 4096u64,
             false -> rem.length
@@ -413,6 +409,7 @@ machine p2_write_stderr_loop(
             false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
         }
     }
+
     machine advance(
         rem: @[u8],
         written: u64,
@@ -420,8 +417,7 @@ machine p2_write_stderr_loop(
     ) -> |filesystem|::IoResult
         terminates by rem -> Slice::Length
         requires n > 0u64, n <= rem.length
-        reaches |process|::StandardError
-    {
+        reaches |process|::StandardError {
         let total: u64 = match written <= 18446744073709551615u64 - n {
             true -> written + n,
             false -> 18446744073709551615u64
@@ -435,8 +431,7 @@ machine p2_read_stdin_chunk(
 ) -> |filesystem|::IoResult
     requires buf.length > 0u64
     reaches |process|::StandardInput
-    blocks?
-{
+    blocks? {
     let want: u64 = match buf.length > 4096u64 {
         true -> 4096u64,
         false -> buf.length
@@ -456,6 +451,7 @@ machine p2_read_stdin_chunk(
             }
         }
     }
+
     machine copy_ok(
         buf: @mutable [u8],
         src_ptr: u32,
@@ -463,8 +459,7 @@ machine p2_read_stdin_chunk(
         want: u64
     ) -> |filesystem|::IoResult
         requires want <= buf.length
-        reaches |process|::StandardInput
-    {
+        reaches |process|::StandardInput {
         let count: u64 = match got > want {
             true -> want,
             false -> got
@@ -487,6 +482,7 @@ machine p2_read_stdin_chunk(
             }
         }
     }
+
     machine copy_out(
         buf: @mutable [u8],
         tmp: @[u8; 4096],
@@ -494,12 +490,12 @@ machine p2_read_stdin_chunk(
         count: u64
     )
         requires idx <= count, count <= 4096u64, count <= buf.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> step(buf, tmp, idx, count),
             false -> {}
         }
+
         machine step(
             buf: @mutable [u8],
             tmp: @[u8; 4096],
@@ -507,28 +503,27 @@ machine p2_read_stdin_chunk(
             count: u64
         )
             requires idx < count, count <= 4096u64, count <= buf.length
-            terminates by count - idx
-        {
+            terminates by count - idx {
             buf[idx] = tmp[idx];
             copy_out(buf, tmp, idx + 1u64, count);
         }
     }
+
     machine handle_err(
         err_disc: u32,
         err_handle: u32
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardInput
-    {
+        reaches |process|::StandardInput {
         match err_disc == 0u32 {
             true -> fail_with_err(err_handle),
             false -> |filesystem|::IoResult::Ok { count: 0u64 } // `stream-error::closed` => EOF
         }
     }
+
     machine fail_with_err(
         err_handle: u32
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardInput
-    {
+        reaches |process|::StandardInput {
         Wasm32WasiP2ConsoleIo::drop_error_stdin(err_handle);
         |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
     }
@@ -537,14 +532,14 @@ machine p2_read_stdin_chunk(
 machine p2_read_byte(
 ) -> |console|::ByteRead
     reaches |process|::StandardInput
-    blocks?
-{
+    blocks? {
     mutable b: [u8; 1];
     let res: |filesystem|::IoResult = blocks? p2_read_stdin_chunk(@mutable b[0..1]);
     match res {
         |filesystem|::IoResult::Ok { count } -> check_count(count, b[0u64]),
         |filesystem|::IoResult::Error { .. } -> |console|::ByteRead::Error
     }
+
     machine check_count(
         n: u64,
         byte_val: u8
@@ -560,32 +555,28 @@ public Wasm32WasiP2Console satisfies |console|::Console {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         p2_write_stdout_all(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         p2_write_stdout_all(text, false);
     }
 
     machine read_byte(
     ) -> |console|::ByteRead
         reaches |process|::StandardInput
-        blocks?
-    {
+        blocks? {
         blocks? p2_read_byte()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         p2_write_byte_stdout(byte);
     }
 
@@ -593,9 +584,9 @@ public Wasm32WasiP2Console satisfies |console|::Console {
         out_line: @mutable [u8]
     ) -> |console|::LineReadResult
         reaches |process|::StandardInput
-        blocks?
-    {
+        blocks? {
         blocks? loop_read(out_line, 0u64)
+
         machine loop_read(
             out_line: @mutable [u8],
             pos: u64
@@ -603,8 +594,7 @@ public Wasm32WasiP2Console satisfies |console|::Console {
             requires pos <= out_line.length
             terminates by out_line.length - pos
             reaches |process|::StandardInput
-            blocks?
-        {
+            blocks? {
             transition pos < out_line.length {
                 true -> {
                     let res: |console|::ByteRead = blocks? p2_read_byte();
@@ -631,8 +621,7 @@ public Wasm32WasiP2Console satisfies |console|::Console {
         buf: @mutable [u8]
     ) -> |filesystem|::IoResult
         reaches |process|::StandardInput
-        blocks?
-    {
+        blocks? {
         transition buf.length > 0u64 {
             true -> blocks? p2_read_stdin_chunk(buf),
             false -> |filesystem|::IoResult::Ok { count: 0u64 }
@@ -642,8 +631,7 @@ public Wasm32WasiP2Console satisfies |console|::Console {
     machine write_stdout_bytes(
         buf: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         p2_write_stdout_loop(buf, 0u64)
     }
 }
@@ -652,32 +640,28 @@ public Wasm32WasiP2ErrorConsole satisfies |stderr|::ErrorConsole {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardError
-    {
+        reaches |process|::StandardError {
         p2_write_stderr_all(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardError
-    {
+        reaches |process|::StandardError {
         p2_write_stderr_all(text, false);
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError
-    {
+        reaches |process|::StandardError {
         p2_write_byte_stderr(byte);
     }
 
     machine write_stderr_bytes(
         buf: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardError
-    {
+        reaches |process|::StandardError {
         p2_write_stderr_loop(buf, 0u64)
     }
 }

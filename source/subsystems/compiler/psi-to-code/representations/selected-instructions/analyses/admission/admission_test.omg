@@ -40,8 +40,7 @@ public trait AdmissionTests {
 public data AdmissionTestFn = machine(bufs: @mutable AdmissionTestBufs) crashes? Trap;
 
 public machine with_admission_bufs<const Test: AdmissionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: AdmissionTestBufs;
     Test(@mutable bufs);
 }
@@ -49,8 +48,7 @@ public machine with_admission_bufs<const Test: AdmissionTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -63,8 +61,7 @@ public machine test_allocator_availability_materialization_and_allowlist(
     bufs: @mutable AdmissionTestBufs
 )
     satisfies AdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.all_units[0u64] = 0u16;
     bufs.all_units[1u64] = 1u16;
     bufs.all_units[2u64] = 2u16;
@@ -244,8 +241,7 @@ public machine test_fixed_views_zero_alloc_ambiguity_and_transitions(
     bufs: @mutable AdmissionTestBufs
 )
     satisfies AdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.constraints[0u64] = |fv|::VirtualFixedConstraint {
         site_kind: |fv|::SITE_ENTRY,
         position: 0u32,
@@ -376,8 +372,7 @@ public machine test_allocation_legality_spans_reuse_and_counts(
     bufs: @mutable AdmissionTestBufs
 )
     satisfies AdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.all_units[0u64] = 0u16;
     bufs.all_units[1u64] = 1u16;
     bufs.reserved[0u64] = 9u16;
@@ -592,8 +587,7 @@ public machine test_legality_policies_caller_saved_and_custody(
     bufs: @mutable AdmissionTestBufs
 )
     satisfies AdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.all_units[0u64] = 0u16;
     bufs.all_units[1u64] = 1u16;
     bufs.all_units[2u64] = 12u16;
@@ -701,8 +695,7 @@ public machine test_flat_csr_early_clobbers_and_class_cell_lookup(
     bufs: @mutable AdmissionTestBufs
 )
     satisfies AdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch: u16 = bufs.all_units[0u64];
     // 1. Flat CSR grouping of early-clobbers by def_virtual_register:
     // 4 virtual regs; early-clobbers at indices 0..4 for regs [2, 0, 2, 3].
@@ -778,8 +771,7 @@ public machine test_wired_all_admission_entrypoints(
     bufs: @mutable AdmissionTestBufs
 )
     satisfies AdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _u: @mutable [u16; 8] = @mutable bufs.all_units;
 
     // 1. allocation_legality.omg (empty unit row is inactive at any point)

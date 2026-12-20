@@ -8,8 +8,7 @@ public trait CompilerDriverRewriteAnalysisTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_remap_span_and_overlap_refusal()
     satisfies CompilerDriverRewriteAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edits: [|rw|::EditDelta; 2] = [
         |rw|::EditDelta { old_start: 2u64, old_end: 5u64, new_len: 1u64 },
         |rw|::EditDelta { old_start: 10u64, old_end: 12u64, new_len: 6u64 }
@@ -42,8 +40,7 @@ public machine test_remap_span_and_overlap_refusal()
 
 public machine test_call_marker_strip_and_stripped_effects()
     satisfies CompilerDriverRewriteAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Negative twin: generic template without universal generic check form fails closed
     let unchecked_gen: |rw|::CallSiteAccum = |rw|::CallSiteAccum {
         has_suspend: true,
@@ -85,8 +82,7 @@ public machine test_call_marker_strip_and_stripped_effects()
 
 public machine test_effect_fixpoint_chain_and_fail_closed()
     satisfies CompilerDriverRewriteAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|rw|::MachineEffectNode; 8];
     // Node 0 -> Node 1 -> Node 2 (non-rewritable boundary suspending + crash bit 2 + service bit 4)
     // Node 3 has an unresolved call edge (must fail closed to all effects)
@@ -169,8 +165,7 @@ machine insert_sym_keys_64_reverse(
     requires len <= items.length && remaining <= 64u64
     ensures result <= items.length
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining == 0u64 {
         true -> len,
         false -> {
@@ -192,8 +187,7 @@ machine verify_sym_keys_64(
     idx: u64
 ) -> bool
     requires len <= items.length && idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition idx == 64u64 {
         true -> true,
         false -> {
@@ -216,8 +210,7 @@ machine build_64_deep_effect_graph(
     idx: u64
 )
     requires nodes.length == 64u64 && edges.length == 65u64 && idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition idx < 64u64 {
         false -> {},
         true -> {
@@ -262,8 +255,7 @@ machine dirty_u64_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = 5555u64 + ((idx % 11u64) * 7u64);
@@ -278,8 +270,7 @@ machine dirty_bool_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = true;
@@ -295,8 +286,7 @@ machine verify_effect_nodes_equal(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         false -> true,
         true -> {
@@ -314,8 +304,7 @@ machine verify_effect_nodes_equal(
 
 public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
     satisfies CompilerDriverRewriteAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unbounded SymbolKey slice set (> legacy RW_MAX_ITEMS = 16): 64 reverse inserts,
     // duplicate-on-full ok, and fail-closed 65th distinct key.
     mutable keys: [|rw|::SymbolKey; 64] = zero_value::<[|rw|::SymbolKey; 64]>();

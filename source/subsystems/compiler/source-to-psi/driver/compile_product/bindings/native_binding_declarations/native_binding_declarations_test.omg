@@ -9,8 +9,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_sorted_native_binding_admission_and_conflict_refusal()
     satisfies CompilerDriverNativeBindingDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let declared_rows: [|bindings|::DeclaredNativeBindingRow; 2] = [
         |bindings|::DeclaredNativeBindingRow {
             span_key: |bindings|::BindingSpanKey { source_id: 0u64, span_start: 10u64, span_end: 25u64 },
@@ -118,8 +116,7 @@ public machine test_sorted_native_binding_admission_and_conflict_refusal()
 
 public machine test_captured_native_declaration_scope_and_toolchain_rules()
     satisfies CompilerDriverNativeBindingDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unloaded requirement is skipped cleanly
     let unloaded: |bindings|::CapturedNativeScopeInput = |bindings|::CapturedNativeScopeInput {
         requirement_loaded: false,
@@ -194,8 +191,7 @@ public machine test_captured_native_declaration_scope_and_toolchain_rules()
 
 public machine test_admit_native_bindings_into_exceed_legacy_cap()
     satisfies CompilerDriverNativeBindingDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable declared: [|bindings|::DeclaredNativeBindingRow; 24];
     mutable events: [|bindings|::ExecutedNativeBindingEvent; 24];
     fill_native_bindings(@mutable declared[..], @mutable events[..], 0u64);
@@ -238,8 +234,7 @@ public machine test_admit_native_bindings_into_exceed_legacy_cap()
         reaches none
         requires declared.length == 24u64 && events.length == 24u64
         requires idx <= 24u64
-        terminates by 24u64 - idx
-    {
+        terminates by 24u64 - idx {
         match idx == 24u64 {
             true -> {},
             false -> {

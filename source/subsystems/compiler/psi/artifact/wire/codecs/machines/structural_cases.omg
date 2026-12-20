@@ -89,8 +89,7 @@ machine arms(
     index: u64
 ) -> bool
     requires index <= dispatch.count
-    terminates by dispatch.count - index
-{
+    terminates by dispatch.count - index {
     let at: u64 = table.count;
     transition {
         index == dispatch.count -> true,
@@ -151,8 +150,7 @@ public machine has_target(
         count: u64,
         target: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> false,
             first >= table.arms.length || count > table.arms.length - first -> false,
@@ -168,8 +166,7 @@ public machine fresh_edge(
     count: u64,
     edge: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         first >= table.arms.length || count > table.arms.length - first -> false,
@@ -188,8 +185,7 @@ machine fields(
     remaining: u64,
     seen: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let at: u64 = table.used;
     transition {
         remaining == 0 -> true,

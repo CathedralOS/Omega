@@ -42,8 +42,7 @@ public machine enter(
     first_param: u64,
     first_arg: u64
 ) -> BlockRoots
-    requires index < |scalar|::MAX_BLOCKS
-{
+    requires index < |scalar|::MAX_BLOCKS {
     flow.seen[index] = true;
     flow.emitted[index] = true;
     BlockRoots {
@@ -99,8 +98,7 @@ public machine carry(
         roots: BlockRoots,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 -> true,
             left > roots.inherited.places.length -> false,
@@ -151,8 +149,7 @@ machine carry_edge(
         b: @InheritedLocals,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 -> true,
             left > a.places.length || left > b.places.length -> false,
@@ -167,8 +164,7 @@ machine carry_edge(
         end: u64,
         mask: u64
     ) -> u64
-        terminates by end
-    {
+        terminates by end {
         transition {
             end <= roots.first_param || roots.first_arg == input.struct_arg_count -> mask,
             _ -> {
@@ -256,8 +252,7 @@ public machine branch_discards(
         count: u64
     ) -> bool
         requires count <= pending.places.length
-        terminates by pending.places.length - count
-    {
+        terminates by pending.places.length - count {
         transition {
             index == input.cleanup_action_count -> {
                 pending.count = count;
@@ -371,8 +366,7 @@ machine settle_inherited(
     index: u64
 ) -> bool
     requires index <= roots.inherited.places.length
-    terminates by roots.inherited.places.length - index
-{
+    terminates by roots.inherited.places.length - index {
     transition {
         index == roots.inherited.count -> true,
         index >= roots.inherited.places.length -> false,
@@ -454,8 +448,7 @@ machine collect(
     end: u64,
     returned: u64
 ) -> bool
-    terminates by end
-{
+    terminates by end {
     transition {
         end <= first -> true,
         end > input.ops.length -> false,
@@ -531,8 +524,7 @@ machine transferred(
     first: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count <= first || count > input.struct_args.length -> false,
         input.struct_args[count - 1].place_id == place && input.struct_args[count - 1].access == |tags|::ACCESS_OWNED -> true,
@@ -550,8 +542,7 @@ machine parameters(
     limit: u64,
     returned: u64
 ) -> bool
-    terminates by limit
-{
+    terminates by limit {
     transition {
         limit > input.structural_params.length -> false,
         limit <= roots.first_param -> limit == roots.first_param,
@@ -577,8 +568,7 @@ machine settle(
     end: u64,
     retained: bool
 ) -> bool
-    terminates by end
-{
+    terminates by end {
     let id: u64 = param.structural_type;
     transition {
         // A retained whole parameter owes the same discard as an operation
@@ -666,8 +656,7 @@ machine siblings(
     first: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let at: u64 = (first +| remaining) -| 1;
     transition {
         remaining == 0 -> true,

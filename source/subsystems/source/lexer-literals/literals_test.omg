@@ -16,8 +16,7 @@ public trait LiteralsTests {
 public data LiteralsTestFn = machine(bufs: @mutable LiteralsTestBufs) crashes? Trap;
 
 public machine with_literals_bufs<const Test: LiteralsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: LiteralsTestBufs;
     Test(@mutable bufs);
 }
@@ -25,17 +24,17 @@ public machine with_literals_bufs<const Test: LiteralsTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -46,8 +45,7 @@ machine scan_both(
     output: @mutable [u8]
 ) -> |qb|::ScannedQuotedLiteral
     requires start < source.length
-    crashes? Trap
-{
+    crashes? Trap {
     let validated: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted_validate(source, start);
     let decoded: |qb|::ScannedQuotedLiteral = |qb|::scan_quoted(source, start, output);
     require_true(validated.status == decoded.status && validated.decoded_len == decoded.decoded_len);
@@ -59,8 +57,7 @@ public machine test_quoted_bytes_decoding_and_refusal_spans(
     bufs: @mutable LiteralsTestBufs
 )
     satisfies LiteralsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // All valid escapes: `"a\"\\\n\r\t\0\x4A"` (19 bytes -> 8 decoded bytes)
     let ok: |qb|::ScannedQuotedLiteral = scan_both("\"a\\\"\\\\\\n\\r\\t\\0\\x4A\"", 0u64, @mutable bufs.decoded[..]);
     require_true(ok.status == |qb|::QUOTED_OK && ok.span_start == 0u64 && ok.span_end == 19u64);
@@ -107,8 +104,7 @@ public machine test_quoted_escape_boundaries_with_short_destination(
     bufs: @mutable LiteralsTestBufs
 )
     satisfies LiteralsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The slash is byte 63. The second hex digit is a four-byte character.
     let invalid: @[u8] = "x \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\x4\xF0\x9F\x98\x80";
     let refusal: |qb|::ScannedQuotedLiteral = scan_both(invalid, 2, @mutable bufs.decoded[..]);
@@ -126,8 +122,7 @@ public machine lex_numeric_spans(
     bufs: @mutable LiteralsTestBufs
 )
     satisfies LiteralsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bin: |numbers|::NumericSpan = |numbers|::scan_number("0b1010_01u8", 0);
     require_true(!bin.is_float && bin.radix == 2 && !bin.empty_digits && bin.suffix_start == 9 && bin.end_offset == 11);
     let oct: |numbers|::NumericSpan = |numbers|::scan_number("0o755", 0);
@@ -154,8 +149,7 @@ public machine test_unified_lexer_literals_entrypoints(
     bufs: @mutable LiteralsTestBufs
 )
     satisfies LiteralsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // identifiers: start classification + end scan positive and non-ident boundary.
     require_true(|entry|::is_ident_start(97u8));
     require_true(!|entry|::is_ident_start(48u8));

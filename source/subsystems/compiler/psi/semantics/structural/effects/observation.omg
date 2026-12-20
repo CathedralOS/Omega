@@ -59,8 +59,7 @@ machine coords_path_loop(
 ) -> bool
     requires left.length == right.length
     requires idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     transition (idx == left.length) {
         true -> true,
         false -> {

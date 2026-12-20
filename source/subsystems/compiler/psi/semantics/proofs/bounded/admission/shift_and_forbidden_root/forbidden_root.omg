@@ -88,8 +88,7 @@ machine compose_branch_rev(
     offset: i64
 ) -> AffineForm
     requires remaining <= steps.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> AffineForm { ok: true, coeff: coeff, offset: offset },
         false -> {

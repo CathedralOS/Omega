@@ -22,8 +22,7 @@ public machine iap_count_prior_parameters_of_kind(
     argument_position: u64,
     target_kind: u8
 ) -> u64
-    requires argument_position <= parameter_order.length
-{
+    requires argument_position <= parameter_order.length {
     |iap_coa|::count_prior_parameters_of_kind(parameter_order, argument_position, target_kind)
 }
 
@@ -42,8 +41,7 @@ public machine iap_lookup_program_declaration(
     target_id: u64
 ) -> |iap_dai|::DeclarationLookupResult
     requires base_count <= base_declarations.length
-    requires replacement_count <= replacement_declarations.length
-{
+    requires replacement_count <= replacement_declarations.length {
     |iap_dai|::lookup_program_declaration(base_declarations, base_count, replacement_declarations, replacement_count, target_id)
 }
 

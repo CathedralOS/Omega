@@ -11,8 +11,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -125,8 +124,7 @@ machine make_base_machine(
 
 public machine test_indexed_family_declaration_and_constraints()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let family: |ifam|::FamilyRecordSpec = make_sample_family();
     let terms: [|ifam|::FamilyTermNode; 16] = make_sample_terms();
     let ok_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms[..], 4u64, 7u64);
@@ -151,8 +149,7 @@ public machine test_indexed_family_declaration_and_constraints()
 
 public machine test_evidence_and_family_theorem_laws()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let family: |ifam|::FamilyRecordSpec = make_sample_family();
     let terms: [|ifam|::FamilyTermNode; 16] = make_sample_terms();
     let dec: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms[..], 4u64, 0u64);
@@ -219,8 +216,7 @@ public machine test_evidence_and_family_theorem_laws()
 
 public machine test_function_strategy_and_by_cases_validation()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable spec: |fns|::MachineFunctionSpec = make_base_machine(1u64);
     spec.arms[0] = |fns|::DispatchArmSpec { case_id: 0u64, is_value_target: true, has_condition: false };
     spec.arms[1] = |fns|::DispatchArmSpec { case_id: 1u64, is_value_target: true, has_condition: false };
@@ -247,8 +243,7 @@ public machine test_function_strategy_and_by_cases_validation()
 
 public machine test_mutual_member_group_and_laws()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable machines: [|fns|::MachineFunctionSpec; 8];
 
     mutable m10: |fns|::MachineFunctionSpec = make_base_machine(10u64);
@@ -302,8 +297,7 @@ public machine test_mutual_member_group_and_laws()
 
 public machine test_signature_families_and_functions_entrypoints_wiring()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let arms: [|fns|::DispatchArmSpec; 2] = [
         |fns|::DispatchArmSpec { case_id: 0u64, is_value_target: true, has_condition: false },
         |fns|::DispatchArmSpec { case_id: 1u64, is_value_target: true, has_condition: false }
@@ -322,8 +316,7 @@ machine fill_u64_dirty_fn(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         true -> {
             buf[idx] = val;
@@ -339,8 +332,7 @@ machine fill_bool_dirty_fn(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         true -> {
             buf[idx] = val;
@@ -356,8 +348,7 @@ machine build_mutual_cycle_machines(
 )
     requires machines.length >= 21u64
     requires idx <= 20u64
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     match idx < 20u64 {
         false -> {},
         true -> {
@@ -391,8 +382,7 @@ machine build_mutual_cycle_machines(
 
 public machine test_unbounded_mutual_group_and_laws_slices()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 20-machine cycle (12 mutual members + 8 helper relays) + 1 dead-end helper branch.
     // Exceeds legacy 8-entry queue/reached/seen/entries, 16-step BFS cap, and 4-member law cap.
     mutable machines: [|fns|::MachineFunctionSpec; 21];
@@ -561,8 +551,7 @@ machine init_deep_family_term_tree_step(
     requires depth <= 20u64
     requires terms.length >= 41u64
     requires idx <= depth
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx == depth {
         true -> {
             terms[depth + depth] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_index(), arg0: 0u64, arg1: 0u64 };
@@ -585,8 +574,7 @@ machine init_deep_family_term_tree_step(
 
 public machine test_eval_family_term_valid_unbounded_stack_twins()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Depth-20 binary family term tree (41 nodes: stack depth 21 > 16, 41 steps > 32).
     mutable terms: [|ifam|::FamilyTermNode; 41];
     init_deep_family_term_tree_step(@mutable terms[..], 20u64, 0u64);

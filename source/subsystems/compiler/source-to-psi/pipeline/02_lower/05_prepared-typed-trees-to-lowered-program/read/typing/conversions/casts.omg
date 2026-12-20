@@ -287,8 +287,7 @@ machine is_issuance_route_loop(
     pos: u64
 ) -> bool
     requires pos <= routes.length
-    terminates by routes.length - pos
-{
+    terminates by routes.length - pos {
     match pos >= routes.length {
         true -> false,
         false -> {
@@ -314,8 +313,7 @@ machine has_boundary_route_loop(
     pos: u64
 ) -> bool
     requires pos <= routes.length
-    terminates by routes.length - pos
-{
+    terminates by routes.length - pos {
     match pos >= routes.length {
         true -> false,
         false ->
@@ -392,8 +390,7 @@ machine any_has_predicates_loop(
     pos: u64
 ) -> bool
     requires pos <= added.length
-    terminates by added.length - pos
-{
+    terminates by added.length - pos {
     match pos >= added.length {
         true -> false,
         false ->

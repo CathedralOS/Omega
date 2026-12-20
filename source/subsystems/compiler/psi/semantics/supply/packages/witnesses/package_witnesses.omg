@@ -21,6 +21,7 @@ public data SchemaRow [copy] {
 
 public data OpeningRow [copy] {
     machine: u64;
+
     record: u64;
     witness_start: u64;
     witness_len: u64;
@@ -114,8 +115,7 @@ machine sift_down_occurrences(
 )
     requires heap_length <= items.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -152,8 +152,7 @@ machine build_occurrences_heap(
 )
     requires heap_length <= items.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -169,8 +168,7 @@ machine extract_occurrences_heap(
     heap_length: u64
 )
     requires heap_length <= items.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -188,8 +186,7 @@ machine sort_occurrences_heapsort(
     items: @mutable [WitnessOccurrence],
     occurrence_count: u64
 )
-    requires occurrence_count <= items.length
-{
+    requires occurrence_count <= items.length {
     match occurrence_count <= 1u64 {
         true -> {},
         false -> {
@@ -208,8 +205,7 @@ machine collect_schema_witnesses(
     out_len: u64
 ) -> CollectResult
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> CollectResult { ok: true, len: out_len },
         false ->
@@ -236,8 +232,7 @@ machine collect_all_schemas(
     out_len: u64
 ) -> CollectResult
     requires idx <= schemas.length
-    terminates by schemas.length - idx
-{
+    terminates by schemas.length - idx {
     match idx == schemas.length {
         true -> CollectResult { ok: true, len: out_len },
         false -> {
@@ -261,8 +256,7 @@ machine collect_opening_witnesses(
     out_len: u64
 ) -> CollectResult
     requires slot <= len
-    terminates by len - slot
-{
+    terminates by len - slot {
     match slot == len {
         true -> CollectResult { ok: true, len: out_len },
         false ->
@@ -289,8 +283,7 @@ machine collect_all_openings(
     out_len: u64
 ) -> CollectResult
     requires idx <= openings.length
-    terminates by openings.length - idx
-{
+    terminates by openings.length - idx {
     match idx == openings.length {
         true -> CollectResult { ok: true, len: out_len },
         false -> {
@@ -311,8 +304,7 @@ machine init_opening_states(
     idx: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> 0u64,
         false ->
@@ -338,8 +330,7 @@ machine process_groups(
     states: @mutable [OpeningWitnessState]
 ) -> WitnessBuildResult
     requires occ_len <= occurrences.length && idx <= occ_len
-    terminates by occ_len - idx
-{
+    terminates by occ_len - idx {
     match idx == occ_len {
         true -> WitnessBuildResult { error_code: ERR_OK, type_count: type_count },
         false -> {
@@ -392,8 +383,7 @@ machine witness_tuples_equal(
     offset: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> true,
         false ->
@@ -415,8 +405,7 @@ machine verify_shared_opening_tuples(
     idx: u64
 ) -> u64
     requires idx <= openings.length
-    terminates by openings.length - idx
-{
+    terminates by openings.length - idx {
     match idx == openings.length {
         true -> ERR_OK,
         false ->
@@ -433,7 +422,9 @@ machine verify_shared_opening_tuples(
                                     let row: OpeningRow = openings[idx];
                                     let origin: OpeningRow = openings[st.group];
                                     let same_header: bool = row.
+
                                     machine == origin.machine && row.record == origin.record && row.witness_len == origin.witness_len;
+
                                     match same_header && witness_tuples_equal(witness_pool, row.witness_start, origin.witness_start, row.witness_len, 0u64) {
                                         true -> verify_shared_opening_tuples(openings, witness_pool, states, idx + 1u64),
                                         false -> ERR_MISMATCHED_TUPLE
@@ -554,8 +545,7 @@ machine check_copy_evidence_loop(
     idx: u64
 ) -> bool
     requires idx <= opening_count
-    terminates by opening_count - idx
-{
+    terminates by opening_count - idx {
     match idx == opening_count {
         true -> true,
         false ->
@@ -586,8 +576,7 @@ machine slice_contains_u64(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx == items.length {
         true -> false,
         false ->
@@ -605,8 +594,7 @@ machine find_binding_index(
     idx: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> count,
         false ->
@@ -631,8 +619,7 @@ machine bind_opened_witnesses_loop(
     binding_count: u64
 ) -> CallableBindResult
     requires idx <= required_params.length
-    terminates by required_params.length - idx
-{
+    terminates by required_params.length - idx {
     match idx == required_params.length {
         true -> CallableBindResult { admitted: true, binding_count: binding_count },
         false ->

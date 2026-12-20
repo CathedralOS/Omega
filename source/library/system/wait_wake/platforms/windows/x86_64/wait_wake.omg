@@ -67,8 +67,7 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
         reaches |core_wait|::WaitWake
         blocks?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let observed: u64 = $word;
         transition observed != expected {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -82,8 +81,7 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
             reaches |core_wait|::WaitWake
             blocks?
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let compare: u64 = expected;
             let _ok: i32 = blocks? WindowsWaitWakeIo::wait_on_address(word, @compare, 8u64, 4294967295u32);
             |core_wait|::WaitOutcome::Woken
@@ -95,8 +93,7 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         WindowsWaitWakeIo::wake_by_address_single(word);
         1u64
     }
@@ -107,8 +104,7 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         transition limit == 0u64 {
             true -> 0u64,
             false -> wake_nonzero(word, limit)
@@ -120,8 +116,7 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             transition limit == 1u64 {
                 true -> wake_single(word),
                 false -> wake_all(word, limit)
@@ -133,8 +128,7 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             WindowsWaitWakeIo::wake_by_address_single(word);
             1u64
         }
@@ -145,8 +139,7 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             WindowsWaitWakeIo::wake_by_address_all(word);
             limit
         }
@@ -161,8 +154,7 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         reaches |core_wait|::WaitWake
         blocks?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let observed: u64 = word.load(Receive);
         transition observed != expected {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -176,8 +168,7 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
             reaches |core_wait|::WaitWake
             blocks?
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let compare: u64 = expected;
             let _ok: i32 = blocks? WindowsWaitWakeIo::atomic_wait_on_address(word, @compare, 8u64, 4294967295u32);
             |core_wait|::WaitOutcome::Woken
@@ -189,8 +180,7 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         WindowsWaitWakeIo::atomic_wake_by_address_single(word);
         1u64
     }
@@ -201,8 +191,7 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         transition limit == 0u64 {
             true -> 0u64,
             false -> wake_nonzero(word, limit)
@@ -214,8 +203,7 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             transition limit == 1u64 {
                 true -> wake_single(word),
                 false -> wake_all(word, limit)
@@ -227,8 +215,7 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             WindowsWaitWakeIo::atomic_wake_by_address_single(word);
             1u64
         }
@@ -239,8 +226,7 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             WindowsWaitWakeIo::atomic_wake_by_address_all(word);
             limit
         }

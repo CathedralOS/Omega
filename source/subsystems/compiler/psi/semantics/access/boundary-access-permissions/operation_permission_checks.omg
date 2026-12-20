@@ -25,8 +25,7 @@ machine prefix_compatible_loop(
     requires len <= a.length
     requires len <= b.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
@@ -43,8 +42,7 @@ machine suffix_has_referent_loop(
     idx: u64
 ) -> bool
     requires idx <= selected.length
-    terminates by selected.length - idx
-{
+    terminates by selected.length - idx {
     transition (idx >= selected.length) {
         true -> false,
         false -> {
@@ -70,8 +68,7 @@ machine path_segs_valid(
     idx: u64
 ) -> bool
     requires idx <= segs.length
-    terminates by segs.length - idx
-{
+    terminates by segs.length - idx {
     transition (idx >= segs.length) {
         true -> true,
         false -> {
@@ -120,8 +117,7 @@ machine u64_sorted_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= xs.length
-    terminates by xs.length - idx
-{
+    terminates by xs.length - idx {
     transition (idx >= xs.length) {
         true -> true,
         false -> {
@@ -150,8 +146,7 @@ machine bsearch_u64_loop(
 ) -> bool
     requires lo <= sorted.length
     requires span <= sorted.length - lo
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> false,
         false -> {
@@ -183,8 +178,7 @@ machine find_routed_boundary_for_body_loop(
     idx: u64
 ) -> u64
     requires idx <= routed.length
-    terminates by routed.length - idx
-{
+    terminates by routed.length - idx {
     transition (idx >= routed.length) {
         true -> 0u64,
         false -> {

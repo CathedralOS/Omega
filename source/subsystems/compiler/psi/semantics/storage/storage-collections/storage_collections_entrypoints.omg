@@ -29,8 +29,7 @@ public machine sc_closed_owned_sequence_bounds(
 ) -> |seq|::SeqBoundsResult
     requires has_bound.length == types.length
     requires max_bound.length == types.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     |seq|::closed_owned_sequence_bounds(types, ops, has_bound, max_bound, out)
 }
 

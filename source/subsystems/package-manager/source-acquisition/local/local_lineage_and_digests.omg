@@ -99,8 +99,7 @@ public machine valid_source_relative_path(
         cursor: u64
     ) -> bool
         requires start <= cursor, cursor <= path.length
-        terminates by path.length - cursor
-    {
+        terminates by path.length - cursor {
         transition {
             cursor == path.length -> component(@path[start..cursor]),
             path[cursor] == 47u8 -> {
@@ -140,8 +139,7 @@ machine has_nul_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx < src.length) {
         true -> {
             transition (src[idx] == 0u8) {
@@ -164,8 +162,7 @@ machine validate_canonical_abs_slice_loop(
     requires idx <= src.length
     requires seg_len <= idx
     requires seg_dots <= seg_len
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx >= src.length) {
         true -> {
             seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
@@ -315,8 +312,7 @@ machine decode_hex32_slice_loop(
     requires hex.length == 64u64
     requires out.length >= 32u64
     requires pair_idx <= 32u64
-    terminates by 32 - pair_idx
-{
+    terminates by 32 - pair_idx {
     transition (pair_idx >= 32u64) {
         true -> true,
         false -> {
@@ -368,8 +364,7 @@ machine encode_hex32_slice_loop(
     requires src.length == 32u64
     requires out.length >= 64u64
     requires idx <= 32u64
-    terminates by 32 - idx
-{
+    terminates by 32 - idx {
     transition (idx < 32u64) {
         true -> {
             let b: u8 = src[idx];

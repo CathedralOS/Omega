@@ -73,8 +73,7 @@ machine find_activation_type_loop(
 ) -> u64
     requires idx <= types.length
     ensures result <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx == types.length) {
         true -> types.length,
         false -> {

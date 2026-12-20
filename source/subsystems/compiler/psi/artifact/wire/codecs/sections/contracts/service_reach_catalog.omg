@@ -267,8 +267,7 @@ machine read_referent_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= out_referents.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -314,8 +313,7 @@ machine check_referents_order(
     referents: @mutable [StructuralReferentRow],
     row_count: u64
 ) -> u8
-    requires row_count <= referents.length
-{
+    requires row_count <= referents.length {
     match row_count <= 1u64 {
         true -> |codec|::CODEC_OK,
         false -> scan_referents_order(referents, row_count - 1u64, 0u64)
@@ -327,8 +325,7 @@ machine check_referents_order(
         row_index: u64
     ) -> u8
         requires limit < referents.length && row_index <= limit
-        terminates by limit - row_index
-    {
+        terminates by limit - row_index {
         match row_index == limit {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -425,8 +422,7 @@ machine read_qualification_change_rows(
 ) -> SubtableReadResult
     requires row_index <= row_count && row_count <= out_changes.length
     requires establishment_used <= out_establishments.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> SubtableReadResult { status: |codec|::CODEC_OK, used_count: establishment_used },
         false -> {
@@ -518,8 +514,7 @@ machine read_establishment_range(
     establishment_end: u64
 ) -> u8
     requires establishment_index <= establishment_end && establishment_end <= out_establishments.length
-    terminates by establishment_end - establishment_index
-{
+    terminates by establishment_end - establishment_index {
     match establishment_index == establishment_end {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -557,8 +552,7 @@ machine check_qualification_changes_order(
     changes: @mutable [StructuralQualificationChangeRow],
     row_count: u64
 ) -> u8
-    requires row_count <= changes.length
-{
+    requires row_count <= changes.length {
     match row_count <= 1u64 {
         true -> |codec|::CODEC_OK,
         false -> scan_qualification_changes_order(changes, row_count - 1u64, 0u64)
@@ -570,8 +564,7 @@ machine check_qualification_changes_order(
         row_index: u64
     ) -> u8
         requires limit < changes.length && row_index <= limit
-        terminates by limit - row_index
-    {
+        terminates by limit - row_index {
         match row_index == limit {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -593,8 +586,7 @@ machine check_all_change_establishments_order(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= changes.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -618,8 +610,7 @@ machine check_establishments_range_order(
     range_start: u64,
     range_count: u64
 ) -> u8
-    requires range_start <= establishments.length && range_count <= establishments.length - range_start
-{
+    requires range_start <= establishments.length && range_count <= establishments.length - range_start {
     match range_count <= 1u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -637,8 +628,7 @@ machine check_establishments_range_order(
         entry_index: u64
     ) -> u8
         requires limit < establishments.length && entry_index <= limit
-        terminates by limit - entry_index
-    {
+        terminates by limit - entry_index {
         match entry_index == limit {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -733,8 +723,7 @@ machine read_service_rows(
 ) -> SubtableReadResult
     requires row_index <= row_count && row_count <= out_services.length
     requires parent_used <= out_parents.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> SubtableReadResult { status: |codec|::CODEC_OK, used_count: parent_used },
         false -> {
@@ -786,8 +775,7 @@ machine check_services_order(
     services: @mutable [ServiceDeclarationRow],
     row_count: u64
 ) -> u8
-    requires row_count <= services.length
-{
+    requires row_count <= services.length {
     match row_count <= 1u64 {
         true -> |codec|::CODEC_OK,
         false -> scan_services_order(services, row_count - 1u64, 0u64)
@@ -799,8 +787,7 @@ machine check_services_order(
         row_index: u64
     ) -> u8
         requires limit < services.length && row_index <= limit
-        terminates by limit - row_index
-    {
+        terminates by limit - row_index {
         match row_index == limit {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -822,8 +809,7 @@ machine check_all_service_parents_order(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= services.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -980,8 +966,7 @@ machine read_reach_dependency_rows(
 ) -> SubtableReadResult
     requires row_index <= row_count && row_count <= out_dependencies.length
     requires upper_bound_used <= out_upper_bounds.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> SubtableReadResult { status: |codec|::CODEC_OK, used_count: upper_bound_used },
         false -> {
@@ -1037,8 +1022,7 @@ machine check_all_reach_bounds_order(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= dependencies.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1133,8 +1117,7 @@ machine read_id_range(
     id_end: u64
 ) -> u8
     requires id_index <= id_end && id_end <= out_ids.length
-    terminates by id_end - id_index
-{
+    terminates by id_end - id_index {
     match id_index == id_end {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1155,8 +1138,7 @@ machine check_u64_range_increasing(
     range_start: u64,
     range_count: u64
 ) -> u8
-    requires range_start <= values.length && range_count <= values.length - range_start
-{
+    requires range_start <= values.length && range_count <= values.length - range_start {
     match range_count <= 1u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1174,8 +1156,7 @@ machine check_u64_range_increasing(
         entry_index: u64
     ) -> u8
         requires limit < values.length && entry_index <= limit
-        terminates by limit - entry_index
-    {
+        terminates by limit - entry_index {
         match entry_index == limit {
             true -> |codec|::CODEC_OK,
             false ->

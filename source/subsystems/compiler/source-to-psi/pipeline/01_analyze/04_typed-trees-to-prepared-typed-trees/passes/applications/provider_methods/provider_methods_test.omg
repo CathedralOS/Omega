@@ -10,8 +10,7 @@ public trait Stage04ProviderMethodsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -33,8 +32,7 @@ machine make_symbol(
 
 public machine test_prepare_and_query_provider_rows_with_requirement_envelope()
     satisfies Stage04ProviderMethodsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req_10: |pm|::SymbolKey = make_symbol(10u32, 1u32);
     let req_20_g1: |pm|::SymbolKey = make_symbol(20u32, 1u32);
     let req_20_g2: |pm|::SymbolKey = make_symbol(20u32, 2u32);
@@ -86,8 +84,7 @@ machine insert_prepared_pairs_batch_loop(
 )
     requires overflow_slots.length > 0u64 && remaining <= 100u32
     crashes? Trap
-    terminates by remaining as u64
-{
+    terminates by remaining as u64 {
     match remaining == 0u32 {
         true -> {},
         false -> {
@@ -107,8 +104,7 @@ machine insert_prepared_pairs_batch_loop(
 
 public machine test_prepared_pair_set_inline_and_spill()
     satisfies Stage04ProviderMethodsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable prepared: |pm|::PreparedPairSet = |pm|::prepared_pair_set_new();
     let empty_sym: |pm|::SymbolKey = |pm|::SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 };
     let empty_slot: |pm|::PreparedPairSlot = |pm|::PreparedPairSlot {
@@ -230,8 +226,7 @@ public machine test_prepared_pair_set_inline_and_spill()
 
 public machine test_revision_gated_rescan_and_requirement_group_chunking()
     satisfies Stage04ProviderMethodsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let initial_cache: |pm|::ProviderScanCache = |pm|::ProviderScanCache {
         has_scanned_revision: false,
         last_applied_signatures_revision: 0u64
@@ -291,8 +286,7 @@ machine verify_prepared_pairs_range_loop(
 )
     requires start_index <= end_index && end_index <= 1000u32
     crashes? Trap
-    terminates by end_index - start_index
-{
+    terminates by end_index - start_index {
     match start_index < end_index {
         false -> {},
         true -> {
@@ -315,8 +309,7 @@ machine insert_prepared_pairs_range_loop(
 )
     requires start_index <= end_index && end_index <= 1000u32
     crashes? Trap
-    terminates by end_index - start_index
-{
+    terminates by end_index - start_index {
     match start_index < end_index {
         false -> {},
         true -> {
@@ -335,8 +328,7 @@ machine insert_prepared_pairs_range_loop(
 
 public machine test_prepared_pair_set_dirty_scratch_prime_load_and_rehash()
     satisfies Stage04ProviderMethodsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable prepared: |pm|::PreparedPairSet = |pm|::prepared_pair_set_new();
     let stale_pair: |pm|::PreparedPair = |pm|::PreparedPair {
         member: make_symbol(9999u32, 9u32),

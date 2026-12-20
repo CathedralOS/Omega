@@ -53,8 +53,7 @@ machine prepare_symbols(
     row_index: u64
 ) -> bool
     requires row_index <= requests.length && requests.length <= IMPORT_CAPACITY
-    terminates by requests.length - row_index
-{
+    terminates by requests.length - row_index {
     transition row_index < requests.length {
         false -> true,
         true -> {
@@ -85,8 +84,7 @@ machine patch_calls(
     end: u64
 ) -> bool
     requires count <= IMPORT_CAPACITY && row_index <= calls.length
-    terminates by calls.length - row_index
-{
+    terminates by calls.length - row_index {
     transition row_index < calls.length {
         false -> consumed(@workspace.references[..count], 0),
         true -> {
@@ -119,13 +117,13 @@ machine patch_calls(
             }
         }
     }
+
     machine consumed(
         remaining: @[u64],
         index: u64
     ) -> bool
         requires index <= remaining.length
-        terminates by remaining.length - index
-    {
+        terminates by remaining.length - index {
         match {
             index >= remaining.length -> true,
             remaining[index] != 0 -> false,
@@ -141,8 +139,7 @@ machine x64_header(
     plt_address: u64,
     got_slots: u64
 ) -> bool
-    requires plt_address <= 0xfffffffffffffff0 && got_slots <= 0xffffffffffffffef
-{
+    requires plt_address <= 0xfffffffffffffff0 && got_slots <= 0xffffffffffffffef {
     let header: [u8; 16] = [255, 53, 0, 0, 0, 0, 255, 37, 0, 0, 0, 0, 15, 31, 64, 0];
     |cb|::write_bytes(plt, 0, @header[..]).ok && |rel|::apply_elf_fixup(plt, 2, |rel|::FIXUP_X86_PC_REL32, plt_address + 2, got_slots + 8) == |rel|::RELOC_OK
         && |rel|::apply_elf_fixup(plt, 8, |rel|::FIXUP_X86_PC_REL32, plt_address + 8, got_slots + 16) == |rel|::RELOC_OK
@@ -155,8 +152,7 @@ machine x64_entry(
     slot: u64,
     ordinal: u32
 ) -> bool
-    requires start <= 1024 && plt_address <= 0xfffffffffffff000
-{
+    requires start <= 1024 && plt_address <= 0xfffffffffffff000 {
     let entry: [u8; 16] = [255, 37, 0, 0, 0, 0, 104, 0, 0, 0, 0, 233, 0, 0, 0, 0];
     |cb|::write_bytes(plt, start, @entry[..]).ok && |cb|::write_u32(plt, start + 7, ordinal).ok && |rel|::apply_elf_fixup(
         plt,
@@ -173,8 +169,7 @@ machine arm_entry(
     plt_address: u64,
     slot: u64
 ) -> bool
-    requires start <= 1024 && plt_address <= 0xfffffffffffff000
-{
+    requires start <= 1024 && plt_address <= 0xfffffffffffff000 {
     // ADRP x16, page / LDR x17, [x16, lo12] / ADD x16, x16, lo12 / BR x17.
     |cb|::write_u32(plt, start, 0x90000010u32).ok && |cb|::write_u32(plt, start + 4, 0xf9400211u32).ok && |cb|::write_u32(plt, start + 8, 0x91000210u32).ok
         && |cb|::write_u32(plt, start + 12, 0xd61f0220u32).ok && |rel|::apply_elf_fixup(plt, start, |rel|::FIXUP_AARCH64_PAGE21, plt_address + start, slot) == |rel|::RELOC_OK
@@ -194,8 +189,7 @@ machine linkage(
     row_index: u64
 ) -> bool
     requires import_count <= IMPORT_CAPACITY && row_index <= import_count && start <= 32
-    terminates by import_count - row_index
-{
+    terminates by import_count - row_index {
     let plt_address: u64 = workspace.plan.sections[8].virtual_address;
     let got_slots: u64 = workspace.plan.sections[9].virtual_address;
     let x64: bool = workspace.plan.arch == |tp|::ARCH_X86_64;
@@ -256,8 +250,7 @@ machine prepare_tables(
     row_index: u64
 ) -> bool
     requires import_count <= IMPORT_CAPACITY && needs <= IMPORT_CAPACITY && aux <= IMPORT_CAPACITY && row_index <= needs
-    terminates by needs - row_index
-{
+    terminates by needs - row_index {
     transition row_index < needs {
         true -> {
             workspace.providers[row_index] = workspace.needs[row_index].file;
@@ -289,8 +282,7 @@ machine dynamic(
     relocation_size: u64,
     size: u64
 ) -> bool
-    requires providers <= IMPORT_CAPACITY
-{
+    requires providers <= IMPORT_CAPACITY {
     let addresses: |dt|::DynamicTableAddresses = |dt|::DynamicTableAddresses {
         got_plt: workspace.plan.sections[9].virtual_address,
         sysv_hash: workspace.plan.sections[4].virtual_address,
@@ -328,8 +320,7 @@ public machine emit_versioned_calls(
     workspace: @mutable Workspace,
     output: @mutable [u8]
 ) -> |exe|::DynamicEmitResult
-    ensures result.total_bytes <= output.length
-{
+    ensures result.total_bytes <= output.length {
     let bad: |exe|::DynamicEmitResult = |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_INVALID_PLAN, .. };
     let import_count: u64 = requests.length;
     workspace.plan.ok = false;
@@ -421,8 +412,7 @@ machine index_requests(
     index: u64
 ) -> bool
     requires index <= requests.length
-    terminates by requests.length - index
-{
+    terminates by requests.length - index {
     transition index < requests.length {
         false -> true,
         true -> {
@@ -458,8 +448,7 @@ machine place_calls(
 ) -> Placement
     requires index <= relocations.length && count <= calls.length
     ensures result.count <= calls.length
-    terminates by relocations.length - index
-{
+    terminates by relocations.length - index {
     let bad: Placement = Placement { .. };
     transition index < relocations.length {
         false -> Placement { ok: true, ordered: ordered, count: count },
@@ -499,8 +488,7 @@ machine sift(
     levels: u64
 )
     requires size <= calls.length && root < size
-    terminates by levels
-{
+    terminates by levels {
     // A heap indexed by u64 has at most 64 levels. A larger parent
     // cannot have a child within any representable slice.
     transition levels > 0 && root < size / 2 && root <= 9223372036854775806u64 {
@@ -534,8 +522,7 @@ machine heapify(
     remaining: u64
 )
     requires remaining <= calls.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         false -> {},
         true -> {
@@ -551,8 +538,7 @@ machine order_calls(
     size: u64
 )
     requires size <= calls.length
-    terminates by size
-{
+    terminates by size {
     transition size > 1 {
         false -> {},
         true -> {
@@ -587,8 +573,7 @@ public machine emit_versioned_image(
     workspace: @mutable Workspace,
     output: @mutable [u8]
 ) -> |exe|::DynamicEmitResult
-    ensures result.total_bytes <= output.length
-{
+    ensures result.total_bytes <= output.length {
     workspace.plan.ok = false;
     let bad: |exe|::DynamicEmitResult = |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_INVALID_PLAN, .. };
     let admitted: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(

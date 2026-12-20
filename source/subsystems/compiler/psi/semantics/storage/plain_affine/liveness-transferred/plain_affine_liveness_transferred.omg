@@ -106,8 +106,7 @@ machine stays_moved_ops_loop(
     defined: bool
 ) -> bool
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx < ops.length {
         false -> defined,
         true -> {
@@ -174,8 +173,7 @@ machine path_is_prefix_loop(
     idx: u64
 ) -> bool
     requires idx <= len && a_start <= paths.length && len <= paths.length - a_start && b_start <= paths.length && len <= paths.length - b_start
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true ->
@@ -215,8 +213,7 @@ machine find_earlier_move_loop(
     first_idx: u64
 ) -> bool
     requires first_idx <= moves.length
-    terminates by moves.length - first_idx
-{
+    terminates by moves.length - first_idx {
     match first_idx < moves.length {
         false -> false,
         true -> {
@@ -255,8 +252,7 @@ machine find_second_move_loop(
     later_idx: u64
 ) -> SecondMoveResult
     requires later_idx <= moves.length
-    terminates by moves.length - later_idx
-{
+    terminates by moves.length - later_idx {
     match later_idx < moves.length {
         false -> SecondMoveResult { found: false, operation_id: 0u64, root_place: 0u64 },
         true -> {
@@ -297,8 +293,7 @@ machine fill_u64_loop(
     val: u64
 )
     requires idx <= limit && limit <= buf.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> {},
         true -> {
@@ -327,8 +322,7 @@ machine union_succs_loop(
     acc: u64
 ) -> UnionSuccsResult
     requires idx <= end && end <= succs.length && block_count <= live.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> UnionSuccsResult { mask: acc, ok: true },
         true -> {
@@ -349,8 +343,7 @@ machine liveness_sweep_loop(
     changed: bool
 ) -> SweepStepResult
     requires idx <= transfers.length && transfers.length == live.length
-    terminates by transfers.length - idx
-{
+    terminates by transfers.length - idx {
     match idx < transfers.length {
         false -> SweepStepResult { changed: changed, ok: true },
         true -> {
@@ -390,8 +383,7 @@ machine liveness_fixpoint_loop(
 ) -> bool
     requires transfers.length == live.length
     requires steps <= max_steps
-    terminates by max_steps - steps
-{
+    terminates by max_steps - steps {
     transition steps < max_steps {
         false -> false,
         true -> {
@@ -441,8 +433,7 @@ machine find_last_use_binary(
     len: u64
 ) -> u64
     requires lo <= last_uses.length && len <= last_uses.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len == 0u64 {
         true -> last_uses.length,
         false -> {
@@ -502,8 +493,7 @@ machine seed_liveness_worklist_loop(
     requires block_count <= queued.length
     requires block_count <= worklist.length
     requires block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index >= block_count {
         true -> {},
         false -> {
@@ -531,8 +521,7 @@ machine enqueue_predecessors_loop(
     requires edge_end <= incoming_slots.length
     requires worklist_length <= worklist.length
     ensures result.length <= worklist.length
-    terminates by edge_end - edge_cursor
-{
+    terminates by edge_end - edge_cursor {
     transition edge_cursor >= edge_end {
         true -> EnqueuePredsResult { length: worklist_length, ok: true },
         false -> {
@@ -585,8 +574,7 @@ machine liveness_worklist_drain_loop(
     requires block_count <= queued.length
     requires block_count <= worklist.length
     requires worklist_length <= worklist.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition worklist_length == 0u64 {
         true -> true,
         false -> {
@@ -687,8 +675,7 @@ public machine live_entries_worklist(
     requires block_count < incoming_offsets.length
     requires block_count <= live_out.length
     requires block_count <= queued.length
-    requires block_count <= worklist.length
-{
+    requires block_count <= worklist.length {
     seed_liveness_worklist_loop(block_count, live_out, queued, worklist, 0u64);
     let ok: bool = liveness_worklist_drain_loop(
         transfers,
@@ -754,8 +741,7 @@ public machine build_move_buckets(
         idx: u64
     )
         requires count <= buf.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -779,8 +765,7 @@ public machine build_move_buckets(
         requires move_count <= move_slots.length && move_count <= next_links.length && move_count < 4294967295u64
         requires slot_count <= heads.length && slot_count <= tails.length && slot_count <= multi_slots.length && slot_count <= 4294967295u64
         requires idx <= move_count && multi_count <= slot_count
-        terminates by move_count - idx
-    {
+        terminates by move_count - idx {
         transition idx < move_count {
             false -> MoveBucketsOutcome { ok: true, multi_count: multi_count },
             true -> {
@@ -857,8 +842,7 @@ public machine collect_move_bucket_indices(
     ) -> u64
         requires move_count <= next_links.length && move_count <= out_indices.length
         requires written <= out_indices.length
-        terminates by budget
-    {
+        terminates by budget {
         transition cursor == MOVE_BUCKET_EMPTY || budget == 0u64 || written >= out_indices.length {
             true -> written,
             false -> {

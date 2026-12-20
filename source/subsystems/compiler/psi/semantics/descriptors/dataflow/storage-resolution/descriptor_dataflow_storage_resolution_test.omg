@@ -11,8 +11,7 @@ machine assert_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     transition condition {
         true -> {},
         false -> {
@@ -50,8 +49,7 @@ machine full(
 
 public machine test_expansion_history_cycle_guard()
     satisfies DescriptorDataflowStorageResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|re|::StorageExpansion; 2];
     let parent: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], 0u64, 0u64, 10u64, 5u64);
     assert_true(accepted(parent.status) && parent.count == 1u64);
@@ -77,8 +75,7 @@ public machine test_expansion_history_cycle_guard()
 
 public machine test_expansion_history_uses_the_supplied_capacity()
     satisfies DescriptorDataflowStorageResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|re|::StorageExpansion; 12];
     fill(@mutable entries[..], 0u64);
     let overflow: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], 0u64, 12u64, 13u64, 3u64);
@@ -93,8 +90,7 @@ public machine test_expansion_history_uses_the_supplied_capacity()
     )
         crashes? Trap
         requires count <= entries.length
-        terminates by entries.length - count
-    {
+        terminates by entries.length - count {
         transition count < entries.length {
             false -> {},
             true -> {
@@ -108,8 +104,7 @@ public machine test_expansion_history_uses_the_supplied_capacity()
 
 public machine test_alternatives_collapse_and_flow_location()
     satisfies DescriptorDataflowStorageResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let missing: |re|::StorageResolutionKind = |re|::collapse_storage_alternatives(0u64, false);
     let projected: |re|::StorageResolutionKind = |re|::collapse_storage_alternatives(1u64, false);
     let opaque: |re|::StorageResolutionKind = |re|::collapse_storage_alternatives(1u64, true);
@@ -131,8 +126,7 @@ public machine test_alternatives_collapse_and_flow_location()
 
 public machine test_read_slot_paths_and_root_aliasing()
     satisfies DescriptorDataflowStorageResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: |rsb|::ReadSlotInput;
     assert_true(|rsb|::classify_read_slot_path(input) == |rsb|::SlotReadPath::RootProjection);
     input.has_unknown_ancestor = true;
@@ -180,8 +174,7 @@ public machine test_read_slot_paths_and_root_aliasing()
 
 public machine test_descriptor_backing_partition()
     satisfies DescriptorDataflowStorageResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable origins: [|rsb|::BackingOrigin; 8];
     let defaults: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[..]);
     assert_true(defaults.captured_count == 0u64 && !defaults.has_external);
@@ -203,8 +196,7 @@ public machine test_descriptor_backing_partition()
 
 public machine test_dedup_storage_alternatives()
     satisfies DescriptorDataflowStorageResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable repeated: [u64; 3] = [7u64, 7u64, 7u64];
     let projected: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable repeated[..], false);
     assert_true(projected.kind == |re|::StorageResolutionKind::Projected && projected.unique_count == 1u64 && projected.first_origin == 7u64);
@@ -222,8 +214,7 @@ public machine test_dedup_storage_alternatives()
 
 public machine test_late_distinct_origin_prevents_a_single_projection()
     satisfies DescriptorDataflowStorageResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable origins: [u64; 3] = [9u64, 9u64, 1u64];
     let exact: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable origins[..], false);
     assert_true(exact.kind == |re|::StorageResolutionKind::Alternatives && exact.unique_count == 2u64);
@@ -238,8 +229,7 @@ public machine test_late_distinct_origin_prevents_a_single_projection()
 
 public machine test_wired_all_storage_resolution_entrypoints()
     satisfies DescriptorDataflowStorageResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // read_slot_and_backing through facade
     let alias_yes: |rsb|::RootAliasing = |ep|::classify_root_aliasing(true, false, false);
     let alias_no: |rsb|::RootAliasing = |ep|::classify_root_aliasing(false, false, false);

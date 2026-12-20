@@ -43,8 +43,7 @@ public machine build_non_escaping_slot_read_csr(
     requires slot_count <= 4096u64 && slot_count <= escaped.length
     requires slot_count + 1u64 <= offsets_out.length && slot_count <= write_cursor_scratch.length
     requires raw_read_count <= raw_reads.length && raw_read_count <= 16384u64
-    requires raw_read_count <= read_ranges_out.length
-{
+    requires raw_read_count <= read_ranges_out.length {
     |lsf|::build_non_escaping_slot_read_csr(slot_count, escaped, raw_reads, raw_read_count, offsets_out, write_cursor_scratch, read_ranges_out)
 }
 
@@ -74,8 +73,7 @@ public machine eliminate_dead_stores_in_block_into(
     clipped_scratch: @mutable [|lsf|::ClippedInterval],
     deleted_out: @mutable [bool]
 ) -> |dse|::DseBlockResult
-    requires inst_count <= insts.length
-{
+    requires inst_count <= insts.length {
     |dse|::eliminate_dead_stores_in_block_into(
         insts,
         inst_count,

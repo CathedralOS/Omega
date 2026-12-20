@@ -19,8 +19,7 @@ machine append_word_slice(
 ) -> |io|::AppendBytesResult
     requires pos <= out.length && i <= words.length
     ensures result.next_len <= out.length
-    terminates by words.length - i
-{
+    terminates by words.length - i {
     transition i < words.length {
         true -> {
             let r: |io|::AppendBytesResult = |io|::append_word(out, pos, words[i]);
@@ -107,8 +106,7 @@ public machine encode_linux_write_line_literal(
         i: u64
     ) -> u64
         requires i <= src.length && base <= dst.length && src.length <= dst.length - base
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[base + i] = src[i];
@@ -126,8 +124,7 @@ public machine encode_linux_write_line_literal(
         end: u64
     ) -> u64
         requires pos <= end && end <= dst.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos < end {
             true -> {
                 dst[pos] = 0u8;

@@ -8,8 +8,7 @@ public trait GitResolutionIssuanceAndPinsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_rev_parse_trim_in_place_and_target_selection()
     satisfies GitResolutionIssuanceAndPinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "  abc123\r\n" (10 bytes) -> start=2, len=6, 0 extra heap allocs
     mutable out: [u8; 64] = [
         32u8,
@@ -102,8 +100,7 @@ public machine test_rev_parse_trim_in_place_and_target_selection()
 
 public machine test_validate_pending_git_source_custody_and_request()
     satisfies GitResolutionIssuanceAndPinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Whole-repo (materialized_tree == tree): skips 3rd OID scan!
     let whole: |grip|::PendingCustodyCheck = |grip|::validate_pending_git_source_custody(
         |grip|::ALG_SHA1,
@@ -181,8 +178,7 @@ public machine test_validate_pending_git_source_custody_and_request()
 
 public machine test_git_acquisition_pin_transport_fail_fast()
     satisfies GitResolutionIssuanceAndPinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Transport mismatch fails fast with 0 string/lineage comparisons
     let fast_miss: |grip|::PinMatchResult = |grip|::acquisition_pin_matches_request(1u64, 2u64, true, true, true, true);
     assert_true(!fast_miss.matched);
@@ -200,8 +196,7 @@ public machine test_git_acquisition_pin_transport_fail_fast()
 
 public machine test_unknown_alg_and_invalid_transport_fail_closed()
     satisfies GitResolutionIssuanceAndPinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unknown OID hash algorithm (3) fails closed with CUSTODY_INVALID_OID.
     let bad_commit_alg: |grip|::PendingCustodyCheck = |grip|::validate_pending_git_source_custody(
         3u64,
@@ -267,8 +262,7 @@ machine fill_padded_rev_parse_96_loop(
     idx: u64
 )
     requires buf.length == 96u64 && idx <= 96u64
-    terminates by 96u64 - idx
-{
+    terminates by 96u64 - idx {
     transition (idx >= 96u64) {
         true -> {},
         false -> {
@@ -291,8 +285,7 @@ machine fill_spaces_96_loop(
     idx: u64
 )
     requires buf.length == 96u64 && idx <= 96u64
-    terminates by 96u64 - idx
-{
+    terminates by 96u64 - idx {
     transition (idx >= 96u64) {
         true -> {},
         false -> {
@@ -304,8 +297,7 @@ machine fill_spaces_96_loop(
 
 public machine test_unbounded_slice_trim_rev_parse_96()
     satisfies GitResolutionIssuanceAndPinsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable padded: [u8; 96];
     fill_padded_rev_parse_96_loop(@mutable padded[..], 0u64);
     let trimmed: |grip|::TrimResult = |grip|::trim_rev_parse_in_place_slice(@padded[..]);

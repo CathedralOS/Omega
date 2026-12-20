@@ -9,8 +9,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -34,8 +32,7 @@ machine assert_true(
 
 public machine test_destination_components_and_snapshot_plan()
     satisfies GitSnapshotAndMemberMaterializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let normal_only: [u64; 8] = [
         |gsmm|::COMP_NORMAL,
         |gsmm|::COMP_NORMAL,
@@ -90,8 +87,7 @@ public machine test_destination_components_and_snapshot_plan()
 
 public machine test_captured_git_snapshot_shape_verification()
     satisfies GitSnapshotAndMemberMaterializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dirs: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let blank_leaf: |gsmm|::ExpectedLeaf = |gsmm|::ExpectedLeaf { path_id: 0u64, kind: 0u64, executable: false };
     let leaves: [|gsmm|::ExpectedLeaf; 8] = [
@@ -193,8 +189,7 @@ public machine test_captured_git_snapshot_shape_verification()
 
 public machine test_member_repository_namespace_isolation_and_metadata_match()
     satisfies GitSnapshotAndMemberMaterializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Identical member tree OID in two distinct repository lineages stays disjoint
     assert_true(|gsmm|::member_roots_are_disjoint(1u64, 2u64, 999u64, 999u64));
     // Same repo + different member tree OID stays disjoint
@@ -218,8 +213,7 @@ public machine test_member_repository_namespace_isolation_and_metadata_match()
 
 public machine test_zero_clone_cursor_shape_verification()
     satisfies GitSnapshotAndMemberMaterializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dirs: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let blank_leaf: |gsmm|::ExpectedLeaf = |gsmm|::ExpectedLeaf { path_id: 0u64, kind: 0u64, executable: false };
     let leaves: [|gsmm|::ExpectedLeaf; 8] = [
@@ -327,8 +321,7 @@ machine fill_normal_comps_24_loop(
     idx: u64
 )
     requires buf.length >= 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition (idx < 24u64) {
         true -> {
             buf[idx] = |gsmm|::COMP_NORMAL;
@@ -343,8 +336,7 @@ machine init_dirs_32_loop(
     idx: u64
 )
     requires dirs.length >= 32u64 && idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition (idx < 32u64) {
         true -> {
             dirs[idx] = (idx + 1u64) * 10u64;
@@ -359,8 +351,7 @@ machine init_leaves_64_loop(
     idx: u64
 )
     requires leaves.length >= 64u64 && idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition (idx < 64u64) {
         true -> {
             let is_sym: bool = (idx % 8u64) == 7u64;
@@ -385,8 +376,7 @@ machine init_captured_96_sorted_loop(
     idx: u64
 )
     requires dirs.length >= 32u64 && leaves.length >= 64u64 && cap.length >= 96u64 && idx <= 96u64
-    terminates by 96u64 - idx
-{
+    terminates by 96u64 - idx {
     transition (idx < 96u64) {
         false -> {},
         true -> {
@@ -419,8 +409,7 @@ machine init_captured_96_reversed_loop(
     idx: u64
 )
     requires src.length >= 96u64 && dst.length >= 96u64 && idx <= 96u64
-    terminates by 96u64 - idx
-{
+    terminates by 96u64 - idx {
     transition (idx < 96u64) {
         false -> {},
         true -> {
@@ -432,8 +421,7 @@ machine init_captured_96_reversed_loop(
 
 public machine test_unbounded_slice_shape_96_nodes_and_bsearch()
     satisfies GitSnapshotAndMemberMaterializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 24-component destination path (3x legacy 8-cap).
     mutable comps: [u64; 24];
     fill_normal_comps_24_loop(@mutable comps[..], 0u64);

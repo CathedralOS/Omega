@@ -35,8 +35,7 @@ public machine read(
         at: u64
     ) -> Choice
         requires at <= shape.cases.length
-        terminates by shape.cases.length - at
-    {
+        terminates by shape.cases.length - at {
         transition {
             at == shape.cases.length -> Choice::Invalid,
             shape.cases[at] != active -> lookup(shape, active, at + 1),
@@ -85,8 +84,7 @@ machine collect(
     result: @mutable Shape
 ) -> bool
     requires at <= end && end <= input.structural_cases.length
-    terminates by end - at
-{
+    terminates by end - at {
     transition at < end {
         false -> true,
         true -> {

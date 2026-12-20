@@ -3,7 +3,6 @@
 // `Ptr` is not for general application code. Safe core types such as `Slice`,
 // `Array`, and `Vec` lower through it after proof checking. A raw `Ptr` is
 // inert and grants no read or write permission on its own.
-
 // Opaque pointer and pointer-range types created only by authorized compiler
 // or provider operations. Knowing their target ABI representation does not let
 // user code construct, offset, or dereference them.
@@ -12,7 +11,15 @@ boundary data PtrRange<T>;
 
 // Runtime boundary operations for pointer offsetting and range construction.
 boundary trait PointerArithmetic {
-    machine offset<T>(ptr: Ptr<T>, count: u64) -> Ptr<T> reaches none;
+    machine offset<T>(
+        ptr: Ptr<T>,
+        count: u64
+    ) -> Ptr<T>
+        reaches none;
 
-    machine range<T>(ptr: Ptr<T>, len: u64) -> PtrRange<T> reaches none;
+    machine range<T>(
+        ptr: Ptr<T>,
+        len: u64
+    ) -> PtrRange<T>
+        reaches none;
 }

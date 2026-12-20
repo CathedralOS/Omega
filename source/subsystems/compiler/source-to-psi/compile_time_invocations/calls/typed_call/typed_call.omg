@@ -171,8 +171,7 @@ public machine prepare_typed_call_substitutions(
         idx: u64
     ) -> bool
         requires idx <= type_params.length
-        terminates by type_params.length - idx
-    {
+        terminates by type_params.length - idx {
         match idx >= type_params.length {
             true -> false,
             _ ->
@@ -236,8 +235,7 @@ public machine prepare_typed_call_substitutions(
         materialized: bool
     ) -> SubstitutionOutcome
         requires type_params.length == supplied.length && type_params.length <= out_subs.length && idx <= type_params.length
-        terminates by type_params.length - idx
-    {
+        terminates by type_params.length - idx {
         match idx >= type_params.length {
             true -> SubstitutionOutcome {
                     status: PREP_OK,

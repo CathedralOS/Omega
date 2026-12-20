@@ -16,8 +16,7 @@ public machine equality_preorder_weight(
     tree_depth: u64
 ) -> u64
     requires tree_depth <= |abs|::MAX_TREE_DEPTH
-    ensures result >= 1u64
-{
+    ensures result >= 1u64 {
     |abs|::preorder_weight(tree_depth)
 }
 
@@ -29,8 +28,7 @@ public machine equality_structurally_equal_shifted_with_scratch(
     depth: u64,
     stack: @mutable [|abs|::EqPair]
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |abs|::structurally_equal_shifted_with_scratch(nodes, len, target, focus, depth, stack)
 }
 
@@ -41,8 +39,7 @@ public machine equality_operands_of_with_scratch(
     term: u64,
     eq_stack: @mutable [|abs|::EqPair]
 ) -> |abs|::BinaryOperands
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |abs|::operands_of_with_scratch(nodes, len, operation, term, eq_stack)
 }
 
@@ -52,8 +49,7 @@ public machine equality_term_size_with_scratch(
     root: u64,
     stack: @mutable [|abs|::DepthNode]
 ) -> u64
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |abs|::term_size_with_scratch(nodes, len, root, stack)
 }
 
@@ -66,8 +62,7 @@ public machine equality_mentions_with_scratch(
     eq_stack: @mutable [|abs|::EqPair],
     visited: @mutable [bool]
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |abs|::mentions_with_scratch(nodes, len, needle, root, stack, eq_stack, visited)
 }
 
@@ -82,8 +77,7 @@ public machine equality_shift_term_with_scratch(
 ) -> |abs|::ArenaWriteResult
     requires len <= nodes.length
     requires delta <= 4611686018427387903u64
-    requires cutoff <= 4611686018427387903u64
-{
+    requires cutoff <= 4611686018427387903u64 {
     |abs|::shift_term_with_scratch(nodes, len, term, cutoff, delta, stack, results)
 }
 
@@ -96,8 +90,7 @@ public machine equality_abstracted_with_scratch(
     results: @mutable [u64],
     eq_stack: @mutable [|abs|::EqPair]
 ) -> |abs|::ArenaWriteResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |abs|::abstracted_with_scratch(nodes, len, term, target, stack, results, eq_stack)
 }
 
@@ -119,8 +112,7 @@ public machine equality_count_summands_with_scratch(
     stack_scratch: @mutable [|rear|::SummandFrame],
     results_scratch: @mutable [u64]
 ) -> |rear|::SummandCountResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |rear|::count_summands_with_scratch(nodes, len, outer_op, inner_op, expands_mode, root, stack_scratch, results_scratch)
 }
 
@@ -131,8 +123,7 @@ public machine equality_build_expansion_attempts_with_scratch(
     one_way_scratch: @mutable [u64],
     dirs_scratch: @mutable [u64]
 ) -> |rear|::ExpansionAttemptsResult
-    requires offsets_out.length >= 2u64
-{
+    requires offsets_out.length >= 2u64 {
     |rear|::build_expansion_attempts_with_scratch(dists, offsets_out, entries_out, one_way_scratch, dirs_scratch)
 }
 
@@ -145,8 +136,7 @@ public machine equality_canonicalize_ac_operands_with_scratch(
     operands_out: @mutable [u64],
     stack_scratch: @mutable [|rear|::FlattenFrame]
 ) -> |rear|::AcCanonicalResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |rear|::canonicalize_ac_operands_with_scratch(nodes, len, op, has_commutes, root, operands_out, stack_scratch)
 }
 
@@ -186,8 +176,7 @@ public machine equality_validate_and_instantiate_law_citation_slice(
     requires actual_value_count <= actual_values.length
     requires binder_count <= binders.length
     requires binder_count <= instantiated_arguments_out.length
-    ensures result.next_node_count <= nodes.length
-{
+    ensures result.next_node_count <= nodes.length {
     |ds|::validate_and_instantiate_law_citation_slice(
         nodes,
         node_count,
@@ -217,8 +206,7 @@ public machine equality_collect_connected_scalar_equalities_slice(
     used_flags: @mutable [bool]
 ) -> |ds|::ScalarClosureResult
     requires premise_count <= premises.length
-    requires initial_connected_count <= connected_terms.length
-{
+    requires initial_connected_count <= connected_terms.length {
     |ds|::collect_connected_scalar_equalities_slice(premises, premise_count, connected_terms, initial_connected_count, admitted_rows_out, used_flags)
 }
 
@@ -229,8 +217,7 @@ public machine equality_compare_term_order_slice(
     right_term: u64,
     stack: @mutable [|ds|::OrderPair]
 ) -> u8
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |ds|::compare_term_order_slice(nodes, node_count, left_term, right_term, stack)
 }
 
@@ -241,8 +228,7 @@ public machine equality_is_larger_term_slice(
     right_term: u64,
     stack: @mutable [|ds|::OrderPair]
 ) -> bool
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |ds|::is_larger_term_slice(nodes, node_count, left_term, right_term, stack)
 }
 
@@ -256,8 +242,7 @@ public machine equality_find_first_rewrite_slice(
     stack: @mutable [|ds|::RewriteWalkFrame]
 ) -> |ds|::RewriteMatch
     requires node_count <= nodes.length
-    requires rule_count <= rules.length
-{
+    requires rule_count <= rules.length {
     |ds|::find_first_rewrite_slice(nodes, node_count, rules, rule_count, root_term, slots_out, stack)
 }
 
@@ -272,8 +257,7 @@ public machine equality_apply_slot_rewrite_slice(
 ) -> |abs|::ArenaWriteResult
     requires node_count <= nodes.length
     requires slot_count <= slots.length
-    ensures result.next_len <= nodes.length
-{
+    ensures result.next_len <= nodes.length {
     |ds|::apply_slot_rewrite_slice(nodes, node_count, root_term, slots, slot_count, replacement, path)
 }
 
@@ -300,8 +284,7 @@ public machine equality_search_equality_bounded_slice(
     requires node_count <= nodes.length
     requires citation_count <= citations.length
     requires license_count <= licenses.length
-    ensures result.next_node_count <= nodes.length
-{
+    ensures result.next_node_count <= nodes.length {
     |ds|::search_equality_bounded_slice(
         nodes,
         node_count,
@@ -343,8 +326,7 @@ public machine equality_settle_term_with_rules_slice(
     requires rule_count <= rules.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
-    ensures result.remaining_steps <= remaining_steps
-{
+    ensures result.remaining_steps <= remaining_steps {
     |ds|::settle_term_with_rules_slice(
         nodes,
         node_count,
@@ -384,8 +366,7 @@ public machine equality_complete_equality_bounded_slice(
     requires node_count <= nodes.length
     requires stated_count <= stated.length
     requires license_count <= licenses.length
-    ensures result.next_node_count <= nodes.length
-{
+    ensures result.next_node_count <= nodes.length {
     |ds|::complete_equality_bounded_slice(
         nodes,
         node_count,
@@ -430,8 +411,7 @@ public machine equality_prove_equality_licensed_slice(
     requires citation_count <= citations.length
     requires license_count <= licenses.length
     requires distribution_count <= distributions.length
-    ensures result.next_node_count <= nodes.length
-{
+    ensures result.next_node_count <= nodes.length {
     |ds|::prove_equality_licensed_slice(
         nodes,
         node_count,
@@ -485,8 +465,7 @@ public machine equality_prove_identity_with_decomposition_slice(
     requires total_field_count <= fields.length
     requires sum_count <= sums.length
     requires total_sum_case_count <= sum_cases.length
-    ensures result.next_node_count <= nodes.length
-{
+    ensures result.next_node_count <= nodes.length {
     |ds|::prove_identity_with_decomposition_slice(
         nodes,
         node_count,

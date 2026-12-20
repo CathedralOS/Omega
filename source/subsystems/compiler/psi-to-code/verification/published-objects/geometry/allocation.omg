@@ -80,8 +80,7 @@ public machine validate_keyed_homes_roster(
         machine_index: u64
     ) -> u8
         requires machine_index >= 1u64 && machine_index <= ms.length
-        terminates by ms.length - machine_index
-    {
+        terminates by ms.length - machine_index {
         transition machine_index < ms.length {
             true ->
                 match ms[machine_index - 1u64] >= ms[machine_index] {
@@ -111,8 +110,7 @@ public machine lookup_keyed_home(
     ) -> HomeLookupResult
         requires low_index <= ms.length
         requires remaining_span <= ms.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;

@@ -87,8 +87,7 @@ machine copy_bytes_to_fixed64_loop(
     destination: @mutable [u8; 64]
 )
     requires source.length <= 64u64 && byte_index <= source.length
-    terminates by source.length - byte_index
-{
+    terminates by source.length - byte_index {
     transition byte_index < source.length {
         false -> {},
         true -> {

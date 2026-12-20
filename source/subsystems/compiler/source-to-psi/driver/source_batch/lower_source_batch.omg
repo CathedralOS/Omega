@@ -70,8 +70,7 @@ machine bundled_module(
     remaining: u64,
     found: bool
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> found,
         remaining > roots.imports.length -> false,
@@ -120,8 +119,7 @@ machine collect_predicate_summaries(
     index: u64
 )
     requires index <= roots.count && roots.count <= roots.items.length
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition index < roots.count && |lpir|::is_ok(program) {
         false -> {},
         true -> {
@@ -153,8 +151,7 @@ machine emit(
     index: u64
 )
     requires index <= roots.count && roots.count <= roots.items.length
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     match index == 0 && pass in Pass::Records && |lpir|::is_ok(program) {
         true -> collect_predicate_summaries(roots, symbols, resolved, typed, prepared, program, 0u64),
         false -> {}
@@ -368,8 +365,7 @@ machine emit(
         offset: u32
     )
         requires offset <= signatures.count
-        terminates by signatures.count - offset
-    {
+        terminates by signatures.count - offset {
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         transition {
             offset == signatures.count || !|lpir|::is_ok(program) -> {},
@@ -399,8 +395,7 @@ machine emit(
             acc: u8
         ) -> u8
             requires idx <= clauses.count
-            terminates by clauses.count - idx
-        {
+            terminates by clauses.count - idx {
             let pos: u64 = (clauses.start.arena_index as u64) + (idx as u64);
             transition {
                 idx == clauses.count || clauses.start.arena_index == 0u32 || pos == 0u64 || pos >(roots.clauses.used as u64) -> acc,
@@ -465,8 +460,7 @@ machine emit(
         offset: u32
     )
         requires offset <= signatures.count
-        terminates by signatures.count - offset
-    {
+        terminates by signatures.count - offset {
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         transition {
             offset == signatures.count || !|lpir|::is_ok(program) -> {},
@@ -521,8 +515,7 @@ machine emit(
             program: @mutable |lpir|::LoweredProgram
         )
             requires idx <= clauses.count
-            terminates by clauses.count - idx
-        {
+            terminates by clauses.count - idx {
             let pos: u64 = (clauses.start.arena_index as u64) + (idx as u64);
             transition {
                 idx == clauses.count || !|lpir|::is_ok(program) -> {},
@@ -589,8 +582,7 @@ machine emit(
         offset: u32
     )
         requires offset <= signatures.count
-        terminates by signatures.count - offset
-    {
+        terminates by signatures.count - offset {
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         let slot: u64 = at -| 1;
         transition {
@@ -636,8 +628,7 @@ machine emit(
         offset: u32
     )
         requires offset <= declaration.members.count
-        terminates by declaration.members.count - offset
-    {
+        terminates by declaration.members.count - offset {
         let at: u64 = (declaration.members.start.arena_index as u64) + (offset as u64);
         transition {
             offset == declaration.members.count || !|lpir|::is_ok(program) -> {},
@@ -742,8 +733,7 @@ public machine lower_policy(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     body: @mutable PolicyProgram
 ) -> bool
-    requires 3 <= facts.length
-{
+    requires 3 <= facts.length {
     clear_policy(body);
     let layouts: ModuleResult = lower_records(vocabulary, records, record_types, @facts[2], resolved, typed, @mutable body.facts, @mutable body.program);
     let first: ModuleResult = match layouts in ModuleResult::Complete {
@@ -1056,8 +1046,7 @@ machine run_pass(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
 ) -> ModuleResult
-    requires additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length
-{
+    requires additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length {
     let first: ModuleResult = visit(pass, source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
     transition first in ModuleResult::Complete {
         false -> first,
@@ -1078,8 +1067,7 @@ machine run_pass(
         index: u64
     ) -> ModuleResult
         requires index <= additional.length && additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length
-        terminates by additional.length - index
-    {
+        terminates by additional.length - index {
         transition index == additional.length {
             true -> ModuleResult::Complete,
             false -> {

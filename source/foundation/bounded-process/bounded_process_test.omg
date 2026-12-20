@@ -27,8 +27,7 @@ public trait BoundedProcessHostTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         _ -> {
@@ -42,8 +41,7 @@ machine fill_a(
     byte_index: u64
 )
     requires byte_index <= destination.length
-    terminates by destination.length - byte_index
-{
+    terminates by destination.length - byte_index {
     match byte_index == destination.length {
         true -> {},
         false -> {
@@ -55,8 +53,7 @@ machine fill_a(
 
 public machine test_capture_budget_and_limits()
     satisfies BoundedProcessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(100u64);
     // Zero-byte charge succeeds without modifying `observed`.
     let zero_start: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 0u64);
@@ -107,8 +104,7 @@ public machine test_capture_budget_and_limits()
 
 public machine test_prepared_limits_and_command_ceilings()
     satisfies BoundedProcessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid_limits: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
         cpu_seconds: 10u64,
         address_space_bytes: 67108864u64,
@@ -155,8 +151,7 @@ public machine test_prepared_limits_and_command_ceilings()
 
 public machine test_exit_status_rusage_and_private_root()
     satisfies BoundedProcessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exit code 0 (raw = 0).
     let ok_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(0u32, false);
     require_true(ok_status.success && ok_status.has_code && ok_status.code == 0i32 && !ok_status.has_unix_signal && !ok_status.abnormal_termination);
@@ -319,8 +314,7 @@ public machine test_exit_status_rusage_and_private_root()
 
 public machine test_container_lifecycle_descriptors_and_windows_job_observer()
     satisfies BoundedProcessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unix killpg EPERM/ESRCH termination and finish lifecycle gates.
     require_true(|cwj|::classify_unix_kill_group_result(true, 0i32, false) == |cwj|::TERMINATE_CLOSED);
     require_true(|cwj|::classify_unix_kill_group_result(false, |cwj|::UNIX_ERRNO_ESRCH, false) == |cwj|::TERMINATE_CLOSED);
@@ -415,8 +409,7 @@ public machine test_container_lifecycle_descriptors_and_windows_job_observer()
 
 public machine test_linux_spawn_trampoline_wire_and_relocation()
     satisfies BoundedProcessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Launch flags and descriptor relocation fast path (`fd >= 4` skips dup2/close).
     let flags: u32 = |lsw|::build_launch_flags(true, false, true);
     require_true(flags == (|lsw|::FLAG_CREATE_PRIVATE_FILES | |lsw|::FLAG_HAS_PRIVATE_ROOT));
@@ -478,8 +471,7 @@ public machine test_linux_spawn_trampoline_wire_and_relocation()
 
 public machine test_linux_trampoline_child_decode_relocation_and_hardening()
     satisfies BoundedProcessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Round-trip parent encode -> child decode of "OMBP" header + rlimits.
     let flags: u32 = |lsw|::build_launch_flags(true, true, true);
     let rlimits: [|lsw|::LinuxRlimitEntry; 2] = [
@@ -557,36 +549,31 @@ public machine test_linux_trampoline_child_decode_relocation_and_hardening()
 public DeterministicTestTimeHost satisfies |sys_time|::TimeHost {
     machine monotonic_ticks(
     ) -> u64
-        reaches |sys_time|::TimeHost
-    {
+        reaches |sys_time|::TimeHost {
         5000000000u64
     }
 
     machine monotonic_ticks_per_second(
     ) -> u64
-        reaches |sys_time|::TimeHost
-    {
+        reaches |sys_time|::TimeHost {
         1000000000u64
     }
 
     machine wall_clock_raw(
     ) -> u64
-        reaches |sys_time|::TimeHost
-    {
+        reaches |sys_time|::TimeHost {
         1750000000000000000u64
     }
 
     machine wall_clock_units_per_second(
     ) -> u64
-        reaches |sys_time|::TimeHost
-    {
+        reaches |sys_time|::TimeHost {
         1000000000u64
     }
 
     machine wall_clock_epoch_offset_seconds(
     ) -> u64
-        reaches |sys_time|::TimeHost
-    {
+        reaches |sys_time|::TimeHost {
         0u64
     }
 
@@ -595,8 +582,7 @@ public DeterministicTestTimeHost satisfies |sys_time|::TimeHost {
     )
         reaches |sys_time|::TimeHost
         blocks?
-        terminates?
-    {
+        terminates? {
         let _unused_ms: u32 = milliseconds;
     }
 }
@@ -619,8 +605,7 @@ public machine test_host_time_and_grant_table_admission()
     blocks?
     terminates?
     reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Live `{system}/time/time_host.omg` monotonic clock, sleep, and wall-clock query.
     let start_clock: |hspawn|::HostClockSnapshot = |hspawn|::host_clock_now();
     require_true(start_clock.ticks_per_second > 0u64);
@@ -664,8 +649,7 @@ public machine test_host_launch_admission_and_outcome_classification()
     blocks?
     terminates?
     reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |sys_launch|::LaunchTable;
     let limits: |bp|::BoundedProcessLimits = valid_host_limits();
     require_true(|hspawn|::register_bounded_grant(@mutable table, "/tools/probe", "/usr/bin/probe", limits, 3000u64) == |hspawn|::HOST_SPAWN_OK);
@@ -760,8 +744,7 @@ public machine test_host_launch_admission_and_outcome_classification()
 
 public machine test_wired_capture_and_syscalls_policy_twins()
     satisfies BoundedProcessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable allowed_syscalls: [u32; 16];
     allowed_syscalls[0] = 1u32;
     allowed_syscalls[1] = 60u32;
@@ -857,8 +840,7 @@ public machine test_wired_capture_and_syscalls_policy_twins()
 
 public machine test_bounded_process_entrypoints()
     satisfies BoundedProcessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // bounded_process
     let valid_limits: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
         cpu_seconds: 10u64,

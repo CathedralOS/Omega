@@ -43,8 +43,7 @@ machine match_non_callback_formals_loop(
     oi: u64
 ) -> bool
     requires fi <= formals.length && oi <= operands.length
-    terminates by formals.length - fi
-{
+    terminates by formals.length - fi {
     transition fi < formals.length {
         true -> {
             let f: FormalParamRow = formals[fi];
@@ -153,8 +152,7 @@ machine fields_valid_loop(
     idx: u64
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition idx < fields.length {
         true -> {
             let f: ByteInterval = fields[idx];
@@ -174,8 +172,7 @@ machine overlaps_any_field_loop(
     idx: u64
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition idx < fields.length {
         true -> {
             let f: ByteInterval = fields[idx];
@@ -195,8 +192,7 @@ machine check_prior_slots_loop(
     scan: u64
 ) -> u32
     requires limit <= slots.length && scan <= limit
-    terminates by limit - scan
-{
+    terminates by limit - scan {
     transition scan < limit {
         true -> {
             let prior: PrivateSlotDesc = slots[scan];
@@ -221,8 +217,7 @@ machine validate_slots_loop(
     idx: u64
 ) -> u32
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         true -> {
             let cur: PrivateSlotDesc = slots[idx];
@@ -281,8 +276,7 @@ machine copy_and_validate_fields(
     sorted: bool
 ) -> CopyValidateOutcome
     requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> CopyValidateOutcome { valid: true, sorted: sorted },
         true -> {
@@ -312,8 +306,7 @@ machine copy_and_validate_slots(
     sorted: bool
 ) -> CopyValidateOutcome
     requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> CopyValidateOutcome { valid: true, sorted: sorted },
         true -> {
@@ -342,8 +335,7 @@ machine sift_down_fields(
     heap_size: u64
 )
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -382,8 +374,7 @@ machine sort_fields_heap(
     items: @mutable [ByteInterval],
     len: u64
 )
-    requires len <= items.length
-{
+    requires len <= items.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -398,8 +389,7 @@ machine sort_fields_heap(
         heap_size: u64
     )
         requires heap_size <= items.length && next_plus_one <= heap_size
-        terminates by next_plus_one
-    {
+        terminates by next_plus_one {
         transition next_plus_one == 0u64 {
             true -> {},
             false -> {
@@ -415,8 +405,7 @@ machine sort_fields_heap(
         end_index: u64
     )
         requires end_index <= items.length
-        terminates by end_index
-    {
+        terminates by end_index {
         transition end_index <= 1u64 {
             true -> {},
             false -> {
@@ -437,8 +426,7 @@ machine sift_down_slots(
     heap_size: u64
 )
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -477,8 +465,7 @@ machine sort_slots_heap(
     items: @mutable [PrivateSlotDesc],
     len: u64
 )
-    requires len <= items.length
-{
+    requires len <= items.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -493,8 +480,7 @@ machine sort_slots_heap(
         heap_size: u64
     )
         requires heap_size <= items.length && next_plus_one <= heap_size
-        terminates by next_plus_one
-    {
+        terminates by next_plus_one {
         transition next_plus_one == 0u64 {
             true -> {},
             false -> {
@@ -510,8 +496,7 @@ machine sort_slots_heap(
         end_index: u64
     )
         requires end_index <= items.length
-        terminates by end_index
-    {
+        terminates by end_index {
         transition end_index <= 1u64 {
             true -> {},
             false -> {
@@ -531,8 +516,7 @@ machine clear_u64_table(
     idx: u64
 )
     requires idx <= table.length
-    terminates by table.length - idx
-{
+    terminates by table.length - idx {
     transition idx < table.length {
         false -> {},
         true -> {
@@ -617,8 +601,7 @@ public machine validate_callback_private_slots_indexed(
     ) -> AdvanceFieldOutcome
         requires f_len <= fields.length && fi <= f_len
         ensures result.next_fi <= f_len
-        terminates by f_len - fi
-    {
+        terminates by f_len - fi {
         transition fi < f_len && fields[fi].start < slot_end {
             false -> AdvanceFieldOutcome { next_fi: fi, max_end: max_end },
             true -> {
@@ -643,8 +626,7 @@ public machine validate_callback_private_slots_indexed(
     ) -> u32
         requires f_len <= fields.length && fi <= f_len
         requires s_len <= slots.length && si <= s_len
-        terminates by s_len - si
-    {
+        terminates by s_len - si {
         transition si < s_len {
             false -> LAYOUT_OK,
             true -> {
@@ -664,8 +646,7 @@ public machine validate_callback_private_slots_indexed(
         si: u64
     ) -> u32
         requires s_len <= slots.length && si >= 1u64 && si <= s_len
-        terminates by s_len - si
-    {
+        terminates by s_len - si {
         transition si < s_len {
             false -> LAYOUT_OK,
             true ->
@@ -686,8 +667,7 @@ public machine validate_callback_private_slots_indexed(
     ) -> u32
         requires s_len <= slots.length && si < s_len && si < 18446744073709551615u64
         requires table.length > 0u64 && probe_slot < table.length && probes_left <= table.length
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> LAYOUT_CAPACITY_EXCEEDED,
             false -> {
@@ -725,8 +705,7 @@ public machine validate_callback_private_slots_indexed(
     ) -> u32
         requires s_len <= slots.length && si < s_len && si < 18446744073709551615u64
         requires table.length > 0u64 && probe_slot < table.length && probes_left <= table.length
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> LAYOUT_CAPACITY_EXCEEDED,
             false -> {
@@ -767,8 +746,7 @@ public machine validate_callback_private_slots_indexed(
     ) -> u32
         requires s_len <= slots.length && si <= s_len && s_len < 18446744073709551615u64
         requires sid_table.length > 0u64 && rid_table.length > 0u64
-        terminates by s_len - si
-    {
+        terminates by s_len - si {
         transition si < s_len {
             false -> LAYOUT_OK,
             true -> {
@@ -815,8 +793,7 @@ machine policy_cache_strictly_sorted(
     rows: @[PolicyCacheRow],
     len: u64
 ) -> bool
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len <= 1u64 {
         true -> true,
         _ -> step(rows, len, 1u64)
@@ -828,8 +805,7 @@ machine policy_cache_strictly_sorted(
         idx: u64
     ) -> bool
         requires len <= rows.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -853,8 +829,7 @@ machine binary_lower_bound(
 ) -> u64
     requires low_index <= high_index && high_index <= rows.length
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         false -> low_index,
         true -> {
@@ -882,8 +857,7 @@ public machine policy_cache_is_strictly_sorted(
     rows: @[PolicyCacheRow],
     len: u64
 ) -> bool
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     policy_cache_strictly_sorted(rows, len)
 }
 
@@ -894,8 +868,7 @@ public machine cache_lookup_sorted(
     key_hi: u64,
     key_lo: u64
 ) -> u32
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     let pos: u64 = binary_lower_bound(rows, 0u64, len, key_hi, key_lo);
     match pos < len {
         true -> {
@@ -915,8 +888,7 @@ public machine cache_lookup(
     key_hi: u64,
     key_lo: u64
 ) -> u32
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match policy_cache_strictly_sorted(rows, len) {
         false -> CACHE_MISS,
         true -> cache_lookup_sorted(rows, len, key_hi, key_lo)
@@ -929,8 +901,7 @@ machine shift_right_loop(
     cursor: u64
 )
     requires pos <= cursor && cursor < rows.length
-    terminates by cursor - pos
-{
+    terminates by cursor - pos {
     transition cursor > pos {
         true -> {
             rows[cursor] = rows[cursor - 1u64];
@@ -950,8 +921,7 @@ public machine cache_upsert_sorted(
     value_index: u32
 ) -> u64
     requires len <= rows.length
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     let append_fast: bool = match len > 0u64 {
         true -> {
             let last: PolicyCacheRow = rows[len - 1u64];
@@ -1010,8 +980,7 @@ public machine cache_upsert(
     value_index: u32
 ) -> u64
     requires len <= rows.length
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     match policy_cache_strictly_sorted(@rows[..], len) {
         false -> len,
         true -> cache_upsert_sorted(rows, len, key_hi, key_lo, value_index)
@@ -1024,8 +993,7 @@ machine sift_down_cache_rows(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1067,8 +1035,7 @@ public machine cache_sort_and_dedup(
     len: u64
 ) -> u64
     requires len <= rows.length
-    ensures result <= len
-{
+    ensures result <= len {
     match len <= 1u64 {
         true -> len,
         false ->
@@ -1088,8 +1055,7 @@ public machine cache_sort_and_dedup(
         heap_size: u64
     )
         requires heap_size <= rows.length && next_plus_one <= heap_size
-        terminates by next_plus_one
-    {
+        terminates by next_plus_one {
         transition next_plus_one == 0u64 {
             true -> {},
             false -> {
@@ -1105,8 +1071,7 @@ public machine cache_sort_and_dedup(
         end_index: u64
     )
         requires end_index <= rows.length
-        terminates by end_index
-    {
+        terminates by end_index {
         transition end_index <= 1u64 {
             true -> {},
             false -> {
@@ -1128,8 +1093,7 @@ public machine cache_sort_and_dedup(
     ) -> u64
         requires count <= rows.length && read_idx <= count && write_idx <= read_idx
         ensures result <= count
-        terminates by count - read_idx
-    {
+        terminates by count - read_idx {
         transition read_idx < count {
             false -> write_idx,
             true -> {
@@ -1209,8 +1173,7 @@ machine find_dispatch_formal(
     idx: u64
 ) -> PolicyValidationOutcome
     requires idx <= native_params.length
-    terminates by native_params.length - idx
-{
+    terminates by native_params.length - idx {
     transition idx < native_params.length {
         false -> PolicyValidationOutcome {
                 status: POLICY_RESULT_REFUSE_INVALID_DISPATCH,
@@ -1250,8 +1213,7 @@ machine validate_projected_params_loop(
     pi: u64
 ) -> u32
     requires ni <= native_params.length && pi <= planned_params.length
-    terminates by native_params.length - ni
-{
+    terminates by native_params.length - ni {
     transition ni < native_params.length {
         false ->
             match pi == planned_params.length {

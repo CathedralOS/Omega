@@ -11,8 +11,7 @@ public machine compare_bytes(
 ) -> Ordering
     reaches none
     requires left.length == right.length, index <= left.length
-    terminates by left.length - index
-{
+    terminates by left.length - index {
     transition index < left.length {
         false -> Ordering::Equal,
         true ->
@@ -32,8 +31,7 @@ public machine matches_source(
     start: u64,
     source: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match start <= sources.length {
         false -> false,
         true -> {

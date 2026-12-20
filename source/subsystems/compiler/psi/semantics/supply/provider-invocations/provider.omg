@@ -86,8 +86,7 @@ machine insert_writable_slot(
     requires slots.length <= 9223372036854775808u64
     requires slot < slots.length
     requires position < order.length
-    terminates by position
-{
+    terminates by position {
     transition position == 0u64 {
         true -> {
             order[position] = slot << 1u64;
@@ -123,8 +122,7 @@ machine index_writable_slots(
     requires slots.length <= 9223372036854775808u64
     requires slots.length <= order.length
     requires slot <= slots.length
-    terminates by slots.length - slot
-{
+    terminates by slots.length - slot {
     transition slot < slots.length {
         false -> true,
         true -> {
@@ -147,8 +145,7 @@ machine cover_writable_slot(
 ) -> bool
     requires lower <= upper
     requires upper <= order.length
-    terminates by upper - lower
-{
+    terminates by upper - lower {
     transition position >= lower && position < upper {
         false -> false,
         true -> {
@@ -197,8 +194,7 @@ machine cover_parameter_outputs(
 ) -> bool
     requires slots.length <= order.length
     requires position <= outputs.length
-    terminates by outputs.length - position
-{
+    terminates by outputs.length - position {
     transition position < outputs.length {
         false -> {
             matched == slots.length
@@ -252,8 +248,7 @@ machine scan_provider_args_loop(
     invalidates: bool
 ) -> ArgScanResult
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     transition idx < args.length {
         true -> {
             let row: ProviderArgCheck = args[idx];
@@ -287,8 +282,7 @@ machine scan_reference_outputs(
 ) -> EffectScanResult
     requires index <= outputs.length
     requires effects <= index
-    terminates by outputs.length - index
-{
+    terminates by outputs.length - index {
     transition {
         index >= outputs.length -> EffectScanResult { ok: true, count: effects },
         _ -> {
@@ -373,8 +367,7 @@ machine scan_case_fields_loop(
     acc: CaseFieldPair
 ) -> CaseFieldPair
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition idx < fields.length {
         true -> {
             let row: SumFieldRow = fields[idx];
@@ -457,8 +450,7 @@ machine classify_prepare_cases_loop(
     retained_field: u32
 ) -> PrepareSumShape
     requires idx <= case_ids.length
-    terminates by case_ids.length - idx
-{
+    terminates by case_ids.length - idx {
     transition idx < case_ids.length {
         true -> {
             let cid: u32 = case_ids[idx];
@@ -580,8 +572,7 @@ machine count_structural_param_order_loop(
 ) -> ParamOrderScanResult
     requires idx <= param_order.length
     requires acc <= idx
-    terminates by param_order.length - idx
-{
+    terminates by param_order.length - idx {
     transition idx < param_order.length {
         true -> {
             let tag: u8 = param_order[idx];
@@ -600,8 +591,7 @@ machine check_prepare_args_loop(
     idx: u64
 ) -> bool
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     transition idx < args.length {
         true -> {
             let row: PrepareArgRow = args[idx];

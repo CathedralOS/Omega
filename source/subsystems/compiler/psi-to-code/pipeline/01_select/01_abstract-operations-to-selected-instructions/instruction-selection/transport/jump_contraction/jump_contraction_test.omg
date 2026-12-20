@@ -11,16 +11,14 @@ public trait JumpContractionTests {
 public data JumpContractionTestFn = machine() crashes? Trap;
 
 public machine run_jump_contraction_test<const Test: JumpContractionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -30,16 +28,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_reachability_and_fallthrough_ordering()
     satisfies JumpContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Reachability pruning: 0 -> {1, 2}, 1 -> {2}, 3 -> {4} (unreachable).
     mutable spans: [|reachability|::BlockSuccessorSpan; 5];
     spans[0u64] = |reachability|::BlockSuccessorSpan { successor_start: 0u32, successor_count: 2u32 };
@@ -137,8 +133,7 @@ public machine test_reachability_and_fallthrough_ordering()
 
 public machine test_peephole_compare_madd_and_rotate_fusions()
     satisfies JumpContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Compare-zero branch fusion classification.
     let cbnz: |jc|::CompareZeroFusionKind = |jc|::classify_compare_zero_branch_fusion(
         |jc|::CompareZeroKind::CompareI64Zero,
@@ -296,8 +291,7 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
 
 public machine test_forward_fixed_views_and_settlement_prefix_map()
     satisfies JumpContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Entry block sequence:
     //   v0: entry_fixed_view=1 (mask 0x1, used only in block 0, 1 use at inst 0)
     //   v1: saved copy of v0 (def at inst 0, used at inst 2 -> will drop to 0 uses!)
@@ -537,8 +531,7 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
 
 public machine test_boolean_join_threading_and_materialized_branch_fusion()
     satisfies JumpContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Boolean join block matching: BlockParam v0 -> CopyI64 v1 -> CompareI64Zero v1.
     let join_uses: [u32; 3] = [1u32, 1u32, 0u32];
     let join_insts: [|bbf|::BooleanChainInst; 2] = [
@@ -701,8 +694,7 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
 
 public machine test_incremental_contraction_update_and_tail_return_gate()
     satisfies JumpContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. BypassEmptyBranchFallthrough transfers fallthrough claim from E (block 1) to B (block 2).
     mutable removed: [bool; 3] = [false, false, false];
     mutable pred_counts: [u32; 3] = [0u32, 1u32, 2u32];
@@ -756,8 +748,7 @@ public machine test_incremental_contraction_update_and_tail_return_gate()
 
 public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
     satisfies JumpContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Out-of-bounds fallthrough_next target in walk_chain must fail closed (true = blocked).
     let ft_oob: [u32; 3] = [|jc|::NONE_BLOCK, 2u32, 99u32];
     let ft_claimed: [bool; 3] = [false, false, true];
@@ -877,8 +868,7 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
 
 public machine test_wired_jump_contraction_entrypoints()
     satisfies JumpContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|jc|::jc_invert_branch_for_fallthrough(|bbf|::BRANCH_ZERO, false) == |bbf|::BRANCH_ZERO);
     require_true(|jc|::jc_invert_branch_for_fallthrough(|bbf|::BRANCH_ZERO, true) == |bbf|::BRANCH_NON_ZERO);
     require_true(|jc|::jc_views_overlap_mask(3u64, 2u64) && !|jc|::jc_views_overlap_mask(1u64, 2u64));
@@ -892,8 +882,7 @@ machine fill_36_entry_fixed_sources(
     i: u64
 )
     requires vregs.length == 38u64 && i <= 36u64
-    terminates by 36u64 - i
-{
+    terminates by 36u64 - i {
     match i == 36u64 {
         true -> {},
         false -> {
@@ -926,8 +915,7 @@ machine fill_36_entry_fixed_sources(
 
 public machine test_forward_fixed_views_with_scratch_above_32_sources()
     satisfies JumpContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 36 distinct entry fixed-view sources (vregs 0..36, disjoint single-bit masks),
     // exceeding the legacy 32-source stack cap; copy chain forwards vreg 35 -> 36 -> 37.
     mutable vregs: [|ffv|::ForwardVregInfo; 38];

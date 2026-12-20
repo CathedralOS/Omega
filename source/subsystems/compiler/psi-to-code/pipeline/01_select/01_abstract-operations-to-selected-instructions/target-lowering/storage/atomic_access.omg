@@ -257,8 +257,7 @@ machine runtime_index_strides_aligned_loop(
     storage_bytes: u32
 ) -> bool
     requires stride_index <= strides.length && storage_bytes > 0u32
-    terminates by strides.length - stride_index
-{
+    terminates by strides.length - stride_index {
     match stride_index >= strides.length {
         true -> true,
         false ->

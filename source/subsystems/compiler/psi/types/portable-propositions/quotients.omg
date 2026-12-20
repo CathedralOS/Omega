@@ -32,6 +32,7 @@ public data TerminalQuotientOperation [copy] {
 
 public data TerminalQuotientAdaptation [copy] {
     machine: u64;
+
     copy_operation: u64;
     source_place: u64;
     result_place: u64;
@@ -51,8 +52,7 @@ machine find_rep_by_quotient_step(
 ) -> u64
     requires representation_index <= representation_count
     requires representation_count <= representations.length
-    terminates by representation_count - representation_index
-{
+    terminates by representation_count - representation_index {
     transition representation_index == representation_count {
         true -> representation_count,
         false -> {
@@ -69,8 +69,7 @@ public machine find_quotient_representation(
     representation_count: u64,
     quotient_id: u64
 ) -> u64
-    requires representation_count <= representations.length
-{
+    requires representation_count <= representations.length {
     find_rep_by_quotient_step(representations, 0u64, representation_count, quotient_id)
 }
 
@@ -79,8 +78,7 @@ public machine adaptation_matches_representation(
     reps: @[TerminalQuotientRepresentation],
     reps_len: u64
 ) -> bool
-    requires reps_len <= reps.length
-{
+    requires reps_len <= reps.length {
     let rep_idx: u64 = adaptation.representation as u64;
     transition rep_idx < reps_len {
         false -> false,

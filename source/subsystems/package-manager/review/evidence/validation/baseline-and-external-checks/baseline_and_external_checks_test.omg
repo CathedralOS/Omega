@@ -10,8 +10,7 @@ public trait BaselineAndExternalChecksTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> pass(),
         _ -> fail()
@@ -21,16 +20,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_baseline_headers_and_external_supply_two_pointer_coverage()
     satisfies BaselineAndExternalChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid_header: |checks|::BaselineHeaderSummary = |checks|::BaselineHeaderSummary {
         schema_version: |checks|::PACKAGE_POLICY_BASELINE_VERSION,
         package_identity: 11u64,
@@ -118,8 +115,7 @@ public machine test_baseline_headers_and_external_supply_two_pointer_coverage()
 
 public machine test_dangerous_capabilities_slack_and_carried_types()
     satisfies BaselineAndExternalChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let audits: [u64; 2] = [400u64, 500u64];
     let exposed: [u64; 3] = [300u64, 400u64, 500u64];
     let capabilities: [|checks|::DangerousCapabilityRow; 3] = [
@@ -180,8 +176,7 @@ public machine test_dangerous_capabilities_slack_and_carried_types()
 
 public machine test_symbolic_demand_owner_operator_checks()
     satisfies BaselineAndExternalChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let operators: [|checks|::OwnerOperatorRow; 2] = [
         |checks|::OwnerOperatorRow {
             coordinate_identity: 100u64,

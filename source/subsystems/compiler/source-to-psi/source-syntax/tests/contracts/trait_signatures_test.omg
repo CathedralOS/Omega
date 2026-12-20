@@ -10,8 +10,7 @@ public trait TraitTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine check(
 
 public machine test_trait_parents_follow_nested_type_arguments()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public boundary trait Socket<T>: |io|::Stream<Vec<T>> + |io|::Open<T> { machine close() reaches none; } use io.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -51,8 +49,7 @@ public machine test_trait_parents_follow_nested_type_arguments()
 
 public machine test_trait_parents_survive_nested_lists_and_stack_reuse()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "trait Transport: Readable + Writable<Pair<Header, Payload>, Footer> + Flushable {} trait Reader: Readable<Packet> {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -83,8 +80,7 @@ public machine test_trait_parents_survive_nested_lists_and_stack_reuse()
 
 public machine test_trait_parent_ranges_are_local_to_each_trait()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("trait A: X + Y {} trait Empty {} trait B: Y + X {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.argument_count == 4);
@@ -104,8 +100,7 @@ public machine test_trait_parent_ranges_are_local_to_each_trait()
 
 public machine test_trait_signatures_share_the_file_tables()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine before(); public trait Reader { machine read(x: u8) -> u8; machine + add(x: u8) -> u8 { x + 1 } } trait Tests { machine run() crashes? Trap; } machine after();";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -137,8 +132,7 @@ public machine test_trait_signatures_share_the_file_tables()
 
 public machine test_effect_rows_preserve_interleaved_signature_order()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "trait Router { machine forward() reaches Read<Header> invokes Decode<Payload> reaches Write<Footer> invokes Check<Packet> invokes Flush<Output>; machine reset() reaches none; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -156,8 +150,7 @@ public machine test_effect_rows_preserve_interleaved_signature_order()
 
 public machine test_trait_boundary_reach_and_rollback()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("public boundary trait Host { machine send(v: u8) reaches none; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.signatures.used == 1 && file.roots.signatures.items[0].boundary && file.roots.signatures.items[0].clauses.count == 1);
@@ -175,8 +168,7 @@ public machine test_trait_boundary_reach_and_rollback()
 
 public machine test_trait_contracts_and_qualified_types()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("use x.omg; trait T { machine f(a: |x|::T,) -> |x|::U requires ok ensures true; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.signatures.used == 1 && file.roots.signatures.items[0].clauses.count == 2);
@@ -187,8 +179,7 @@ public machine test_trait_contracts_and_qualified_types()
 
 public machine test_named_implementation_retains_order_and_qualified_paths()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public Provider<T> satisfies |lib|::Trait<T> { |lib|::Trait::first = |impl|::Existing::go; public machine second(x:T) -> T { x } boundary machine third(); } use lib.omg; use impl.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -233,8 +224,7 @@ public machine test_named_implementation_retains_order_and_qualified_paths()
 
 public machine test_closed_maps_keep_separate_member_ranges_and_rewind()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "A satisfies T { machine a() { machine child() {} } } B satisfies U {} C satisfies V { V::c = selected; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -266,8 +256,7 @@ public machine test_closed_maps_keep_separate_member_ranges_and_rewind()
 
 public machine test_generic_declaration_heads_precede_implementation_aliases()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     // A valid domain family may be incomplete until its owner is wired.
     // It must never be refused as a malformed implementation.
@@ -277,8 +266,7 @@ public machine test_generic_declaration_heads_precede_implementation_aliases()
 
 public machine test_callback_destinations_have_native_positions_only()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "boundary trait IO { machine install<const Entry: Worker::run>(v: u64, native callback run from Entry, r: u8, native callback wake from Entry,) reaches none; machine again(native callback run from E) reaches none; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -300,8 +288,7 @@ public machine test_callback_destinations_have_native_positions_only()
 
 public machine test_refinements_restrict_existing_signatures()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "trait Base<T> { machine run(x: T); } trait Local<T> = Base<T> { machine * reaches none suspends false blocks false; machine Base::run ensures ok: result in Reply::Ok; machine idle; } trait Next { machine end(); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -331,8 +318,7 @@ public machine test_refinements_restrict_existing_signatures()
 
 public machine test_invalid_refinements_rewind_the_file()
     satisfies TraitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("trait A = B { machine read ensures true; machine * ensures false; }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.signatures.used == 0 && file.roots.used == 0);

@@ -18,8 +18,7 @@ public trait TransitionTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -30,8 +29,7 @@ machine check(
 
 public machine test_transition_subjects_and_successors()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine choose() { transition count { 0 -> next(count), 1 if ready -> next(count) + 1, _ -> {} } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -59,8 +57,7 @@ public machine test_transition_subjects_and_successors()
 
 public machine test_anonymous_transition_conditions_and_value_calls()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine choose() { transition { (used + needed) > capacity -> Queue::choose(item), _ -> next::<u32>(item), } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -75,8 +72,7 @@ public machine test_anonymous_transition_conditions_and_value_calls()
 
 public machine test_tuple_transition_captures_once_and_orders_rows()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine choose() { transition (pair(left, right), flag) { (1, _) -> yes(), (2, true) if ready -> 3, _ -> 0 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -91,8 +87,7 @@ public machine test_tuple_transition_captures_once_and_orders_rows()
 
 public machine test_transition_refusals_rewind_subjects_and_prior_arms()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine choose() { transition {} }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine choose() { transition status }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -105,8 +100,7 @@ public machine test_transition_refusals_rewind_subjects_and_prior_arms()
 
 public machine test_blocks_keep_nested_dispatch_targets_and_outer_arm_order()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text(
         "machine choose() { transition status { 0 -> begin(), 1 -> { transition ready { true -> advance(), _ -> {} } 5 }, _ -> finish() } }",
@@ -152,8 +146,7 @@ public machine test_blocks_keep_nested_dispatch_targets_and_outer_arm_order()
 
 public machine test_dispatch_and_match_resume_each_other()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine choose() { transition status { 0 -> { let limit: u32 = 2; next(limit) }, _ -> {} } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.targets[1] in |flow|::TransitionTargetNode::Value);
@@ -172,8 +165,7 @@ public machine test_dispatch_and_match_resume_each_other()
 
 public machine test_invalid_block_target_rewinds_nested_pages()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine choose() { transition { _ -> { let count: u32 = 1; count } _ -> {} } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine choose() { transition { _ -> { transition {} } } }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -190,8 +182,7 @@ public machine test_invalid_block_target_rewinds_nested_pages()
 
 public machine test_bare_transition_binding_scopes_guard_and_target()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine choose() { transition status { item if item -> item, _ -> item } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -218,8 +209,7 @@ public machine test_bare_transition_binding_scopes_guard_and_target()
 
 public machine test_nested_transition_captures_follow_rewritten_tuple_subjects()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine choose() { transition packet { selected -> { transition (selected, flag) { (0, _) -> selected, (first, second) if second -> first, (fallback, _) -> fallback } selected } } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -242,8 +232,7 @@ public machine test_nested_transition_captures_follow_rewritten_tuple_subjects()
 
 public machine test_tuple_and_nested_transition_capture_identity()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine choose() { transition (packet, flag) { (payload, ready) if ready -> payload } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.dispatches.patterns[0].capture.arena_index == 1);
@@ -266,8 +255,7 @@ machine check_capture(
     node: |values|::ExpressionNode,
     expected_capture: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match node {
         |values|::ExpressionNode::SavedSubject { value } -> check(value.capture.arena_index == expected_capture),
         _ -> {
@@ -278,8 +266,7 @@ machine check_capture(
 
 public machine test_tuple_transition_bindings_end_before_the_wildcard_target()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine choose() { transition (packet, flag) { (Packet { count }, _) if count -> count, _ -> count } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -292,8 +279,7 @@ public machine test_tuple_transition_bindings_end_before_the_wildcard_target()
 
 public machine test_positional_transition_keeps_the_guard_on_the_single_pattern()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine choose() { transition packet { (_, payload, ..) if payload -> payload, () -> 0, (limit) -> 1, _ -> payload } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -321,8 +307,7 @@ public machine test_positional_transition_keeps_the_guard_on_the_single_pattern(
 
 public machine test_positional_transition_tuple_defers_bindings_until_the_guard()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine choose() { transition (packet, state) { ((_, payload), (ready,)) if ready -> payload, ((payload,), Status { code: payload }) -> payload, _ -> payload } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -346,8 +331,7 @@ public machine test_positional_transition_tuple_defers_bindings_until_the_guard(
 machine value_target(
     target: |flow|::TransitionTargetNode
 ) -> |spans|::PageHandle
-    crashes? Trap
-{
+    crashes? Trap {
     transition target {
         |flow|::TransitionTargetNode::Value { expression } -> expression,
         _ -> {
@@ -360,8 +344,7 @@ machine expression_node(
     table: @|values|::ExpressionTable,
     handle: |spans|::PageHandle
 ) -> |values|::ExpressionNode
-    crashes? Trap
-{
+    crashes? Trap {
     let index: u64 = handle.arena_index as u64;
     transition index > 0 && index <= table.count && index <= table.nodes.length {
         true -> table.nodes[index - 1],
@@ -377,8 +360,7 @@ machine positional_projection(
     capture: u32,
     position: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match expression_node(table, read) {
         |values|::ExpressionNode::Member { value } -> {
             check(value.member.owned_len == 0 && value.selector.tag == |semantics|::PATTERN_SELECTOR_POSITION && value.selector.position == position);
@@ -393,8 +375,7 @@ machine positional_projection(
 
 public machine test_positional_transition_refuses_invalid_components_and_duplicate_bindings()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     rejected(
         @mutable file,
@@ -422,8 +403,7 @@ public machine test_positional_transition_refuses_invalid_components_and_duplica
         source: @[u8],
         message: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> {
                 mutable bytes: [u8; 128];
@@ -439,8 +419,7 @@ public machine test_positional_transition_refuses_invalid_components_and_duplica
 
 public machine test_named_transition_fields_and_tuple_scope()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let single: @[u8] = "machine choose() { transition result { |outcomes|::Outcome::Success { field as accepted, ignored as _, .. } if accepted -> accepted, _ -> accepted } } use outcomes.omg;";
     check(|syntax|::parse_text(single, @mutable file) in |syntax|::ParseResult::Complete);
@@ -504,8 +483,7 @@ public machine test_named_transition_fields_and_tuple_scope()
         saved: u32,
         offset: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match node {
             |values|::ExpressionNode::Member { value } -> {
                 check(value.receiver.arena_index == saved && value.member.source_span.span.start == offset);
@@ -519,8 +497,7 @@ public machine test_named_transition_fields_and_tuple_scope()
 
 public machine test_transition_outcome_proof_selectors()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine inspect(result: Outcome) { transition result { Outcome::Success { payload; selected: local, shorthand, } -> payload, Outcome::Failure { ; selected } -> 0, Outcome::Empty { ; } -> 0 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -541,8 +518,7 @@ public machine test_transition_outcome_proof_selectors()
 
 public machine test_transition_proof_binding_shadows_outer_capture()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine inspect() { transition result { outer -> { transition outer { Success { ; selected: outer } if outer -> outer, _ -> outer } outer } } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -555,8 +531,7 @@ public machine test_transition_proof_binding_shadows_outer_capture()
 
 public machine test_transition_retains_the_last_proof_alias()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let distinct_alias: @[u8] = "machine inspect() { transition result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, owner, label, route, signature, payload; authenticated, authorized, validated, delivered, verified, accepted, selected: payload_proof } -> {} } }";
     check(|syntax|::parse_text(distinct_alias, @mutable file) in |syntax|::ParseResult::Complete);
@@ -571,8 +546,7 @@ public machine test_transition_retains_the_last_proof_alias()
 
 public machine test_transition_proof_selector_errors_roll_back()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     rejected(
         @mutable file,
@@ -619,8 +593,7 @@ public machine test_transition_proof_selector_errors_roll_back()
         source: @[u8],
         message: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> {
                 mutable bytes: [u8; 128];
@@ -637,8 +610,7 @@ public machine test_transition_proof_selector_errors_roll_back()
 
 public machine test_named_transition_duplicates_roll_back()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine choose() { transition (message, response) { (item, Reply { payload as item }) -> 0 } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.expressions.count == 0);
@@ -648,8 +620,7 @@ public machine test_named_transition_duplicates_roll_back()
 
 public machine test_transition_rows_fill_across_machine_bodies()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; 12288];
     let capacity: u64 = |flow|::TRANSITION_TARGET_CAPACITY;
@@ -681,8 +652,7 @@ public machine test_transition_rows_fill_across_machine_bodies()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> start,
             false -> {
@@ -695,8 +665,7 @@ public machine test_transition_rows_fill_across_machine_bodies()
 
 public machine test_match_block_keeps_pending_transition_subjects_separate()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     // The inner tuple must not overwrite first() while the outer tuple waits.
     let source: @[u8] = "machine choose() { transition (first(), match ready() { true -> { transition (nested(), flag) { _ -> {} } }, _ -> second() }, last()) { (left, ready_flag, right) if ready_flag -> {}, (start, middle, end) -> {} } }";
@@ -724,8 +693,7 @@ public machine test_match_block_keeps_pending_transition_subjects_separate()
 
 public machine test_match_blocks_in_transition_guards()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine choose() { transition flag { enabled if match enabled { _ -> { transition enabled { _ -> {} } enabled } } -> enabled, _ -> enabled } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -753,8 +721,7 @@ public machine test_match_blocks_in_transition_guards()
 
 public machine test_nested_dispatch_arms_share_the_remaining_slots()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine choose() {}", @mutable file) in |syntax|::ParseResult::Complete);
     let source: @[u8] = "transition status { 0 -> begin(), 1 -> { transition ready { true -> advance(), _ -> {} } 5 }, _ -> finish() } }";
@@ -781,8 +748,7 @@ public machine test_nested_dispatch_arms_share_the_remaining_slots()
 
 public machine test_applied_transition_heads_share_match_carriers()
     satisfies TransitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let single: @[u8] = "machine choose() { transition packet { Envelope::<u32>::Body::<bool>::Value { item } -> item, _ -> 0 } }";
     check(|syntax|::parse_text(single, @mutable file) in |syntax|::ParseResult::Complete);

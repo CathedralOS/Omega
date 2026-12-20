@@ -10,8 +10,7 @@ public trait Stage05BodyAndSignaturesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_domain_set_sorted_insert_remove_and_subsets()
     satisfies Stage05BodyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let km: |b|::DomainKey = |b|::DomainKey { index: 7u64, generation: 0u64, identity: 7u64 };
     let positive: |b|::DomainKey = |b|::DomainKey { index: 3u64, generation: 0u64, identity: 3u64 };
     let other_app: |b|::DomainKey = |b|::DomainKey { index: 7u64, generation: 0u64, identity: 71u64 };
@@ -64,8 +62,7 @@ public machine test_domain_set_sorted_insert_remove_and_subsets()
 
 public machine test_value_type_qualification_and_storage_length_ops()
     satisfies Stage05BodyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let q_none: |b|::Qualification = |b|::qualification_none();
     assert_true(|b|::qualification_is_none(q_none));
     let q_wrap: |b|::Qualification = |b|::qualification_of_policy(|b|::policy_wrapping());
@@ -91,8 +88,7 @@ public machine test_value_type_qualification_and_storage_length_ops()
 
 public machine test_signature_erased_borrowed_and_parameter_positions()
     satisfies Stage05BodyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable erased: [u64; 8];
     // Fast path: 0 erased formals.
     let r0: |s|::PositionResult = |s|::sig_runtime_parameter_position(4u64, @erased[..], 0u64, 2u64);
@@ -133,8 +129,7 @@ public machine test_signature_erased_borrowed_and_parameter_positions()
 
 public machine test_formal_positions_result_place_and_crash_relaxation()
     satisfies Stage05BodyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 4 params:
     // 0: scalar (not erased, not borrowed) -> col 0..1
     // 1: erased record (no borrow) -> col 1..1 (width 0, aggregate proof!)
@@ -181,8 +176,7 @@ public machine test_formal_positions_result_place_and_crash_relaxation()
 
 public machine test_body_and_signatures_entrypoints_wiring()
     satisfies Stage05BodyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_set: |b|::DomainSet = |entry|::domain_set_empty();
     let k: |b|::DomainKey = |b|::DomainKey { index: 1u64, generation: 0u64, identity: 7u64 };
     let upd: |b|::DomainSetUpdate = |entry|::domain_set_with(empty_set, k);
@@ -197,8 +191,7 @@ machine fill_even_erased_32(
     i: u64
 )
     requires erased.length == 32u64 && i <= 32u64
-    terminates by 32u64 - i
-{
+    terminates by 32u64 - i {
     transition i < 32u64 {
         false -> {},
         true -> {
@@ -214,8 +207,7 @@ machine fill_16_domains_desc(
     i: u64
 ) -> u64
     requires keys.length == 16u64 && i <= 16u64
-    terminates by 16u64 - i
-{
+    terminates by 16u64 - i {
     transition i < 16u64 {
         false -> len,
         true -> {
@@ -231,8 +223,7 @@ machine fill_16_domains_desc(
 
 public machine test_unbounded_signatures_bsearch_and_domain_set_slices()
     satisfies Stage05BodyAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 64 params with 32 even positions erased [0, 2, 4, ..., 62] (exceeds old 16-param cap!).
     // Runtime parameter k maps to source position 2*k + 1 in O(log E).
     mutable erased: [u64; 32];

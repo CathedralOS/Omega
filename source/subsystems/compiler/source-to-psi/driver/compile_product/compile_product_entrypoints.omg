@@ -72,8 +72,7 @@ public machine cp_collect_profile_provider_count(
     provider_target_id: u64,
     provider_selection_id: u64
 ) -> u64
-    requires profile > 0u64
-{
+    requires profile > 0u64 {
     let providers: [|lay_scope|::LayoutProvider; 1] = [|lay_scope|::LayoutProvider { target_id: provider_target_id, selection_id: provider_selection_id }];
     let empty_defaults: [|lay_scope|::LayoutProvider; 0] = [];
     mutable declarations: [u64; 4];

@@ -10,16 +10,14 @@ public trait AutoVectorizeTests {
 public data AutoVectorizeTestFn = machine() crashes? Trap;
 
 public machine run_auto_vectorize_test<const Test: AutoVectorizeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -29,16 +27,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_domains_ops_and_header_matching()
     satisfies AutoVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let d_u8: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_INT, 1u8);
     require_true(d_u8.valid && d_u8.vector_lanes == 16u64 && d_u8.index_shift == 0u8);
     let d_i16: |av|::ElementDomainInfo = |av|::element_domain_info(|av|::DOMAIN_INT, 2u8);
@@ -68,8 +64,7 @@ public machine test_domains_ops_and_header_matching()
 
 public machine test_stage03_disjointness_chain_and_policy_admission()
     satisfies AutoVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG: B0 (entry -> B1), B1 (header: lt -> B2, exit -> B4), B2 (body1 -> B3), B3 (body2 -> B1), B4 (exit).
     let cfg: [|av|::CfgBlockSummary; 5] = [
         |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: 1u64, succ1: 0u64 },
@@ -229,8 +224,7 @@ public machine test_stage03_disjointness_chain_and_policy_admission()
 
 public machine test_memory_place_resolution_and_base_index_matching()
     satisfies AutoVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let none_p: |dag|::OptionalPlace = |dag|::place_none();
     let none_def: |dag|::CopyOrLoad0Def = |dag|::CopyOrLoad0Def { is_some: false, inst_id: 0u32, src_vreg: 0u32 };
 
@@ -286,8 +280,7 @@ public machine test_memory_place_resolution_and_base_index_matching()
 
 public machine test_backedge_validation_and_transform_plan()
     satisfies AutoVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Backedge binding updates iv (v1 <- v9) while keeping loop-invariant param v5 == v5.
     let ok_bindings: [|dag|::BackedgeBinding; 2] = [
         |dag|::BackedgeBinding { parameter_vreg: 5u32, argument_vreg: 5u32 },
@@ -412,8 +405,7 @@ machine fill_small_open_map_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -432,8 +424,7 @@ machine verify_small_open_map_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -447,8 +438,7 @@ machine verify_small_open_map_loop(
 
 public machine test_small_open_map_rehash_and_overwrite()
     satisfies AutoVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: |av|::SmallOpenMap = |av|::small_open_map_empty();
     fill_small_open_map_loop(@mutable entries, 0u64, 30u64);
     require_true(entries.use_slots && entries.entry_count == 30u64);
@@ -463,8 +453,7 @@ public machine test_small_open_map_rehash_and_overwrite()
 
 public machine test_wired_auto_vectorize_entrypoints()
     satisfies AutoVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::auto_vectorize_classify_binary_op(|av|::SCALAR_OP_ADD, 1u8) == |av|::VEC_OP_ADD_U8X16);
     require_true(|ep|::auto_vectorize_classify_binary_op(|av|::SCALAR_OP_ADD, 7u8) == |av|::VEC_OP_NONE);
     let b0: |dag|::BasePointerSource = |ep|::auto_vectorize_base_none();
@@ -478,8 +467,7 @@ machine init_long_chain_cfg_loop(
     idx: u64
 )
     requires cfg.length == 17u64 && idx <= 14u64
-    terminates by 14u64 - idx
-{
+    terminates by 14u64 - idx {
     transition idx < 14u64 {
         false -> {},
         true -> {
@@ -500,8 +488,7 @@ machine verify_long_chain_loop(
 )
     requires chain.length >= 14u64 && idx <= 14u64
     crashes? Trap
-    terminates by 14u64 - idx
-{
+    terminates by 14u64 - idx {
     transition idx < 14u64 {
         false -> {},
         true -> {
@@ -516,8 +503,7 @@ machine poison_u64_slice_loop(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> {},
         true -> {
@@ -537,8 +523,7 @@ machine fill_small_open_map_slices_loop(
 )
     requires step <= limit && limit <= 100u64 && val_offset <= 10000u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -560,8 +545,7 @@ machine verify_small_open_map_slices_loop(
 )
     requires step <= limit && limit <= 100u64 && val_offset <= 10000u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -575,8 +559,7 @@ machine verify_small_open_map_slices_loop(
 
 public machine test_auto_vectorize_slices_beyond_legacy_caps()
     satisfies AutoVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 14-block linear loop body chain (> MAX_CHAIN_BLOCKS = 8).
     // B0 (entry -> B1), B1 (header: lt -> B2, exit -> B16), B2..B15 (14 body blocks -> B1), B16 (exit).
     mutable cfg: [|av|::CfgBlockSummary; 17];

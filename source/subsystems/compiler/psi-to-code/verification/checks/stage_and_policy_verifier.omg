@@ -104,8 +104,7 @@ public machine verify_stage_validator_handoff(
     out_rows: @mutable [|stage_validators|::StageValidationRow]
 ) -> PolicyCheckResult
     requires input.name_count <= name_spans.length
-    requires input.component_count <= components.length
-{
+    requires input.component_count <= components.length {
     let parsed: |stage_validators|::RequestParseOutcome = |stage_validators|::request_from_exact_names(
         name_pool,
         name_spans,

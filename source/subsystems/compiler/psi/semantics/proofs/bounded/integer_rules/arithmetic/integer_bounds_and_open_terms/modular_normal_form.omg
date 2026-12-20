@@ -108,8 +108,7 @@ machine merge_step(
         && rem_r <= rhs_bound
         && lhs_bound <= 4294967295u64
         && rhs_bound <= 4294967295u64
-    terminates by rem_l + rem_r
-{
+    terminates by rem_l + rem_r {
     let has_l: bool = rem_l > 0u64;
     let has_r: bool = rem_r > 0u64;
     match !has_l && !has_r {

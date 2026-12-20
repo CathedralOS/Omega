@@ -183,8 +183,7 @@ machine seen_live(
     number: u64,
     end: u64
 ) -> bool
-    terminates by end
-{
+    terminates by end {
     transition end > scope.first {
         false -> false,
         true -> {
@@ -207,8 +206,7 @@ machine seen_retired(
     number: u64,
     end: u64
 ) -> bool
-    terminates by end
-{
+    terminates by end {
     transition end > first && end <= page.values.length {
         false -> false,
         true -> {

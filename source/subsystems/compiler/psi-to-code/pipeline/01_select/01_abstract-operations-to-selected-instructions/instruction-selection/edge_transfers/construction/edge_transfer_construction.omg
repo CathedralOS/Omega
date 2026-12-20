@@ -49,8 +49,7 @@ public machine can_fall_through_directly(
     fallthrough_claimed: @[bool],
     fallthrough_next: @[u32]
 ) -> bool
-    requires fallthrough_claimed.length == fallthrough_next.length
-{
+    requires fallthrough_claimed.length == fallthrough_next.length {
     match target_block_index == entry_block_index {
         true -> false,
         false -> {
@@ -74,8 +73,7 @@ public machine can_fall_through_directly(
         current_block: u32,
         remaining_steps: u64
     ) -> bool
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             false -> false,
             true -> {
@@ -139,8 +137,7 @@ public machine dominates_in_idom_tree(
         current_block: u32,
         remaining_steps: u64
     ) -> bool
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match current_block == dominator_block {
             true -> true,
             false -> {
@@ -179,8 +176,7 @@ public machine decide_branch_inversion(
     heat_table: @[u32],
     idom: @[u32]
 ) -> BranchInversionDecision
-    requires fallthrough_claimed.length == fallthrough_next.length
-{
+    requires fallthrough_claimed.length == fallthrough_next.length {
     let fallthrough_ok: bool = fallthrough_no_work && can_fall_through_directly(
         source_block_index,
         fallthrough_block_index,
@@ -271,8 +267,7 @@ public machine compute_block_heat(
     requires loop_worklist.length ==
     blocks.length
     requires heat_out.length ==
-    blocks.length
-{
+    blocks.length {
     init_arrays(blocks, exits, visited, rpo_num, idom_out, loop_depth, seen_stamp, 0u64);
     propagate_exits_worklist(blocks, pred_pool, exits, loop_worklist);
 
@@ -323,8 +318,7 @@ public machine compute_block_heat(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index
-    {
+        blocks.length - block_index {
         transition block_index < blocks.length {
             false -> {},
             true -> {
@@ -351,8 +345,7 @@ public machine compute_block_heat(
         requires block_index <= exits.length
         requires wl_tail <= block_index
         ensures result <= worklist.length
-        terminates by exits.length - block_index
-    {
+        terminates by exits.length - block_index {
         transition block_index < exits.length {
             false -> wl_tail,
             true ->
@@ -383,8 +376,7 @@ public machine compute_block_heat(
         requires pool_index <= pool_end && pool_end <= pred_pool.length
         requires wl_tail <= worklist.length
         ensures result >= wl_tail && result <= worklist.length
-        terminates by pool_end - pool_index
-    {
+        terminates by pool_end - pool_index {
         transition pool_index < pool_end {
             false -> wl_tail,
             true -> {
@@ -422,8 +414,7 @@ public machine compute_block_heat(
         requires worklist.length ==
         blocks.length
         requires q_head <= q_tail && q_tail <= worklist.length
-        terminates by worklist.length - q_head
-    {
+        terminates by worklist.length - q_head {
         transition q_head < q_tail {
             false -> {},
             true -> {
@@ -457,8 +448,7 @@ public machine compute_block_heat(
         requires exits.length ==
         blocks.length
         requires worklist.length ==
-        blocks.length
-    {
+        blocks.length {
         let seeded: u64 = seed_exit_worklist(@exits[..], worklist, 0u64, 0u64);
         drain_exit_worklist(blocks, pred_pool, exits, worklist, 0u64, seeded);
     }
@@ -475,8 +465,7 @@ public machine compute_block_heat(
         requires start_pos <= cursor_end && cursor_end <= succ_pool.length
         requires dfs_expanded_stack.length == dfs_node_stack.length
         requires stack_len <= dfs_node_stack.length
-        terminates by cursor_end - start_pos
-    {
+        terminates by cursor_end - start_pos {
         transition cursor_end > start_pos {
             false -> stack_len,
             true -> {
@@ -532,8 +521,7 @@ public machine compute_block_heat(
         requires dfs_expanded_stack.length == dfs_node_stack.length
         requires stack_len <= dfs_node_stack.length
         requires rpo_len <= rpo_order.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             false -> rpo_len,
             true -> {
@@ -687,8 +675,7 @@ public machine compute_block_heat(
         blocks.length
         requires dfs_node_stack.length >=
         blocks.length * 4u64
-        requires dfs_expanded_stack.length == dfs_node_stack.length
-    {
+        requires dfs_expanded_stack.length == dfs_node_stack.length {
         transition entry_pos < blocks.length {
             false -> 0u64,
             true -> {
@@ -707,8 +694,7 @@ public machine compute_block_heat(
     )
         requires rpo_order.length <= MAX_CFG_BLOCKS
         requires left_index <= right_end && right_end <= rpo_order.length
-        terminates by right_end - left_index
-    {
+        terminates by right_end - left_index {
         transition right_end > left_index + 1u64 {
             false -> {},
             true -> {
@@ -729,8 +715,7 @@ public machine compute_block_heat(
     )
         requires rpo_order.length <= MAX_CFG_BLOCKS
         requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
-        terminates by rpo_len - rpo_index
-    {
+        terminates by rpo_len - rpo_index {
         transition rpo_index < rpo_len {
             false -> {},
             true -> {
@@ -754,8 +739,7 @@ public machine compute_block_heat(
         remaining_steps: u64
     ) -> u32
         requires rpo_num.length == idom.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match finger_a == finger_b {
             true -> finger_a,
             false -> {
@@ -796,8 +780,7 @@ public machine compute_block_heat(
     ) -> u32
         requires rpo_num.length == idom.length && idom.length <= MAX_CFG_BLOCKS
         requires pool_index <= pool_end && pool_end <= pred_pool.length
-        terminates by pool_end - pool_index
-    {
+        terminates by pool_end - pool_index {
         transition pool_index < pool_end {
             false -> acc_idom,
             true -> {
@@ -840,8 +823,7 @@ public machine compute_block_heat(
         requires idom_out.length ==
         blocks.length
         requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
-        terminates by rpo_len - rpo_index
-    {
+        terminates by rpo_len - rpo_index {
         transition rpo_index < rpo_len {
             false -> any_changed,
             true -> {
@@ -893,8 +875,7 @@ public machine compute_block_heat(
         requires idom_out.length ==
         blocks.length
         requires rpo_len <= rpo_order.length
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
@@ -928,8 +909,7 @@ public machine compute_block_heat(
         blocks.length
         requires idom_out.length ==
         blocks.length
-        requires rpo_len <= rpo_order.length
-    {
+        requires rpo_len <= rpo_order.length {
         transition entry_pos < idom_out.length {
             false -> {},
             true -> {
@@ -955,8 +935,7 @@ public machine compute_block_heat(
         requires loop_worklist.length == rpo_num.length
         requires pool_index <= pool_end && pool_end <= pred_pool.length
         requires worklist_len <= loop_worklist.length
-        terminates by pool_end - pool_index
-    {
+        terminates by pool_end - pool_index {
         transition pool_index < pool_end {
             false -> worklist_len,
             true -> {
@@ -1034,8 +1013,7 @@ public machine compute_block_heat(
         requires loop_worklist.length ==
         blocks.length
         requires worklist_len <= loop_worklist.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             false -> {},
             true -> {
@@ -1147,8 +1125,7 @@ public machine compute_block_heat(
         blocks.length
         requires pool_index <= pool_end && pool_end <= pred_pool.length
         requires worklist_len <= loop_worklist.length
-        terminates by pool_end - pool_index
-    {
+        terminates by pool_end - pool_index {
         transition pool_index < pool_end {
             false -> {
                 match found_any {
@@ -1319,8 +1296,7 @@ public machine compute_block_heat(
         requires header_index <=
         blocks.length
         terminates by
-        blocks.length - header_index
-    {
+        blocks.length - header_index {
         transition header_index < blocks.length {
             false -> {},
             true -> {
@@ -1450,8 +1426,7 @@ public machine compute_block_heat(
         source_rpo: u32
     ) -> bool
         requires pool_index <= pool_end && pool_end <= succ_pool.length
-        terminates by pool_end - pool_index
-    {
+        terminates by pool_end - pool_index {
         transition pool_index < pool_end {
             false -> false,
             true -> {
@@ -1481,8 +1456,7 @@ public machine compute_block_heat(
         requires rpo_num.length ==
         blocks.length
         requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
-        terminates by rpo_len - rpo_index
-    {
+        terminates by rpo_len - rpo_index {
         transition rpo_index < rpo_len {
             false -> false,
             true -> {
@@ -1522,8 +1496,7 @@ public machine compute_block_heat(
         requires loop_depth.length == exits.length
         requires heat_out.length == exits.length
         requires block_index <= exits.length
-        terminates by exits.length - block_index
-    {
+        terminates by exits.length - block_index {
         transition block_index < exits.length {
             false -> {},
             true -> {

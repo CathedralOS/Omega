@@ -130,8 +130,7 @@ machine find_field_opening_loop(
     remaining_span: u64
 ) -> FieldOpeningLookup
     requires low_index <= records.length && remaining_span <= records.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> FieldOpeningLookup { found: false, record_index: 0u64, insertion_index: low_index },
         false -> {
@@ -173,8 +172,7 @@ machine validate_witnesses_loop(
     limit: u64
 ) -> u64
     requires cursor <= limit && limit <= witnesses.length
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor < limit {
         true -> {
             let entry: OpenedWitnessInput = witnesses[cursor];
@@ -204,8 +202,7 @@ machine witnesses_match_existing_loop(
         && candidate_offset <= candidate_witnesses.length
         && total_count <= candidate_witnesses.length - candidate_offset
         && matched_count <= total_count
-    terminates by total_count - matched_count
-{
+    terminates by total_count - matched_count {
     transition matched_count < total_count {
         true -> {
             let existing_id: u64 = existing_witness_pool[existing_offset + matched_count];

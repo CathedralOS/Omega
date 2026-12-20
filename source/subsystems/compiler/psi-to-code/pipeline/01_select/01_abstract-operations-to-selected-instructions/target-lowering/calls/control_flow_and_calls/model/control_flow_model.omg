@@ -104,8 +104,7 @@ machine check_strictly_sorted_flat_blocks_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition idx < blocks.length {
         false -> true,
         true -> {
@@ -134,8 +133,7 @@ machine bsearch_flat_block_loop(
     blocks.length - lo
     ensures result <=
     blocks.length
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> blocks.length,
         true -> {
@@ -166,8 +164,7 @@ machine zero_u64_slice_loop(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -184,8 +181,7 @@ machine contains_edge_range_loop(
     target_pos: u64
 ) -> bool
     requires cur <= end && end <= edges.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     transition cur < end {
         false -> false,
         true ->
@@ -215,8 +211,7 @@ machine add_block_edges_csr_loop(
     requires tidx <= targets.length
     requires out_start <= out_cursor && out_cursor <= outgoing.length
     ensures result.out_cursor <= outgoing.length
-    terminates by targets.length - tidx
-{
+    terminates by targets.length - tidx {
     transition tidx < targets.length {
         false -> AddBlockEdgesCsrOut { out_cursor: out_cursor, error: ERR_OK },
         true -> {
@@ -262,8 +257,7 @@ machine build_csr_outgoing_pass_loop(
     blocks.length && out_cursor <= outgoing.length
     ensures result.edge_count <= outgoing.length
     terminates by
-    blocks.length - pos
-{
+    blocks.length - pos {
     transition pos < blocks.length {
         false -> {
             out_offsets[blocks.length] = out_cursor;
@@ -347,8 +341,7 @@ machine build_csr_in_prefix_sums_loop(
     running: u64
 ) -> bool
     requires block_count < in_offsets.length && block_count <= in_cursors.length && idx <= block_count && running <= edge_cap
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> {
             in_offsets[block_count] = running;
@@ -378,8 +371,7 @@ machine scatter_block_incoming_csr_loop(
     incoming: @mutable [u64]
 ) -> bool
     requires cur <= end && end <= outgoing.length && block_count <= in_cursors.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     transition cur < end {
         false -> true,
         true -> {
@@ -411,8 +403,7 @@ machine scatter_all_incoming_csr_loop(
     incoming: @mutable [u64]
 ) -> bool
     requires block_count < out_offsets.length && block_count <= in_cursors.length && src_pos <= block_count
-    terminates by block_count - src_pos
-{
+    terminates by block_count - src_pos {
     transition src_pos < block_count {
         false -> true,
         true -> {
@@ -523,8 +514,7 @@ machine unpack_legacy_blocks_loop(
     blocks.length && t_cursor <= flat_targets.length
     ensures result <= flat_targets.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition idx < blocks.length {
         false -> t_cursor,
         true -> {
@@ -564,8 +554,7 @@ machine pack_legacy_cfg_rows_loop(
     pos: u64
 ) -> u8
     requires block_count <= MAX_BLOCKS && block_count < out_offsets.length && block_count < in_offsets.length && pos <= block_count
-    terminates by block_count - pos
-{
+    terminates by block_count - pos {
     transition pos < block_count {
         false -> ERR_OK,
         true -> {
@@ -685,8 +674,7 @@ machine contains_u64_loop(
 ) -> bool
     requires count <= arr.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> false,
         _ ->
@@ -710,8 +698,7 @@ machine classify_params_into_loop(
     requires views <= idx
     requires owned_count <= owned_places.length
     ensures result.owned_count <= owned_places.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx < params.length {
         false -> ClassifiedBlockParamsSummary {
                 error: ERR_OK,
@@ -771,8 +758,7 @@ public machine classify_block_structural_params_into(
     params: @[BlockParamSpec],
     owned_places: @mutable [u64]
 ) -> ClassifiedBlockParamsSummary
-    ensures result.owned_count <= owned_places.length
-{
+    ensures result.owned_count <= owned_places.length {
     classify_params_into_loop(params, 0u64, 0u64, 0u64, owned_places, 0u64)
 }
 
@@ -798,8 +784,7 @@ machine is_strictly_sorted_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     transition idx < arr.length {
         false -> true,
         true -> {
@@ -823,8 +808,7 @@ machine slices_eq_u64_loop(
 ) -> bool
     requires remaining <= a.length
     requires remaining <= b.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> true,
         _ -> {
@@ -844,8 +828,7 @@ machine u64_is_non_decreasing_loop(
     idx: u64
 ) -> bool
     requires count <= arr.length && idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -862,8 +845,7 @@ machine u64_sift_down(
     root: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -899,8 +881,7 @@ machine u64_heapify_loop(
     next_root: u64
 )
     requires heap_len <= arr.length && next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -916,8 +897,7 @@ machine u64_extract_loop(
     heap_len: u64
 )
     requires heap_len <= arr.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -937,8 +917,7 @@ machine sort_u64_loop(
     idx: u64
 ) -> u8
     requires count <= arr.length
-    requires idx <= count
-{
+    requires idx <= count {
     match count <= 1u64 {
         true -> 0u8,
         false ->
@@ -963,8 +942,7 @@ machine dedup_u64_loop(
     requires read_idx <= count
     requires write_idx <= read_idx
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -989,8 +967,7 @@ machine copy_u64_loop(
     requires dst_offset <= dst.length
     requires src.length <= dst.length - dst_offset
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx == src.length {
         true -> 0u8,
         _ -> {
@@ -1070,8 +1047,7 @@ machine dynamic_access_scan_loop(
     idx: u64
 ) -> u8
     requires idx <= formal_types.length
-    terminates by formal_types.length - idx
-{
+    terminates by formal_types.length - idx {
     match idx == formal_types.length {
         true -> ERR_OK,
         _ ->
@@ -1283,8 +1259,7 @@ machine zero_bool_slice_loop(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -1302,8 +1277,7 @@ machine preds_all_seen_csr_loop(
     end: u64
 ) -> bool
     requires cur <= end && end <= incoming.length && block_count <= seen.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     transition cur < end {
         false -> true,
         true -> {
@@ -1326,8 +1300,7 @@ machine verify_schedule_single_pass_csr_loop(
     step_index: u64
 ) -> bool
     requires block_count < in_offsets.length && block_count <= schedule_order.length && block_count <= seen.length && step_index <= block_count
-    terminates by block_count - step_index
-{
+    terminates by block_count - step_index {
     transition step_index < block_count {
         false -> true,
         true -> {
@@ -1395,8 +1368,7 @@ machine unpack_legacy_incoming_loop(
     cursor: u64
 ) -> bool
     requires block_count <= MAX_BLOCKS && block_count < in_offsets.length && pos <= block_count && cursor <= incoming.length
-    terminates by block_count - pos
-{
+    terminates by block_count - pos {
     transition pos < block_count {
         false -> {
             in_offsets[block_count] = cursor;
@@ -1508,8 +1480,7 @@ public machine compute_dom_euler_tour(
         val: u32
     )
         requires count <= buf.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -1532,8 +1503,7 @@ public machine compute_dom_euler_tour(
         requires start <= cur && cur <= child_targets.length
         requires block_count <= tin_out.length && sp <= stack_blocks.length && sp <= stack_exiting.length
         ensures result <= stack_blocks.length && result <= stack_exiting.length || result == 18446744073709551615u64
-        terminates by cur - start
-    {
+        terminates by cur - start {
         transition cur > start {
             false -> sp,
             true -> {
@@ -1568,8 +1538,7 @@ public machine compute_dom_euler_tour(
         requires block_count <= tin_out.length && block_count <= tout_out.length
         requires sp <= stack_blocks.length && sp <= stack_exiting.length
         requires (timer as u64) <= block_count
-        terminates by budget
-    {
+        terminates by budget {
         transition sp == 0u64 {
             true -> true,
             false -> {

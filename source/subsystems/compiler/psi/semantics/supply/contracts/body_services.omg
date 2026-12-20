@@ -25,8 +25,7 @@ machine resolve_services(
     resolved: u64
 ) -> u64
     requires slot <= services.length && services.length <= 64u64
-    terminates by services.length - slot
-{
+    terminates by services.length - slot {
     transition slot < services.length {
         true -> {
             let parents: u64 = services[slot].parents_mask;
@@ -49,8 +48,7 @@ machine check_dependencies(
     remaining: u64
 ) -> u8
     requires services.length <= 64u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && resolved != all_services {
         true -> {
             let next: u64 = resolve_services(services, 0u64, resolved);
@@ -71,8 +69,7 @@ machine check_dependencies(
 machine service_mask(
     count: u64
 ) -> u64
-    requires count <= 64u64
-{
+    requires count <= 64u64 {
     match count > 0u64 {
         true -> 18446744073709551615u64 >>(64u64 - count),
         false -> 0u64
@@ -86,8 +83,7 @@ machine validate_declarations(
     referenced: u64
 ) -> u8
     requires slot <= services.length
-    terminates by services.length - slot
-{
+    terminates by services.length - slot {
     transition slot < services.length {
         true -> {
             let service: ServiceDeclRow = services[slot];
@@ -109,8 +105,7 @@ public machine validate_service_hierarchy(
     services: @[ServiceDeclRow],
     services_len: u64
 ) -> u8
-    requires services_len <= services.length
-{
+    requires services_len <= services.length {
     transition services_len <= 64u64 {
         true -> {
             let all_services: u64 = service_mask(services_len);
@@ -132,8 +127,7 @@ machine check_row_parents(
     slot: u64
 ) -> u8
     requires slot <= services.length && services.length <= 64u64
-    terminates by services.length - slot
-{
+    terminates by services.length - slot {
     transition slot < services.length {
         true -> {
             let parents: u64 = services[slot].parents_mask;
@@ -151,8 +145,7 @@ public machine validate_service_contract_mask(
     services_len: u64,
     row_mask: u64
 ) -> u8
-    requires services_len <= services.length
-{
+    requires services_len <= services.length {
     transition services_len <= 64u64 {
         true -> {
             transition (row_mask & service_mask(services_len)) == row_mask {
@@ -171,8 +164,7 @@ machine propagate_call_edges(
     changed: bool
 ) -> bool
     requires slot <= edges.length
-    terminates by edges.length - slot
-{
+    terminates by edges.length - slot {
     transition slot < edges.length {
         true -> {
             let edge: CallEdgeRow = edges[slot];
@@ -205,8 +197,7 @@ machine propagate_service_paths(
     rows: @mutable [u64],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && propagate_call_edges(edges, rows, 0u64, false) {
         true -> propagate_service_paths(edges, rows, remaining - 1u64),
         _ -> BS_OK
@@ -219,8 +210,7 @@ public machine propagate_body_service_reaches(
     rows: @mutable [u64],
     machine_count: u64
 ) -> u8
-    requires edge_count <= edges.length && machine_count <= rows.length
-{
+    requires edge_count <= edges.length && machine_count <= rows.length {
     transition machine_count > 1u64 && edge_count > 0u64 {
         true -> {
             let passes: u64 = match edge_count < machine_count {

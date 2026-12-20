@@ -54,8 +54,7 @@ machine segments_equal_at(
     requires a_off <= pool.length && len <= pool.length - a_off
     requires b_off <= pool.length && len <= pool.length - b_off
     requires i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     match i < len {
         false -> true,
         true -> {
@@ -103,8 +102,7 @@ machine segments_contains_kind_step(
     i: u64
 ) -> bool
     requires off <= pool.length && len <= pool.length - off && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     match i < len {
         false -> false,
         true ->
@@ -134,8 +132,7 @@ machine last_referent_boundary(
 ) -> u64
     requires off <= pool.length
     requires remaining <= pool.length - off
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> 0u64,
         false -> {
@@ -180,8 +177,7 @@ machine first_diff_pos(
     requires a_off <= pool.length && min_len <= pool.length - a_off
     requires b_off <= pool.length && min_len <= pool.length - b_off
     requires i <= min_len
-    terminates by min_len - i
-{
+    terminates by min_len - i {
     match i < min_len {
         false -> NOT_FOUND,
         true -> {
@@ -202,8 +198,7 @@ machine all_inline_prefix(
     i: u64
 ) -> bool
     requires off <= pool.length && len <= pool.length - off && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     match i < len {
         false -> true,
         true -> {
@@ -223,8 +218,7 @@ machine all_fields_suffix(
     len: u64
 ) -> bool
     requires off <= pool.length && len <= pool.length - off && start <= len
-    terminates by len - start
-{
+    terminates by len - start {
     match start < len {
         false -> true,
         true ->
@@ -308,8 +302,7 @@ machine no_runtime_or_referent_from(
     len: u64
 ) -> bool
     requires off <= pool.length && len <= pool.length - off && start <= len
-    terminates by len - start
-{
+    terminates by len - start {
     match start < len {
         false -> true,
         true -> {
@@ -424,8 +417,7 @@ machine covers_whole_parents_step(
     p_idx: u64
 ) -> bool
     requires p_idx <= parents.length
-    terminates by parents.length - p_idx
-{
+    terminates by parents.length - p_idx {
     match p_idx < parents.length {
         false -> true,
         true -> {
@@ -451,8 +443,7 @@ machine covers_whole_children_step(
     c_idx: u64
 ) -> bool
     requires c_idx <= children.length
-    terminates by children.length - c_idx
-{
+    terminates by children.length - c_idx {
     match c_idx < children.length {
         false -> true,
         true -> {
@@ -487,8 +478,7 @@ machine expanded_children_step(
     c_idx: u64
 ) -> bool
     requires c_idx <= children.length
-    terminates by children.length - c_idx
-{
+    terminates by children.length - c_idx {
     match c_idx < children.length {
         false -> true,
         true -> {
@@ -514,8 +504,7 @@ machine expanded_seg_match_step(
     requires p_off <= pool.length && len <= pool.length - p_off
     requires c_off <= pool.length && len <= pool.length - c_off
     requires i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     match i < len {
         false -> true,
         true -> {
@@ -568,8 +557,7 @@ machine collect_fixed_array_mask(
 ) -> u64
     requires array_len <= 64u64
     requires p_idx <= parents.length
-    terminates by parents.length - p_idx
-{
+    terminates by parents.length - p_idx {
     match p_idx < parents.length {
         false -> mask,
         true -> {
@@ -621,8 +609,7 @@ public machine covers_fixed_array_elements_with_scratch(
         index: u64
     )
         requires count <= seen.length && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
@@ -642,8 +629,7 @@ public machine covers_fixed_array_elements_with_scratch(
         covered: u64
     ) -> u64
         requires array_len <= seen.length && p_idx <= parents.length && covered <= array_len
-        terminates by parents.length - p_idx
-    {
+        terminates by parents.length - p_idx {
         transition p_idx < parents.length {
             false -> covered,
             true -> {

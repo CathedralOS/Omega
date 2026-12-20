@@ -59,8 +59,7 @@ machine binary_search_u16_slice_loop(
     needle: u16
 ) -> bool
     requires lo <= buf.length && span <= buf.length - lo
-    terminates by span
-{
+    terminates by span {
     transition (span > 0u64) {
         true -> {
             let span_m1: u64 = span - 1u64;
@@ -105,8 +104,7 @@ public machine retain_common_candidates(
     o_start: u64,
     o_len: u64
 ) -> u64
-    requires common_len <= common.length
-{
+    requires common_len <= common.length {
     retain_common_loop(common, common_len, 0u64, 0u64, other, o_start, o_len)
 }
 
@@ -120,8 +118,7 @@ machine retain_common_loop(
     o_len: u64
 ) -> u64
     requires read_idx <= common_len && write_idx <= read_idx && common_len <= common.length
-    terminates by common_len - read_idx
-{
+    terminates by common_len - read_idx {
     transition (read_idx >= common_len) {
         true -> write_idx,
         false -> {
@@ -161,8 +158,7 @@ machine interferes_bs_loop(
     target_hi: u32
 ) -> bool
     requires low_index <= pairs.length && remaining_span <= pairs.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -200,8 +196,7 @@ machine pairs_sorted_loop(
     idx: u64
 ) -> bool
     requires pair_len <= pairs.length && idx <= pair_len
-    terminates by pair_len - idx
-{
+    terminates by pair_len - idx {
     transition (idx >= pair_len) {
         true -> true,
         false -> {
@@ -285,8 +280,7 @@ machine view_blocked_by_active(
     view_masks: @[u64]
 ) -> bool
     requires idx <= active.length
-    terminates by active.length - idx
-{
+    terminates by active.length - idx {
     transition (active_len > active.length || (cand_view as u64) >= view_masks.length) {
         true -> true,
         false -> {
@@ -357,8 +351,7 @@ machine first_free_view_loop(
     view_masks: @[u64]
 ) -> FreeViewChoice
     requires offset <= c_len
-    terminates by c_len - offset
-{
+    terminates by c_len - offset {
     transition (offset >= c_len || c_start > cand_pool.length || offset >= cand_pool.length - c_start) {
         true -> FreeViewChoice { found: false, view: 0u16 },
         false -> {
@@ -394,8 +387,7 @@ machine expire_active_loop(
 ) -> u64
     requires read_idx <= len && write_idx <= read_idx && len <= active.length
     ensures result <= len
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition (read_idx >= len) {
         true -> write_idx,
         false -> {
@@ -430,8 +422,7 @@ machine insert_active_sorted(
     pos: u64
 )
     requires pos < active.length
-    terminates by pos
-{
+    terminates by pos {
     transition (pos == 0u64) {
         true -> {},
         false -> {
@@ -467,8 +458,7 @@ machine collect_contenders_loop(
     out_len: u64
 ) -> ContenderCollectResult
     requires a_idx <= active.length
-    terminates by active.length - a_idx
-{
+    terminates by active.length - a_idx {
     transition (a_idx >= active_len || a_idx >= active.length) {
         true -> ContenderCollectResult { ok: true, count: out_len },
         false -> {
@@ -526,8 +516,7 @@ machine pick_victim_loop(
     best_vreg: u32
 ) -> u32
     requires idx <= contenders.length
-    terminates by contenders.length - idx
-{
+    terminates by contenders.length - idx {
     transition (idx >= len || idx >= contenders.length) {
         true -> best_vreg,
         false -> {
@@ -549,8 +538,7 @@ machine cand_views_in_bounds_loop(
     view_count: u64
 ) -> bool
     requires c_start <= cand_pool.length && c_len <= cand_pool.length - c_start && offset <= c_len
-    terminates by c_len - offset
-{
+    terminates by c_len - offset {
     transition (offset >= c_len) {
         true -> true,
         false -> {
@@ -570,8 +558,7 @@ machine intervals_candidates_valid_loop(
     view_count: u64
 ) -> bool
     requires int_len <= intervals.length && idx <= int_len
-    terminates by int_len - idx
-{
+    terminates by int_len - idx {
     transition (idx >= int_len) {
         true -> true,
         false -> {
@@ -602,8 +589,7 @@ machine scan_intervals_loop(
     out_contenders: @mutable [ContenderRow]
 ) -> SpillChoiceResult
     requires idx <= intervals.length && active_len <= active.length
-    terminates by intervals.length - idx
-{
+    terminates by intervals.length - idx {
     transition (idx >= int_len || idx >= intervals.length) {
         true ->
             SpillChoiceResult {

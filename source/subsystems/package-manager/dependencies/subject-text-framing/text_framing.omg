@@ -396,8 +396,7 @@ machine copy_slice_loop(
     dst_idx: u64
 )
     requires src_idx <= src_end
-    terminates by src_end - src_idx
-{
+    terminates by src_end - src_idx {
     transition (src_idx < src_end && src_idx < 32u64 && dst_idx < 160u64) {
         true -> {
             w.buf[dst_idx] = src[src_idx];
@@ -415,8 +414,7 @@ machine verify_slice_loop(
     dst_idx: u64
 )
     requires src_idx <= src_end
-    terminates by src_end - src_idx
-{
+    terminates by src_end - src_idx {
     transition (src_idx < src_end && w.err == ERR_OK && src_idx < 32u64 && dst_idx < 160u64) {
         true -> {
             transition (dst_idx < w.expected_len && w.expected[dst_idx] == src[src_idx]) {
@@ -643,8 +641,7 @@ machine scan_unescaped_run(
     end: u64
 ) -> u64
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx < end && end <= 32u64) {
         true -> {
             transition (is_unescaped_ascii(src[idx])) {
@@ -786,8 +783,7 @@ machine write_quoted_runs_loop(
     end: u64
 )
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition (w.err == ERR_OK && cursor < end && end <= 32u64) {
         true -> {
             let run_end: u64 = scan_unescaped_run(src, cursor, end);
@@ -910,8 +906,7 @@ machine write_decimal_loop(
     cursor: u64,
     remainder: u64
 ) -> u64
-    terminates by cursor
-{
+    terminates by cursor {
     transition (cursor > 0u64 && cursor <= 32u64) {
         true -> {
             let next_cur: u64 = cursor - 1u64;
@@ -1039,8 +1034,7 @@ machine skip_ws_loop(
     end: u64
 )
     requires pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos < end && end <= 160u64) {
         true -> {
             transition (is_ascii_whitespace(r.buf[pos])) {
@@ -1076,8 +1070,7 @@ machine read_atom_loop(
     end: u64
 )
     requires pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos < end && r.err == ERR_OK && end <= 160u64) {
         true -> {
             let b: u8 = r.buf[pos];
@@ -1145,8 +1138,7 @@ machine bytes32_eq_loop(
     len: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len && idx < 32u64) {
         true -> {
             transition (a[idx] == b[idx]) {
@@ -1244,8 +1236,7 @@ machine parse_number_loop(
     overflowed: bool
 ) -> NumberResult
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {
             transition (overflowed) {
@@ -1460,8 +1451,7 @@ machine scan_quoted_len_loop(
     end: u64
 ) -> NumberResult
     requires pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos >= end) {
         true -> {
             r.err = ERR_TRUNCATED;
@@ -1507,8 +1497,7 @@ machine fast_copy_bytes_loop(
     len: u64
 )
     requires dst_idx <= len
-    terminates by len - dst_idx
-{
+    terminates by len - dst_idx {
     transition (dst_idx < len && src_idx < 160u64 && dst_idx < 32u64) {
         true -> {
             out.bytes[dst_idx] = r.buf[src_idx];
@@ -1525,8 +1514,7 @@ machine pass2_decode_loop(
     end: u64
 )
     requires pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos < end && r.err == ERR_OK) {
         true -> {
             let step: DecodedStep = reader_decoded_byte(r);

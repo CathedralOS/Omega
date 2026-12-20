@@ -29,8 +29,7 @@ public data ImageTestBufs {
 public data ImageTestFn = machine(bufs: @mutable ImageTestBufs) crashes? Trap;
 
 public machine with_image_bufs<const Test: ImageTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ImageTestBufs;
     Test(@mutable bufs);
 }
@@ -45,8 +44,7 @@ public trait ImageTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -60,8 +58,7 @@ machine zero_buf(
     i: u64
 )
     requires i <= buf.length
-    terminates by buf.length - i
-{
+    terminates by buf.length - i {
     transition i < buf.length {
         true -> {
             buf[i] = 0u8;
@@ -75,8 +72,7 @@ public machine test_relocations_patch_and_target_validation(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     zero_buf(@mutable bufs.text_a[..], 0u64);
     require_ok(|rel|::relocation_kind_arch_ok(|rel|::REL_KIND_ABSOLUTE64, |tp|::ARCH_X86_64));
     require_ok(|rel|::relocation_kind_arch_ok(|rel|::REL_KIND_X86_64_RELATIVE32, |tp|::ARCH_X86_64));
@@ -130,8 +126,7 @@ public machine test_text_and_data_relocation_envelopes(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     zero_buf(@mutable bufs.data_a[..], 0u64);
     zero_buf(@mutable bufs.data_b[..], 0u64);
     // Patch declared Absolute64 slots at offsets 0 and 16 in data_b.
@@ -203,8 +198,7 @@ public machine test_region_extent_place_replay_and_exports(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|re|::align_to_u64(0u64, 16u64) == 0u64);
     require_ok(|re|::align_to_u64(17u64, 16u64) == 32u64);
     require_ok(|re|::align_to_u64(32u64, 16u64) == 32u64);
@@ -321,8 +315,7 @@ public machine test_imports_thunks_digest_and_builder(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64 and AArch64 slot-branch thunk patching and validation.
     zero_buf(@mutable bufs.text_a[..], 0u64);
     bufs.text_a[0u64] = 0xffu8;
@@ -622,8 +615,7 @@ public machine test_final_image_exports_layout_and_state_digests(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let layout: |fel|::FinalImageLayoutRecord = |fel|::FinalImageLayoutRecord {
         text_address: 4096u64,
         data_address: 8192u64,
@@ -863,8 +855,7 @@ public machine test_relocation_envelope_above_64_dirty_scratch_and_fail_closed(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.seen_slots[0u64] = 0u8;
     // 70 reverse-ordered `.data` relocations (> MAX_ENVELOPE_RELOCS = 64) across 560 bytes.
     mutable data_enc: [u8; 560];
@@ -908,8 +899,7 @@ public machine test_relocation_envelope_above_64_dirty_scratch_and_fail_closed(
         i: u64
     )
         requires enc.length == 560u64 && fin.length == 560u64 && relocs.length == 70u64 && spans.length == 70u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 let rev: u64 = 69u64 - i;
@@ -937,8 +927,7 @@ public machine test_relocation_envelope_above_64_dirty_scratch_and_fail_closed(
         i: u64
     )
         requires enc.length == 560u64 && fin.length == 560u64 && relocs.length == 70u64 && spans.length == 70u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 let rev: u64 = 69u64 - i;
@@ -965,8 +954,7 @@ public machine test_dirty_range_high_water_mark_reset_and_sliding_window_relocs(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. High-water-mark dirty_end reset clears strictly [0..dirty_end] in O(dirty_end),
     //    leaving sentinel bytes beyond dirty_end untouched.
     mutable scratch: [u8; 256];
@@ -1129,8 +1117,7 @@ public machine test_dirty_range_high_water_mark_reset_and_sliding_window_relocs(
         index: u64
     ) -> bool
         requires a.length == 128u64 && b.length == 128u64 && index <= 128u64
-        terminates by 128u64 - index
-    {
+        terminates by 128u64 - index {
         transition index < 128u64 {
             false -> true,
             true ->
@@ -1147,8 +1134,7 @@ public machine test_dirty_range_high_water_mark_reset_and_sliding_window_relocs(
         index: u64
     ) -> bool
         requires a.length == 64u64 && b.length == 64u64 && index <= 64u64
-        terminates by 64u64 - index
-    {
+        terminates by 64u64 - index {
         transition index < 64u64 {
             false -> true,
             true ->
@@ -1164,8 +1150,7 @@ public machine test_placed_executable_and_data_region_inventories(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Symbol pool: "entry" (0..5), "thunk" (5..10), "gdata" (10..15), "slot0" (15..20)
     let sym_pool: [u8; 20] = "entrythunkgdataslot0";
     let text_bytes: [u8; 24] = [
@@ -1414,8 +1399,7 @@ public machine test_wired_all_stage04_image_entrypoints(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. dirty_buffer + region_extent + unwind_and_line_tables
     let dr: |db|::DirtyRangeState = |img_ep|::img_dirty_range_init();
     require_ok(dr.dirty_end == 0u64);
@@ -1450,8 +1434,7 @@ machine fill_extent_payload(
     i: u64
 )
     requires buf.length <= 1024u64 && i <= buf.length
-    terminates by buf.length - i
-{
+    terminates by buf.length - i {
     transition i < buf.length {
         true -> {
             buf[i] = ((i * 13u64 + 7u64) & 255u64) as u8;
@@ -1466,8 +1449,7 @@ machine fill_region_specs_interleaved(
     i: u64
 )
     requires specs.length <= 64u64 && i <= specs.length
-    terminates by specs.length - i
-{
+    terminates by specs.length - i {
     transition i < specs.length {
         true -> {
             // 1-byte leading gap, then alternating 2-byte regions and 1-byte gaps:
@@ -1488,8 +1470,7 @@ public machine test_unbounded_region_extent_place_and_replay_slices(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 regions + 41 interleaved gaps exceed both MAX_PLACED_REGIONS (32) and MAX_PLACED_GAPS (33).
     // Total extent length = 1 + 40 * 3 = 121 bytes (with 1-byte trailing gap at offset 120).
     let ext_dom: [u8; 4] = [101u8, 120u8, 116u8, 0u8];
@@ -1636,8 +1617,7 @@ public machine test_placed_region_heapsort_large_unsorted(
     bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sym_pool: [u8; 4] = [115u8, 121u8, 109u8, 0u8];
     mutable payload: [u8; 192];
     mutable zero32: [u8; 32];
@@ -1697,8 +1677,7 @@ public machine test_placed_region_heapsort_large_unsorted(
         idx: u64
     )
         requires dst.length == 192u64 && idx <= 192u64
-        terminates by 192u64 - idx
-    {
+        terminates by 192u64 - idx {
         match idx < 192u64 {
             true -> {
                 dst[idx] = (idx as u8) ^ 0x5au8;
@@ -1714,8 +1693,7 @@ public machine test_placed_region_heapsort_large_unsorted(
         idx: u64
     )
         requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 let rev: u64 = 47u64 - idx;
@@ -1742,8 +1720,7 @@ public machine test_placed_region_heapsort_large_unsorted(
         idx: u64
     )
         requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 let rev: u64 = 47u64 - idx;
@@ -1766,8 +1743,7 @@ public machine test_placed_region_heapsort_large_unsorted(
     )
         requires src.length == 48u64 && idx <= 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             true -> {
                 require_ok(src[idx].section_offset == idx * 4u64 && src[idx].address == 0x401000u64 + idx * 4u64);
@@ -1783,8 +1759,7 @@ public machine test_placed_region_heapsort_large_unsorted(
     )
         requires src.length == 48u64 && idx <= 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             true -> {
                 require_ok(src[idx].section_offset == idx * 4u64 && src[idx].address == 0x402000u64 + idx * 4u64);

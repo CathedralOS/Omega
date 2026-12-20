@@ -62,8 +62,7 @@ public machine fnv1a_bytes(
         byte_index: u64
     ) -> u64
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> loop_bytes(fnv1a_step(state, bytes[byte_index]), bytes, byte_index + 1u64),
             _ -> state

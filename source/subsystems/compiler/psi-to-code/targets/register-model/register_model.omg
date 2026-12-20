@@ -82,8 +82,7 @@ machine check_unit_ids_sequential(
     unit_index: u64
 ) -> bool
     requires unit_index <= units.length
-    terminates by units.length - unit_index
-{
+    terminates by units.length - unit_index {
     transition unit_index < units.length {
         true -> {
             transition (units[unit_index].id as u64) == unit_index {
@@ -100,8 +99,7 @@ machine check_view_ids_sequential(
     view_index: u64
 ) -> bool
     requires view_index <= views.length
-    terminates by views.length - view_index
-{
+    terminates by views.length - view_index {
     transition view_index < views.length {
         true -> {
             transition (views[view_index].id as u64) == view_index {
@@ -118,8 +116,7 @@ machine check_class_ids_sequential(
     class_index: u64
 ) -> bool
     requires class_index <= classes.length
-    terminates by classes.length - class_index
-{
+    terminates by classes.length - class_index {
     transition class_index < classes.length {
         true -> {
             transition (classes[class_index].id as u64) == class_index {
@@ -159,8 +156,7 @@ machine unique_unit_names(
     pool: @[u8],
     outer_index: u64
 ) -> bool
-    requires outer_index <= units.length
-{
+    requires outer_index <= units.length {
     match outer_index < units.length {
         false -> true,
         true -> {
@@ -183,8 +179,7 @@ machine unique_unit_names(
         element_index: u64
     ) -> u8
         requires element_index < units.length
-        terminates by units.length - element_index
-    {
+        terminates by units.length - element_index {
         let next_index: u64 = element_index + 1u64;
         transition next_index < units.length {
             false -> 0u8,
@@ -208,8 +203,7 @@ machine unique_unit_names(
         scan_index: u64
     ) -> bool
         requires scan_index <= units.length
-        terminates by units.length - scan_index
-    {
+        terminates by units.length - scan_index {
         transition scan_index < units.length {
             true -> {
                 transition has_dup(units, pool, scan_index, scan_index + 1u64) {
@@ -228,8 +222,7 @@ machine unique_unit_names(
         inner_index: u64
     ) -> bool
         requires outer_index < units.length && inner_index <= units.length
-        terminates by units.length - inner_index
-    {
+        terminates by units.length - inner_index {
         transition inner_index < units.length {
             true -> {
                 transition name_slice_eq(units[outer_index].name, units[inner_index].name, pool) {
@@ -247,8 +240,7 @@ machine unique_view_names(
     pool: @[u8],
     outer_index: u64
 ) -> bool
-    requires outer_index <= views.length
-{
+    requires outer_index <= views.length {
     match outer_index < views.length {
         false -> true,
         true -> {
@@ -270,8 +262,7 @@ machine unique_view_names(
         element_index: u64
     ) -> u8
         requires element_index < views.length
-        terminates by views.length - element_index
-    {
+        terminates by views.length - element_index {
         let next_index: u64 = element_index + 1u64;
         transition next_index < views.length {
             false -> 0u8,
@@ -295,8 +286,7 @@ machine unique_view_names(
         scan_index: u64
     ) -> bool
         requires scan_index <= views.length
-        terminates by views.length - scan_index
-    {
+        terminates by views.length - scan_index {
         transition scan_index < views.length {
             true -> {
                 transition has_dup(views, pool, scan_index, scan_index + 1u64) {
@@ -315,8 +305,7 @@ machine unique_view_names(
         inner_index: u64
     ) -> bool
         requires outer_index < views.length && inner_index <= views.length
-        terminates by views.length - inner_index
-    {
+        terminates by views.length - inner_index {
         transition inner_index < views.length {
             true -> {
                 transition name_slice_eq(views[outer_index].name, views[inner_index].name, pool) {
@@ -334,8 +323,7 @@ machine unique_class_names(
     pool: @[u8],
     outer_index: u64
 ) -> bool
-    requires outer_index <= classes.length
-{
+    requires outer_index <= classes.length {
     match outer_index < classes.length {
         false -> true,
         true -> {
@@ -357,8 +345,7 @@ machine unique_class_names(
         element_index: u64
     ) -> u8
         requires element_index < classes.length
-        terminates by classes.length - element_index
-    {
+        terminates by classes.length - element_index {
         let next_index: u64 = element_index + 1u64;
         transition next_index < classes.length {
             false -> 0u8,
@@ -382,8 +369,7 @@ machine unique_class_names(
         scan_index: u64
     ) -> bool
         requires scan_index <= classes.length
-        terminates by classes.length - scan_index
-    {
+        terminates by classes.length - scan_index {
         transition scan_index < classes.length {
             true -> {
                 transition has_dup(classes, pool, scan_index, scan_index + 1u64) {
@@ -402,8 +388,7 @@ machine unique_class_names(
         inner_index: u64
     ) -> bool
         requires outer_index < classes.length && inner_index <= classes.length
-        terminates by classes.length - inner_index
-    {
+        terminates by classes.length - inner_index {
         transition inner_index < classes.length {
             true -> {
                 transition name_slice_eq(classes[outer_index].name, classes[inner_index].name, pool) {
@@ -421,8 +406,7 @@ machine unique_conv_names(
     pool: @[u8],
     outer_index: u64
 ) -> bool
-    requires outer_index <= convs.length
-{
+    requires outer_index <= convs.length {
     match outer_index < convs.length {
         false -> true,
         true -> {
@@ -444,8 +428,7 @@ machine unique_conv_names(
         element_index: u64
     ) -> u8
         requires element_index < convs.length
-        terminates by convs.length - element_index
-    {
+        terminates by convs.length - element_index {
         let next_index: u64 = element_index + 1u64;
         transition next_index < convs.length {
             false -> 0u8,
@@ -469,8 +452,7 @@ machine unique_conv_names(
         scan_index: u64
     ) -> bool
         requires scan_index <= convs.length
-        terminates by convs.length - scan_index
-    {
+        terminates by convs.length - scan_index {
         transition scan_index < convs.length {
             true -> {
                 transition has_dup(convs, pool, scan_index, scan_index + 1u64) {
@@ -489,8 +471,7 @@ machine unique_conv_names(
         inner_index: u64
     ) -> bool
         requires outer_index < convs.length && inner_index <= convs.length
-        terminates by convs.length - inner_index
-    {
+        terminates by convs.length - inner_index {
         transition inner_index < convs.length {
             true -> {
                 transition name_slice_eq(convs[outer_index].name, convs[inner_index].name, pool) {
@@ -508,8 +489,7 @@ machine unique_res_names(
     pool: @[u8],
     outer_index: u64
 ) -> bool
-    requires outer_index <= res.length
-{
+    requires outer_index <= res.length {
     match outer_index < res.length {
         false -> true,
         true -> {
@@ -531,8 +511,7 @@ machine unique_res_names(
         element_index: u64
     ) -> u8
         requires element_index < res.length
-        terminates by res.length - element_index
-    {
+        terminates by res.length - element_index {
         let next_index: u64 = element_index + 1u64;
         transition next_index < res.length {
             false -> 0u8,
@@ -556,8 +535,7 @@ machine unique_res_names(
         scan_index: u64
     ) -> bool
         requires scan_index <= res.length
-        terminates by res.length - scan_index
-    {
+        terminates by res.length - scan_index {
         transition scan_index < res.length {
             true -> {
                 transition has_dup(res, pool, scan_index, scan_index + 1u64) {
@@ -576,8 +554,7 @@ machine unique_res_names(
         inner_index: u64
     ) -> bool
         requires outer_index < res.length && inner_index <= res.length
-        terminates by res.length - inner_index
-    {
+        terminates by res.length - inner_index {
         transition inner_index < res.length {
             true -> {
                 transition name_slice_eq(res[outer_index].name, res[inner_index].name, pool) {
@@ -595,8 +572,7 @@ machine any_zero_width_unit(
     unit_index: u64
 ) -> bool
     requires unit_index <= units.length
-    terminates by units.length - unit_index
-{
+    terminates by units.length - unit_index {
     transition unit_index < units.length {
         true -> {
             transition units[unit_index].bits == 0u16 {
@@ -623,8 +599,7 @@ machine check_unit_set(
         element_index: u64
     ) -> PhysicalModelValidationResult
         requires element_index <= set.length
-        terminates by set.length - element_index
-    {
+        terminates by set.length - element_index {
         transition element_index < set.length {
             true -> {
                 let unit_id: u16 = set[element_index];
@@ -653,8 +628,7 @@ machine check_view_set(
         element_index: u64
     ) -> PhysicalModelValidationResult
         requires element_index <= set.length
-        terminates by set.length - element_index
-    {
+        terminates by set.length - element_index {
         transition element_index < set.length {
             true -> {
                 let view_id: u16 = set[element_index];
@@ -699,8 +673,7 @@ machine check_ordered_views(
         element_index: u64
     ) -> u8
         requires element_index <= vals.length && seen.length >= 4u64
-        terminates by vals.length - element_index
-    {
+        terminates by vals.length - element_index {
         transition element_index < vals.length {
             false -> 0u8,
             true -> {
@@ -730,8 +703,7 @@ machine check_ordered_views(
         element_index: u64
     ) -> bool
         requires element_index <= vals.length
-        terminates by vals.length - element_index
-    {
+        terminates by vals.length - element_index {
         transition element_index < vals.length {
             true -> {
                 transition |rv|::u16_slice_contains_linear(vals[element_index + 1u64..vals.length], vals[element_index]) {
@@ -749,8 +721,7 @@ machine check_ordered_views(
         element_index: u64
     ) -> PhysicalModelValidationResult
         requires element_index <= vals.length
-        terminates by vals.length - element_index
-    {
+        terminates by vals.length - element_index {
         transition element_index < vals.length {
             true -> {
                 let view_id: u16 = vals[element_index];
@@ -770,8 +741,7 @@ machine clear_flags(
     flag_index: u64
 )
     requires count <= flags.length && flag_index <= count
-    terminates by count - flag_index
-{
+    terminates by count - flag_index {
     transition flag_index < count {
         true -> {
             flags[flag_index] = false;
@@ -787,8 +757,7 @@ machine mark_flags(
     element_index: u64
 )
     requires element_index <= set.length
-    terminates by set.length - element_index
-{
+    terminates by set.length - element_index {
     transition element_index < set.length {
         true -> {
             let unit_slot: u64 = set[element_index] as u64;
@@ -818,8 +787,7 @@ machine sum_unit_bits(
     acc: u64
 ) -> u64
     requires element_index <= set.length && acc <= 1000000000000u64
-    terminates by set.length - element_index
-{
+    terminates by set.length - element_index {
     transition element_index < set.length && acc <= 999999000000u64 {
         true -> {
             let unit_slot: u64 = set[element_index] as u64;
@@ -839,8 +807,7 @@ machine all_units_in_sorted(
     element_index: u64
 ) -> bool
     requires element_index <= sub.length
-    terminates by sub.length - element_index
-{
+    terminates by sub.length - element_index {
     transition element_index < sub.length {
         true -> {
             transition |rv|::u16_slice_contains_sorted(sup, sub[element_index]) {
@@ -858,8 +825,7 @@ machine any_non_zero_unit(
     element_index: u64
 ) -> bool
     requires element_index <= set.length
-    terminates by set.length - element_index
-{
+    terminates by set.length - element_index {
     transition element_index < set.length {
         true -> {
             let unit_slot: u64 = set[element_index] as u64;
@@ -882,8 +848,7 @@ machine mark_partition_checked(
     element_index: u64
 ) -> PhysicalModelValidationResult
     requires element_index <= set.length
-    terminates by set.length - element_index
-{
+    terminates by set.length - element_index {
     transition element_index < set.length {
         true -> {
             let unit_id: u16 = set[element_index];
@@ -911,8 +876,7 @@ machine first_unset_flag(
     flag_index: u64
 ) -> u64
     requires count <= flags.length && flag_index <= count
-    terminates by count - flag_index
-{
+    terminates by count - flag_index {
     transition flag_index < count {
         true -> {
             transition !flags[flag_index] {
@@ -981,8 +945,7 @@ public machine compute_physical_register_model_identity(
             unit_index: u64
         ) -> |cb|::WriteResult
             requires unit_index <= units.length
-            terminates by units.length - unit_index
-        {
+            terminates by units.length - unit_index {
             transition !cur.ok || unit_index >= units.length {
                 true -> cur,
                 _ -> {
@@ -1041,8 +1004,7 @@ public machine compute_physical_register_model_identity(
             view_index: u64
         ) -> |cb|::WriteResult
             requires view_index <= views.length
-            terminates by views.length - view_index
-        {
+            terminates by views.length - view_index {
             transition !cur.ok || view_index >= views.length {
                 true -> cur,
                 _ -> {
@@ -1129,8 +1091,7 @@ public machine compute_physical_register_model_identity(
             class_index: u64
         ) -> |cb|::WriteResult
             requires class_index <= classes.length
-            terminates by classes.length - class_index
-        {
+            terminates by classes.length - class_index {
             transition !cur.ok || class_index >= classes.length {
                 true -> cur,
                 _ -> {
@@ -1180,8 +1141,7 @@ public machine compute_physical_register_model_identity(
             convention_index: u64
         ) -> |cb|::WriteResult
             requires convention_index <= convs.length
-            terminates by convs.length - convention_index
-        {
+            terminates by convs.length - convention_index {
             transition !cur.ok || convention_index >= convs.length {
                 true -> cur,
                 _ -> {
@@ -1259,8 +1219,7 @@ public machine compute_physical_register_model_identity(
             reservation_index: u64
         ) -> |cb|::WriteResult
             requires reservation_index <= res.length
-            terminates by res.length - reservation_index
-        {
+            terminates by res.length - reservation_index {
             transition !cur.ok || reservation_index >= res.length {
                 true -> cur,
                 _ -> {
@@ -1348,8 +1307,7 @@ public machine validate_physical_register_model(
         unit_index: u64
     ) -> PhysicalModelValidationResult
         requires unit_index <= units.length
-        terminates by units.length - unit_index
-    {
+        terminates by units.length - unit_index {
         transition unit_index < units.length {
             true -> {
                 transition units[unit_index].kind > |rv|::UNIT_KIND_FLOATING_CONTROL {
@@ -1375,8 +1333,7 @@ public machine validate_physical_register_model(
         unit_pool: @[u16],
         view_pool: @[u16]
     ) -> PhysicalModelValidationResult
-        requires units.length <= flags.length
-    {
+        requires units.length <= flags.length {
         let names_ok: bool = unique_unit_names(units, name_pool, 0u64) && unique_view_names(views, name_pool, 0u64) && unique_class_names(
             classes,
             name_pool,
@@ -1471,8 +1428,7 @@ public machine validate_physical_register_model(
         view_index: u64
     ) -> PhysicalModelValidationResult
         requires view_index <= views.length
-        terminates by views.length - view_index
-    {
+        terminates by views.length - view_index {
         transition view_index < views.length {
             true -> {
                 let v: |rv|::RegisterView = views[view_index];
@@ -1557,8 +1513,7 @@ public machine validate_physical_register_model(
         class_index: u64
     ) -> PhysicalModelValidationResult
         requires class_index <= classes.length
-        terminates by classes.length - class_index
-    {
+        terminates by classes.length - class_index {
         transition class_index < classes.length {
             true -> {
                 let cl: |rv|::RegisterClass = classes[class_index];
@@ -1589,8 +1544,7 @@ public machine validate_physical_register_model(
             class_view_index: u64
         ) -> bool
             requires class_view_index <= cv.length
-            terminates by cv.length - class_view_index
-        {
+            terminates by cv.length - class_view_index {
             transition class_view_index < cv.length {
                 true -> {
                     let view_slot: u64 = cv[class_view_index] as u64;
@@ -1611,8 +1565,7 @@ public machine validate_physical_register_model(
         view_index: u64
     ) -> PhysicalModelValidationResult
         requires view_index <= views.length
-        terminates by views.length - view_index
-    {
+        terminates by views.length - view_index {
         transition view_index < views.length {
             true -> {
                 let v: |rv|::RegisterView = views[view_index];
@@ -1648,8 +1601,7 @@ public machine validate_physical_register_model(
         convention_index: u64
     ) -> PhysicalModelValidationResult
         requires units.length <= flags.length && convention_index <= conventions.length
-        terminates by conventions.length - convention_index
-    {
+        terminates by conventions.length - convention_index {
         transition convention_index < conventions.length {
             true -> {
                 let cv: PreservationConvention = conventions[convention_index];
@@ -1776,8 +1728,7 @@ public machine validate_physical_register_model(
         reservation_index: u64
     ) -> PhysicalModelValidationResult
         requires reservation_index <= reservations.length
-        terminates by reservations.length - reservation_index
-    {
+        terminates by reservations.length - reservation_index {
         transition reservation_index < reservations.length {
             true -> {
                 let r: RegisterReservationOverlay = reservations[reservation_index];

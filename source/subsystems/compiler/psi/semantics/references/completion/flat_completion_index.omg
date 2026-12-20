@@ -27,8 +27,7 @@ machine is_strictly_sorted(
     requires len <= index.length
     requires len >= 2u64
     requires cursor <= len - 1u64
-    terminates by len - cursor
-{
+    terminates by len - cursor {
     match cursor < len - 1u64 {
         false -> true,
         true ->
@@ -53,8 +52,7 @@ machine sift_down_index(
 )
     requires heap_len <= index.length
     requires root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -91,8 +89,7 @@ machine heapify_index(
 )
     requires len <= index.length
     requires remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -108,8 +105,7 @@ machine extract_index(
     heap_len: u64
 )
     requires heap_len <= index.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         false -> {},
         true -> {
@@ -127,8 +123,7 @@ machine heapsort_index(
     index: @mutable [OccurrenceIndexRow],
     len: u64
 )
-    requires len <= index.length
-{
+    requires len <= index.length {
     transition len > 1u64 {
         false -> {},
         true -> {
@@ -146,8 +141,7 @@ machine has_adjacent_duplicate(
     requires len <= index.length
     requires len >= 2u64
     requires cursor <= len - 1u64
-    terminates by len - cursor
-{
+    terminates by len - cursor {
     match cursor < len - 1u64 {
         false -> false,
         true ->
@@ -166,8 +160,7 @@ machine fill_index(
     reaches none
     requires occurrences.length <= index.length
     requires cursor <= occurrences.length
-    terminates by occurrences.length - cursor
-{
+    terminates by occurrences.length - cursor {
     match cursor < occurrences.length {
         true -> {
             index[cursor] = OccurrenceIndexRow { identity: occurrences[cursor].identity, position: cursor };
@@ -187,8 +180,7 @@ public machine build_occurrence_index(
     occurrences: @[|rc|::OccurrenceRow],
     index: @mutable [OccurrenceIndexRow]
 ) -> IndexBuildResult
-    requires occurrences.length <= index.length
-{
+    requires occurrences.length <= index.length {
     let n: u64 = occurrences.length;
     fill_index(occurrences, index, 0u64);
     match n <= 1u64 {
@@ -215,8 +207,7 @@ public machine lookup_occurrence_indexed(
     len: u64,
     target: u64
 ) -> IndexLookupResult
-    requires len <= index.length
-{
+    requires len <= index.length {
     match len == 0u64 {
         true -> IndexLookupResult { found: false, position: 0u64 },
         false -> {
@@ -266,8 +257,7 @@ public machine lookup_occurrence_indexed(
     ) -> IndexLookupResult
         requires len <= xs.length
         requires last_index >= 2u64 && last_index < len
-        requires target > first_id
-    {
+        requires target > first_id {
         let offset: u64 = target -first_id;
         match offset < last_index && offset < xs.length {
             true ->
@@ -287,8 +277,7 @@ public machine lookup_occurrence_indexed(
     ) -> IndexLookupResult
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> IndexLookupResult { found: false, position: 0u64 },
             false -> {
@@ -324,8 +313,7 @@ public machine has_surviving_child_indexed(
     closing: @[bool]
 ) -> bool
     requires occurrences.length <= index.length
-    requires occurrences.length <= closing.length
-{
+    requires occurrences.length <= closing.length {
     scan_children(occurrences, parents, index, closing, 0u64)
 
     machine check_parent_slice(
@@ -338,8 +326,7 @@ public machine has_surviving_child_indexed(
         requires n <= index.length
         requires n <= closing.length
         requires cursor <= parent_slice.length
-        terminates by parent_slice.length - cursor
-    {
+        terminates by parent_slice.length - cursor {
         match cursor < parent_slice.length {
             false -> false,
             true -> {
@@ -366,8 +353,7 @@ public machine has_surviving_child_indexed(
         requires occurrences.length <= index.length
         requires occurrences.length <= closing.length
         requires cursor <= occurrences.length
-        terminates by occurrences.length - cursor
-    {
+        terminates by occurrences.length - cursor {
         match cursor < occurrences.length {
             false -> false,
             true -> {

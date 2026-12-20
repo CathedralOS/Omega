@@ -101,8 +101,7 @@ public machine collect_local_arrow_binders(
         root_index: u64
     ) -> u64
         requires root_index <= roots.length
-        terminates by roots.length - root_index
-    {
+        terminates by roots.length - root_index {
         transition root_index >= roots.length || root_index >= work_stack.length {
             true -> root_index,
             false -> {
@@ -120,8 +119,7 @@ public machine collect_local_arrow_binders(
         write_count: u64,
         remaining_steps: u64
     ) -> u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_depth == 0u64 || remaining_steps == 0u64 {
             true -> write_count,
             false -> {
@@ -177,8 +175,7 @@ machine find_innermost_level_binder(
     remaining_count: u64
 ) -> u32
     requires remaining_count <= binders.length
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     transition remaining_count == 0u64 {
         true -> MATH_ABSENT,
         false -> {
@@ -220,8 +217,7 @@ public machine bind_sort_level_expression(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates by argument_remaining
-    {
+        terminates by argument_remaining {
         transition argument_remaining == 0u64 || argument_offset >= call_arguments.length || stack_depth >= work_stack.length {
             true -> stack_depth,
             false -> {
@@ -240,8 +236,7 @@ public machine bind_sort_level_expression(
         resolved_count: u64,
         remaining_steps: u64
     ) -> u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_depth == 0u64 || remaining_steps == 0u64 {
             true -> resolved_count,
             false -> {
@@ -387,8 +382,7 @@ machine find_last_math_field_step(
     remaining: u64
 ) -> MathFieldCutoff
     requires remaining <= field_has_math_type.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> MathFieldCutoff { has_any: false, last_index: 0u64 },
         false -> {

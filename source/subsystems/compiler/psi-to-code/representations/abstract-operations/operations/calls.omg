@@ -144,8 +144,7 @@ public machine structural_parameter_position(
     parameters: @[StructuralParamRow],
     place: u64
 ) -> u64
-    ensures result <= parameters.length
-{
+    ensures result <= parameters.length {
     match place == 0u64 {
         true -> parameters.length,
         _ -> scan(parameters, place, 0u64)
@@ -158,8 +157,7 @@ public machine structural_parameter_position(
     ) -> u64
         requires index <= parameters.length
         ensures result <= parameters.length
-        terminates by parameters.length - index
-    {
+        terminates by parameters.length - index {
         transition {
             index == parameters.length -> index,
             parameters[index].place == place -> index,
@@ -214,8 +212,7 @@ public machine call_source(
         i: u64
     )
         requires i <= src.length && dst_off <= dst.length && src.length <= dst.length - dst_off
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[dst_off + i] = src[i];

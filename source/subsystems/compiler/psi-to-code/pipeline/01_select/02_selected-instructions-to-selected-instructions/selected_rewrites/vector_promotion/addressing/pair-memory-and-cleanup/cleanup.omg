@@ -72,8 +72,7 @@ public machine can_invert_fallthrough(
         limit: u64
     ) -> bool
         requires step <= limit
-        terminates by limit - step
-    {
+        terminates by limit - step {
         match cursor == block_id {
             true -> false,
             false -> {
@@ -278,8 +277,7 @@ public machine mark_dead_booleans_and_compares(
         idx: u64
     )
         requires count <= removed.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -301,8 +299,7 @@ public machine mark_dead_booleans_and_compares(
         removed_count: u64
     ) -> u64
         requires remaining <= insts.length && insts.length <= removed.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> removed_count,
             true -> {
@@ -382,8 +379,7 @@ public machine intervals_cover_range(
         steps: u64
     ) -> bool
         requires steps <= intervals.length
-        terminates by intervals.length - steps
-    {
+        terminates by intervals.length - steps {
         transition covered < end && steps < intervals.length {
             false -> {
                 covered >= end
@@ -405,8 +401,7 @@ public machine intervals_cover_range(
         best: u64
     ) -> u64
         requires idx <= intervals.length
-        terminates by intervals.length - idx
-    {
+        terminates by intervals.length - idx {
         transition idx < intervals.length {
             false -> best,
             true -> {

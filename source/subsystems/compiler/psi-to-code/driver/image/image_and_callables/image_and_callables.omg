@@ -61,8 +61,7 @@ public machine demand_init_roster_with_scratch(
     occurrence_count_out: @mutable u64,
     pending_count_out: @mutable u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let count: u64 = rows.length;
     match count > occurrences_out.length || count > has_placement.length || count > by_placement.length || count > queued.length || count > pending.length
             || count > 1073741824u64 {
@@ -89,8 +88,7 @@ public machine demand_init_roster_with_scratch(
             && total_count <= q_buf.length
             && total_count <= p_buf.length
             && slot_index <= total_count
-        terminates by total_count - slot_index
-    {
+        terminates by total_count - slot_index {
         match slot_index < total_count {
             false -> {},
             true -> {
@@ -117,8 +115,7 @@ public machine demand_init_roster_with_scratch(
             && total_count <= has_pl.length
             && total_count <= by_pl.length
             && row_index <= total_count
-        terminates by total_count - row_index
-    {
+        terminates by total_count - row_index {
         match row_index < total_count {
             false -> DEMAND_OK,
             true -> {
@@ -145,8 +142,7 @@ public machine demand_init_roster(
     rows: @[CallbackOccurrenceRow],
     table: @mutable PrivateBodyDemandTable
 ) -> u64
-    reaches none
-{
+    reaches none {
     mutable occ_count: u64 = 0u64;
     mutable pend_count: u64 = 0u64;
     let status: u64 = demand_init_roster_with_scratch(
@@ -180,8 +176,7 @@ public machine demand_enqueue_references_with_scratch(
     pending: @mutable [u64],
     pending_count_ref: @mutable u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match callbacks_psi_id != body_psi_id || interrupts_psi_id != body_psi_id {
         true -> DEMAND_ERR_PSI_MISMATCH,
         false ->
@@ -247,8 +242,7 @@ public machine demand_enqueue_references_with_scratch(
             && occ_count <= by_pl.length
             && occ_count <= q_buf.length
             && ref_index <= ref_list.length
-        terminates by ref_list.length - ref_index
-    {
+        terminates by ref_list.length - ref_index {
         match ref_index < ref_list.length {
             false -> DEMAND_OK,
             true -> {
@@ -324,8 +318,7 @@ public machine demand_enqueue_references_with_scratch(
     )
         reaches none
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -362,8 +355,7 @@ public machine demand_enqueue_references_with_scratch(
     )
         reaches none
         requires count <= values.length && remaining_roots <= count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -380,8 +372,7 @@ public machine demand_enqueue_references_with_scratch(
     )
         reaches none
         requires heap_size <= values.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         match heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -400,8 +391,7 @@ public machine demand_enqueue_references_with_scratch(
         count: u64
     )
         reaches none
-        requires count <= values.length
-    {
+        requires count <= values.length {
         match count <= 1u64 {
             true -> {},
             false -> {
@@ -419,8 +409,7 @@ public machine demand_enqueue_references(
     references: @[PrivateReferenceRow],
     table: @mutable PrivateBodyDemandTable
 ) -> u64
-    reaches none
-{
+    reaches none {
     mutable pend_count: u64 = table.pending_count;
     let status: u64 = demand_enqueue_references_with_scratch(
         body_psi_id,
@@ -444,8 +433,7 @@ public machine bridge_entry_stack_cost(
     frame_bytes: u32,
     call_stack_bias: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     match has_bridge {
         false -> 0u64,
         true -> (frame_bytes as u64) + (call_stack_bias as u64)
@@ -459,8 +447,7 @@ public machine cohort_image_rejects_entry(
     has_access_view_establishments: bool,
     is_shared_library: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     is_uefi || has_physical_entry || has_private_entry_ram || has_access_view_establishments || is_shared_library
 }
 
@@ -468,8 +455,7 @@ public machine classify_selected_pipeline_failure(
     has_unimplemented_optimization: bool,
     selection_count: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match has_unimplemented_optimization {
         true -> PIPELINE_FAIL_UNIMPLEMENTED_OPT,
         false ->
@@ -484,8 +470,7 @@ public machine should_parallelize_private_bodies(
     worker_count: u64,
     private_body_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     worker_count > 1u64 && private_body_count > 1u64
 }
 
@@ -495,8 +480,7 @@ public machine validate_physical_root_adapter(
     physical_adapter_id: u64,
     emitted_root_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match is_uefi && has_physical_entry {
         false -> true,
         true -> physical_adapter_id == emitted_root_id

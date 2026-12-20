@@ -93,8 +93,7 @@ machine find_owned_type_loop(
     found_type: u64
 ) -> TypeLookupResult
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx >= ops.length {
         true -> TypeLookupResult { found: found_count == 1u64, structural_type: found_type },
         false -> {
@@ -133,8 +132,7 @@ machine find_param_layout_loop(
     found_type: u64
 ) -> TypeLookupResult
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length {
         true -> TypeLookupResult {
                 found: found_count == 1u64 && found_valid,

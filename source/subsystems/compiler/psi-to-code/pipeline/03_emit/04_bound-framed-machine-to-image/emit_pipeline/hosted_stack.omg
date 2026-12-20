@@ -56,14 +56,14 @@ public machine begin_function(
             }
         }
     }
+
     machine insert(
         rows: @mutable [|physical|::PhysicalStackFunction],
         pos: u64,
         id: u64
     ) -> u64
         requires pos < rows.length
-        terminates by pos
-    {
+        terminates by pos {
         transition {
             pos == 0 -> pos,
             rows[pos - 1].machine_id <= id -> pos,

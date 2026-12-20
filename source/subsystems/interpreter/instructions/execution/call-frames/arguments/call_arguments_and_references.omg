@@ -73,8 +73,7 @@ machine scan_carrier_partition(
     descriptor_count: u64
 ) -> u32
     requires entry_index <= parameter_count
-    terminates by parameter_count - entry_index
-{
+    terminates by parameter_count - entry_index {
     match entry_index == parameter_count {
         true ->
             match consumed_descriptors == descriptor_count {
@@ -275,8 +274,7 @@ machine scan_component_reference_candidates(
     required_access: u32
 ) -> ComponentReferenceSourceMatch
     requires candidate_index <= candidate_count
-    terminates by candidate_count - candidate_index
-{
+    terminates by candidate_count - candidate_index {
     match candidate_index == candidate_count || candidate_index >= candidates.length {
         true -> ComponentReferenceSourceMatch { found: false, selected_candidate_index: 0u64 },
         false -> {

@@ -114,8 +114,7 @@ public machine candidate_spill_bytes(
     rows: @[TrafficInstructionRow],
     row_count: u64
 ) -> CandidateSpillBytesResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     walk_rows(rows, row_count, 0u64, 0u64)
 
     machine walk_rows(
@@ -125,8 +124,7 @@ public machine candidate_spill_bytes(
         total: u64
     ) -> CandidateSpillBytesResult
         requires row_count <= rows.length && idx <= row_count
-        terminates by row_count - idx
-    {
+        terminates by row_count - idx {
         transition idx < row_count {
             false -> CandidateSpillBytesResult { valid: true, total_bytes: total },
             true -> {

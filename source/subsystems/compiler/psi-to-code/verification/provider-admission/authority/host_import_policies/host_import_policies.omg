@@ -403,8 +403,7 @@ public machine is_strictly_sorted_reviewed_imports(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> true,
         true ->
@@ -428,8 +427,7 @@ machine copy_reviewed_imports(
     idx: u64
 )
     requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> done(),
         true -> {
@@ -448,8 +446,7 @@ machine sift_down_reviewed_imports(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= rows.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         false -> {},
         true -> {
@@ -504,8 +501,7 @@ machine build_heap_reviewed_imports(
     idx: u64
 )
     requires count <= rows.length && idx <= count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         false -> done(),
         true -> {
@@ -524,8 +520,7 @@ machine drain_heap_reviewed_imports(
     end: u64
 )
     requires end <= rows.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> done(),
         true -> {
@@ -548,8 +543,7 @@ machine has_dup_reviewed_imports(
     idx: u64
 ) -> bool
     requires count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> false,
         true ->
@@ -600,8 +594,7 @@ machine binary_search_reviewed_import(
 ) -> u64
     requires lo <= rows.length && span <= rows.length - lo
     ensures result <= rows.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> rows.length,
         false -> {

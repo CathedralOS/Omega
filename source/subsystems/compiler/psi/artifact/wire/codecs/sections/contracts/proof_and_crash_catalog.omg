@@ -856,8 +856,7 @@ machine skip_string_list(
     bytes: @[u8],
     minimum_element_bytes: u64
 ) -> u8
-    requires minimum_element_bytes >= 1u64
-{
+    requires minimum_element_bytes >= 1u64 {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, minimum_element_bytes);
     match count_result.status != |codec|::CODEC_OK {
         true -> count_result.status,
@@ -872,8 +871,7 @@ machine skip_string_items(
     item_count: u64
 ) -> u8
     requires item_index <= item_count
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     match item_index == item_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -904,8 +902,7 @@ machine skip_u32_items(
     item_count: u64
 ) -> u8
     requires item_index <= item_count
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     match item_index == item_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -970,8 +967,7 @@ machine decode_operand_path_segments(
     saw_disallowed_segment: bool
 ) -> u8
     requires segment_index <= segment_count
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     match segment_index == segment_count {
         true ->
             match saw_disallowed_segment {
@@ -1062,8 +1058,7 @@ machine decode_float_meaning_projections_loop(
     next_transitional_source_id: u32
 ) -> u8
     requires projection_index <= projection_count
-    terminates by projection_count - projection_index
-{
+    terminates by projection_count - projection_index {
     match projection_index == projection_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1251,8 +1246,7 @@ machine decode_canonical_field_path_stream(
     segment_count: u64
 ) -> u8
     requires segment_index <= segment_count
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     match segment_index == segment_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1348,8 +1342,7 @@ machine decode_float_application_operands(
     operand_count: u64
 ) -> u8
     requires operand_index <= operand_count
-    terminates by operand_count - operand_index
-{
+    terminates by operand_count - operand_index {
     match operand_index == operand_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1391,8 +1384,7 @@ machine decode_float_meaning_equalities_loop(
     equality_count: u64
 ) -> u8
     requires equality_index <= equality_count
-    terminates by equality_count - equality_index
-{
+    terminates by equality_count - equality_index {
     match equality_index == equality_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1426,8 +1418,7 @@ machine decode_proposition_declarations_loop(
     previous_id: u64
 ) -> u8
     requires declaration_index <= declaration_count
-    terminates by declaration_count - declaration_index
-{
+    terminates by declaration_count - declaration_index {
     match declaration_index == declaration_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1477,8 +1468,7 @@ machine decode_proposition_binders_loop(
     binder_count: u64
 ) -> u8
     requires binder_index <= binder_count
-    terminates by binder_count - binder_index
-{
+    terminates by binder_count - binder_index {
     match binder_index == binder_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1532,8 +1522,7 @@ machine decode_scalar_predicates_loop(
     previous_declaration: u32
 ) -> u8
     requires predicate_index <= predicate_count
-    terminates by predicate_count - predicate_index
-{
+    terminates by predicate_count - predicate_index {
     match predicate_index == predicate_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1647,8 +1636,7 @@ machine read_strictly_increasing_u32_list(
     previous_value: u32
 ) -> |wire|::ReadU32Result
     requires item_index <= item_count
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     match item_index == item_count {
         true -> |wire|::ReadU32Result { status: |codec|::CODEC_OK, value: previous_value },
         false -> {
@@ -1680,8 +1668,7 @@ machine scan_u32_list_for_value(
     target_slot: u32
 ) -> bool
     requires item_index <= item_count
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     match item_index == item_count {
         true -> false,
         false -> {
@@ -1729,8 +1716,7 @@ machine decode_value_declarations_loop(
     previous_value_id: u64
 ) -> u8
     requires parameter_index <= parameter_count
-    terminates by parameter_count - parameter_index
-{
+    terminates by parameter_count - parameter_index {
     match parameter_index == parameter_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1765,8 +1751,7 @@ machine decode_proposition_applications_loop(
     previous_id: u64
 ) -> u8
     requires application_index <= application_count
-    terminates by application_count - application_index
-{
+    terminates by application_count - application_index {
     match application_index == application_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1816,8 +1801,7 @@ machine decode_binder_arguments_loop(
     argument_count: u64
 ) -> u8
     requires argument_index <= argument_count
-    terminates by argument_count - argument_index
-{
+    terminates by argument_count - argument_index {
     match argument_index == argument_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1901,8 +1885,7 @@ machine decode_evidence_requirements_loop(
     requirement_count: u64
 ) -> u8
     requires requirement_index <= requirement_count
-    terminates by requirement_count - requirement_index
-{
+    terminates by requirement_count - requirement_index {
     match requirement_index == requirement_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1942,8 +1925,7 @@ machine decode_evidence_terms_loop(
     previous_id: u64
 ) -> u8
     requires term_index <= term_count
-    terminates by term_count - term_index
-{
+    terminates by term_count - term_index {
     match term_index == term_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1978,8 +1960,7 @@ machine decode_evidence_lanes_loop(
     previous_position: u32
 ) -> u8
     requires lane_index <= lane_count
-    terminates by lane_count - lane_index
-{
+    terminates by lane_count - lane_index {
     match lane_index == lane_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2067,8 +2048,7 @@ machine decode_evidence_argument_subjects_loop(
     subject_count: u64
 ) -> u8
     requires subject_index <= subject_count
-    terminates by subject_count - subject_index
-{
+    terminates by subject_count - subject_index {
     match subject_index == subject_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2130,8 +2110,7 @@ machine decode_proof_output_calls_loop(
     previous_ordinal: u32
 ) -> u8
     requires call_index <= call_count
-    terminates by call_count - call_index
-{
+    terminates by call_count - call_index {
     match call_index == call_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2267,8 +2246,7 @@ machine decode_proof_output_evidence_arguments_loop(
     argument_count: u64
 ) -> u8
     requires argument_index <= argument_count
-    terminates by argument_count - argument_index
-{
+    terminates by argument_count - argument_index {
     match argument_index == argument_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2311,8 +2289,7 @@ machine decode_proof_outputs_loop(
     output_count: u64
 ) -> u8
     requires output_index <= output_count
-    terminates by output_count - output_index
-{
+    terminates by output_count - output_index {
     match output_index == output_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2363,8 +2340,7 @@ machine decode_recursive_components_loop(
     component_count: u64
 ) -> u8
     requires component_index <= component_count
-    terminates by component_count - component_index
-{
+    terminates by component_count - component_index {
     match component_index == component_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2415,8 +2391,7 @@ machine decode_recursive_types_loop(
     type_count: u64
 ) -> u8
     requires type_index <= type_count
-    terminates by type_count - type_index
-{
+    terminates by type_count - type_index {
     match type_index == type_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2446,8 +2421,7 @@ machine decode_recursive_fields_loop(
     field_count: u64
 ) -> u8
     requires field_index <= field_count
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     match field_index == field_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2479,8 +2453,7 @@ machine decode_recursive_members_loop(
     member_count: u64
 ) -> u8
     requires member_index <= member_count
-    terminates by member_count - member_index
-{
+    terminates by member_count - member_index {
     match member_index == member_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2515,8 +2488,7 @@ machine decode_recursive_edges_loop(
     edge_count: u64
 ) -> u8
     requires edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     match edge_index == edge_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2608,8 +2580,7 @@ machine stream_closed_conformance_loop(
     previous_fingerprint: u64
 ) -> u8
     requires application_index <= application_count
-    terminates by application_count - application_index
-{
+    terminates by application_count - application_index {
     match application_index == application_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2651,8 +2622,7 @@ machine decode_closed_conformance_rows_loop(
     previous_fingerprint: u64
 ) -> u8
     requires application_index <= application_count && application_count <= out_rows.length
-    terminates by application_count - application_index
-{
+    terminates by application_count - application_index {
     match application_index == application_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2802,8 +2772,7 @@ machine decode_closed_conformance_telescope_loop(
     binding_count: u64
 ) -> u8
     requires binding_index <= binding_count
-    terminates by binding_count - binding_index
-{
+    terminates by binding_count - binding_index {
     match binding_index == binding_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2851,8 +2820,7 @@ machine decode_realization_callables_loop(
     callable_count: u64
 ) -> u8
     requires callable_index <= callable_count
-    terminates by callable_count - callable_index
-{
+    terminates by callable_count - callable_index {
     match callable_index == callable_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2913,8 +2881,7 @@ machine decode_closed_conformance_schemas_loop(
     schema_count: u64
 ) -> u8
     requires schema_index <= schema_count
-    terminates by schema_count - schema_index
-{
+    terminates by schema_count - schema_index {
     match schema_index == schema_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2977,8 +2944,7 @@ machine decode_finite_tuples_loop(
     tuple_count: u64
 ) -> u8
     requires tuple_index <= tuple_count
-    terminates by tuple_count - tuple_index
-{
+    terminates by tuple_count - tuple_index {
     match tuple_index == tuple_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3015,8 +2981,7 @@ machine decode_static_applications_loop(
     application_count: u64
 ) -> u8
     requires application_index <= application_count
-    terminates by application_count - application_index
-{
+    terminates by application_count - application_index {
     match application_index == application_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3073,8 +3038,7 @@ machine decode_reach_arguments_loop(
     argument_count: u64
 ) -> u8
     requires argument_index <= argument_count
-    terminates by argument_count - argument_index
-{
+    terminates by argument_count - argument_index {
     match argument_index == argument_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3126,8 +3090,7 @@ machine decode_closed_conformance_table_rows_loop(
     row_count: u64
 ) -> u8
     requires row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3188,8 +3151,7 @@ machine decode_suspension_call_sites_loop(
     previous_crossing: u64
 ) -> u8
     requires site_index <= site_count
-    terminates by site_count - site_index
-{
+    terminates by site_count - site_index {
     match site_index == site_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3227,8 +3189,7 @@ machine decode_suspension_call_plans_loop(
     previous_crossing: u64
 ) -> u8
     requires plan_index <= plan_count
-    terminates by plan_count - plan_index
-{
+    terminates by plan_count - plan_index {
     match plan_index == plan_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3379,8 +3340,7 @@ machine decode_suspension_live_values_loop(
     max_retained_link_end: u64
 ) -> ReadLiveValuesResult
     requires value_index <= value_count
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     match value_index == value_count {
         true ->
             ReadLiveValuesResult {
@@ -3520,8 +3480,7 @@ machine decode_strictly_increasing_ids_loop(
     previous_id: u64
 ) -> u8
     requires id_index <= id_count
-    terminates by id_count - id_index
-{
+    terminates by id_count - id_index {
     match id_index == id_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3542,8 +3501,7 @@ machine decode_handle_stream(
     handle_count: u64
 ) -> u8
     requires handle_index <= handle_count
-    terminates by handle_count - handle_index
-{
+    terminates by handle_count - handle_index {
     match handle_index == handle_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3574,8 +3532,7 @@ machine validate_handle_targets_loop(
     target_arena_length: u64
 ) -> u8
     requires handle_index <= handle_count
-    terminates by handle_count - handle_index
-{
+    terminates by handle_count - handle_index {
     match handle_index == handle_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3692,8 +3649,7 @@ machine decode_suspension_loan_occurrences(
     live_value_count: u64
 ) -> u8
     requires loan_index <= loan_count
-    terminates by loan_count - loan_index
-{
+    terminates by loan_count - loan_index {
     match loan_index == loan_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4036,8 +3992,7 @@ machine decode_scalar_block_invariants_loop(
     accumulated_arrivals: u64
 ) -> |wire|::ReadU64Result
     requires invariant_index <= invariant_count
-    terminates by invariant_count - invariant_index
-{
+    terminates by invariant_count - invariant_index {
     match invariant_index == invariant_count {
         true -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: accumulated_arrivals },
         false -> {
@@ -4108,8 +4063,7 @@ machine decode_scalar_block_arrivals_loop(
     previous_edge: u64
 ) -> u8
     requires arrival_index <= arrival_count
-    terminates by arrival_count - arrival_index
-{
+    terminates by arrival_count - arrival_index {
     match arrival_index == arrival_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4168,8 +4122,7 @@ machine stream_operation_crash_contracts_loop(
     previous_operation: u64
 ) -> u8
     requires contract_index <= contract_count
-    terminates by contract_count - contract_index
-{
+    terminates by contract_count - contract_index {
     match contract_index == contract_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4196,8 +4149,7 @@ machine decode_operation_crash_contracts_rows_loop(
     previous_operation: u64
 ) -> u8
     requires contract_index <= contract_count && contract_count <= out_rows.length
-    terminates by contract_count - contract_index
-{
+    terminates by contract_count - contract_index {
     match contract_index == contract_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4295,8 +4247,7 @@ machine decode_crash_buckets_loop(
     previous_cause: u8
 ) -> u8
     requires bucket_index <= bucket_count
-    terminates by bucket_count - bucket_index
-{
+    terminates by bucket_count - bucket_index {
     match bucket_index == bucket_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4335,8 +4286,7 @@ machine decode_crash_route_guards_loop(
     previous_predicate_end: u64
 ) -> u8
     requires alternative_index <= alternative_count
-    terminates by alternative_count - alternative_index
-{
+    terminates by alternative_count - alternative_index {
     match alternative_index == alternative_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4415,8 +4365,7 @@ machine compare_wire_slice_bytes(
     requires byte_length <= bytes.length - left_start
     requires byte_length <= bytes.length - right_start
     requires byte_index <= byte_length
-    terminates by byte_length - byte_index
-{
+    terminates by byte_length - byte_index {
     match byte_index == byte_length {
         true -> true,
         false ->

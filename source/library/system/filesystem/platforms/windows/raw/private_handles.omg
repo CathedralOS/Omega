@@ -18,8 +18,7 @@ WindowsPrivateNonalertFileIssuance satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(
             @schema,
             |layout|::Issuance::Only {

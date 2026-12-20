@@ -99,8 +99,7 @@ machine scope_has_binder(
 ) -> bool
     requires len <= scope.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -118,8 +117,7 @@ machine validate_scope_loop(
 ) -> u64
     requires len <= scope.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> MSIG_OK,
         true ->
@@ -135,8 +133,7 @@ public machine validate_scope_symbols(
     scope: @[ScopeBinding],
     len: u64
 ) -> u64
-    requires len <= scope.length
-{
+    requires len <= scope.length {
     validate_scope_loop(scope, len, 0u64)
 }
 
@@ -152,8 +149,7 @@ machine applied_params_loop(
     requires a_idx <= args.length
     requires out_len <= out.length
     ensures result.out_len <= out.length
-    terminates by params.length - p_idx
-{
+    terminates by params.length - p_idx {
     match p_idx < params.length && a_idx < args.length {
         false -> AppliedScopeResult { status: MSIG_OK, out_len: out_len },
         true -> {
@@ -183,8 +179,7 @@ machine merge_outer_rigid_loop(
     requires idx <= outer.length
     requires out_len <= out.length
     ensures result.out_len <= out.length
-    terminates by outer.length - idx
-{
+    terminates by outer.length - idx {
     match idx < outer.length {
         false -> AppliedScopeResult { status: MSIG_OK, out_len: out_len },
         true -> {
@@ -212,8 +207,7 @@ public machine build_applied_scope(
     outer_scope: @[ScopeBinding],
     out: @mutable [ScopeBinding]
 ) -> AppliedScopeResult
-    ensures result.out_len <= out.length
-{
+    ensures result.out_len <= out.length {
     let base: AppliedScopeResult = applied_params_loop(params, 0u64, args, 0u64, out, 0u64);
     match base.status == MSIG_OK {
         false -> base,
@@ -244,8 +238,7 @@ machine zero_seen_slots_loop(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx >= slots.length {
         true -> {},
         false -> {
@@ -274,8 +267,7 @@ machine probe_seen_symbol(
     requires out_len <= out.length
     requires seen_slots.length > 0u64
     requires slot_position < seen_slots.length
-    terminates by probes_left
-{
+    terminates by probes_left {
     transition probes_left == 0u64 {
         true -> SymbolSlotProbe { found: false, exhausted: true, slot_position: 0u64 },
         false -> {
@@ -310,8 +302,7 @@ machine seed_seen_symbols_loop(
     requires out_len <= 0xfffffffeu64
     requires seen_slots.length > 0u64
     requires idx <= out_len
-    terminates by out_len - idx
-{
+    terminates by out_len - idx {
     match idx >= out_len {
         true -> true,
         false -> {
@@ -349,8 +340,7 @@ machine merge_outer_rigid_indexed_loop(
     requires out.length <= 0xfffffffeu64
     requires seen_slots.length > 0u64
     ensures result.out_len <= out.length
-    terminates by outer.length - idx
-{
+    terminates by outer.length - idx {
     match idx < outer.length {
         false -> AppliedScopeResult { status: MSIG_OK, out_len: out_len },
         true -> {
@@ -391,8 +381,7 @@ public machine build_applied_scope_indexed(
     out: @mutable [ScopeBinding],
     seen_slots: @mutable [u32]
 ) -> AppliedScopeResult
-    ensures result.out_len <= out.length
-{
+    ensures result.out_len <= out.length {
     let base: AppliedScopeResult = applied_params_loop(params, 0u64, args, 0u64, out, 0u64);
     match base.status == MSIG_OK {
         false -> base,
@@ -446,8 +435,7 @@ machine alt_scope_loop(
     requires open_quals <= p_idx
     requires rigid_carriers <= p_idx
     ensures result.scope_len <= out.length
-    terminates by params.length - p_idx
-{
+    terminates by params.length - p_idx {
     match p_idx < params.length && a_idx < args.length {
         false -> {
             let st: u64 = validate_scope_symbols(@out[..], out_len);
@@ -519,7 +507,6 @@ public machine build_alternative_scope(
     args: @[AltArg],
     out: @mutable [ScopeBinding]
 ) -> AlternativeScopeResult
-    ensures result.scope_len <= out.length
-{
+    ensures result.scope_len <= out.length {
     alt_scope_loop(params, 0u64, args, 0u64, out, 0u64, 0u64, 0u64, 0u64, 0u64)
 }

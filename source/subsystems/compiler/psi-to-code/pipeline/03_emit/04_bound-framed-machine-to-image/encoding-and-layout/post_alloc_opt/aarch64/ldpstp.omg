@@ -221,8 +221,7 @@ machine preg_is_gpr(
 machine preg_stride(
     c: u8
 ) -> i64
-    ensures result >= 4i64 && result <= 16i64
-{
+    ensures result >= 4i64 && result <= 16i64 {
     transition {
         c == PREG_W || c == PREG_S -> 4i64,
         c == PREG_Q -> 16i64,
@@ -236,8 +235,7 @@ machine window_limit(
     window: u64
 ) -> u64
     requires i < len && window <= 64u64
-    ensures result >= i + 1u64 && result <= len
-{
+    ensures result >= i + 1u64 && result <= len {
     let next: u64 = i + 1u64;
     transition len > window && next <= len - window {
         true -> {
@@ -250,8 +248,7 @@ machine window_limit(
 machine encode_imm7(
     scaled: i64
 ) -> u32
-    requires scaled >= -64i64 && scaled <= 63i64
-{
+    requires scaled >= -64i64 && scaled <= 63i64 {
     transition scaled >= 0i64 {
         true -> {
             scaled as u32
@@ -265,8 +262,7 @@ machine encode_imm7(
 machine sign_extend_9(
     v: u32
 ) -> i64
-    ensures result >= -256i64 && result <= 255i64
-{
+    ensures result >= -256i64 && result <= 255i64 {
     let u: i64 = (v & 0x1ffu32) as i64;
     transition {
         u >= 0i64 && u < 256i64 -> u,
@@ -280,8 +276,7 @@ machine sign_extend_9(
 machine sign_extend_7(
     v: u32
 ) -> i64
-    ensures result >= -64i64 && result <= 63i64
-{
+    ensures result >= -64i64 && result <= 63i64 {
     let u: i64 = (v & 0x7fu32) as i64;
     transition {
         u >= 0i64 && u < 64i64 -> u,
@@ -1219,8 +1214,7 @@ machine can_move_earlier(
     rt_mask: u64,
     loc: A64MemLoc
 ) -> bool
-    requires mem_count <= between_mems.length
-{
+    requires mem_count <= between_mems.length {
     transition is_load {
         true -> {
             transition ((between_reads | between_writes) & rt_mask) != 0u64 {
@@ -1243,8 +1237,7 @@ machine can_move_earlier(
         idx: u64
     ) -> bool
         requires n <= mems.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true -> {
                 let m: A64MemSummary = mems[idx];
@@ -1264,8 +1257,7 @@ machine can_move_earlier(
         idx: u64
     ) -> bool
         requires n <= mems.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true -> {
                 let m: A64MemSummary = mems[idx];
@@ -1286,8 +1278,7 @@ machine can_move_store_later(
     rt_mask: u64,
     loc: A64MemLoc
 ) -> bool
-    requires mem_count <= between_mems.length
-{
+    requires mem_count <= between_mems.length {
     transition (between_writes & rt_mask) != 0u64 {
         true -> false,
         _ -> check_all(between_mems, mem_count, loc, 0u64)
@@ -1300,8 +1291,7 @@ machine can_move_store_later(
         idx: u64
     ) -> bool
         requires n <= mems.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true -> {
                 let m: A64MemSummary = mems[idx];
@@ -1326,8 +1316,7 @@ public machine pair_loads_and_stores(
         changed: bool
     ) -> bool
         requires i <= ws.length
-        terminates by ws.length - i
-    {
+        terminates by ws.length - i {
         transition i < ws.length {
             true -> {
                 let w1: u32 = ws[i];
@@ -1397,8 +1386,7 @@ public machine pair_loads_and_stores(
         mem_cnt: u64
     ) -> bool
         requires i < lim && j <= lim && lim <= ws.length && mem_cnt <= b_mems.length && stride >= 4i64 && stride <= 16i64
-        terminates by lim - j
-    {
+        terminates by lim - j {
         transition j < lim {
             true -> {
                 let w2: u32 = ws[j];
@@ -1469,8 +1457,7 @@ public machine pair_loads_and_stores(
         b_mems: @[A64MemSummary],
         mem_cnt: u64
     ) -> bool
-        requires i < ws.length && j < ws.length && mem_cnt <= b_mems.length && stride >= 4i64 && stride <= 16i64
-    {
+        requires i < ws.length && j < ws.length && mem_cnt <= b_mems.length && stride >= 4i64 && stride <= 16i64 {
         transition op2.matched && op2.is_load == op1.is_load && op2.class_kind == op1.class_kind && op2.rn == op1.rn && op1.offset >= -1073741824i64
                 && op1.offset <= 1073741824i64 && op2.offset >= -1073741824i64 && op2.offset <= 1073741824i64 {
             true -> {
@@ -1546,8 +1533,7 @@ public machine fold_post_index(
         changed: bool
     ) -> bool
         requires i <= ws.length
-        terminates by ws.length - i
-    {
+        terminates by ws.length - i {
         transition i < ws.length {
             true -> {
                 let w1: u32 = ws[i];
@@ -1591,8 +1577,7 @@ public machine fold_post_index(
         base_mask: u64
     ) -> bool
         requires i < lim && j <= lim && lim <= ws.length
-        terminates by lim - j
-    {
+        terminates by lim - j {
         transition j < lim {
             true -> {
                 let w2: u32 = ws[j];
@@ -1648,8 +1633,7 @@ public machine pair_post_index_vectors(
         prev_rt: u32
     ) -> bool
         requires i <= ws.length && (!has_prev || prev_idx < ws.length)
-        terminates by ws.length - i
-    {
+        terminates by ws.length - i {
         transition i < ws.length {
             true -> {
                 let word: u32 = ws[i];

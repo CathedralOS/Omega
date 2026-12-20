@@ -106,8 +106,7 @@ public machine validate_element_memberships(
         idx: u64
     ) -> bool
         requires idx <= haystack.length
-        terminates by haystack.length - idx
-    {
+        terminates by haystack.length - idx {
         match idx >= haystack.length {
             true -> false,
             false ->
@@ -124,8 +123,7 @@ public machine validate_element_memberships(
         idx: u64
     ) -> bool
         requires idx <= needles.length
-        terminates by needles.length - idx
-    {
+        terminates by needles.length - idx {
         match idx >= needles.length {
             true -> true,
             false ->

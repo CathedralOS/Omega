@@ -71,8 +71,7 @@ machine installed_entries_strictly_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true ->
@@ -95,7 +94,9 @@ public machine find_installed_branches(
             transition machine > 0u64 {
                 true -> {
                     let probe: u64 =
+
                     machine -1u64;
+
                     transition probe < entries.length {
                         true -> {
                             transition entries[probe].machine == machine {
@@ -119,8 +120,7 @@ public machine find_installed_branches(
     ) -> u64
         requires lo <= buf.length
         requires span <= buf.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -129,7 +129,9 @@ public machine find_installed_branches(
                     true -> {
                         let mid: u64 = lo + half;
                         let cur: u64 = buf[mid].
+
                         machine;
+
                         transition cur == target {
                             true -> mid,
                             _ -> {

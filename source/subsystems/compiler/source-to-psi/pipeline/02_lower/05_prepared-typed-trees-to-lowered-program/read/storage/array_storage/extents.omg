@@ -91,8 +91,7 @@ machine u64_list_contains(
 ) -> bool
     requires count <= list.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true ->
@@ -116,8 +115,7 @@ machine push_fields_rev_loop(
     requires remaining <= field_refs.length - start
     requires sp <= work.length
     ensures result <= work.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || sp >= work.length {
         true -> sp,
         false -> {
@@ -189,8 +187,7 @@ machine collect_open_loop(
     requires app_len <= apps.length
     requires out_len <= out_ids.length
     ensures result <= out_ids.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> out_len,
         false ->
@@ -336,8 +333,7 @@ public machine collect_open_identities_with_budget(
     out_ids: @mutable [u64],
     max_steps: u64
 ) -> u64
-    ensures result <= out_ids.length
-{
+    ensures result <= out_ids.length {
     let sp: u64 = push_fields_rev_loop(roots, 0u64, roots.length, work, 0u64);
     collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, sp, apps, 0u64, out_ids, 0u64, max_steps)
 }
@@ -351,8 +347,7 @@ public machine collect_open_identities(
     apps: @mutable [u64],
     out_ids: @mutable [u64]
 ) -> u64
-    ensures result <= out_ids.length
-{
+    ensures result <= out_ids.length {
     let budget: u64 = default_collect_open_budget(nodes.length, field_refs.length, roots.length);
     collect_open_identities_with_budget(nodes, field_refs, roots, want_kind, work, apps, out_ids, budget)
 }
@@ -364,8 +359,7 @@ machine find_open_extent_loop(
 ) -> u64
     requires idx <= open_extents.length
     ensures result <= open_extents.length
-    terminates by open_extents.length - idx
-{
+    terminates by open_extents.length - idx {
     match idx < open_extents.length {
         false -> open_extents.length,
         true ->

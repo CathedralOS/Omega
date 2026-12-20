@@ -43,6 +43,7 @@ public machine snapshot(
                 _ -> |types|::IndexValue::Unknown
             }
     }
+
     machine binding_value(
         typed: @|types|::TypedSyntaxSideTable,
         binding: u64
@@ -150,8 +151,7 @@ machine bind_indices(
         first: u64,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> false,
             first >= pool.args.length -> true,
@@ -169,8 +169,7 @@ machine bind_indices(
         count: u64,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 || !|types|::is_ok(typed) -> {},
             first >= typed.pool.args.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -241,8 +240,7 @@ machine bind_indices(
         symbol: u32,
         typed: @|types|::TypedSyntaxSideTable
     ) -> |types|::IndexValue
-        terminates by count
-    {
+        terminates by count {
         let slot: u64 = base +| (count -| 1);
         transition {
             count == 0 || count > fields.length || slot >= expressions.fields.length -> |types|::IndexValue::Unknown,
@@ -288,8 +286,7 @@ public machine unused_input(
         remaining: u64
     ) -> bool
         requires remaining <= bindings.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             bindings[remaining - 1] == parameter -> false,
@@ -308,6 +305,7 @@ public machine invalidate(
         true -> clear(typed, resolved.expr_syms[id - 1] as u64),
         false -> {}
     }
+
     machine clear(
         typed: @mutable |types|::TypedSyntaxSideTable,
         binding: u64

@@ -6,30 +6,37 @@ public machine ao_ok(
 ) -> u64 {
     0u64
 }
+
 public machine ao_none(
 ) -> u64 {
     1u64
 }
+
 public machine ao_truth(
 ) -> u64 {
     2u64
 }
+
 public machine ao_err_not_bool_result(
 ) -> u64 {
     3u64
 }
+
 public machine ao_err_not_bool_other(
 ) -> u64 {
     4u64
 }
+
 public machine ao_err_mutable_or_erased(
 ) -> u64 {
     5u64
 }
+
 public machine ao_err_enclosing_const_mismatch(
 ) -> u64 {
     6u64
 }
+
 public machine ao_err_arity_mismatch(
 ) -> u64 {
     7u64

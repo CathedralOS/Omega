@@ -10,8 +10,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine test_specialized_demand_gate_and_frozen_provider_plan()
     satisfies CompilerDriverJudgeLoweredSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_demand: |judge_mod|::SpecializedDemandGate = |judge_mod|::SpecializedDemandGate {
         has_demand: false,
         original_machine_count: 10u64,
@@ -57,8 +55,7 @@ public machine test_specialized_demand_gate_and_frozen_provider_plan()
 
 public machine test_witness_retry_decision_and_completion_delta()
     satisfies CompilerDriverJudgeLoweredSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let witnesses: [u64; 2] = [3u64, 7u64];
     mutable decision: |judge_mod|::WitnessRetryDecision;
 
@@ -79,8 +76,7 @@ public machine test_witness_retry_decision_and_completion_delta()
 
 public machine test_judge_lowered_source_entrypoints_facade()
     satisfies CompilerDriverJudgeLoweredSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let gate_grew: |judge_mod|::SpecializedDemandGate = |judge_mod|::SpecializedDemandGate {
         has_demand: true,
         original_machine_count: 2u64,
@@ -114,8 +110,7 @@ public machine test_judge_lowered_source_entrypoints_facade()
 
 public machine test_decide_witness_retry_action_into_exceed_legacy_cap()
     satisfies CompilerDriverJudgeLoweredSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable failing: [u64; 24];
     fill_witnesses(@mutable failing[..], 0u64);
     mutable out_retry: [u64; 24];
@@ -153,8 +148,7 @@ public machine test_decide_witness_retry_action_into_exceed_legacy_cap()
         reaches none
         requires idx <= dst.length
         requires dst.length <= 24u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {

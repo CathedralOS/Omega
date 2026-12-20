@@ -11,8 +11,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_formal_columns_check_the_last_observation()
     satisfies ContractsAndMathTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shapes: [|cm|::FormalShape; 2] = [
         |cm|::classify_formal_scalar(false, true, true, 18446744073709551614u64),
         |cm|::classify_formal_scalar(true, true, false, 0u64)
@@ -45,8 +43,7 @@ public machine test_formal_columns_check_the_last_observation()
 
 public machine test_formal_columns_boundary_lanes_and_record_instances()
     satisfies ContractsAndMathTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact mirror of `formal_value_columns_assigns_runtime_then_result_then_erased`.
     let shapes: [|cm|::FormalShape; 6] = [
         |cm|::classify_formal_scalar(true, false, false, 0u64),
@@ -127,8 +124,7 @@ public machine test_formal_columns_boundary_lanes_and_record_instances()
 
 public machine test_operand_law_classification()
     satisfies ContractsAndMathTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Commutativity: forall x: T, y: T. op(x, y) = op(y, x)
     // Indices: 0=T(const 1), 1=op(const 5), 2=var(1), 3=var(0),
     //          4=app(op, x), 5=app(4, y), 6=app(op, y), 7=app(6, x),

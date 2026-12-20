@@ -97,8 +97,7 @@ machine prepare_decisions_slice_loop(
     requires total_bytes <= byte_limit
     requires resolutions <= idx
     requires reads <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> DecisionsOutcome {
                 status: STATUS_OK,
@@ -222,8 +221,7 @@ machine source_diff_budget_slice_loop(
     requires idx <= count
     requires appended <= idx
     requires fallbacks <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> SourceDiffBudgetOutcome {
                 status: STATUS_OK,

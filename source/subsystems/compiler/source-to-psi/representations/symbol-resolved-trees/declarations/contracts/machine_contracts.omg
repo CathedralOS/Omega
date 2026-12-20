@@ -24,8 +24,7 @@ public data MachineSupplyMode [copy] {
 public machine machine_supply_mode_simple(
     kind: u8
 ) -> MachineSupplyMode
-    reaches none
-{
+    reaches none {
     MachineSupplyMode {
         kind: kind,
         has_binding: false,
@@ -38,8 +37,7 @@ public machine machine_supply_mode_simple(
 public machine machine_supply_is_boundary_declaration(
     mode: MachineSupplyMode
 ) -> bool
-    reaches none
-{
+    reaches none {
     mode.kind == SUPPLY_TOP_LEVEL_REQUIREMENT || mode.kind == SUPPLY_BOUNDARY || mode.kind == SUPPLY_ADMISSION_CLAIM
 }
 
@@ -57,8 +55,7 @@ public data TerminationGuarantee [copy] {
 public machine termination_promises_termination(
     g: TerminationGuarantee
 ) -> bool
-    reaches none
-{
+    reaches none {
     g.kind == TERM_TERMINATES
 }
 
@@ -73,8 +70,7 @@ public data TerminationInterface [copy] {
 public machine termination_interface_is_published(
     iface: TerminationInterface
 ) -> bool
-    reaches none
-{
+    reaches none {
     iface.kind == TERM_IFACE_PUBLISHED
 }
 

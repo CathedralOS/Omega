@@ -100,8 +100,7 @@ machine check_demand_step_caps(
     idx: u64
 ) -> bool
     requires idx <= demands.length
-    terminates by demands.length - idx
-{
+    terminates by demands.length - idx {
     match idx < demands.length {
         false -> true,
         true ->
@@ -145,8 +144,7 @@ machine find_dispatch_semantic_formal(
     dispatch_id: u64
 ) -> DispatchLookup
     requires idx <= native_params.length
-    terminates by native_params.length - idx
-{
+    terminates by native_params.length - idx {
     match idx < native_params.length {
         false -> DispatchLookup { found_semantic: false, formal_ordinal: 0u32 },
         true -> {
@@ -179,8 +177,7 @@ machine count_passed_native_params(
     acc: u64
 ) -> u64
     requires idx <= native_params.length
-    terminates by native_params.length - idx
-{
+    terminates by native_params.length - idx {
     match idx < native_params.length {
         false -> acc,
         true ->
@@ -198,8 +195,7 @@ machine copy_geom_rows(
 )
     requires specs.length <= out.length
     requires idx <= specs.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     match idx < specs.length {
         false -> {},
         true -> {
@@ -247,8 +243,7 @@ machine validate_passed_param_shapes(
 ) -> u8
     requires n_idx <= native_params.length
     requires p_idx <= plan_params.length
-    terminates by native_params.length - n_idx
-{
+    terminates by native_params.length - n_idx {
     match n_idx < native_params.length {
         false ->
             match p_idx == plan_params.length {
@@ -315,8 +310,7 @@ machine find_binder_requirement(
     binder_id: u64
 ) -> u64
     requires idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     match idx < binders.length {
         false -> 0u64,
         true ->
@@ -333,8 +327,7 @@ machine binder_is_materialized(
     binder_id: u64
 ) -> bool
     requires idx <= mats.length
-    terminates by mats.length - idx
-{
+    terminates by mats.length - idx {
     match idx < mats.length {
         false -> false,
         true ->
@@ -351,8 +344,7 @@ machine all_nominal_binders_materialized(
     mats: @[CallbackMatRow]
 ) -> bool
     requires idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     match idx < binders.length {
         false -> true,
         true ->
@@ -370,8 +362,7 @@ machine demand_is_satisfied(
     idx: u64
 ) -> bool
     requires idx <= mats.length
-    terminates by mats.length - idx
-{
+    terminates by mats.length - idx {
     match idx < mats.length {
         false -> false,
         true -> {
@@ -392,8 +383,7 @@ machine all_demands_satisfied(
     mats: @[CallbackMatRow]
 ) -> bool
     requires idx <= demands.length
-    terminates by demands.length - idx
-{
+    terminates by demands.length - idx {
     match idx < demands.length {
         false -> true,
         true ->
@@ -410,8 +400,7 @@ machine all_mats_reference_declared_binder(
     binders: @[CallbackBinderRow]
 ) -> bool
     requires idx <= mats.length
-    terminates by mats.length - idx
-{
+    terminates by mats.length - idx {
     match idx < mats.length {
         false -> true,
         true ->

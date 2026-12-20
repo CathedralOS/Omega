@@ -12,17 +12,17 @@ public trait PsiTargetLayoutsTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -42,8 +42,7 @@ machine make_match_input(
 
 public machine test_lifecycle_admission_checks_selected_catalog()
     satisfies PsiTargetLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "linux_x86_64linux_arm64"
     //       0..12        12..23
     let pool: [u8; 23] = "linux_x86_64linux_arm64";
@@ -150,8 +149,7 @@ public machine test_lifecycle_admission_checks_selected_catalog()
 
 public machine test_target_context_and_admission_lookups()
     satisfies PsiTargetLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let id_b: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     // Pool: "linux_arm64linux_x86_64macos_arm64"
@@ -388,8 +386,7 @@ public machine test_target_context_and_admission_lookups()
 
 public machine test_wired_target_layouts_entrypoints()
     satisfies PsiTargetLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable id_a: [u8; 32];
     mutable id_b: [u8; 32];
     id_a[0u64] = 7u8;

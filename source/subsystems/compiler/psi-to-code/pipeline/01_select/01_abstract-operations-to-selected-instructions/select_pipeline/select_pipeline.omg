@@ -136,8 +136,7 @@ machine init_block_state(
         vreg_index: u64
     )
         requires vreg_index <= MAX_TRACKED_VREGS
-        terminates by MAX_TRACKED_VREGS - vreg_index
-    {
+        terminates by MAX_TRACKED_VREGS - vreg_index {
         transition vreg_index < MAX_TRACKED_VREGS {
             true -> {
                 target_state.use_owner[vreg_index] = 0;
@@ -172,8 +171,7 @@ machine reset_block_local_state(
         limit: u64
     )
         requires vreg_index <= limit && limit <= MAX_TRACKED_VREGS
-        terminates by limit - vreg_index
-    {
+        terminates by limit - vreg_index {
         transition vreg_index < limit {
             true -> {
                 target_state.is_constant[vreg_index] = false;
@@ -534,8 +532,7 @@ machine wrapping_count(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
         base: u64
     ) -> bool
-        requires base <= MAX_TRACKED_VREGS
-    {
+        requires base <= MAX_TRACKED_VREGS {
         let sign: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
             opcode: |selected_ir|::SEL_OP_SHR_S_RI,
             destination_vreg: base + 2,
@@ -763,8 +760,7 @@ machine signature(
     index: u64
 ) -> |calls|::AbstractCallSignature
     requires index <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-    terminates by |abstract_ir|::MAX_ABSTRACT_FUNCTIONS - index
-{
+    terminates by |abstract_ir|::MAX_ABSTRACT_FUNCTIONS - index {
     transition {
         index >= program.function_count || index >= program.functions.length -> |calls|::AbstractCallSignature { .. },
         program.functions[index].row.machine_id == machine_id -> program.functions[index].signature,
@@ -794,8 +790,7 @@ machine call_parameters(
         index: u64
     ) -> bool
         requires index <= types.length && types.length == widths.length
-        terminates by types.length - index
-    {
+        terminates by types.length - index {
         transition index < types.length {
             false -> true,
             true -> {
@@ -872,8 +867,7 @@ machine call_result(
         base: u64,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             !note_vreg_defined(state, base +| (count - 1), false, false, 0) -> false,
@@ -935,8 +929,7 @@ machine packed_return(
         index: u64
     ) -> bool
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition {
             index == fields.length -> true,
             !note_vreg_use(state, fields[index], block, position) -> false,
@@ -952,8 +945,7 @@ machine select_single_operation(
     state: @mutable BlockSelectionState,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32
-    requires operation_index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-{
+    requires operation_index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     let operation: |abstract_ir|::AbstractOperationEntry = abstract_program.operations[operation_index];
     let target_arch: u8 = abstract_program.target_arch;
     let imm_arch: u8 = to_imm_fold_arch(target_arch);
@@ -1584,8 +1576,7 @@ machine select_single_operation(
         arg_index: u64
     ) -> bool
         requires arg_index <= arguments.length && values.length == arguments.length
-        terminates by arguments.length - arg_index
-    {
+        terminates by arguments.length - arg_index {
         transition arg_index < arguments.length {
             true ->
                 match note_vreg_use(target_state, arguments[arg_index], owner_block_id, inst_pos) {
@@ -1609,8 +1600,7 @@ machine select_block_operations_loop(
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32
     requires operation_cursor <= operation_end && operation_end <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    terminates by operation_end - operation_cursor
-{
+    terminates by operation_end - operation_cursor {
     transition operation_cursor < operation_end {
         true -> {
             let status: u32 = select_single_operation(abstract_program, block_id, operation_cursor, state, out_selected);
@@ -1651,8 +1641,7 @@ machine apply_shifted_alu_fusion_to_block(
     scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u64
-    requires block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
-{
+    requires block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start {
     let has_aarch64_shifted: bool = target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
     // Fusion is optional. Larger blocks still use the selected instructions.
     match !has_aarch64_shifted || block_len < 2u64 || block_len > scratch.shift_rows.length {
@@ -1705,8 +1694,7 @@ machine apply_shifted_alu_fusion_to_block(
             && limit <= 64u64
             && write_offset <= read_offset
             && read_offset <= limit
-        terminates by limit - read_offset
-    {
+        terminates by limit - read_offset {
         transition read_offset < limit {
             true ->
                 match source_scratch.shift_deleted[read_offset] {
@@ -1732,8 +1720,7 @@ machine apply_shifted_alu_fusion_to_block(
             && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos
             && limit <= 64u64
             && offset <= limit
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         transition offset < limit {
             true -> {
                 let inst: |selected_ir|::SelectedInstructionEntry = source_selected.instructions[start_pos + offset];
@@ -1784,8 +1771,7 @@ machine apply_shifted_alu_fusion_to_block(
             && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos
             && limit <= 64u64
             && offset <= limit
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         transition offset < limit {
             true -> {
                 let row: |shifted_alu|::SelectedInstRow = source_scratch.shift_rows[offset];
@@ -1839,8 +1825,7 @@ machine select_block_terminator(
 ) -> TerminatorSelectOutcome
     requires block_index < |selected_ir|::MAX_SELECTED_BLOCKS
         && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
-{
+        && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start {
     let term_kind: u8 = term.terminator_kind;
     match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
         true ->
@@ -2024,8 +2009,7 @@ machine select_block_terminator(
             && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos
             && limit <= 64u64
             && offset <= limit
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         transition offset < limit {
             true -> {
                 let inst: |selected_ir|::SelectedInstructionEntry = source_selected.instructions[start_pos + offset];
@@ -2073,8 +2057,7 @@ machine probe_slp_adjacent_loads(
     block_len: u64,
     scratch: @mutable BlockFusionScratch
 ) -> u64
-    requires block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
-{
+    requires block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start {
     let load_count: u64 = collect_loads(out_selected, block_start, 0u64, block_len, scratch, 0u64);
     transition load_count >= 2u64 && load_count <= 16u64 {
         false -> 0u64,
@@ -2098,8 +2081,7 @@ machine probe_slp_adjacent_loads(
             && offset <= limit
             && found_count <= 16u64
         ensures result <= 16u64
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         transition offset < limit && found_count < 16u64 {
             true -> {
                 match source_selected.instructions[start_pos + offset].opcode == |selected_ir|::SEL_OP_LOAD_MEM {
@@ -2134,8 +2116,7 @@ machine collect_use_owners(
     end: u64
 )
     requires index <= end && end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    terminates by end - index
-{
+    terminates by end - index {
     transition index < end {
         false -> {},
         true -> {
@@ -2165,8 +2146,7 @@ machine collect_use_owners(
         state: @mutable BlockSelectionState
     )
         requires offset <= edge.count
-        terminates by edge.count - offset
-    {
+        terminates by edge.count - offset {
         transition offset < edge.count && offset < bindings.rows.length && edge.start < bindings.rows.length - offset {
             false -> {},
             true -> {
@@ -2185,8 +2165,7 @@ machine collect_use_owners(
         index: u64,
         remaining: u64
     )
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining != 0 && index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
             true -> {
                 let res_id: u64 = program.operations[index].result_value_id;
@@ -2233,8 +2212,7 @@ machine collect_use_owners(
         i: u64
     )
         requires i <= values.length
-        terminates by values.length - i
-    {
+        terminates by values.length - i {
         transition i < values.length {
             true -> {
                 reserve(state, owner, values[i]);
@@ -2278,8 +2256,7 @@ machine select_function_blocks_loop(
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32
     requires block_start <= block_cursor && block_cursor <= block_end && block_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    terminates by block_end - block_cursor
-{
+    terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         true -> {
             let dest: u64 = out_selected.block_count;
@@ -2445,8 +2422,7 @@ machine select_parameter_carriers(
     index: u64
 ) -> bool
     requires index <= types.length
-    terminates by types.length - index
-{
+    terminates by types.length - index {
     transition {
         index == types.length -> true,
         index >= function.parameter_carriers.length -> false,
@@ -2476,8 +2452,7 @@ machine select_functions_loop(
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32
     requires function_cursor <= function_limit && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    terminates by function_limit - function_cursor
-{
+    terminates by function_limit - function_cursor {
     transition function_cursor < function_limit {
         true -> {
             let index: u64 = out_selected.function_count;

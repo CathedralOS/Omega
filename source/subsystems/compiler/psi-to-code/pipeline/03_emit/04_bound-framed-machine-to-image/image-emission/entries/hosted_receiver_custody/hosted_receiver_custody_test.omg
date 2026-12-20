@@ -8,16 +8,14 @@ public trait HostedReceiverCustodyTests {
 }
 
 public machine run_hosted_receiver_custody_test<const Test: HostedReceiverCustodyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -40,8 +38,7 @@ machine valid_binding_check(
 
 public machine test_elf_entry_and_hosted_receiver_image_custody()
     satisfies HostedReceiverCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // text_address = 0x400000 (4194304), shim_offset = 0x40 (64) -> e_entry = 0x00400040
     // LE bytes at 24..32: [0x40, 0x00, 0x40, 0x00, 0, 0, 0, 0]
     let elf_header: [u8; 32] = [
@@ -203,8 +200,7 @@ public machine test_elf_entry_and_hosted_receiver_image_custody()
 
 public machine test_hosted_receiver_target_format_backing_and_offset_bounds_fail_closed()
     satisfies HostedReceiverCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let elf_header: [u8; 32] = [
         127u8,
         69u8,

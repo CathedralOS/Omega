@@ -43,8 +43,7 @@ machine clear_remap_slots(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         true -> {
             slots[slot_index] = RemapSlot {
@@ -112,8 +111,7 @@ machine overflow_lookup(
     entry_index: u64
 ) -> RemapLookup
     requires len <= rows.length && entry_index <= len
-    terminates by len - entry_index
-{
+    terminates by len - entry_index {
     transition entry_index < len {
         true -> {
             let e: RemapOverflowEntry = rows[entry_index];
@@ -244,8 +242,7 @@ public machine rm_put_slice(
     ) -> u64
         requires len <= rows.length && entry_index <= len
         ensures result <= len
-        terminates by len - entry_index
-    {
+        terminates by len - entry_index {
         transition entry_index < len {
             true -> {
                 let e: RemapOverflowEntry = rows[entry_index];

@@ -72,8 +72,7 @@ public machine lookup_plan_range(
     ) -> u64
         requires low_index <= ps.length
         requires remaining_span <= ps.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -108,8 +107,7 @@ public machine lookup_plan_range(
     ) -> u64
         requires low_index <= ps.length
         requires remaining_span <= ps.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -158,8 +156,7 @@ machine scan_plans_primary_and_fallback(
     acc: DualPlanScan
 ) -> DualPlanScan
     requires idx <= ps.length && acc.primary_count <= idx && acc.fallback_count <= idx
-    terminates by ps.length - idx
-{
+    terminates by ps.length - idx {
     transition idx < ps.length {
         false -> acc,
         true -> {

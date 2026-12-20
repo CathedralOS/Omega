@@ -22,8 +22,7 @@ machine rows_strictly_sorted_step(
     idx: u64
 ) -> bool
     requires 1u64 <= idx && idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true ->
             match rows[idx - 1u64].key < rows[idx].key {
@@ -48,8 +47,7 @@ machine replacements_valid_and_sorted_step(
     idx: u64
 ) -> bool
     requires idx <= replacements.length
-    terminates by replacements.length - idx
-{
+    terminates by replacements.length - idx {
     transition idx < replacements.length {
         true -> {
             let cur: SubtreeReplacement = replacements[idx];
@@ -106,8 +104,7 @@ machine combine_rows(
 ) -> PageWrite
     requires left_index <= left.length && right_index <= right.length
     requires written <= output.length
-    terminates by 0u128 + ((left.length - left_index) as u128) + ((right.length - right_index) as u128)
-{
+    terminates by 0u128 + ((left.length - left_index) as u128) + ((right.length - right_index) as u128) {
     transition {
         left_index == left.length -> {
             match operation {
@@ -157,8 +154,7 @@ machine copy_tail(
     written: u64
 ) -> PageWrite
     requires position <= rows.length && written <= output.length
-    terminates by rows.length - position
-{
+    terminates by rows.length - position {
     transition {
         position == rows.length -> PageWrite::Written { count: written },
         written == output.length -> PageWrite::InsufficientSpace,
@@ -221,8 +217,7 @@ public machine replace_sorted_subtrees(
     ) -> SubtreeWrite
         requires prior <= existing.length && update <= replacements.length
         requires written <= output.length
-        terminates by 0u128 + ((existing.length - prior) as u128) + ((replacements.length - update) as u128)
-    {
+        terminates by 0u128 + ((existing.length - prior) as u128) + ((replacements.length - update) as u128) {
         transition {
             prior == existing.length && update == replacements.length -> SubtreeWrite::Written { count: written, coverage: coverage },
             prior < existing.length && covered(coverage, existing[prior].key) -> merge(existing, replacements, coverage, output, prior + 1u64, update, written),
@@ -256,8 +251,7 @@ machine strictly_sorted_slice_loop(
     idx: u64
 ) -> bool
     requires 1u64 <= idx && idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     transition idx < roots.length {
         false -> true,
         true ->
@@ -281,8 +275,7 @@ public machine roots_are_strictly_sorted(
     roots: [u64; 8],
     len: u64
 ) -> bool
-    requires len <= 8u64
-{
+    requires len <= 8u64 {
     roots_are_strictly_sorted_slice(@roots[0u64..len])
 }
 
@@ -341,8 +334,7 @@ machine diff_page_slices_loop(
 ) -> DirectoryDiffResult
     requires l_pos <= l_end && l_end <= left.length && r_pos <= r_end && r_end <= right.length && out_pos <= out.length
     ensures result.written <= out.length
-    terminates by 0u128 + ((l_end - l_pos) as u128) + ((r_end - r_pos) as u128)
-{
+    terminates by 0u128 + ((l_end - l_pos) as u128) + ((r_end - r_pos) as u128) {
     transition l_pos >= l_end && r_pos >= r_end {
         true -> DirectoryDiffResult {
                 ok: true,
@@ -522,8 +514,7 @@ public machine diff_sorted_page_slices_into(
     right_pages: @[DirectoryPageEntry],
     out: @mutable [DirectoryPageDiff]
 ) -> DirectoryDiffResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     diff_page_slices_loop(left_pages, 0u64, left_pages.length, right_pages, 0u64, right_pages.length, out, 0u64, 0u64, 0u64)
 }
 
@@ -535,8 +526,7 @@ machine page_partition_point(
 ) -> u64
     requires lo <= pages.length && span <= pages.length - lo
     ensures result <= pages.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -570,8 +560,7 @@ machine collect_subtree_pages_with_stack(
     stack: @mutable [u64],
     scratch: @mutable [DirectoryPageEntry]
 ) -> CollectResult
-    ensures result.written <= scratch.length
-{
+    ensures result.written <= scratch.length {
     match stack.length == 0u64 {
         true -> CollectResult { ok: false, written: 0u64 },
         false -> {
@@ -593,8 +582,7 @@ machine collect_subtree_pages_with_stack(
     ) -> CollectResult
         requires src <= src_end && src_end <= pages.length && dst <= scratch.length
         ensures result.written <= scratch.length
-        terminates by src_end - src
-    {
+        terminates by src_end - src {
         transition src >= src_end {
             true -> CollectResult { ok: true, written: dst },
             false ->
@@ -619,8 +607,7 @@ machine collect_subtree_pages_with_stack(
     ) -> CollectResult
         requires sp <= stack.length && written <= scratch.length
         ensures result.written <= scratch.length
-        terminates by budget
-    {
+        terminates by budget {
         transition sp == 0u64 {
             true -> CollectResult { ok: true, written: written },
             false ->
@@ -685,8 +672,7 @@ public machine diff_directory_trees_into(
     right_scratch: @mutable [DirectoryPageEntry],
     out: @mutable [DirectoryPageDiff]
 ) -> DirectoryDiffResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     mutable wk_kind: [u8; 64];
     mutable wk_a: [u64; 64];
     mutable wk_b: [u64; 64];
@@ -722,8 +708,7 @@ public machine diff_directory_trees_with_scratch(
     right_scratch: @mutable [DirectoryPageEntry],
     out: @mutable [DirectoryPageDiff]
 ) -> DirectoryDiffResult
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match wk_kind.length == 0u64 || wk_a.length != wk_kind.length || wk_b.length != wk_kind.length || wk_c.length != wk_kind.length {
         true -> DirectoryDiffResult {
                 ok: false,
@@ -767,8 +752,7 @@ public machine diff_directory_trees_with_scratch(
             && wk_c.length == wk_kind.length
             && out_pos <= out.length
         ensures result.written <= out.length
-        terminates by budget
-    {
+        terminates by budget {
         transition sp == 0u64 {
             true -> DirectoryDiffResult {
                     ok: true,

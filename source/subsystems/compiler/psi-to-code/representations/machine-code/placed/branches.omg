@@ -42,6 +42,7 @@ public data CheckedFunctionBranchesSummary [copy] {
 
 public data InstalledFunctionBranches [copy] {
     machine: u64;
+
     error: RelativeBranchError;
     checked: CheckedFunctionBranchesSummary;
 }
@@ -75,8 +76,7 @@ public machine sort_branch_spans_by_instruction(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 transition buf[i - 1u64].instruction <= buf[i].instruction {
@@ -94,8 +94,7 @@ public machine sort_branch_spans_by_instruction(
         root_index: u64
     )
         requires heap_len <= buf.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let tail_count: u64 = heap_len - root_index;
         transition tail_count > root_index + 1u64 {
             true -> {
@@ -131,8 +130,7 @@ public machine sort_branch_spans_by_instruction(
         remaining: u64
     )
         requires count <= buf.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
@@ -148,8 +146,7 @@ public machine sort_branch_spans_by_instruction(
         heap_len: u64
     )
         requires heap_len <= buf.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
@@ -177,8 +174,7 @@ machine branch_spans_strictly_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true ->
@@ -218,8 +214,7 @@ public machine checked_branches_contains(
     ) -> bool
         requires lo <= buf.length
         requires span <= buf.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -294,8 +289,7 @@ public machine checked_branches_verify_bytes(
         requires act_start <= actual_buf.length
         requires len <= actual_buf.length - act_start
         requires byte_index <= len
-        terminates by len - byte_index
-    {
+        terminates by len - byte_index {
         transition byte_index < len {
             true -> {
                 transition expected[exp_start + byte_index] == actual_buf[act_start + byte_index] {
@@ -316,8 +310,7 @@ public machine checked_branches_verify_bytes(
     ) -> u8
         requires branch_pool_limit <= pool.length
         requires row_index <= spans.length
-        terminates by spans.length - row_index
-    {
+        terminates by spans.length - row_index {
         transition row_index < spans.length {
             true -> {
                 let row: CheckedBranchSpan = spans[row_index];

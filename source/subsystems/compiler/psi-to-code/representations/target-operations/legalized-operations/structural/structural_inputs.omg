@@ -137,8 +137,7 @@ public machine runtime_indices_match(
         i: u64
     ) -> bool
         requires i <= indices.length && indices.length == elements.length
-        terminates by indices.length - i
-    {
+        terminates by indices.length - i {
         transition i < indices.length {
             true -> {
                 let idx: RuntimeIndexOperand = indices[i];
@@ -172,8 +171,7 @@ public machine checked_mul_u64(
         acc: u64,
         remaining: u64
     ) -> MulU64Res
-        terminates by remaining
-    {
+        terminates by remaining {
         transition cur_b == 0u64 || remaining == 0u64 {
             true -> MulU64Res { ok: true, value: acc },
             _ -> {
@@ -215,8 +213,7 @@ public machine runtime_reach(
         i: u64
     ) -> bool
         requires i <= elements.length
-        terminates by elements.length - i
-    {
+        terminates by elements.length - i {
         transition i < elements.length {
             true -> {
                 transition elements[i].has_extent && elements[i].extent == 0u64 {
@@ -234,8 +231,7 @@ public machine runtime_reach(
         acc: u64
     ) -> RuntimeReachResult
         requires i <= elements.length
-        terminates by elements.length - i
-    {
+        terminates by elements.length - i {
         transition i < elements.length {
             true -> {
                 let el: RuntimeElement = elements[i];
@@ -335,8 +331,7 @@ public machine is_primitive_array_shape(
     ) -> u64
         requires i <= decls.length && found_idx <= decls.length
         ensures result <= decls.length
-        terminates by decls.length - i
-    {
+        terminates by decls.length - i {
         transition i < decls.length {
             true -> {
                 transition decls[i].id == id {
@@ -364,8 +359,7 @@ public machine is_primitive_array_shape(
         steps: u64
     ) -> bool
         requires steps <= decls.length
-        terminates by decls.length - steps
-    {
+        terminates by decls.length - steps {
         transition steps < decls.length {
             true -> {
                 let idx: u64 = find_unique_decl(decls, cur_id, 0u64, false, decls.length);

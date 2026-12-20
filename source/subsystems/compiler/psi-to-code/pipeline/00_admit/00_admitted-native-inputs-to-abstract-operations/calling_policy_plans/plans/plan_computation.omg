@@ -149,8 +149,7 @@ machine copy_default_param_rows(
     requires params.length <= out_specs.length
     requires params.length <= out_geoms.length
     requires param_index <= params.length
-    terminates by params.length - param_index
-{
+    terminates by params.length - param_index {
     match param_index < params.length {
         false -> {},
         true -> {
@@ -173,8 +172,7 @@ machine find_dispatch_formal_identity(
     dispatch_only_formal: u32
 ) -> DispatchIdentityLookup
     requires param_index <= params.length
-    terminates by params.length - param_index
-{
+    terminates by params.length - param_index {
     match param_index < params.length {
         false -> DispatchIdentityLookup { found: false, identity: 0u64 },
         true -> {
@@ -204,8 +202,7 @@ machine classify_projected_params_loop(
     requires param_index <= params.length
     requires written <= param_index
     requires params.length <= out_abis.length
-    terminates by params.length - param_index
-{
+    terminates by params.length - param_index {
     match param_index < params.length {
         false -> ClassifiedParamCount { status: PC_OK, count: written },
         true -> {
@@ -265,8 +262,7 @@ machine mat_has_binder(
     binder_id: u64
 ) -> bool
     requires mat_index <= mats.length
-    terminates by mats.length - mat_index
-{
+    terminates by mats.length - mat_index {
     match mat_index < mats.length {
         false -> false,
         true ->
@@ -283,8 +279,7 @@ machine mat_has_param_dest(
     parameter_id: u64
 ) -> bool
     requires mat_index <= mats.length
-    terminates by mats.length - mat_index
-{
+    terminates by mats.length - mat_index {
     match mat_index < mats.length {
         false -> false,
         true ->
@@ -305,8 +300,7 @@ machine synthesize_callback_mats_loop(
 ) -> SynthesizedCallbackMatsOutcome
     requires param_index <= params.length
     requires written <= out_mats.length
-    terminates by params.length - param_index
-{
+    terminates by params.length - param_index {
     match param_index < params.length {
         false -> SynthesizedCallbackMatsOutcome { status: PC_OK, count: written },
         true -> {

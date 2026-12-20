@@ -19,8 +19,7 @@ public trait LoweredProgramSubpackagesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -31,8 +30,7 @@ machine assert_true(
 
 public machine test_lowered_program_wired_subpackages()
     satisfies LoweredProgramSubpackagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. control_flow/call_closure_and_providers: plain modules are analyzable; callbacks/interrupts/tasks refuse.
     assert_true(|sub|::lp_call_closure_is_analyzable(false, false, false));
     assert_true(!|sub|::lp_call_closure_is_analyzable(true, false, false));
@@ -95,8 +93,7 @@ public machine test_lowered_program_wired_subpackages()
 
 public machine test_wired_all_lowered_program_modules()
     satisfies LoweredProgramSubpackagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. control_flow/edges.omg
     mutable erow: |lp_edges|::EdgeRow = zero_value::<|lp_edges|::EdgeRow>();
     let dest: |lp_edges|::Destination = |lp_edges|::Destination { kind: 0u8, block_id: 2u64 };
@@ -143,8 +140,7 @@ public machine test_wired_all_lowered_program_modules()
 
 public machine test_wired_all_lowered_program_entrypoints()
     satisfies LoweredProgramSubpackagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // lowered_program_ir.omg through facade
     let exact_add: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_ADD, imm_u64: 0u64, .. };
     let wrapped_add: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_ADD, imm_u64: 1u64, .. };

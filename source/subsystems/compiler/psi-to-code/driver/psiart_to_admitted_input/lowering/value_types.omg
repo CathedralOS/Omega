@@ -43,8 +43,7 @@ machine parameters(
     i: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> i <= values.length,
         i >= values.length -> false,
@@ -60,8 +59,7 @@ machine block_parameters(
     i: u64
 ) -> bool
     requires i <= block_rows.length
-    terminates by block_rows.length - i
-{
+    terminates by block_rows.length - i {
     transition i < block_rows.length {
         false -> true,
         true -> {
@@ -82,8 +80,7 @@ machine results(
     i: u64
 ) -> bool
     requires i <= ops.length
-    terminates by ops.length - i
-{
+    terminates by ops.length - i {
     transition {
         i == ops.length -> true,
         !define_result(types, fields, ops[i]) -> false,
@@ -114,8 +111,7 @@ machine record_fields(
     i: u64
 ) -> bool
     requires i <= fields.length
-    terminates by fields.length - i
-{
+    terminates by fields.length - i {
     transition {
         i == fields.length -> true,
         base == 0 || base >= types.rows.length -> false,

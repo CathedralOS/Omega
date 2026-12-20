@@ -11,8 +11,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_provider_form_record_and_inherited_lifetime_validation()
     satisfies CompilerDriverProviderDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boundary_trait_slot: |form_mod|::SlotDescriptor = |form_mod|::SlotDescriptor {
         symbol_id: 100u64,
         is_valid: true,
@@ -138,8 +136,7 @@ public machine test_provider_form_record_and_inherited_lifetime_validation()
 
 public machine test_provider_requests_and_retained_rejoin_invariants()
     satisfies CompilerDriverProviderDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_selection: |req_mod|::ExecutedProviderRequestRecord = |req_mod|::ExecutedProviderRequestRecord {
         operation: |req_mod|::BUILD_OP_PROVIDER_SELECTION,
         has_applied_operand: true,
@@ -214,8 +211,7 @@ public machine test_provider_requests_and_retained_rejoin_invariants()
 
 public machine test_provider_declarations_entrypoints_wiring()
     satisfies CompilerDriverProviderDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slot: |form_mod|::SlotDescriptor;
     mutable prov: |form_mod|::ProviderRecordDescriptor;
     let rows: [|form_mod|::ImplementationRowLifetimeInfo; 1] = [|form_mod|::ImplementationRowLifetimeInfo { declaring_trait_symbol_id: 1u64, declaring_trait_has_lifetimes: false }];
@@ -229,8 +225,7 @@ public machine test_provider_declarations_entrypoints_wiring()
 
 public machine test_validate_provider_form_with_lifetime_args_above_eight()
     satisfies CompilerDriverProviderDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boundary_trait_slot: |form_mod|::SlotDescriptor = |form_mod|::SlotDescriptor {
         symbol_id: 100u64,
         is_valid: true,

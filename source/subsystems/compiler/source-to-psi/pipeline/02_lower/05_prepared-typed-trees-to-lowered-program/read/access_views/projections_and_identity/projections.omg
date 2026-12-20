@@ -55,8 +55,7 @@ machine extract_static_loop(
 ) -> StaticPathResult
     requires idx <= path.length && path.length <= out.length
     ensures result.count <= out.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     match idx >= path.length {
         true -> StaticPathResult {
                 is_static: true,
@@ -81,8 +80,7 @@ public machine extract_static_read_path(
     path: @[ReadProjStep],
     out: @mutable [ReadProjStep]
 ) -> StaticPathResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match path.length == 0u64 {
         true -> StaticPathResult { is_static: true, count: 0u64, used_empty_fast_path: true },
         false ->
@@ -154,8 +152,7 @@ public machine append_alignment_steps(
     is_alignment_view: bool
 ) -> AlignmentObsResult
     requires cur_len <= path.length
-    ensures result.out_len <= path.length
-{
+    ensures result.out_len <= path.length {
     match is_record && is_reference {
         true ->
             match ref_access == ACCESS_WRITE_ONLY {

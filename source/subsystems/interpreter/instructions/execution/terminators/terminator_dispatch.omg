@@ -27,8 +27,7 @@ machine count_runtime_indices_slice(
     requires argument_index <= count
     requires resolved_count <= argument_index
     ensures result <= count
-    terminates by count - argument_index
-{
+    terminates by count - argument_index {
     transition (argument_index < count) {
         false -> resolved_count,
         true -> {
@@ -47,8 +46,7 @@ public machine prepare_successor_arguments_slice(
     args: @[EdgeStructArg],
     count: u64
 ) -> SuccessorSelection
-    requires count <= args.length
-{
+    requires count <= args.length {
     let resolved: u64 = count_runtime_indices_slice(args, 0u64, count, 0u64);
     SuccessorSelection {
         cloned_args: resolved > 0u64,
@@ -81,8 +79,7 @@ machine claim_is_live_slice(
 ) -> bool
     requires live_len <= live_claims.length
     requires live_index <= live_len
-    terminates by live_len - live_index
-{
+    terminates by live_len - live_index {
     transition (live_index == live_len) {
         true -> false,
         false -> {
@@ -104,8 +101,7 @@ machine check_bound_slice_loop(
     requires bound_len <= lower_bound.length
     requires bound_index <= bound_len
     requires live_len <= live_claims.length
-    terminates by bound_len - bound_index
-{
+    terminates by bound_len - bound_index {
     transition (bound_index == bound_len) {
         true -> true,
         false -> {
@@ -128,8 +124,7 @@ public machine holds_frontier_lower_bound_slices(
     live_len: u64
 ) -> bool
     requires bound_len <= lower_bound.length
-    requires live_len <= live_claims.length
-{
+    requires live_len <= live_claims.length {
     check_bound_slice_loop(lower_bound, 0u64, bound_len, live_claims, live_len)
 }
 
@@ -142,8 +137,7 @@ machine advance_sorted_live(
     requires live_len <= live_claims.length
     requires live_index <= live_len
     ensures result <= live_len
-    terminates by live_len - live_index
-{
+    terminates by live_len - live_index {
     transition (live_index == live_len) {
         true -> live_len,
         false -> {
@@ -167,8 +161,7 @@ machine check_bound_sorted_loop(
     requires bound_index <= bound_len
     requires live_len <= live_claims.length
     requires live_index <= live_len
-    terminates by bound_len - bound_index
-{
+    terminates by bound_len - bound_index {
     transition (bound_index == bound_len) {
         true -> true,
         false -> {
@@ -201,8 +194,7 @@ public machine holds_frontier_lower_bound_sorted_slices(
     live_len: u64
 ) -> bool
     requires bound_len <= lower_bound.length
-    requires live_len <= live_claims.length
-{
+    requires live_len <= live_claims.length {
     check_bound_sorted_loop(lower_bound, 0u64, bound_len, live_claims, 0u64, live_len)
 }
 
@@ -272,8 +264,7 @@ public machine admits_external_completion(
         demand: ExternalCompletionDemand
     ) -> bool
         requires grant_index <= grants.length
-        terminates by grants.length - grant_index
-    {
+        terminates by grants.length - grant_index {
         transition grant_index < grants.length {
             true ->
                 match grant_answers_demand(grants[grant_index], program_semantic_hash, has_process_domain, process_domain_id, demand) {
@@ -306,8 +297,7 @@ public machine count_unmet_external_demands(
         requires demand_index <= demands.length
         requires missing_count <= demand_index
         ensures result <= demands.length
-        terminates by demands.length - demand_index
-    {
+        terminates by demands.length - demand_index {
         transition demand_index < demands.length {
             true -> {
                 let admitted: bool = admits_external_completion(grants, program_semantic_hash, has_process_domain, process_domain_id, demands[demand_index]);
@@ -399,8 +389,7 @@ machine demands_strictly_ascending(
 ) -> bool
     requires idx >= 1u64 && idx <= count && count <= demands.length
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -418,8 +407,7 @@ machine sift_down_demands(
 )
     requires root < end && end <= demands.length
     reaches none
-    terminates by end - root
-{
+    terminates by end - root {
     let remaining_after_root: u64 = (end - root) - 1u64;
     match root < remaining_after_root {
         false -> {},
@@ -455,8 +443,7 @@ machine compact_demands_in_place(
 ) -> u64
     requires count <= demands.length
     reaches none
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false ->
@@ -477,8 +464,7 @@ machine compact_demands_in_place(
     )
         requires n <= arr.length && rem <= n
         reaches none
-        terminates by rem
-    {
+        terminates by rem {
         match rem > 0u64 {
             false -> {},
             true -> {
@@ -494,8 +480,7 @@ machine compact_demands_in_place(
     )
         requires end <= arr.length
         reaches none
-        terminates by end
-    {
+        terminates by end {
         match end > 1u64 {
             false -> {},
             true -> {
@@ -518,8 +503,7 @@ machine compact_demands_in_place(
         requires total <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
         reaches none
         ensures result <= total
-        terminates by total - read_idx
-    {
+        terminates by total - read_idx {
         match read_idx < total {
             false -> write_idx,
             true -> {
@@ -543,8 +527,7 @@ machine demand_bsearch_contains(
     target: ExternalCompletionDemand
 ) -> bool
     requires count <= demands.length
-    reaches none
-{
+    reaches none {
     search_loop(demands, 0u64, count, target)
 
     machine search_loop(
@@ -555,8 +538,7 @@ machine demand_bsearch_contains(
     ) -> bool
         requires low_index <= arr.length && remaining_span <= arr.length - low_index
         reaches none
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         match remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -601,8 +583,7 @@ public machine collect_external_completion_demands(
     sites: @[ExternalCompletionSite],
     out_demands: @mutable [ExternalCompletionDemand]
 ) -> ExitSiteCollectionResult
-    ensures result.demand_count <= out_demands.length
-{
+    ensures result.demand_count <= out_demands.length {
     let include_dormant: bool = require_all_exit_sites && module_has_external_completion_boundary;
     walk_sites(include_dormant, sites, 0u64, out_demands, 0u64, true)
 
@@ -616,8 +597,7 @@ public machine collect_external_completion_demands(
     ) -> ExitSiteCollectionResult
         requires site_index <= all_sites.length && demand_count <= demands.length
         ensures result.demand_count <= demands.length
-        terminates by all_sites.length - site_index
-    {
+        terminates by all_sites.length - site_index {
         transition site_index < all_sites.length {
             false -> {
                 let final_count: u64 = match is_sorted_unique {

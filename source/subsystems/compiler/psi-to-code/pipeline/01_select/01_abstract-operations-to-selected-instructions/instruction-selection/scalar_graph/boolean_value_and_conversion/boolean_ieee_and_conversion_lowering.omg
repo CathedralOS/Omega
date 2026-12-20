@@ -265,8 +265,7 @@ machine resolve_def_loop(
 ) -> BvcResolvedScalar
     requires limit <= defs.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> BvcResolvedScalar {
                 found: false,
@@ -1021,8 +1020,7 @@ machine contains_u64_loop(
 ) -> bool
     requires limit <= arr.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> false,
         true ->
@@ -1041,8 +1039,7 @@ machine merge_not_rows_loop(
     counts: @mutable BvcProvenanceCounts
 ) -> u8
     requires idx <= not_rows.length
-    terminates by not_rows.length - idx
-{
+    terminates by not_rows.length - idx {
     match idx < not_rows.length {
         false -> BVC_OK,
         true -> {

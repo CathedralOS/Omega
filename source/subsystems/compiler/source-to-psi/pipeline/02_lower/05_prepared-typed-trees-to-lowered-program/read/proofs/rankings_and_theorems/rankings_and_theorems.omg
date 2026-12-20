@@ -47,8 +47,7 @@ public machine substitute_measure_slot(
     requires frame_node.length > 0u64
     requires frame_node.length == frame_phase.length
     requires frame_node.length == frame_child0.length
-    requires val_stack.length > 0u64
-{
+    requires val_stack.length > 0u64 {
     |rk|::substitute_measure_slot(src, root_id, subject_id, out, frame_node, frame_phase, frame_child0, val_stack)
 }
 
@@ -79,8 +78,7 @@ public machine resolve_stored_theorem_into(
     seen_exprs: @mutable [bool]
 ) -> |thm|::TheoremSourceResult
     requires visited.length > 0u64
-    requires member_stack.length > 0u64
-{
+    requires member_stack.length > 0u64 {
     |thm|::resolve_stored_theorem_into(bindings, exprs, fields, root_symbol, member_atom, visited, member_stack, seen_exprs)
 }
 
@@ -94,8 +92,7 @@ public machine resolve_stored_theorem(
     member_stack: @mutable [u64]
 ) -> |thm|::TheoremSourceResult
     requires visited.length > 0u64
-    requires member_stack.length > 0u64
-{
+    requires member_stack.length > 0u64 {
     |thm|::resolve_stored_theorem(bindings, exprs, fields, root_symbol, member_atom, visited, member_stack)
 }
 
@@ -113,8 +110,7 @@ public machine flatten_theorem_inputs(
     out_subjects: @mutable [|thm|::InputSubjectRow]
 ) -> |thm|::FlattenInputsResult
     requires param_shapes.length == param_types.length
-    requires param_shapes.length <= out_subjects.length
-{
+    requires param_shapes.length <= out_subjects.length {
     |thm|::flatten_theorem_inputs(param_shapes, param_types, out_subjects)
 }
 
@@ -138,8 +134,7 @@ public machine flatten_record_subject_into(
 ) -> |thm|::FlattenRecordResult
     requires frame_rec.length > 0u64
     requires frame_rec.length == frame_next_field.length
-    requires frame_rec.length == frame_inv_done.length
-{
+    requires frame_rec.length == frame_inv_done.length {
     |thm|::flatten_record_subject_into(
         records,
         fields,
@@ -175,8 +170,7 @@ public machine flatten_record_subject(
 ) -> |thm|::FlattenRecordResult
     requires frame_rec.length > 0u64
     requires frame_rec.length == frame_next_field.length
-    requires frame_rec.length == frame_inv_done.length
-{
+    requires frame_rec.length == frame_inv_done.length {
     |thm|::flatten_record_subject(
         records,
         fields,
@@ -205,7 +199,6 @@ public machine encode_carrier_key_hex(
     out: @mutable [u8],
     prefix_len: u64
 ) -> u64
-    requires prefix_len <= out.length
-{
+    requires prefix_len <= out.length {
     |thm|::encode_carrier_key_hex(key, out, prefix_len)
 }

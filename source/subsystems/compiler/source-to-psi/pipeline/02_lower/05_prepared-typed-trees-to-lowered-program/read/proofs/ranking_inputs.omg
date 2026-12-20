@@ -425,8 +425,7 @@ machine catalog_view(
         at: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             at < (pool.args_count as u64) && at < pool.args.length && pool.args[at] == |tside|::TYPE_U64 -> plain_parameters(pool, at + 1, remaining - 1),
@@ -728,8 +727,7 @@ machine check_input(
         depth: u64,
         remaining: u64
     ) -> u8
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || depth > pending.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
             step.error != |lpir|::LOWER_REFUSAL_NONE || (step.children == 0 && depth == 0) -> step.error,

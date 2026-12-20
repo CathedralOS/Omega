@@ -209,8 +209,7 @@ machine contains_u32_loop(
 ) -> bool
     requires cursor <= limit
     requires limit <= values.length
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     match cursor < limit {
         true ->
             match values[cursor] == target {
@@ -229,8 +228,7 @@ machine contains_u64_loop(
 ) -> bool
     requires cursor <= limit
     requires limit <= values.length
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     match cursor < limit {
         true ->
             match values[cursor] == target {
@@ -247,8 +245,7 @@ machine find_region_site_by_write_loop(
     destination: u32
 ) -> u64
     requires site_index <= region.length
-    terminates by region.length - site_index
-{
+    terminates by region.length - site_index {
     match site_index < region.length {
         true -> {
             let site: BindingSite = region[site_index];
@@ -270,8 +267,7 @@ machine check_scratch_conflict_loop(
 ) -> u8
     requires cursor <= count
     requires count <= scratch.length
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     match cursor < count {
         true -> {
             let entry: ScratchAllocation = scratch[cursor];
@@ -297,8 +293,7 @@ machine op_slices_equal_loop(
     len: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset < len {
         true -> {
             let left_index: u64 = left_start +% offset;
@@ -325,8 +320,7 @@ machine copy_ops_to_slice_loop(
     dst_count: @mutable u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset < len {
         true -> {
             let src_index: u64 = start +% offset;
@@ -353,8 +347,7 @@ machine append_unique_ops_to_slice_loop(
     dst_count: @mutable u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset < len {
         true -> {
             let src_index: u64 = start +% offset;
@@ -394,8 +387,7 @@ machine append_region_ops_to_slice_loop(
     dst_count: @mutable u64
 ) -> bool
     requires site_index <= region.length
-    terminates by region.length - site_index
-{
+    terminates by region.length - site_index {
     match site_index < region.length {
         true -> {
             let site: BindingSite = region[site_index];
@@ -417,8 +409,7 @@ machine u64_prefix_is_sorted_loop(
 ) -> bool
     requires count <= values.length
     requires idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -436,8 +427,7 @@ machine u64_prefix_sift_down(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -474,8 +464,7 @@ machine u64_prefix_heapify_loop(
 )
     requires heap_size <= values.length
     requires next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -491,8 +480,7 @@ machine u64_prefix_extract_loop(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -512,8 +500,7 @@ machine sort_u64_prefix_loop(
     count: u64
 )
     requires cursor <= count
-    requires count <= values.length
-{
+    requires count <= values.length {
     match count <= 1u64 {
         true -> {},
         false ->
@@ -544,8 +531,7 @@ machine check_placement_rows_loop(
     scratch_count: @mutable u64
 ) -> u8
     requires row_index <= retained.length
-    terminates by retained.length - row_index
-{
+    terminates by retained.length - row_index {
     match row_index < retained.length {
         true -> {
             let row: RetainedPlacementRow = retained[row_index];
@@ -884,8 +870,7 @@ machine find_block_for_position_loop(
     position: u32
 ) -> u64
     requires block_index <= block_starts.length
-    terminates by block_starts.length - block_index
-{
+    terminates by block_starts.length - block_index {
     match block_index < block_starts.length {
         true ->
             match block_starts[block_index] <= position {
@@ -904,8 +889,7 @@ machine check_scalar_inputs_loop(
     block_starts: @[u32]
 ) -> u8
     requires input_index <= inputs.length
-    terminates by inputs.length - input_index
-{
+    terminates by inputs.length - input_index {
     match input_index < inputs.length {
         true -> {
             let input: ScalarCallInput = inputs[input_index];
@@ -968,8 +952,7 @@ public machine copied_zero(
     registers: @[BindingRegister],
     rows: @[BindingSite]
 ) -> bool
-    terminates by depth_left
-{
+    terminates by depth_left {
     match depth_left == 0u64 {
         true -> false,
         false -> {
@@ -1013,8 +996,7 @@ machine unsigned_mask_u64(
     width: u64
 ) -> u64
     requires width >= 1u64
-    requires width < 64u64
-{
+    requires width < 64u64 {
     BIND_ALL_ONES_U64 >>(64u64 - width)
 }
 
@@ -1177,8 +1159,7 @@ machine unwind_carrier_frames_loop(
     current: CarrierBoundsResult
 ) -> CarrierBoundsResult
     requires frame_count <= frames.length
-    terminates by frame_count
-{
+    terminates by frame_count {
     match frame_count == 0u64 {
         true -> current,
         false -> {
@@ -1199,8 +1180,7 @@ machine carrier_bounds_descend_loop(
     carrier_frames: @mutable [CarrierFrame]
 ) -> CarrierBoundsResult
     requires frame_count <= carrier_frames.length
-    terminates by depth_left
-{
+    terminates by depth_left {
     let none_res: CarrierBoundsResult = CarrierBoundsResult {
         found: false,
         low: |av|::s128_zero(),
@@ -1466,8 +1446,7 @@ machine all_copies_with_op_loop(
     expected_op: u64
 ) -> bool
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         true ->
             match cursor < rows.length && cursor < row_ops.length {
@@ -1551,8 +1530,7 @@ machine find_argument_slot_loop(
     slot_index: u32
 ) -> u64
     requires cursor <= slots.length
-    terminates by slots.length - cursor
-{
+    terminates by slots.length - cursor {
     match cursor < slots.length {
         true -> {
             let item: ForwardedArgumentSlot = slots[cursor];
@@ -1583,8 +1561,7 @@ machine observe_block_rows_loop(
     disagreements: @mutable u64
 )
     requires offset <= body_len
-    terminates by body_len - offset
-{
+    terminates by body_len - offset {
     transition offset < body_len {
         true -> {
             match block_start <= rows.length && block_start <= row_single_op.length && offset < rows.length - block_start && offset < row_single_op.length - block_start {
@@ -1738,8 +1715,7 @@ machine observe_blocks_loop(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         true -> {
             let block: ArgumentBlockMeta = blocks[block_index];
@@ -1794,8 +1770,7 @@ machine tally_argument_slots_loop(
     observations: u64
 ) -> ArgumentAuditSummary
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     match slot_index < slots.length {
         true -> {
             let obs: u64 = slots[slot_index].observations as u64;
@@ -1904,8 +1879,7 @@ machine walk_foreign_return_chain(
 ) -> ForeignResultCheck
     requires call_index <= site_index
     requires site_index < sites.length
-    terminates by site_index - call_index
-{
+    terminates by site_index - call_index {
     let writer: BindingSite = sites[site_index];
     match writer.write_count == 1u8 && writer.write0 == current_register {
         false -> foreign_result_err(BIND_STATUS_FOREIGN_REDIRECTED_RETURN),
@@ -2205,8 +2179,7 @@ machine verify_foreign_exports_loop(
 ) -> u8
     requires observed.length == expected.length
     requires index <= expected.length
-    terminates by expected.length - index
-{
+    terminates by expected.length - index {
     match index >= expected.length {
         true -> BIND_STATUS_OK,
         false -> {
@@ -2311,8 +2284,7 @@ machine scan_masked_array_direct_stores_loop(
     matched_index: u64
 ) -> MaskedStoreScanState
     requires index <= writes.length
-    terminates by writes.length - index
-{
+    terminates by writes.length - index {
     match index >= writes.length {
         true -> MaskedStoreScanState {
                 status: BIND_STATUS_OK,

@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_eliminate_empty_fast_path_and_errors()
     satisfies CasePathFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slots_ok: [|cpf|::SlotBinding; 1] = [|cpf|::SlotBinding { slot_id: 1u64, is_write_only_borrow: false, structural_type: 10u64, is_actual_slot: true }];
     let blocks_ok: [|cpf|::BlockRecord; 1] = [|cpf|::BlockRecord { block_id: 1u64, op_start: 0u64, op_count: 0u64, is_eliminate_empty: true, elim_source_slot: 1u64, elim_step_start: 0u64, elim_step_count: 0u64, elim_proved_empty: true }];
     let machines_ok: [|cpf|::MachineRecord; 1] = [|cpf|::MachineRecord { machine_id: 1u64, block_start: 0u64, block_count: 1u64, slot_start: 0u64, slot_count: 1u64, availability_complete: true, has_unavailable: false }];
@@ -102,8 +100,7 @@ public machine test_eliminate_empty_fast_path_and_errors()
 
 public machine test_case_release_and_case_path_establishment()
     satisfies CasePathFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slots: [|cpf|::SlotBinding; 1] = [|cpf|::SlotBinding { slot_id: 1u64, is_write_only_borrow: false, structural_type: 20u64, is_actual_slot: true }];
     let steps: [|cpf|::StepEntry; 2] = [
         |cpf|::StepEntry { kind: |cpf|::STEP_CASE, id: 2u64 },

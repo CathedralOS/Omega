@@ -83,8 +83,7 @@ machine unsupported_contains(
     i: u64
 ) -> bool
     requires i <= count, count <= notes.length
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             transition notes[i].machine_id == machine_id {
@@ -141,8 +140,7 @@ machine reduce_affine_loop(
     requires borrow_count <= i
     requires claim_count <= i
     terminates by
-    outcomes.length - i
-{
+    outcomes.length - i {
     transition i < outcomes.length {
         true -> {
             let item: AffineOutcome = outcomes[i];
@@ -270,8 +268,7 @@ machine sift_down_witness_tasks(
 )
     requires heap_length <= buf.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -312,8 +309,7 @@ machine build_witness_tasks_heap(
 )
     requires heap_length <= buf.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -329,8 +325,7 @@ machine extract_witness_tasks_heap(
     heap_length: u64
 )
     requires heap_length <= buf.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -348,8 +343,7 @@ machine sort_witness_tasks_heapsort(
     buf: @mutable [WitnessTask],
     task_count: u64
 )
-    requires task_count <= buf.length
-{
+    requires task_count <= buf.length {
     match task_count <= 1u64 {
         true -> {},
         false -> {
@@ -369,8 +363,7 @@ machine bucket_witnesses_loop(
 ) -> ScheduleCounts
     requires i <= block_counts.length, small_count <= small.length, large_count <= large.length
     ensures result.small_count <= small.length, result.large_count <= large.length
-    terminates by block_counts.length - i
-{
+    terminates by block_counts.length - i {
     transition i < block_counts.length {
         true -> {
             let blocks: u64 = block_counts[i];
@@ -434,8 +427,7 @@ machine bsearch_template_start(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         _ -> {
@@ -471,8 +463,7 @@ machine count_matching_templates(
     acc: u64
 ) -> u64
     requires pos <= count, count <= forms.length
-    terminates by count - pos
-{
+    terminates by count - pos {
     transition pos < count {
         true -> {
             let cur: FormTemplateEntry = forms[pos];
@@ -528,8 +519,7 @@ machine bsearch_sorted_u32(
     requires upper_bound <= values.length
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -570,8 +560,7 @@ machine bsearch_sorted_u64(
     requires upper_bound <= values.length
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -609,8 +598,7 @@ machine sift_down_u64(
 )
     requires heap_length <= buf.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -651,8 +639,7 @@ machine build_u64_heap(
 )
     requires heap_length <= buf.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -668,8 +655,7 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= buf.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -687,8 +673,7 @@ machine sort_u64_heapsort(
     buf: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= buf.length
-{
+    requires value_count <= buf.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -712,8 +697,7 @@ machine sift_down_spanned_cands(
 )
     requires heap_length <= buf.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -754,8 +738,7 @@ machine build_spanned_cands_heap(
 )
     requires heap_length <= buf.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -771,8 +754,7 @@ machine extract_spanned_cands_heap(
     heap_length: u64
 )
     requires heap_length <= buf.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -790,8 +772,7 @@ machine sort_spanned_cands_heapsort(
     buf: @mutable [SpannedCandidateRow],
     candidate_count: u64
 )
-    requires candidate_count <= buf.length
-{
+    requires candidate_count <= buf.length {
     match candidate_count <= 1u64 {
         true -> {},
         false -> {
@@ -807,8 +788,7 @@ machine clear_keep_flags(
     flags: @mutable [bool]
 )
     requires slot_index <= count && count <= flags.length
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     match slot_index >= count {
         true -> {},
         false -> {
@@ -840,8 +820,7 @@ machine classify_authored_branches(
     requires reachable_count <= reachable_spans.length
     requires impossible_count <= branch_index
     ensures result.reachable_count <= reachable_spans.length
-    terminates by branch_count - branch_index
-{
+    terminates by branch_count - branch_index {
     match branch_index >= branch_count {
         true -> ClassifyCounts {
                 reachable_count: reachable_count,
@@ -905,8 +884,7 @@ machine collect_spanned_impossible(
     requires reachable_count <= reachable_spans.length
     requires spanned_count <= spanned_cands.length
     ensures result <= spanned_cands.length
-    terminates by branch_count - branch_index
-{
+    terminates by branch_count - branch_index {
     match branch_index >= branch_count {
         true -> spanned_count,
         false -> {
@@ -956,8 +934,7 @@ machine mark_earliest_spanned_keepers(
 )
     requires slot_index <= spanned_count && spanned_count <= spanned_cands.length
     requires branch_count <= keep_flags.length
-    terminates by spanned_count - slot_index
-{
+    terminates by spanned_count - slot_index {
     match slot_index >= spanned_count {
         true -> {},
         false -> {
@@ -987,8 +964,7 @@ machine emit_kept_branch_indices(
     requires branch_index <= branch_count && branch_count <= keep_flags.length
     requires out_count <= out_branch_indices.length
     ensures result <= out_branch_indices.length
-    terminates by branch_count - branch_index
-{
+    terminates by branch_count - branch_index {
     match branch_index >= branch_count {
         true -> out_count,
         false ->
@@ -1019,8 +995,7 @@ public machine select_impossible_authored_arms(
     requires branch_count <= is_impossible.length
     requires branch_count <= keep_flags.length
     requires impossible_block_count <= sorted_impossible_blocks.length
-    ensures result <= out_branch_indices.length
-{
+    ensures result <= out_branch_indices.length {
     match branch_count == 0u64 || impossible_block_count == 0u64 {
         true -> 0u64,
         false -> {

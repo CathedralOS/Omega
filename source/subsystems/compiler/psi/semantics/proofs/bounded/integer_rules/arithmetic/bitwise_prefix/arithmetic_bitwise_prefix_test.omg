@@ -8,8 +8,7 @@ public trait BoundedArithmeticBitwisePrefixTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_common_bit_split_and_input_gating()
     satisfies BoundedArithmeticBitwisePrefixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // a = 0b11010 (5 bits), b = 0b101 (3 bits) => common = 3, ta = 0b11 (3), tb = 0.
     let s1: |abp|::CommonBitSplit = |abp|::compute_common_bit_split(26u64, 5u64);
     assert_true(s1.common_bits == 3u64);
@@ -43,8 +41,7 @@ public machine test_common_bit_split_and_input_gating()
 
 public machine test_bitwise_and_prefix_image_bounds()
     satisfies BoundedArithmeticBitwisePrefixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // x in [0x30, 0x3F] (prefix = 0x30, k = 4, low_mask = 0x0F), m = 0x1A:
     // hi_res = 3 & 1 = 1 => hi_shifted = 0x10; m_lo = 0x0A.
     // lower bound = 0x10, upper bound = 0x1A.
@@ -59,8 +56,7 @@ public machine test_bitwise_and_prefix_image_bounds()
 
 public machine test_bitwise_or_prefix_image_and_fast_path()
     satisfies BoundedArithmeticBitwisePrefixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // x in [0x35, 0x3F] (prefix = 0x30, k = 4, low_mask = 0x0F), m = 0x03:
     // prefix | m = 0x33 <= 0x35 => direct OR lower fast path yields lower = 0x35 (53).
     let fast_lo: |abp|::BitwiseImageBound = |abp|::derive_bitwise_prefix_image(false, true, 53u64, 63u64, 3u64);
@@ -82,8 +78,7 @@ machine verify_abp_bit_length_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     transition bit < 64u64 {
         false -> {},
         true -> {
@@ -96,8 +91,7 @@ machine verify_abp_bit_length_loop(
 
 public machine test_bitwise_prefix_binary_search_bit_length()
     satisfies BoundedArithmeticBitwisePrefixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|abp|::bit_length_u64(0u64) == 0u64);
     assert_true(|abp|::bit_length_u64(18446744073709551615u64) == 64u64);
     verify_abp_bit_length_loop(0u64);

@@ -348,8 +348,7 @@ machine candidate(
     found: u32
 ) -> u32
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> found,
         _ -> {

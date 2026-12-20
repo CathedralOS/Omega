@@ -22,16 +22,14 @@ public trait LegalizedOperationsTests {
 public data LegalizedOperationsTestFn = machine() crashes? Trap;
 
 public machine run_legalized_operations_test<const Test: LegalizedOperationsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -41,8 +39,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -88,8 +85,7 @@ machine sample_digest(
 
 public machine test_prepared_plan_and_lookups()
     satisfies LegalizedOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let psi_id: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity {
         vocabulary_marker: 1u16,
         program_fingerprint: sample_digest(0x11u8)
@@ -172,8 +168,7 @@ public machine test_prepared_plan_and_lookups()
 
 public machine test_native_and_interrupt_geometry()
     satisfies LegalizedOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Catalog key lookup (single-element fast path and multi-element binary search).
     let k0: |ng|::CatalogSliceKey = |ng|::CatalogSliceKey {
         decl_ptr: 100u64,
@@ -300,8 +295,7 @@ public machine test_native_and_interrupt_geometry()
 
 public machine test_structural_inputs_and_reach()
     satisfies LegalizedOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Ceiling alignment checks including zero and overflow rejection.
     let al1: |si|::OptU32 = |si|::align_u32(17u32, 8u16);
     require_true(al1.some && al1.value == 24u32);
@@ -503,8 +497,7 @@ public machine test_structural_inputs_and_reach()
 
 public machine test_reference_geometry_and_views()
     satisfies LegalizedOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Borrow crossing admissibility (projections.rs), including unknown access tags.
     require_true(|rg|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |ops|::ACCESS_SHARED, true));
     require_true(|rg|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |si|::ACCESS_WRITE_ONLY_BORROW, true));
@@ -725,8 +718,7 @@ public machine test_reference_geometry_and_views()
 
 public machine test_validation_blocks_and_producers()
     satisfies LegalizedOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // O(1) dense 1-based BlockId lookup + sparse binary-search fallback; unsorted blocks fail closed.
     let blocks: [|val|::LegalizedBlockRow; 3] = [
         |val|::LegalizedBlockRow { block_id: 1u64, instruction_count: 3u64 },
@@ -795,8 +787,7 @@ public machine test_validation_blocks_and_producers()
 
 public machine test_scalar_graph_operands_and_function_references()
     satisfies LegalizedOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // O(1) dense BlockId probe and sparse binary-search fallback.
     let block_headers: [|sg|::ScalarBlockHeader; 3] = [
         |sg|::ScalarBlockHeader {
@@ -940,8 +931,7 @@ public machine test_scalar_graph_operands_and_function_references()
 
 public machine test_structural_step_walker_and_referent_crossings()
     satisfies LegalizedOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 1: Root Record (byte_size=128, align=8), fields 0..3 (field 0 erased, field 1 scalar u32, field 2 FixedArray[4] of Type 3 with stride=16)
     // Type 2: FixedArray[4] of Type 3 (byte_size=64, align=8)
     // Type 3: MixedSum (byte_size=16, align=8), case 0 (case_id=10) -> field 3 (identity=100, authored_offset=8, scalar u64)
@@ -1228,8 +1218,7 @@ public machine test_structural_step_walker_and_referent_crossings()
 
 public machine test_scalar_field_geometry_byte_desc_and_closed_types()
     satisfies LegalizedOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|ssw|::TypeEntry; 2] = [
         // Type 1: Record (byte_size=64, align=8) with 4 fields
         |ssw|::TypeEntry {
@@ -1470,8 +1459,7 @@ public machine test_scalar_field_geometry_byte_desc_and_closed_types()
 
 public machine test_wired_all_legalized_operations_entrypoints()
     satisfies LegalizedOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. interrupt_geometry + legalized_plan + validation + scalar_graph
     mutable ig_in: |ig|::InstalledInterruptInputs;
     ig_in.table_bytes = 0u32;

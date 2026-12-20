@@ -105,8 +105,7 @@ machine params_match_step(
     requires len <= machine_params.length
     requires block_start <= block_params.length
     requires len <= block_params.length - block_start
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> true,
         false -> {
@@ -127,8 +126,7 @@ machine is_entry_header_repeat(
     machine_params_len: u64,
     block_params: @[ScalarParamRow]
 ) -> bool
-    requires machine_params_len <= machine_params.length
-{
+    requires machine_params_len <= machine_params.length {
     transition block.block_id == entry_block_id && block.params_len == machine_params_len {
         false -> false,
         true -> {
@@ -156,8 +154,7 @@ machine collect_machine_params_step(
     requires idx <= len
     requires len <= machine_params.length
     requires out_len <= out.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
         false -> {
@@ -202,8 +199,7 @@ machine collect_one_block_params_step(
     requires idx <= end
     requires end <= block_params.length
     requires out_len <= out.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
         false -> {
@@ -253,8 +249,7 @@ machine collect_blocks_step(
     blocks.length
     requires machine_params_len <= machine_params.length
     requires out_len <= out.length
-    terminates by blocks_len - idx
-{
+    terminates by blocks_len - idx {
     transition idx == blocks_len {
         true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
         false -> {
@@ -332,8 +327,7 @@ machine collect_ops_step(
     requires idx <= ops_len
     requires ops_len <= ops.length
     requires out_len <= out.length
-    terminates by ops_len - idx
-{
+    terminates by ops_len - idx {
     transition idx == ops_len {
         true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
         false -> {
@@ -382,8 +376,7 @@ machine sift_down_float_sources(
 )
     requires heap_count <= rows.length
     requires root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -420,8 +413,7 @@ machine build_float_sources_heap(
 )
     requires heap_count <= rows.length
     requires next_root <= heap_count
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -437,8 +429,7 @@ machine extract_float_sources_heap(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -459,8 +450,7 @@ machine check_unique_sorted_float_sources(
 ) -> bool
     requires row_count <= rows.length
     requires row_index >= 1u64 && row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index == row_count {
         true -> true,
         false ->
@@ -475,8 +465,7 @@ machine sources_strictly_sorted(
     rows: @[FloatMeaningSourceRow],
     row_count: u64
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> true,
         false -> check_unique_sorted_float_sources(rows, 1u64, row_count)
@@ -487,8 +476,7 @@ machine sort_and_check_unique_step(
     out: @mutable [FloatMeaningSourceRow],
     len: u64
 ) -> bool
-    requires len <= out.length
-{
+    requires len <= out.length {
     match len <= 1u64 {
         true -> true,
         false -> {
@@ -516,8 +504,7 @@ public machine build_float_meaning_sources(
     requires machine_params_len <= machine_params.length
     requires blocks_len <=
     blocks.length
-    requires ops_len <= ops.length
-{
+    requires ops_len <= ops.length {
     let r1: FloatSourceBuildResult = collect_machine_params_step(owner_id, machine_params, 0u64, machine_params_len, out, 0u64);
     transition r1.status != FMS_OK {
         true -> FloatSourceBuildResult { status: r1.status, count: 0u64 },
@@ -579,8 +566,7 @@ machine bsearch_value_step(
     span: u64,
     target: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> sources.length,
         false -> {
@@ -622,8 +608,7 @@ public machine resolve_float_source(
     sources_len: u64,
     query: ScalarTermQuery
 ) -> FloatSourceLookupResult
-    requires sources_len <= sources.length
-{
+    requires sources_len <= sources.length {
     transition query.kind == TERM_F32_LIT {
         true -> {
             transition query.literal_bits > 0xffffffffu64 {
@@ -716,8 +701,7 @@ public machine validate_float_source(
     query: ScalarTermQuery,
     claimed: FloatMeaningSourceRow
 ) -> u8
-    requires sources_len <= sources.length
-{
+    requires sources_len <= sources.length {
     let res: FloatSourceLookupResult = resolve_float_source(sources, sources_len, query);
     transition res.status != FMS_OK {
         true -> res.status,

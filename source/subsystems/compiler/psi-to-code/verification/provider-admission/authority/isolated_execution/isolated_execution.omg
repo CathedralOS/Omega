@@ -345,8 +345,7 @@ machine binary_search_import(
 ) -> u64
     requires lo <= hi && hi <= table.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -375,8 +374,7 @@ machine import_table_valid_and_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= table.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let e: ScopedImportEntry = table[i];
@@ -400,8 +398,7 @@ machine lookup_scoped_foreign_verified(
     locator_digest: u64,
     private_filesystem: u64
 ) -> ScopedAuthority
-    requires table_count <= table.length && private_filesystem <= 1
-{
+    requires table_count <= table.length && private_filesystem <= 1 {
     let idx: u64 = binary_search_import(table, 0, table_count, locator_digest, target);
     match idx < table_count {
         true -> {
@@ -438,8 +435,7 @@ machine check_closure_leaf_verified(
     import_table: @[ScopedImportEntry],
     import_count: u64
 ) -> u64
-    requires import_count <= import_table.length && grant.private_filesystem <= 1
-{
+    requires import_count <= import_table.length && grant.private_filesystem <= 1 {
     match leaf.contract_nonzero > 1 || leaf.has_exercised > 1 || !is_valid_mech_kind(leaf.mech_kind) {
         true -> ERR_INVALID_INPUT,
         _ -> {
@@ -499,8 +495,7 @@ machine check_leaves_loop(
     idx: u64
 ) -> u64
     requires leaf_count <= leaves.length && import_count <= import_table.length && grant.private_filesystem <= 1 && idx <= leaf_count
-    terminates by leaf_count - idx
-{
+    terminates by leaf_count - idx {
     transition idx < leaf_count {
         true -> {
             let rc: u64 = check_closure_leaf_verified(grant, leaves[idx], import_table, import_count);
@@ -542,8 +537,7 @@ machine copy_scoped_imports(
     n: u64
 ) -> bool
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let entry: ScopedImportEntry = src[i];
@@ -572,8 +566,7 @@ machine sift_down_imports(
     root_index: u64
 )
     requires heap_len <= arr.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -609,8 +602,7 @@ machine build_imports_heap(
     remaining: u64
 )
     requires n <= arr.length && remaining <= n
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -626,8 +618,7 @@ machine extract_imports_heap(
     heap_len: u64
 )
     requires heap_len <= arr.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -645,8 +636,7 @@ machine sort_imports_heapsort(
     arr: @mutable [ScopedImportEntry],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     match n <= 1u64 {
         true -> {},
         false -> {

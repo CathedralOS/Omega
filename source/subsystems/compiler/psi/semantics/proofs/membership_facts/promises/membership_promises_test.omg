@@ -8,8 +8,7 @@ public trait MembershipPromisesTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_promise_filtering_conservation_and_dedup()
     satisfies MembershipPromisesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let domains: [|mp|::DomainDecl; 5] = [
         // 1: pure scalar predicate
         |mp|::DomainDecl {
@@ -274,8 +271,7 @@ public machine test_promise_filtering_conservation_and_dedup()
 
 public machine test_return_fact_binding_and_normal_refinement()
     satisfies MembershipPromisesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable path_buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let formal_path: [u64; 2] = [3u64, 4u64];
     let actual_prefix: [u64; 1] = [9u64];
@@ -372,8 +368,7 @@ public machine test_return_fact_binding_and_normal_refinement()
 
 public machine test_membership_promises_unbounded_slices()
     satisfies MembershipPromisesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Transitive domain_supplies_into & check_normal_membership_refinement_into over a 40-hop chain (> 16 legacy cap):
     mutable edges: [|mp|::DomainEdge; 40] = zero_value::<[|mp|::DomainEdge; 40]>();
     init_40_edges(@mutable edges[..], 0u64);
@@ -503,8 +498,7 @@ public machine test_membership_promises_unbounded_slices()
         i: u64
     )
         requires edges.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 edges[i] = |mp|::DomainEdge {
@@ -523,8 +517,7 @@ public machine test_membership_promises_unbounded_slices()
         i: u64
     )
         requires cands.length == 96u64 && i <= 96u64
-        terminates by 96u64 - i
-    {
+        terminates by 96u64 - i {
         transition i < 96u64 {
             true -> {
                 // Descending subject_ids 79..0 for i in 0..80, plus 16 duplicates for i in 80..96
@@ -556,8 +549,7 @@ public machine test_membership_promises_unbounded_slices()
     )
         requires out.length >= 80u64 && i <= 80u64
         terminates by 80u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 80u64 {
             true -> {
                 require_true(out[i].subject_id == i);

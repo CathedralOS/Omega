@@ -54,8 +54,7 @@ public machine plan(
         count: u64
     )
         requires count <= layout.order.length
-        terminates by count
-    {
+        terminates by count {
         transition count == 0 {
             true -> {},
             false -> {
@@ -77,8 +76,7 @@ public machine plan(
         requires left <= layout.order.length, first <= program.
         blocks.length, left <= program.
         blocks.length - first
-        terminates by left
-    {
+        terminates by left {
         transition left == 0 {
             true -> forward,
             false -> {
@@ -100,8 +98,7 @@ public machine plan(
         layout: @mutable Layout
     ) -> bool
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition {
             offset == count -> true,
             offset >= layout.order.length -> false,
@@ -127,8 +124,7 @@ public machine plan(
         index: u64
     ) -> u64
         requires index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition {
             index == count || index >= incoming.length || incoming[index] == 0 -> index,
             _ -> ready(incoming, count, index + 1)
@@ -180,8 +176,7 @@ public machine plan(
         layout: @mutable Layout
     ) -> u64
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         let source: u64 = match offset < layout.order.length {
             true -> layout.order[offset],
             false -> count
@@ -213,8 +208,7 @@ public machine plan(
         count: u64
     ) -> u64
         requires end <= program.insts.length
-        terminates by end
-    {
+        terminates by end {
         transition {
             end <= start -> count,
             logical(program.insts[end - 1].op) -> continuations(program, start, end - 1, count +| 1),

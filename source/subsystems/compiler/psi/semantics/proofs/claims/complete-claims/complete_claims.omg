@@ -75,8 +75,7 @@ machine lookup_decl_loop(
     hi: u64
 ) -> LookupSlot
     requires lo <= hi && hi <= decls.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> LookupSlot { found: false, slot: lo },
         false -> {
@@ -117,8 +116,7 @@ machine bounded_index(
     off: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit
-{
+    ensures result <= limit {
     transition start <= limit && off < limit - start {
         true -> start + off,
         false -> limit
@@ -130,8 +128,7 @@ machine all_decl_shapes_valid(
     idx: u64
 ) -> bool
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx >= decls.length {
         true -> true,
         false ->
@@ -148,8 +145,7 @@ machine has_duplicate_decl_loop(
 ) -> bool
     requires idx <= decls.length
     requires idx >= 1u64
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx >= decls.length {
         true -> false,
         false ->
@@ -175,8 +171,7 @@ public machine prepare_claim_roster(
     stack: @mutable [RosterFrame]
 ) -> u32
     requires decls.length <= states.length
-    requires decls.length <= stack.length
-{
+    requires decls.length <= stack.length {
     match has_duplicate_decl_ids(decls) {
         true -> ERR_DUPLICATE_DECL,
         false ->
@@ -200,8 +195,7 @@ machine clear_states_loop(
 )
     requires len <= states.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> {},
         false -> {
@@ -233,8 +227,7 @@ machine roster_scan_children(
     found_claim: bool
 ) -> RosterScanOut
     requires decls.length <= states.length && next_child <= child_count
-    terminates by child_count - next_child
-{
+    terminates by child_count - next_child {
     match next_child >= child_count {
         true -> RosterScanOut {
                 kind: ROSTER_SCAN_DONE,
@@ -318,8 +311,7 @@ machine prepare_roster_outer_loop(
     requires decls.length <= 1000000u64
     requires stack.length <= 1000000u64
     requires slot <= decls.length
-    terminates by decls.length - slot
-{
+    terminates by decls.length - slot {
     match slot >= decls.length {
         true -> ERR_OK,
         false ->
@@ -361,8 +353,7 @@ machine roster_dfs_loop(
     requires stack.length <= 1000000u64
     requires sp <= stack.length
     requires unvisited <= 1000000u64
-    terminates by 1000001u64 * unvisited + sp
-{
+    terminates by 1000001u64 * unvisited + sp {
     match sp == 0u64 {
         true -> ERR_OK,
         false -> {
@@ -465,8 +456,7 @@ machine sorted_paths_dup_loop(
 ) -> bool
     requires idx <= sorted_keys.length
     requires idx >= 1u64
-    terminates by sorted_keys.length - idx
-{
+    terminates by sorted_keys.length - idx {
     match idx >= sorted_keys.length {
         true -> false,
         false ->
@@ -491,8 +481,7 @@ machine lookup_held_slot(
     end: u64
 ) -> LookupSlot
     requires start <= end && end <= sorted_keys.length
-    terminates by end - start
-{
+    terminates by end - start {
     let missing: LookupSlot = LookupSlot { found: false, slot: 0u64 };
     match start == end {
         true -> missing,
@@ -528,8 +517,7 @@ machine is_strictly_ascending_loop(
     scan_cursor: u64
 ) -> bool
     requires scan_cursor >= 1u64 && scan_cursor <= keys.length
-    terminates by keys.length - scan_cursor
-{
+    terminates by keys.length - scan_cursor {
     match scan_cursor < keys.length {
         false -> true,
         true ->
@@ -573,8 +561,7 @@ machine clear_matches(
     words: u64
 )
     requires words <= matched.length
-    terminates by words
-{
+    terminates by words {
     match words == 0u64 {
         true -> {},
         false -> {
@@ -592,8 +579,7 @@ machine validate_frontier_leaves_sorted(
 ) -> FrontierValidationResult
     requires held_cursor <= sorted_held_keys.length
     requires expected_cursor <= expected_leaf_keys.length
-    terminates by sorted_held_keys.length - held_cursor
-{
+    terminates by sorted_held_keys.length - held_cursor {
     match expected_cursor < expected_leaf_keys.length {
         false ->
             match expected_leaf_keys.length != sorted_held_keys.length {
@@ -626,8 +612,7 @@ machine validate_shuffled_leaves(
     consumed: u64
 ) -> FrontierValidationResult
     requires consumed <= expected_leaf_keys.length
-    terminates by expected_leaf_keys.length - consumed
-{
+    terminates by expected_leaf_keys.length - consumed {
     transition {
         consumed == expected_leaf_keys.length && consumed == sorted_held_keys.length -> FrontierValidationResult { status: ERR_OK, consumed: consumed },
         consumed == expected_leaf_keys.length -> FrontierValidationResult { status: ERR_EXTRA_CLAIM, consumed: consumed },

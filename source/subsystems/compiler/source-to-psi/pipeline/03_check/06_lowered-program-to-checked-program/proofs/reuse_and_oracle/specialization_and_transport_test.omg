@@ -15,8 +15,7 @@ machine assert_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine read_prop_node(
     props: @[|reuse|::PropositionNode],
     node_index: u64
 ) -> |reuse|::PropositionNode
-    crashes? Trap
-{
+    crashes? Trap {
     match node_index < props.length {
         true -> props[node_index],
         false -> {
@@ -43,8 +41,7 @@ machine read_term_node(
     terms: @[|reuse|::ScalarTermNode],
     node_index: u64
 ) -> |reuse|::ScalarTermNode
-    crashes? Trap
-{
+    crashes? Trap {
     match node_index < terms.length {
         true -> terms[node_index],
         false -> {
@@ -57,8 +54,7 @@ machine read_proof_node(
     proofs: @[|reuse|::ProofNodeRecord],
     node_index: u64
 ) -> |reuse|::ProofNodeRecord
-    crashes? Trap
-{
+    crashes? Trap {
     match node_index < proofs.length {
         true -> proofs[node_index],
         false -> {
@@ -71,8 +67,7 @@ machine read_u64_slot(
     slots: @[u64],
     slot_index: u64
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     match slot_index < slots.length {
         true -> slots[slot_index],
         false -> {
@@ -85,8 +80,7 @@ machine read_lit_axiom_slot(
     slots: @[|reuse|::AffineLiteralAxiomSlot],
     slot_index: u64
 ) -> |reuse|::AffineLiteralAxiomSlot
-    crashes? Trap
-{
+    crashes? Trap {
     match slot_index < slots.length {
         true -> slots[slot_index],
         false -> {
@@ -105,8 +99,7 @@ machine make_zero_counts(
     ensures result.proof_child_count == 0u64
     ensures result.def_axiom_count == 0u64
     ensures result.lit_axiom_count == 0u64
-    ensures result.transport_index_entry_count == 0u64
-{
+    ensures result.transport_index_entry_count == 0u64 {
     |reuse|::ArenaCounts {
         scalar_term_count: 0u64,
         math_term_count: 0u64,
@@ -244,8 +237,7 @@ machine make_assumption_proof(
 // 1. Mirrors `tests.rs::type_argument_tests` and `tests.rs::width_transport_tests`.
 public machine test_type_parameter_and_width_argument_instantiation()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // `a_type_parameter_keeps_one_type_across_scalar_and_storage_uses`
     mutable type_instance: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 0u64, 0u64);
     let bool_no_storage: |reuse|::TypeArgument = |reuse|::TypeArgument {
@@ -392,8 +384,7 @@ public machine test_type_parameter_and_width_argument_instantiation()
 // 2. Mirrors `specialization.rs::tests`, structural type matching, and `specialized_index`.
 public machine test_instantiation_from_machines_requires_pairing_cap_and_structural_matching()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
 
     // Generic: machine entry<const Units: u32>(input: u32) -> u32
@@ -760,8 +751,7 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
 // 3. Mirrors `ieee_transport_tests`, `meaning_unification_tests`, and `integer_float_reuse_tests`.
 public machine test_ieee_float_and_meaning_and_conversion_transport()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_ieee_float(|reuse|::FLOAT_FORMAT_BINARY32);
     let f64_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_ieee_float(|reuse|::FLOAT_FORMAT_BINARY64);
     let i32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_SIGNED, 32u64);
@@ -1068,8 +1058,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
 // 4. Diamond DAG sharing, CITED_PROOF replacement, affine witness axioms, and unsupported rules.
 public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_replacement()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
     mutable dummy_state: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 1u64, 0u64);
     mutable empty_values: [|reuse|::ValueTableRow; 1];
@@ -1404,8 +1393,7 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
 // 5. Carry correspondence, selection, witness validation, obligations, and assumption resolution.
 public machine test_carry_correspondence_selection_witness_and_assumption_resolution()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
     mutable state: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 1u64, 1u64);
     assert_true(|reuse|::instantiation_bind_value_parameter(@mutable state, 2u64, u32_type, |reuse|::integer_literal_unsigned(5u64)));
@@ -1776,8 +1764,7 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
 // 6. Relation lifting, restatement, unique proof matching, ScalarActuals, and reverify_at_call.
 public machine test_relation_lifting_restatement_unique_proof_match_and_reverify_at_call()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
 
     // Fixed-width Equal(v2, v1) lifts to canonical IntegerMathEqual(MathValue(1), MathValue(2))!
@@ -2087,8 +2074,7 @@ machine init_left_nested_scalar_chain_step(
 )
     requires idx <= depth
     requires depth < terms.length
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx == depth {
         true -> {},
         false -> {
@@ -2117,8 +2103,7 @@ machine init_left_nested_math_chain_step(
 )
     requires idx <= depth
     requires depth < maths.length
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx == depth {
         true -> {},
         false -> {
@@ -2143,8 +2128,7 @@ machine init_left_nested_imp_chain_step(
 )
     requires idx <= depth
     requires depth < props.length
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx == depth {
         true -> {},
         false -> {
@@ -2164,8 +2148,7 @@ machine init_wide_conjunction_leaves_step(
     requires idx <= count
     requires count <= children.length
     requires count < props.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -2184,8 +2167,7 @@ machine init_deep_symmetry_proof_chain_step(
 )
     requires idx <= depth
     requires depth < proofs.length
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx == depth {
         true -> {},
         false -> {
@@ -2203,8 +2185,7 @@ machine init_deep_symmetry_proof_chain_step(
 // 7. Unbounded slice term/proposition equality and leaf collection beyond legacy 32-slot caps.
 public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_collection()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
 
     // 1. 40-deep left-nested scalar term chain (> legacy 32 stack cap).
@@ -2336,8 +2317,7 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
 // 8. Unbounded slice scalar/math/proposition/proof-DAG transport beyond legacy 32/64 caps.
 public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
     let policy: |reuse|::TransportPolicy = make_default_policy(|reuse|::TRANSPORT_MODE_INSTANTIATION);
     let inst: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 0u64, 0u64);
@@ -2610,8 +2590,7 @@ machine fill_bool_slice_step(
     idx: u64
 )
     requires idx <= flags.length
-    terminates by flags.length - idx
-{
+    terminates by flags.length - idx {
     match idx == flags.length {
         true -> {},
         false -> {
@@ -2629,8 +2608,7 @@ machine init_ref_type_chain_step(
 )
     requires idx <= depth
     requires depth < rows.length
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx == depth {
         true -> {
             mutable leaf: |reuse|::StructuralTypeRow;
@@ -2657,8 +2635,7 @@ machine init_spec_requires_40_step(
 )
     requires idx <= count
     requires count <= spec_requires.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -2675,8 +2652,7 @@ machine init_spec_requires_40_step(
 //    fixed-integer lifting, same_relation, and unique proof matching beyond legacy 32 caps.
 public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_proof_match()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
     mutable inst: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 0u64, 0u64);
     mutable empty_values: [|reuse|::ValueTableRow; 1];

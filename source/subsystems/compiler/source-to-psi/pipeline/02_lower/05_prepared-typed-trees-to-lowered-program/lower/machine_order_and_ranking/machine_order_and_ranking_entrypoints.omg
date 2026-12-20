@@ -20,8 +20,7 @@ public machine dedup_sorted_deps(
     count: u64
 ) -> u64
     requires count <= deps.length
-    ensures result <= count
-{
+    ensures result <= count {
     |order|::dedup_sorted_deps(deps, count)
 }
 

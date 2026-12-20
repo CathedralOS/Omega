@@ -60,8 +60,7 @@ public machine build_flow_predecessors_csr(
     requires node_count < edge_target_offsets.length
     requires node_count < pred_offsets.length
     requires node_count <= write_cursors.length
-    requires edge_targets.length <= 1000000000u64
-{
+    requires edge_targets.length <= 1000000000u64 {
     |res|::build_flow_predecessors_csr(edge_target_offsets, edge_targets, node_count, pred_offsets, write_cursors, pred_sources)
 }
 
@@ -83,8 +82,7 @@ public machine compact_reachable_flow_subgraph(
     requires node_count <= reachable_nodes.length
     requires node_count <= remap.length
     requires node_count < local_offsets.length
-    requires 1u64 <= stack.length
-{
+    requires 1u64 <= stack.length {
     |res|::compact_reachable_flow_subgraph(
         node_count,
         birth_node,

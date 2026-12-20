@@ -37,8 +37,7 @@ public machine payload_contracts_intersect_scalar_observations(
     ret_len: u64,
     incoming: @[|predicates|::ScalarObsRow]
 ) -> |predicates|::IntersectResult
-    requires ret_len <= retained.length
-{
+    requires ret_len <= retained.length {
     |predicates|::intersect_scalar_observations(retained, ret_len, incoming)
 }
 

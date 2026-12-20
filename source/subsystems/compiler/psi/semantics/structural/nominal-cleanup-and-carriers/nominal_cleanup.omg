@@ -104,8 +104,7 @@ public machine machine_at(
     table: CleanupMachineTable,
     idx: u64
 ) -> CleanupMachineSpec
-    requires idx < 4u64
-{
+    requires idx < 4u64 {
     transition (idx) {
         0u64 -> table.m0,
         1u64 -> table.m1,
@@ -120,8 +119,7 @@ public machine machines_strictly_sorted_loop(
 ) -> bool
     requires table.len <= 4u64
     requires idx <= table.len
-    terminates by table.len - idx
-{
+    terminates by table.len - idx {
     transition (idx + 1u64 >= table.len) {
         true -> true,
         false -> {
@@ -138,8 +136,7 @@ public machine machines_strictly_sorted_loop(
 public machine machines_strictly_sorted(
     table: CleanupMachineTable
 ) -> bool
-    requires table.len <= 4u64
-{
+    requires table.len <= 4u64 {
     machines_strictly_sorted_loop(table, 0u64)
 }
 
@@ -150,8 +147,7 @@ machine has_duplicate_with(
 ) -> bool
     requires table.len <= 4u64
     requires idx <= table.len
-    terminates by table.len - idx
-{
+    terminates by table.len - idx {
     transition (idx >= table.len) {
         true -> false,
         false -> {
@@ -170,8 +166,7 @@ machine machines_unique_unsorted_loop(
 ) -> bool
     requires table.len <= 4u64
     requires idx <= table.len
-    terminates by table.len - idx
-{
+    terminates by table.len - idx {
     transition (idx >= table.len) {
         true -> true,
         false -> {
@@ -188,8 +183,7 @@ machine machines_unique_unsorted_loop(
 public machine machines_have_unique_ids(
     table: CleanupMachineTable
 ) -> bool
-    requires table.len <= 4u64
-{
+    requires table.len <= 4u64 {
     transition (machines_strictly_sorted(table)) {
         true -> true,
         false -> machines_unique_unsorted_loop(table, 0u64)
@@ -203,8 +197,7 @@ machine find_machine_linear(
 ) -> u64
     requires table.len <= 4u64
     requires idx <= table.len
-    terminates by table.len - idx
-{
+    terminates by table.len - idx {
     transition (idx >= table.len) {
         true -> 999u64,
         false -> {
@@ -221,8 +214,7 @@ public machine find_machine_slot(
     table: CleanupMachineTable,
     target_id: u64
 ) -> u64
-    requires table.len <= 4u64
-{
+    requires table.len <= 4u64 {
     find_machine_linear(table, 0u64, target_id)
 }
 
@@ -247,8 +239,7 @@ public machine validate_selection(
     table: CleanupMachineTable,
     decl: CleanupDeclarationSpec
 ) -> CleanupStatus
-    requires table.len <= 4u64
-{
+    requires table.len <= 4u64 {
     transition (!machines_have_unique_ids(table)) {
         true -> status_duplicate_machine(),
         false -> {
@@ -350,8 +341,7 @@ machine color_at(
     marks: ColorMarks,
     slot: u64
 ) -> u64
-    requires slot < 4u64
-{
+    requires slot < 4u64 {
     transition (slot) {
         0u64 -> marks.c0,
         1u64 -> marks.c1,
@@ -365,8 +355,7 @@ machine set_color(
     slot: u64,
     color: u64
 ) -> ColorMarks
-    requires slot < 4u64
-{
+    requires slot < 4u64 {
     transition (slot) {
         0u64 -> ColorMarks { c0: color, c1: marks.c1, c2: marks.c2, c3: marks.c3 },
         1u64 -> ColorMarks { c0: marks.c0, c1: color, c2: marks.c2, c3: marks.c3 },
@@ -379,8 +368,7 @@ machine stack_slot_at(
     stack: DfsStack,
     idx: u64
 ) -> u64
-    requires idx < 8u64
-{
+    requires idx < 8u64 {
     transition (idx) {
         0u64 -> stack.s0,
         1u64 -> stack.s1,
@@ -397,8 +385,7 @@ machine stack_ret_at(
     stack: DfsStack,
     idx: u64
 ) -> bool
-    requires idx < 8u64
-{
+    requires idx < 8u64 {
     transition (idx) {
         0u64 -> stack.r0,
         1u64 -> stack.r1,
@@ -417,8 +404,7 @@ machine stack_push(
     returning: bool
 ) -> DfsStack
     requires stack.len <= 8u64
-    ensures result.len <= 8u64
-{
+    ensures result.len <= 8u64 {
     transition (stack.len) {
         0u64 ->
             DfsStack {
@@ -589,8 +575,7 @@ machine stack_pop(
 ) -> DfsStack
     requires stack.len >= 1u64
     requires stack.len <= 8u64
-    ensures result.len <= 8u64
-{
+    ensures result.len <= 8u64 {
     DfsStack {
         len: stack.len - 1u64,
         s0: stack.s0,
@@ -619,8 +604,7 @@ machine push_callee_if_present(
 ) -> DfsStack
     requires table.len <= 4u64
     requires stack.len <= 8u64
-    ensures result.len <= 8u64
-{
+    ensures result.len <= 8u64 {
     transition (callee_id == 0u64) {
         true -> stack,
         false -> {
@@ -637,8 +621,7 @@ machine callee_exists_or_none(
     table: CleanupMachineTable,
     callee_id: u64
 ) -> bool
-    requires table.len <= 4u64
-{
+    requires table.len <= 4u64 {
     transition (callee_id == 0u64) {
         true -> true,
         false -> {
@@ -657,8 +640,7 @@ machine validate_normal_returns_dfs(
     requires table.len <= 4u64
     requires stack.len <= 8u64
     requires rem_unvisited <= 4u64
-    terminates by 9u64 * rem_unvisited + stack.len
-{
+    terminates by 9u64 * rem_unvisited + stack.len {
     transition (stack.len == 0u64) {
         true -> status_ok(),
         false -> {
@@ -734,8 +716,7 @@ public machine validate_normal_returns(
     table: CleanupMachineTable,
     cleanup_machine: u64
 ) -> CleanupStatus
-    requires table.len <= 4u64
-{
+    requires table.len <= 4u64 {
     transition (!machines_have_unique_ids(table)) {
         true -> status_duplicate_machine(),
         false -> {

@@ -14,8 +14,7 @@ public trait InterpreterMemoryPrimitivesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 
 public machine test_sorted_id_tables()
     satisfies InterpreterMemoryPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable map: [|sid|::SortedMapEntry; 6];
     let r1: |sid|::InsertMapResult = |sid|::sorted_map_insert(@mutable map[..], 0u64, 3u64, 30u64);
     assert_true(r1.new_len == 1u64 && !r1.replaced);
@@ -103,8 +101,7 @@ public machine test_sorted_id_tables()
 
 public machine test_storage_addresses_and_guest_memory()
     satisfies InterpreterMemoryPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let path_a: [|sa|::Coordinate; 1] = [|sa|::Coordinate { kind: |sa|::COORD_FIELD, value: 2u64 }];
     let r_a: |sa|::ByteAddressRange = |sa|::ByteAddressRange {
         namespace: 1u64,
@@ -164,8 +161,7 @@ public machine test_storage_addresses_and_guest_memory()
 
 public machine test_storage_access_authorization_and_restriction()
     satisfies InterpreterMemoryPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let stable_rw: |acc|::FieldPermissions = |acc|::FieldPermissions {
         observation: |acc|::OBS_STABLE,
         read: true,
@@ -278,8 +274,7 @@ public machine test_storage_access_authorization_and_restriction()
 
 public machine test_guest_address_table_and_layout()
     satisfies InterpreterMemoryPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Stateful GuestAddressTable: alloc_machine, insert_storage, get_storage, find_guest_span.
     mutable by_machine: [u64; 8];
     mutable by_storage: [|gm|::GuestStorageEntry; 8];
@@ -651,8 +646,7 @@ public machine test_guest_address_table_and_layout()
 
 public machine test_guest_scalar_codec_and_array_ranges()
     satisfies InterpreterMemoryPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. zero_scalar_for_type rejects callable, accepts bool/f32/f64/int.
     let callable_ty: |gm|::GuestScalarType = |gm|::GuestScalarType {
         kind: |gm|::SCALAR_KIND_CALLABLE,
@@ -752,8 +746,7 @@ public machine test_guest_scalar_codec_and_array_ranges()
 
 public machine test_storage_address_byte_range_offset_and_endpoints()
     satisfies InterpreterMemoryPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. byte_range and byte_offset on ScalarStorageAddress.
     let pool: [|sa|::Coordinate; 3] = [
         |sa|::Coordinate { kind: |sa|::COORD_FIELD, value: 4u64 },
@@ -971,8 +964,7 @@ public machine test_storage_address_byte_range_offset_and_endpoints()
 
 public machine test_storage_address_alignment_and_admission()
     satisfies InterpreterMemoryPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Location alignment & observed alignment limit capping.
     let scalar_align_in: |sa|::LocationAlignmentInput = |sa|::LocationAlignmentInput {
         location_kind: |sa|::LOCATION_ENDPOINT_PRIMITIVE,
@@ -1062,8 +1054,7 @@ public machine test_storage_address_alignment_and_admission()
 
 public machine test_wired_all_memory_primitives_entrypoints()
     satisfies InterpreterMemoryPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let places: [u64; 3] = [10u64, 20u64, 30u64];
     assert_true(|mpe|::mp_contains_sorted_place(@places[..], 3u64, 20u64));
     assert_true(!|mpe|::mp_contains_sorted_place(@places[..], 3u64, 25u64));
@@ -1121,8 +1112,7 @@ public machine test_wired_all_memory_primitives_entrypoints()
 
 public machine test_fill_zeroed_byte_array_overlap()
     satisfies InterpreterMemoryPrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable out: [u8; 6] = [9u8, 9u8, 9u8, 9u8, 9u8, 9u8];
     // Request [10, 16) overlaps zeroed byte array [12, 15) -> zeroes out[2..5].
     let filled: u64 = |gm|::fill_zeroed_byte_array_overlap(10u64, 16u64, 12u64, 3u64, @mutable out[..]);

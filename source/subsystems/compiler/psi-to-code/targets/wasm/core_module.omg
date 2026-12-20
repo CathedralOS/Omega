@@ -40,8 +40,7 @@ machine plan_exports(
         i: u64
     ) -> bool
         requires i <= left.length
-        terminates by left.length - i
-    {
+        terminates by left.length - i {
         transition {
             left.length != right.length -> false,
             i >= left.length -> true,

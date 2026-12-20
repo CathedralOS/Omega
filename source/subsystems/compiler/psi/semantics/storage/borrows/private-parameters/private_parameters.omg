@@ -80,8 +80,7 @@ machine find_candidate(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= candidates.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> candidates.length,
         false -> {
@@ -116,8 +115,7 @@ machine expose_uses_loop(
     remaining_private: u64
 ) -> u64
     requires cand_count <= candidates.length && idx <= uses.length
-    terminates by uses.length - idx
-{
+    terminates by uses.length - idx {
     match idx == uses.length || remaining_private == 0u64 {
         true -> remaining_private,
         false -> {
@@ -138,8 +136,7 @@ machine candidates_strictly_sorted(
     candidates: @[CandidateSlot],
     cand_count: u64
 ) -> bool
-    requires cand_count <= candidates.length
-{
+    requires cand_count <= candidates.length {
     match cand_count <= 1u64 {
         true -> true,
         false -> scan(candidates, cand_count, 1u64)
@@ -151,8 +148,7 @@ machine candidates_strictly_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> true,
             true ->
@@ -170,8 +166,7 @@ machine expose_all_candidates(
     idx: u64
 )
     requires cand_count <= candidates.length && idx <= cand_count
-    terminates by cand_count - idx
-{
+    terminates by cand_count - idx {
     transition idx == cand_count {
         true -> {},
         false -> {
@@ -189,8 +184,7 @@ machine count_private_candidates(
     acc: u64
 ) -> u64
     requires cand_count <= candidates.length && idx <= cand_count && acc <= idx
-    terminates by cand_count - idx
-{
+    terminates by cand_count - idx {
     transition idx == cand_count {
         true -> acc,
         false -> {
@@ -243,8 +237,7 @@ machine common_prefix_matches(
     offset: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> true,
         false ->
@@ -316,8 +309,7 @@ machine partition_root(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= tag_count && tag_count <= tags.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> lo,
         false -> {
@@ -349,8 +341,7 @@ machine observe_tags_loop(
     idx: u64
 ) -> u64
     requires tag_count <= tags.length && idx <= tag_count
-    terminates by tag_count - idx
-{
+    terminates by tag_count - idx {
     match idx == tag_count {
         true -> 0u64,
         false -> {
@@ -387,8 +378,7 @@ machine tags_sorted_by_root(
     tags: @[TagEntry],
     tag_count: u64
 ) -> bool
-    requires tag_count <= tags.length
-{
+    requires tag_count <= tags.length {
     match tag_count <= 1u64 {
         true -> true,
         false -> scan(tags, tag_count, 1u64)
@@ -400,8 +390,7 @@ machine tags_sorted_by_root(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> true,
             true ->
@@ -418,8 +407,7 @@ machine expose_all_tags(
     idx: u64
 )
     requires idx <= tags.length
-    terminates by tags.length - idx
-{
+    terminates by tags.length - idx {
     transition idx == tags.length {
         true -> {},
         false -> {
@@ -446,8 +434,7 @@ machine observe_tags_linear_loop(
     idx: u64
 ) -> u64
     requires tag_count <= tags.length && idx <= tag_count
-    terminates by tag_count - idx
-{
+    terminates by tag_count - idx {
     match idx == tag_count {
         true -> 0u64,
         false -> {
@@ -511,8 +498,7 @@ machine lower_bound_u64(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= items.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> lo,
         false -> {
@@ -540,8 +526,7 @@ machine upper_bound_u64(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= items.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> lo,
         false -> {
@@ -575,8 +560,7 @@ machine u64_strictly_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true ->
@@ -599,8 +583,7 @@ machine u64_all_distinct(
         j: u64
     ) -> bool
         requires j <= xs.length
-        terminates by xs.length - j
-    {
+        terminates by xs.length - j {
         transition j < xs.length {
             false -> true,
             true ->
@@ -616,8 +599,7 @@ machine u64_all_distinct(
         i: u64
     ) -> bool
         requires i <= xs.length
-        terminates by xs.length - i
-    {
+        terminates by xs.length - i {
         transition i < xs.length {
             false -> true,
             true ->
@@ -635,8 +617,7 @@ machine check_slots_covered_loop(
     idx: u64
 ) -> bool
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx == slots.length {
         true -> true,
         false -> {
@@ -731,8 +712,7 @@ machine call_restoration_find_inline(
 ) -> u64
     requires row_index <= entry_count && entry_count <= entries.length
     ensures result <= entry_count
-    terminates by entry_count - row_index
-{
+    terminates by entry_count - row_index {
     transition row_index == entry_count {
         true -> entry_count,
         false ->
@@ -748,8 +728,7 @@ machine call_restoration_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64 && slot_position < slot_count
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     match slot_position + 1u64 < slot_count {
         true -> slot_position + 1u64,
         false -> 0u64
@@ -761,8 +740,7 @@ machine call_restoration_clear_slots_u64(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx == slots.length {
         true -> {},
         false -> {
@@ -782,8 +760,7 @@ machine call_restoration_probe_slot_u64(
 ) -> u64
     requires entry_count <= entries.length && slots.length > 0u64 && slot_position < slots.length
     ensures result <= slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
@@ -812,8 +789,7 @@ machine call_restoration_place_slot_u64(
     remaining_probes: u64
 )
     requires entry_index < 18446744073709551615u64 && slots.length > 0u64 && slot_position < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -836,8 +812,7 @@ machine call_restoration_promote_slice_loop(
     entry_index: u64
 )
     requires entry_count <= entries.length && entry_index <= entry_count && slots.length > 0u64
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index == entry_count {
         true -> {},
         false -> {
@@ -1003,8 +978,7 @@ machine call_restoration_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires entry_count <= entries.length && slot_position < CALL_RESTORE_SLOT_COUNT && slots.length == CALL_RESTORE_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> CALL_RESTORE_SLOT_COUNT,
         false -> {
@@ -1036,8 +1010,7 @@ machine call_restoration_clear_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx == slots.length {
         true -> {},
         false -> {
@@ -1054,8 +1027,7 @@ machine call_restoration_place_slot(
     remaining_probes: u64
 )
     requires entry_index < CALL_RESTORE_MAX_ENTRIES && slot_position < CALL_RESTORE_SLOT_COUNT && slots.length == CALL_RESTORE_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -1073,8 +1045,7 @@ machine call_restoration_promote_loop(
     entry_index: u64
 )
     requires entry_index <= table.entry_count && table.entry_count <= CALL_RESTORE_MAX_ENTRIES
-    terminates by table.entry_count - entry_index
-{
+    terminates by table.entry_count - entry_index {
     transition entry_index == table.entry_count {
         true -> {},
         false -> {

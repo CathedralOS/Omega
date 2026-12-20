@@ -106,8 +106,7 @@ machine affine_term(
     depth: u64
 ) -> AffineTerm
     requires acc_delta >= -DELTA_LIMIT && acc_delta <= DELTA_LIMIT
-    terminates by depth
-{
+    terminates by depth {
     let fallback: AffineTerm = AffineTerm { local: fallback_local, delta: fallback_delta };
     let index: u64 = id as u64;
     transition depth == 0u64 || index == 0u64 || index >(program.inst_count as u64) || index > program.insts.length {
@@ -325,8 +324,7 @@ machine canonical_immutable_local(
     local: u32,
     depth: u64
 ) -> u32
-    terminates by depth
-{
+    terminates by depth {
     let slot: u64 = local as u64;
     transition {
         depth == 0u64 || slot == 0u64 || slot > program.locals.length -> local,
@@ -349,8 +347,7 @@ machine canonical_immutable_local(
         store_count: u64
     ) -> u32
         requires index <= |ir|::MAX_LOWERED_INSTS
-        terminates by |ir|::MAX_LOWERED_INSTS - index
-    {
+        terminates by |ir|::MAX_LOWERED_INSTS - index {
         transition {
             index >= (program.inst_count as u64) || index >= program.insts.length || index >= |ir|::MAX_LOWERED_INSTS ->
                 match store_count == 1u64 {
@@ -406,8 +403,7 @@ public machine unique_immutable_init(
         store_count: u64
     ) -> u32
         requires index <= |ir|::MAX_LOWERED_INSTS
-        terminates by |ir|::MAX_LOWERED_INSTS - index
-    {
+        terminates by |ir|::MAX_LOWERED_INSTS - index {
         transition {
             index >= (program.inst_count as u64) || index >= program.insts.length || index >= |ir|::MAX_LOWERED_INSTS ->
                 match store_count == 1u64 {
@@ -510,8 +506,7 @@ machine comparison(
     yes: u64,
     no: u64
 ) -> Branch
-    terminates by condition
-{
+    terminates by condition {
     transition condition > 0 && condition <= program.inst_count as u64 && condition <= program.insts.length {
         false -> Branch { .. },
         true -> {
@@ -591,8 +586,7 @@ machine unwrap_exact_sub(
     id: u32,
     depth: u64
 ) -> u64
-    terminates by depth
-{
+    terminates by depth {
     let index: u64 = id as u64;
     transition depth == 0u64 || index == 0u64 || index >(program.inst_count as u64) || index > program.insts.length {
         true -> 0u64,
@@ -746,8 +740,7 @@ public machine include(
     prior: BlockSet,
     slot: u64
 ) -> BlockSet
-    requires slot < |ir|::MAX_LOWERED_BLOCKS
-{
+    requires slot < |ir|::MAX_LOWERED_BLOCKS {
     mutable set: BlockSet = prior;
     let word: u64 = slot >> 6u64;
     match slot >= set.limit {
@@ -779,8 +772,7 @@ machine stable_subject(
     projected: bool,
     scalar_copy: bool
 ) -> bool
-    terminates by subject
-{
+    terminates by subject {
     transition {
         subject == 0 || subject > program.insts.length -> false,
         _ -> {
@@ -860,8 +852,7 @@ public machine payload_case(
         variant: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || remaining > branches.length -> false,
             _ -> {
@@ -886,8 +877,7 @@ public machine payload_case(
         end: u64,
         found: bool
     ) -> bool
-        terminates by end
-    {
+        terminates by end {
         transition {
             end <= start -> found,
             end > program.cases.length -> false,
@@ -920,8 +910,7 @@ public machine intersect(
         i: u64
     ) -> BlockSet
         requires i <= WORDS
-        terminates by WORDS - i
-    {
+        terminates by WORDS - i {
         transition i < WORDS {
             false -> prior,
             true -> {
@@ -1022,8 +1011,7 @@ public machine relative(
         prior: Order
     ) -> Order
         requires slot <= branches.length
-        terminates by branches.length - slot
-    {
+        terminates by branches.length - slot {
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> prior,
             true -> {
@@ -1086,8 +1074,7 @@ public machine branch_difference_bound_upper(
         b_op: Operand,
         remaining: u64
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> 0u32,
             false -> {

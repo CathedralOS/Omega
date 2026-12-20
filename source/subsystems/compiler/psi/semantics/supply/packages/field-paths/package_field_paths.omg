@@ -80,8 +80,7 @@ machine find_type_idx(
     idx: u64
 ) -> u64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx == types.length {
         true -> types.length,
         false ->
@@ -100,8 +99,7 @@ machine copy_segs(
     offset: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> true,
         false ->
@@ -192,8 +190,7 @@ machine push_record_fields_rev(
     pool_used: u64
 ) -> RecordPushResult
     requires rem <= in_cur && in_cur <= fields.length && rem <= out_cur && out_cur <= fields.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> RecordPushResult {
                 ok: true,
@@ -329,8 +326,7 @@ machine push_array_elements_rev(
     pool: @mutable [PathSeg],
     pool_used: u64
 ) -> RecordPushResult
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> RecordPushResult { ok: true, sp: sp, pair_count: 0u64, pool_used: pool_used },
         false -> {
@@ -375,8 +371,7 @@ machine walk_package_paths_loop(
     requires sp <= work.length
     requires pool.length <= 4096u64
     requires pool_used <= pool.length
-    terminates by 4097u64 * (pool.length - pool_used) + sp
-{
+    terminates by 4097u64 * (pool.length - pool_used) + sp {
     match sp == 0u64 {
         true -> WalkResult { ok: true, pair_count: pair_count, seg_pool_used: pool_used },
         false -> {
@@ -564,8 +559,7 @@ machine has_fixed_index_qual(
     idx: u64
 ) -> bool
     requires idx <= quals.length
-    terminates by quals.length - idx
-{
+    terminates by quals.length - idx {
     match idx == quals.length {
         true -> false,
         false ->
@@ -583,8 +577,7 @@ machine mask_for_index(
     acc: u64
 ) -> u64
     requires idx <= quals.length
-    terminates by quals.length - idx
-{
+    terminates by quals.length - idx {
     match idx == quals.length {
         true -> acc,
         false -> {
@@ -606,8 +599,7 @@ machine intersect_indices_loop(
     common: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> common,
         false -> {
@@ -662,8 +654,7 @@ machine clear_bool_slice_loop(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = false;
@@ -680,8 +671,7 @@ machine copy_bool_slice_loop(
     idx: u64
 )
     requires count <= dst.length && count <= src.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             dst[idx] = src[idx];
@@ -698,8 +688,7 @@ machine intersect_bool_slice_loop(
     idx: u64
 )
     requires count <= dst.length && count <= src.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             dst[idx] = dst[idx] && src[idx];
@@ -717,8 +706,7 @@ machine count_bool_slice_loop(
 ) -> u64
     requires count <= buf.length && idx <= count && acc <= idx
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let next_acc: u64 = match buf[idx] && acc < count {
@@ -745,8 +733,7 @@ machine push_record_fields_rev_slice(
     pool_used: u64
 ) -> RecordPushResult
     requires rem <= in_cur && in_cur <= fields.length && rem <= out_cur && out_cur <= fields.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> RecordPushResult {
                 ok: true,
@@ -880,8 +867,7 @@ machine push_array_elements_rev_slice(
     pool: @mutable [PathSeg],
     pool_used: u64
 ) -> RecordPushResult
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> RecordPushResult { ok: true, sp: sp, pair_count: 0u64, pool_used: pool_used },
         false -> {
@@ -928,8 +914,7 @@ machine walk_package_paths_slice_loop(
     requires active_public.length >= types.length
     requires sp <= work.length
     requires pool_used <= pool.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match sp == 0u64 {
         true -> WalkResult { ok: true, pair_count: pair_count, seg_pool_used: pool_used },
         false ->
@@ -1236,8 +1221,7 @@ machine mark_domains_for_index_loop(
     index_domains: @mutable [bool]
 ) -> bool
     requires idx <= quals.length && domain_count <= index_domains.length
-    terminates by quals.length - idx
-{
+    terminates by quals.length - idx {
     match idx == quals.length {
         true -> true,
         false -> {
@@ -1267,8 +1251,7 @@ machine intersect_indices_slice_loop(
     index_domains: @mutable [bool]
 ) -> bool
     requires idx <= count && domain_count <= common_domains.length && domain_count <= index_domains.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> true,
         false -> {

@@ -43,8 +43,7 @@ machine walk(
     mark: bool
 ) -> bool
     requires remaining <= limit && limit <= ids.length && limit <= |types|::MAX_TYPES
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> true,
         false -> {
@@ -144,8 +143,7 @@ machine visit(
     slot: u64,
     mark: bool
 ) -> bool
-    requires slot < ids.length && slot < |types|::MAX_TYPES
-{
+    requires slot < ids.length && slot < |types|::MAX_TYPES {
     let kind: u8 = typed.pool.kind[slot];
     let a: u32 = typed.pool.data_a[slot];
     let b: u32 = typed.pool.data_b[slot];
@@ -210,8 +208,7 @@ machine arguments(
     at: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         at >= pool.args.length || at >= (pool.args_count as u64) -> false,

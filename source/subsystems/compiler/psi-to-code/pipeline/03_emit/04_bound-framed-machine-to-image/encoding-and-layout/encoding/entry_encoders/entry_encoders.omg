@@ -48,8 +48,7 @@ machine write_u32_le(
     offset: u64,
     value: u32
 )
-    requires out.length >= 4u64 && offset <= out.length - 4u64
-{
+    requires out.length >= 4u64 && offset <= out.length - 4u64 {
     out[offset] = (value & 0xffu32) as u8;
     out[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
     out[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
@@ -687,8 +686,7 @@ machine copy_bytes_loop(
     idx: u64
 )
     requires pos <= out.length && src.length <= out.length - pos && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -719,8 +717,7 @@ machine append_u32_words_loop(
     idx: u64
 ) -> EncodeResult
     requires idx <= words.length
-    terminates by words.length - idx
-{
+    terminates by words.length - idx {
     transition idx < words.length {
         false -> EncodeResult { ok: true, next_pos: pos },
         true ->
@@ -741,8 +738,7 @@ machine emit_x86_env_bytes_loop(
     idx: u64
 ) -> EncodeResult
     requires env.length <= 64u64 && idx <= env.length
-    terminates by env.length - idx
-{
+    terminates by env.length - idx {
     transition idx < env.length {
         false -> EncodeResult { ok: true, next_pos: pos },
         true ->
@@ -767,8 +763,7 @@ machine emit_a64_env_bytes_loop(
     idx: u64
 ) -> EncodeResult
     requires env.length <= 64u64 && idx <= env.length
-    terminates by env.length - idx
-{
+    terminates by env.length - idx {
     transition idx < env.length {
         false -> EncodeResult { ok: true, next_pos: pos },
         true ->
@@ -1784,8 +1779,7 @@ machine encode_stack_transfers_loop(
     idx: u64
 ) -> EncodeResult
     requires idx <= transfers.length
-    terminates by transfers.length - idx
-{
+    terminates by transfers.length - idx {
     transition idx < transfers.length {
         false -> EncodeResult { ok: true, next_pos: pos },
         true -> {
@@ -2152,8 +2146,7 @@ machine emit_x86_init_bytes_loop(
     idx: u64
 ) -> HostedInitStep
     requires init_off <= init_pool.length && init_len <= init_pool.length - init_off && idx <= init_len && fixup_count <= out_fixups.length
-    terminates by init_len - idx
-{
+    terminates by init_len - idx {
     transition idx < init_len {
         false -> HostedInitStep { ok: true, next_pos: pos, next_fixups: fixup_count },
         true ->
@@ -2185,8 +2178,7 @@ machine emit_a64_init_bytes_loop(
     idx: u64
 ) -> EncodeResult
     requires init_off <= init_pool.length && init_len <= init_pool.length - init_off && idx <= init_len
-    terminates by init_len - idx
-{
+    terminates by init_len - idx {
     transition idx < init_len {
         false -> EncodeResult { ok: true, next_pos: pos },
         true ->
@@ -2212,8 +2204,7 @@ machine patch_all_hosted_failures_loop(
     idx: u64
 ) -> bool
     requires fail_count <= failures.length && idx <= fail_count
-    terminates by fail_count - idx
-{
+    terminates by fail_count - idx {
     transition idx < fail_count {
         false -> true,
         true ->
@@ -2239,8 +2230,7 @@ machine encode_hosted_ops_loop(
     fail_label_pos: u64
 ) -> HostedEntryEncodeResult
     requires idx <= ops.length && fixup_count <= out_fixups.length && fail_count <= scratch_failures.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition idx < ops.length {
         false ->
             match fail_count > 0u64 {

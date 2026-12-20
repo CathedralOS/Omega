@@ -81,8 +81,7 @@ public data LoweredBoundarySignatureHeader [copy] {
 public machine flat_id_map_reset(
     table: @mutable FlatIdMapTable
 )
-    reaches none
-{
+    reaches none {
     table.entry_count = 0u64;
 }
 
@@ -92,8 +91,7 @@ public machine flat_id_position(
     entries: @[FlatIdEntry],
     key: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     search(entries, key, 0, entries.length)
 
     machine search(
@@ -104,8 +102,7 @@ public machine flat_id_position(
     ) -> u64
         reaches none
         requires low <= high && high <= rows.length
-        terminates by high - low
-    {
+        terminates by high - low {
         transition low == high {
             true -> low,
             false -> {
@@ -140,8 +137,7 @@ public machine insert_id(
     value: u64
 ) -> IdInsertion
     reaches none
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     // IDs usually arrive in declaration order.
     let at: u64 = match {
         count == 0 || entries[count - 1].key < key -> count,
@@ -169,8 +165,7 @@ public machine insert_id(
     )
         reaches none
         requires first <= cursor && cursor < rows.length
-        terminates by cursor - first
-    {
+        terminates by cursor - first {
         transition cursor == first {
             true -> {},
             false -> {
@@ -187,8 +182,7 @@ public machine flat_id_map_get(
     found_ref: @mutable bool,
     value_ref: @mutable u64
 )
-    reaches none
-{
+    reaches none {
     let count: u64 = match table.entry_count <= table.entries.length {
         true -> table.entry_count,
         false -> table.entries.length
@@ -213,8 +207,7 @@ public machine flat_id_map_insert(
     replaced_ref: @mutable bool,
     previous_value_ref: @mutable u64
 )
-    reaches none
-{
+    reaches none {
     let count: u64 = match table.entry_count <= table.entries.length {
         true -> table.entry_count,
         false -> table.entries.length
@@ -236,8 +229,7 @@ public machine flat_id_map_insert(
 public machine flat_set_reset(
     set: @mutable FlatSetTable
 )
-    reaches none
-{
+    reaches none {
     set.item_count = 0u64;
 }
 
@@ -245,8 +237,7 @@ public machine flat_set_position(
     items: @[u64],
     value: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     search_set(items, value, 0u64, items.length)
 
     machine search_set(
@@ -257,8 +248,7 @@ public machine flat_set_position(
     ) -> u64
         reaches none
         requires low_index <= high_index && high_index <= rows.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index == high_index {
             true -> low_index,
             false -> {
@@ -285,8 +275,7 @@ public machine flat_set_insert_slice(
     count: @mutable u64,
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let current_count: u64 = $count;
     match current_count > items.length {
         true -> false,
@@ -316,8 +305,7 @@ public machine flat_set_insert_slice(
     )
         reaches none
         requires insert_pos <= cursor && cursor < rows.length
-        terminates by cursor - insert_pos
-    {
+        terminates by cursor - insert_pos {
         transition cursor == insert_pos {
             true -> {},
             false -> {
@@ -332,8 +320,7 @@ public machine flat_set_insert(
     set: @mutable FlatSetTable,
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     mutable count: u64 = match set.item_count <= set.items.length {
         true -> set.item_count,
         false -> set.items.length
@@ -351,8 +338,7 @@ public machine flat_set_insert(
 public machine import_plan_reset(
     plan: @mutable WasmImportPlanTable
 )
-    reaches none
-{
+    reaches none {
     flat_id_map_reset(@mutable plan.by_boundary);
     plan.unique_import_count = 0u64;
     plan.entry_count = 0u64;
@@ -365,8 +351,7 @@ public machine import_plan_find_module_name_slice(
     found_ref: @mutable bool,
     position_ref: @mutable u64
 )
-    reaches none
-{
+    reaches none {
     search_keys(by_module_name, module_id, name_id, 0u64, by_module_name.length, found_ref, position_ref);
 
     machine search_keys(
@@ -380,8 +365,7 @@ public machine import_plan_find_module_name_slice(
     )
         reaches none
         requires low_index <= high_index && high_index <= rows.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index < high_index {
             false -> {
                 $found_flag = false;
@@ -432,8 +416,7 @@ public machine import_plan_find_module_name(
     found_ref: @mutable bool,
     position_ref: @mutable u64
 )
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match plan.unique_import_count <= plan.by_module_name.length {
         true -> plan.unique_import_count,
         false -> plan.by_module_name.length
@@ -452,8 +435,7 @@ public machine import_plan_push_slice(
     module_id: u64,
     name_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let boundary_cnt: u64 = $by_boundary_count;
     let unique_cnt: u64 = $unique_import_count;
     let current_entry_cnt: u64 = $entry_count;
@@ -515,8 +497,7 @@ public machine import_plan_push_slice(
     )
         reaches none
         requires insert_pos <= cursor && cursor < rows.length
-        terminates by cursor - insert_pos
-    {
+        terminates by cursor - insert_pos {
         transition cursor == insert_pos {
             true -> {},
             false -> {
@@ -533,8 +514,7 @@ public machine import_plan_push(
     module_id: u64,
     name_id: u64
 )
-    reaches none
-{
+    reaches none {
     mutable boundary_cnt: u64 = match plan.by_boundary.entry_count <= plan.by_boundary.entries.length {
         true -> plan.by_boundary.entry_count,
         false -> plan.by_boundary.entries.length
@@ -573,8 +553,7 @@ public machine import_plan_proc_exit_func_slice(
     found_ref: @mutable bool,
     func_index_ref: @mutable u64
 )
-    reaches none
-{
+    reaches none {
     mutable pos: u64 = 0u64;
     import_plan_find_module_name_slice(by_module_name, WASI_SNAPSHOT_PREVIEW1_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable pos);
     match $found_ref && pos < by_module_name.length {
@@ -601,8 +580,7 @@ public machine import_plan_proc_exit_func(
     found_ref: @mutable bool,
     func_index_ref: @mutable u64
 )
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match plan.unique_import_count <= plan.by_module_name.length {
         true -> plan.unique_import_count,
         false -> plan.by_module_name.length
@@ -619,8 +597,7 @@ public machine plan_boundary_func_signature_slice(
     out_param_types: @mutable [u64],
     out_header: @mutable LoweredBoundarySignatureHeader
 )
-    reaches none
-{
+    reaches none {
     let addr_ty: u64 = match is_memory64 {
         true -> VAL_TYPE_I64,
         false -> VAL_TYPE_I32
@@ -684,8 +661,7 @@ public machine plan_boundary_func_signature_slice(
     )
         reaches none
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         match row_index < rows.length && header.ok {
             false -> {},
             true -> {
@@ -729,8 +705,7 @@ public machine plan_boundary_func_signature(
     is_memory64: bool,
     output: @mutable LoweredBoundarySignature
 )
-    reaches none
-{
+    reaches none {
     mutable header: LoweredBoundarySignatureHeader;
     plan_boundary_func_signature_slice(
         params,

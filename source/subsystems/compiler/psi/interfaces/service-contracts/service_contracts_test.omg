@@ -13,8 +13,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition condition {
         true -> {},
         _ -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine schema_join_and_services_test()
     satisfies PsiInterfacesServiceContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable existing: [|sch|::ServiceSchemaRow; 2];
     existing[0u64] = |sch|::ServiceSchemaRow {
         declaration: 10u32,
@@ -95,8 +93,7 @@ public machine schema_join_and_services_test()
 
 public machine non_observation_walk_test()
     satisfies PsiInterfacesServiceContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types: 1 = Primitive, 2 = Record with live write-only byte view, 3 = Record with erased write-only byte view,
     // 4 = Empty fixed array of 2 (must NOT require non-observation), 5 = Non-empty fixed array of 2 (MUST require).
     mutable fields: [|nonobs|::FieldSummary; 2];
@@ -303,8 +300,7 @@ public machine non_observation_walk_test()
 
 public machine reach_parameter_slot_test()
     satisfies PsiInterfacesServiceContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let captured: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 1u64);
     let first_local: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 2u64);
     let last_local: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 4u64);
@@ -326,8 +322,7 @@ public machine reach_parameter_slot_test()
 
 public machine reach_argument_identity_test()
     satisfies PsiInterfacesServiceContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machine_argument: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
         kind: |reach|::ARG_MACHINE,
         identity: 7u32,
@@ -366,8 +361,7 @@ public machine reach_argument_identity_test()
 
 public machine test_wired_service_contracts_entrypoints()
     satisfies PsiInterfacesServiceContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_svcs: [|svc|::ServiceDeclaration; 0] = [];
     require_true(!|sce|::sc_service_has_unique_declaration(@empty_svcs[..], 0u64, 1u64));
     require_true(!|sce|::sc_write_only_bytes(0u8, false, 0u8));
@@ -387,8 +381,7 @@ machine fill_ref_chain_80(
 )
     requires types.length >= 80u64 && idx <= 80u64 && base_id <= 10000u64
     reaches none
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx == 80u64 {
         true -> {},
         false -> {
@@ -423,8 +416,7 @@ machine dirty_bool_slice(
 )
     requires idx <= arr.length
     reaches none
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     transition idx == arr.length {
         true -> {},
         false -> {
@@ -443,8 +435,7 @@ machine fill_rev_schemas(
 )
     requires count <= dst.length && count <= 1000u64 && base_decl <= 10000u64 && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -462,8 +453,7 @@ machine fill_rev_schemas(
 
 public machine test_service_contracts_unbounded_slices()
     satisfies PsiInterfacesServiceContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Non-observation traversal over an 80-node dense chain (> 64 legacy dense cap) and an 80-node sparse chain (> 64 legacy sparse cap).
     mutable types_dense: [|nonobs|::TypeSummary; 80];
     fill_ref_chain_80(@mutable types_dense[..], 0u64, 0u64);

@@ -129,8 +129,7 @@ machine find_param_slice_loop(
 ) -> u64
     requires idx <= params.length
     ensures result <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx < params.length {
         false -> params.length,
         true ->
@@ -148,8 +147,7 @@ machine find_home_slice_loop(
 ) -> u64
     requires idx <= homes.length
     ensures result <= homes.length
-    terminates by homes.length - idx
-{
+    terminates by homes.length - idx {
     transition idx < homes.length {
         false -> homes.length,
         true ->
@@ -167,8 +165,7 @@ machine find_block_param_slice_loop(
 ) -> u64
     requires idx <= block_params.length
     ensures result <= block_params.length
-    terminates by block_params.length - idx
-{
+    terminates by block_params.length - idx {
     transition idx < block_params.length {
         false -> block_params.length,
         true ->
@@ -311,8 +308,7 @@ public machine resolve_argument_root(
 ) -> ResolvedRoot
     requires ctx.param_count <= MAX_PARAMS
     requires ctx.home_count <= MAX_HOMES
-    requires ctx.block_param_count <= MAX_BLOCKS
-{
+    requires ctx.block_param_count <= MAX_BLOCKS {
     resolve_argument_root_from(
         @ctx.params[0u64..ctx.param_count],
         @ctx.homes[0u64..ctx.home_count],
@@ -332,8 +328,7 @@ public machine match_owned_block_home_from(
     structural_type: u64,
     access: u8
 ) -> u64
-    ensures result <= homes.length
-{
+    ensures result <= homes.length {
     match access != ACCESS_OWNED {
         true -> homes.length,
         _ -> {
@@ -360,8 +355,7 @@ public machine match_owned_block_home(
     structural_type: u64,
     access: u8
 ) -> u64
-    requires ctx.home_count <= MAX_HOMES
-{
+    requires ctx.home_count <= MAX_HOMES {
     let hidx: u64 = match_owned_block_home_from(@ctx.homes[0u64..ctx.home_count], block, place, structural_type, access);
     match hidx < ctx.home_count {
         true -> hidx,
@@ -418,8 +412,7 @@ machine fold_fragments_range_loop(
     target_size: u64
 ) -> bool
     requires start <= locs.length && count <= locs.length - start && idx <= count && cursor <= target_size && target_size <= U32_MAX
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> cursor == target_size,
         true -> {
@@ -447,8 +440,7 @@ public machine has_store_fragments_slices(
 public machine has_store_fragments(
     row: @CallResultRow
 ) -> bool
-    requires row.location_count <= MAX_LOCATIONS
-{
+    requires row.location_count <= MAX_LOCATIONS {
     has_store_fragments_slices(row.is_integer_class, row.placement_byte_size, @row.locations[0u64..row.location_count])
 }
 
@@ -466,8 +458,7 @@ machine call_row_matches_projected(
     row: @CallResultRow,
     place: u64
 ) -> bool
-    requires row.location_count <= MAX_LOCATIONS
-{
+    requires row.location_count <= MAX_LOCATIONS {
     match row.is_aggregate && row.place == place && row.home_producer == row.psi_operation && row.shape_byte_size == row.placement_byte_size && row.multiplicity == MULT_AFFINE
             && !row.has_qualifications && !row.has_claims {
         true -> has_store_fragments(row),
@@ -496,8 +487,7 @@ machine unique_projected_loop(
 ) -> u64
     requires idx <= rows.length
     requires match_count <= idx
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false ->
             match match_count == 1u64 {
@@ -539,8 +529,7 @@ machine unique_projected_flat_loop(
 ) -> u64
     requires idx <= rows.length && matched_idx <= rows.length && match_count <= idx
     ensures result <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false ->
             match match_count == 1u64 {
@@ -573,8 +562,7 @@ public machine find_unique_projected_result_source_from(
     locations: @[PlacementLocation],
     place: u64
 ) -> u64
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     unique_projected_flat_loop(rows, locations, place, 0u64, rows.length, 0u64)
 }
 
@@ -869,8 +857,7 @@ public machine validate_scalar_field_store(
 ) -> FieldStoreResult
     requires ctx.param_count <= MAX_PARAMS
     requires ctx.home_count <= MAX_HOMES
-    requires ctx.block_param_count <= MAX_BLOCKS
-{
+    requires ctx.block_param_count <= MAX_BLOCKS {
     validate_scalar_field_store_from(@ctx.params[0u64..ctx.param_count], @ctx.homes[0u64..ctx.home_count], @ctx.block_params[0u64..ctx.block_param_count], req)
 }
 
@@ -1114,8 +1101,7 @@ public machine validate_write_only_primitive_dest(
 ) -> ResolvedRoot
     requires ctx.param_count <= MAX_PARAMS
     requires ctx.home_count <= MAX_HOMES
-    requires ctx.block_param_count <= MAX_BLOCKS
-{
+    requires ctx.block_param_count <= MAX_BLOCKS {
     validate_write_only_primitive_dest_from(
         @ctx.params[0u64..ctx.param_count],
         @ctx.homes[0u64..ctx.home_count],
@@ -1164,8 +1150,7 @@ machine prepare_slots_loop(
     requires raw.length <= out.length
     requires idx <= raw.length
     requires cursor <= U32_MAX
-    terminates by raw.length - idx
-{
+    terminates by raw.length - idx {
     transition idx < raw.length {
         false -> ERR_OK,
         true -> {
@@ -1457,8 +1442,7 @@ public machine resolve_structural_case_source(
 ) -> CaseSourceResolution
     requires context.param_count <= MAX_PARAMS
     requires context.home_count <= MAX_HOMES
-    requires context.block_param_count <= MAX_BLOCKS
-{
+    requires context.block_param_count <= MAX_BLOCKS {
     resolve_structural_case_source_from(
         @context.params[0u64..context.param_count],
         @context.homes[0u64..context.home_count],
@@ -1480,8 +1464,7 @@ machine count_non_erased_fields_range(
     acc: u64
 ) -> u64
     requires start <= fields.length && count <= fields.length - start && idx <= count && acc <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> acc,
         true ->
@@ -1508,8 +1491,7 @@ machine find_non_erased_field_range_loop(
     ordinal: u64
 ) -> FieldLookup
     requires start <= fields.length && count <= fields.length - start && idx <= count && ordinal <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> FieldLookup { found: false, non_erased_ordinal: 0u64, scalar_type: 0u64 },
         true -> {
@@ -1552,8 +1534,7 @@ machine validate_payloads_range_loop(
         && payload_count <= payloads.length - payload_start
         && idx <= payload_count
         && base_offset <= U32_MAX
-    terminates by payload_count - idx
-{
+    terminates by payload_count - idx {
     transition idx < payload_count {
         false ->
             CaseLoweringSummary {
@@ -1634,8 +1615,7 @@ machine validate_cases_loop(
     requires idx <= arms.length
     requires skipped <= idx
     requires base_offset <= U32_MAX
-    terminates by arms.length - idx
-{
+    terminates by arms.length - idx {
     transition idx < arms.length {
         false ->
             CaseLoweringSummary {
@@ -1756,8 +1736,7 @@ machine validate_flat_cases_loop(
     checksum: u64
 ) -> CaseLoweringSummary
     requires idx <= arms.length && skipped <= idx && base_offset <= U32_MAX
-    terminates by arms.length - idx
-{
+    terminates by arms.length - idx {
     transition idx < arms.length {
         false ->
             CaseLoweringSummary {
@@ -1943,8 +1922,7 @@ machine contains_origin_range_loop(
     target: BorrowedOrigin
 ) -> bool
     requires cur <= end && end <= arr.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     transition cur < end {
         false -> false,
         true ->
@@ -1961,8 +1939,7 @@ machine is_sorted_origins_range_loop(
     end: u64
 ) -> bool
     requires cur <= end && end <= arr.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     transition end > 1u64 && cur < end - 1u64 {
         true ->
             match origin_less(arr[cur + 1u64], arr[cur]) {
@@ -1979,8 +1956,7 @@ machine sift_down_origin_range(
     pos: u64
 ) -> u8
     requires start <= pos && pos < arr.length
-    terminates by pos - start
-{
+    terminates by pos - start {
     transition pos > start {
         false -> 0u8,
         true ->
@@ -2003,8 +1979,7 @@ machine insertion_sort_origins_range(
     cur: u64
 ) -> u8
     requires start <= cur && cur <= end && end <= arr.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     transition cur < end {
         false -> 0u8,
         true -> {
@@ -2020,8 +1995,7 @@ machine sift_down_origin_heap(
     root_index: u64
 )
     requires heap_size <= origins.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -2057,8 +2031,7 @@ machine heapify_origins_slice(
     remaining: u64
 )
     requires count <= origins.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -2074,8 +2047,7 @@ machine drain_origins_heap_slice(
     heap_size: u64
 )
     requires heap_size <= origins.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -2094,8 +2066,7 @@ machine sort_origins_range(
     start: u64,
     end: u64
 )
-    requires start <= end && end <= arr.length
-{
+    requires start <= end && end <= arr.length {
     let count: u64 = end - start;
     transition count <= 24u64 {
         true -> {
@@ -2132,8 +2103,7 @@ machine append_unique_origins_range(
         && inc_count <= incoming.length - inc_start
         && idx <= inc_count
     ensures result.end >= dst_start && result.end <= dst_end_cap
-    terminates by inc_count - idx
-{
+    terminates by inc_count - idx {
     transition idx < inc_count {
         false -> {
             match added && dst_end - dst_start > 1u64 && !is_sorted_origins_range_loop(@dst[..], dst_start, dst_end) {
@@ -2168,8 +2138,7 @@ machine find_arrival_slot(
     idx: u64
 ) -> u64
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> slots.length,
         true ->
@@ -2222,8 +2191,7 @@ machine merge_arrivals_loop(
     idx: u64
 ) -> u8
     requires idx <= left_slots.length
-    terminates by left_slots.length - idx
-{
+    terminates by left_slots.length - idx {
     transition idx < left_slots.length {
         false -> 0u8,
         true -> {
@@ -2269,8 +2237,7 @@ public machine merge_borrowed_arrivals(
 ) -> bool
     requires left.count <= MAX_ARRIVAL_KEYS
     requires right.count <= MAX_ARRIVAL_KEYS
-    ensures left.count <= MAX_ARRIVAL_KEYS
-{
+    ensures left.count <= MAX_ARRIVAL_KEYS {
     let lcount: u64 = left.count;
     let rcount: u64 = right.count;
     match (left.identity_tag != 0u64 && left.identity_tag == right.identity_tag) || lcount == 0u64 {
@@ -2290,8 +2257,7 @@ machine find_flat_arrival_slot(
 ) -> u64
     requires idx <= slots.length
     ensures result <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> slots.length,
         true ->
@@ -2313,8 +2279,7 @@ machine merge_flat_arrivals_loop(
     out_cursor: u64
 ) -> FlatArrivalMergeResult
     requires left_slots.length <= out_slots.length && idx <= left_slots.length && out_cursor <= out_sources.length
-    terminates by left_slots.length - idx
-{
+    terminates by left_slots.length - idx {
     transition idx < left_slots.length {
         false -> FlatArrivalMergeResult { merged_source_count: out_cursor, merged: true, ok: true },
         true -> {
@@ -2440,8 +2405,7 @@ machine incoming_has_new_origin_loop(
     requires left_start <= left_end && left_end <= left_sources.length
     requires right_start <= right_sources.length && right_count <= right_sources.length - right_start
     requires idx <= right_count
-    terminates by right_count - idx
-{
+    terminates by right_count - idx {
     transition idx < right_count {
         false -> false,
         true ->
@@ -2460,8 +2424,7 @@ machine flat_arrivals_need_merge_loop(
     idx: u64
 ) -> bool
     requires idx <= left_slots.length
-    terminates by left_slots.length - idx
-{
+    terminates by left_slots.length - idx {
     transition idx < left_slots.length {
         false -> false,
         true -> {

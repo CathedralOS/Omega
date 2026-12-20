@@ -8,16 +8,14 @@ public trait DeadCompareAdmissionTests {
 public data DeadCompareAdmissionTestFn = machine() crashes? Trap;
 
 public machine run_dead_compare_admission_test<const Test: DeadCompareAdmissionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -27,16 +25,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_count_published_flag_units()
     satisfies DeadCompareAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let defs: [u64; 3] = [10u64, 20u64, 10u64];
     let clobs: [u64; 3] = [20u64, 30u64, 30u64];
     let empty: [u64; 1] = [10u64];
@@ -48,8 +44,7 @@ public machine test_count_published_flag_units()
 
 public machine test_audit_dead_unit_across_diamond_and_loop()
     satisfies DeadCompareAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Block 0: inst 0 = compare (defines unit 1), inst 1 = nop -> succs {1, 2}
     // Block 1: inst 2 = kills unit 1 (clobber) -> succ 3
     // Block 2: inst 3 = kills unit 1 (redef) -> succ 3
@@ -220,8 +215,7 @@ public machine test_audit_dead_unit_across_diamond_and_loop()
 
 public machine test_audit_stable_paths_clobber_and_block_param()
     satisfies DeadCompareAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Block 0: inst 0 = unit_site (redefines vreg 2 at unit_site -> allowed because walk stops at unit_site),
     //          inst 1 = pure op
     // Block 1 (pred = 0): inst 2 = pure op (or clobbers vreg 2), inst 3 = shadowed compare
@@ -404,8 +398,7 @@ public machine test_audit_stable_paths_clobber_and_block_param()
 
 public machine test_dead_compare_admission_fail_closed_guards()
     satisfies DeadCompareAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let insts: [|dca|::InstFlags; 4] = [
         |dca|::InstFlags {
             implicit_uses_mask: 0u64,
@@ -545,8 +538,7 @@ machine init_csr_chain(
     requires
     blocks.length == 80u64 && succ_targets.length == 83u64 && pred_sources.length == 83u64 && insts.length == 82u64
     requires idx >= 5u64 && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {},
         _ -> {
@@ -602,8 +594,7 @@ machine init_csr_chain(
 
 public machine test_audit_dead_unit_and_stable_paths_csr_unbounded()
     satisfies DeadCompareAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80-block CFG (> 64-block bitmask cap):
     //   Block 0: 4-way switch -> {1, 2, 3, 4} (succ_count = 4 > 2)
     //   Blocks 1..4: 1 inst each -> Block 5

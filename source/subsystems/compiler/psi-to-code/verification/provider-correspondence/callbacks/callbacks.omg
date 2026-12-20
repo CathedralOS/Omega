@@ -78,8 +78,7 @@ machine find_body_for_app_iter(
     found_id: u32
 ) -> ThunkResolveOutcome
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition (idx >= machines.length) {
         true -> {
             transition (found_count == 0u64) {
@@ -152,8 +151,7 @@ machine find_machine_iter(
     idx: u64
 ) -> u64
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition (idx >= machines.length) {
         true -> 18446744073709551615u64,
         false -> {
@@ -173,8 +171,7 @@ machine has_boundary_call_op_iter(
     off: u64
 ) -> bool
     requires start <= ops.length && len <= ops.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     transition (off >= len) {
         true -> false,
         false -> {
@@ -196,8 +193,7 @@ machine validate_joins_iter(
     idx: u64
 ) -> u32
     requires idx <= occurrences.length
-    terminates by occurrences.length - idx
-{
+    terminates by occurrences.length - idx {
     transition (idx >= occurrences.length) {
         true -> CALLBACK_OK,
         false -> {

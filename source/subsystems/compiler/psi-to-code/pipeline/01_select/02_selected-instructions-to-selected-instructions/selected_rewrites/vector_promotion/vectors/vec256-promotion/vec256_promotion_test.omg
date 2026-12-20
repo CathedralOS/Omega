@@ -10,16 +10,14 @@ public trait Vec256PromotionTests {
 public data Vec256PromotionTestFn = machine() crashes? Trap;
 
 public machine run_vec256_promotion_test<const Test: Vec256PromotionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -29,16 +27,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_overlap_mask_32()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let full: u32 = |vp|::overlap_mask_32(32u32, 32u32, 32u32);
     let q0: u32 = |vp|::overlap_mask_32(32u32, 32u32, 8u32);
     let q1: u32 = |vp|::overlap_mask_32(32u32, 40u32, 8u32);
@@ -58,8 +54,7 @@ public machine test_overlap_mask_32()
 
 public machine test_escape_and_chunk_liveness()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slots: [|vp|::SlotSpec; 4] = [
         |vp|::SlotSpec {
             slot_id: 0u32,
@@ -232,8 +227,7 @@ public machine test_escape_and_chunk_liveness()
 
 public machine test_symbolic_forwarding_reassembly_and_flush()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let chunks: [|vp|::ChunkDesc; 2] = [
         |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 },
         |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 32u32 }
@@ -364,8 +358,7 @@ public machine test_symbolic_forwarding_reassembly_and_flush()
 
 public machine test_wide_overlap_and_splat_store_coalescing()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 64-byte (ZMM) overlap masks: full chunk, upper half, straddling boundary, disjoint.
     let full64: u64 = |sbp|::overlap_mask_wide(64u32, 64u32, 64u32, 64u32);
     let hi32: u64 = |sbp|::overlap_mask_wide(64u32, 96u32, 32u32, 64u32);
@@ -417,8 +410,7 @@ public machine test_wide_overlap_and_splat_store_coalescing()
 
 public machine test_predecessor_inheritance_and_wide_block_params()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG:
     //   Block 0 (entry) -> Block 1 (loop header, 2 incoming: 0 and 2)
     //   Block 1 -> Block 2 (single pred 1, inherits!) and Block 3 (in_call_cycle)
@@ -528,8 +520,7 @@ public machine test_predecessor_inheritance_and_wide_block_params()
 
 public machine test_exit_flush_and_edge_argument_copy_classification()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let succs: [u32; 2] = [1u32, 2u32];
     let inherits: [u32; 3] = [|sbp|::NO_BLOCK, |sbp|::NO_BLOCK, 0u32];
     let live_in: [u64; 3] = [0u64, 3u64, 3u64];
@@ -620,8 +611,7 @@ public machine test_exit_flush_and_edge_argument_copy_classification()
 
 public machine test_wide_liveness_skip_gate_and_sparse_block_slots()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Tree CFG: B0 (entry) -> B1 (inherits from B0), so no block can receive wide block params -> skip liveness!
     let tree_blocks: [|sbp|::BlockParamEligibility; 2] = [
         |sbp|::BlockParamEligibility {
@@ -667,8 +657,7 @@ public machine test_wide_liveness_skip_gate_and_sparse_block_slots()
 
 public machine test_sorted_slot_vector_qword_range_lookup()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slot_vectors: [|vp|::SortedSlotVectorEntry; 4] = [
         |vp|::SortedSlotVectorEntry { slot_id: 0u32, chunk_offset: 0u32, vector_vreg: 10u32 },
         |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 20u32 },
@@ -693,8 +682,7 @@ public machine test_sorted_slot_vector_qword_range_lookup()
 
 public machine test_vec256_chunk_liveness_worklist_loop_and_kill()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (loop backedge), 3 -> {}
     let blocks: [|vp|::BlockSpan; 4] = [
         |vp|::BlockSpan {
@@ -746,8 +734,7 @@ public machine test_vec256_chunk_liveness_worklist_loop_and_kill()
 
 public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slots: [|vp|::SlotSpec; 2] = [
         |vp|::SlotSpec {
             slot_id: 0u32,
@@ -948,8 +935,7 @@ public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
 
 public machine test_fail_closed_unaligned_splat_flush_and_liveness_bounds()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unaligned PackedLoad256 overlapping a pending chunk must flush and invalidate.
     let chunks: [|vp|::ChunkDesc; 1] = [|vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 }];
     let insts: [|vp|::InstOp; 3] = [
@@ -1045,8 +1031,7 @@ public machine test_fail_closed_unaligned_splat_flush_and_liveness_bounds()
 
 public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. analyze_vec256_slots_with_scratch tracks pointer escapes through vregs >= 64
     //    even out of order and with dirty edge_counts scratch.
     let slots: [|vp|::SlotSpec; 1] = [|vp|::SlotSpec { slot_id: 0u32, size_bytes: 64u32, is_foreign_result_home: false, is_dedicated_local: false }];
@@ -1160,8 +1145,7 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
         i: u64
     )
         requires i <= bs.length && bs.length == 40u64
-        terminates by bs.length - i
-    {
+        terminates by bs.length - i {
         transition i < bs.length {
             false -> {},
             true -> {
@@ -1195,8 +1179,7 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
 
 public machine test_vec256_promotion_fail_closed()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slots: [|vp|::SlotSpec; 2] = [
         |vp|::SlotSpec {
             slot_id: 0u32,
@@ -1324,8 +1307,7 @@ public machine test_vec256_promotion_fail_closed()
 
 public machine test_splat_and_block_params_fail_closed()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. splat_lane_mask and splat_full_mask fail closed to 0 on invalid lane widths.
     require_true(|sbp|::splat_lane_mask(1u8) == 255u64);
     require_true(|sbp|::splat_lane_mask(2u8) == 65535u64);
@@ -1407,8 +1389,7 @@ public machine test_splat_and_block_params_fail_closed()
 // positive/negative twins for empty versus non-empty `boundary_settlements`.
 public machine test_boundary_settlements_gate_for_wide_vector_promotion()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|sbp|::can_promote_wide_vectors_in_function(0u64, true));
     require_true(!|sbp|::can_promote_wide_vectors_in_function(1u64, true));
     require_true(!|sbp|::can_promote_wide_vectors_in_function(0u64, false));
@@ -1416,8 +1397,7 @@ public machine test_boundary_settlements_gate_for_wide_vector_promotion()
 
 public machine test_vec256_promotion_entrypoints_wiring()
     satisfies Vec256PromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entry|::can_promote_wide_vectors_in_function(0u64, true));
     require_true(|entry|::splat_lane_mask(1u8) == 255u64);
 

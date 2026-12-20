@@ -86,8 +86,7 @@ machine rows_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> true,
         false -> {
@@ -111,8 +110,7 @@ machine verify_owners_loop(
     strictly_sorted: bool
 ) -> RowIndexCheck
     requires idx <= owners.length && owners.length == rows.length
-    terminates by owners.length - idx
-{
+    terminates by owners.length - idx {
     match idx >= owners.length {
         true -> RowIndexCheck { status: STATUS_OK, strictly_sorted: strictly_sorted },
         false -> {
@@ -149,8 +147,7 @@ machine bs_row_key(
     span: u64
 ) -> RowLookupResult
     requires lo <= rows.length && span <= rows.length - lo
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < rows.length - lo {
         false -> RowLookupResult { found: false, index: 0u64 },
@@ -330,8 +327,7 @@ machine row_keys_strictly_sorted_soa_loop(
     idx: u64
 ) -> bool
     requires machines.length == instructions.length && idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx >= machines.length {
         true -> true,
         false -> {
@@ -364,8 +360,7 @@ machine row_keys_sorted_soa_loop(
     idx: u64
 ) -> bool
     requires machines.length == instructions.length && idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx >= machines.length {
         true -> true,
         false -> {
@@ -400,8 +395,7 @@ machine bs_machine_start_soa(
 ) -> u64
     requires lo <= machines.length && span <= machines.length - lo
     ensures result <= machines.length
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < machines.length - lo {
         false -> lo,
@@ -431,8 +425,7 @@ public machine find_machine_start_soa(
     machines: @[u64],
     target_machine: u64
 ) -> u64
-    ensures result <= machines.length
-{
+    ensures result <= machines.length {
     bs_machine_start_soa(machines, target_machine, 0u64, machines.length)
 }
 
@@ -446,8 +439,7 @@ machine bs_row_key_lower_bound_soa(
 ) -> u64
     requires machines.length == instructions.length && lo <= machines.length && span <= machines.length - lo
     ensures result <= machines.length
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < machines.length - lo {
         false -> lo,
@@ -480,8 +472,7 @@ public machine lookup_encoded_row_with_cursor_soa(
     target_machine: u64,
     target_instruction: u64
 ) -> CursorLookupResult
-    ensures result.index <= machines.length && result.next_cursor <= machines.length
-{
+    ensures result.index <= machines.length && result.next_cursor <= machines.length {
     match machines.length != instructions.length {
         true -> CursorLookupResult { found: false, index: 0u64, next_cursor: 0u64 },
         false -> {
@@ -554,8 +545,7 @@ public machine find_unique_row_key_soa(
     target_machine: u64,
     target_instruction: u64
 ) -> UniqueKeyLookupResult
-    ensures result.index <= machines.length
-{
+    ensures result.index <= machines.length {
     match !row_keys_sorted_soa(machines, instructions) {
         true -> UniqueKeyLookupResult { status: UNIQUE_KEY_MISSING, index: 0u64 },
         false ->

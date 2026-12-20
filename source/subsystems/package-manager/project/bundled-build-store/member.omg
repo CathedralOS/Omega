@@ -57,8 +57,7 @@ machine before(
     index: u64
 ) -> bool
     requires index <= left.length
-    terminates by left.length - index
-{
+    terminates by left.length - index {
     transition {
         index >= right.length -> false,
         index == left.length -> true,
@@ -95,8 +94,7 @@ machine inventory(
     used: u64
 ) -> u64
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition index == entries.length {
         true -> catalog_index,
         false -> {
@@ -126,8 +124,7 @@ machine first_component(
     at: u64
 ) -> u64
     requires at <= path.length
-    terminates by path.length - at
-{
+    terminates by path.length - at {
     transition {
         at == path.length || path[at] == 47 -> at,
         _ -> first_component(path, at + 1)
@@ -140,8 +137,7 @@ machine fits(
     index: u64
 ) -> bool
     requires index <= path.length
-    terminates by path.length - index
-{
+    terminates by path.length - index {
     transition {
         depth == 0 -> false,
         index == path.length -> true,
@@ -178,8 +174,7 @@ machine collect(
     used: u64
 ) -> Result
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition {
         index == entries.length && root >= entries.length -> Result::MissingDirectory,
         index == entries.length && count <= output.length -> finish(package_key, bytes, @output[..count], root, used),
@@ -244,8 +239,7 @@ machine finish(
         index: u64
     ) -> bool
         requires index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition {
             index == entries.length -> true,
             !observe(entries[index], bytes, state) -> false,
@@ -384,8 +378,7 @@ machine search(
     first: u64,
     count: u64
 ) -> FileLookup
-    terminates by count
-{
+    terminates by count {
     let half: u64 = count / 2;
     let mid: u64 = first +| half;
     transition {

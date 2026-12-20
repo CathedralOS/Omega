@@ -265,8 +265,7 @@ machine reject_unexpected_se_step(
 ) -> u8
     requires idx <= len
     requires len <= rows.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> SE_OK,
         false -> {
@@ -289,8 +288,7 @@ machine find_exact_se_row_step(
 ) -> u8
     requires idx <= len
     requires len <= rows.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {
             transition seen == 1u64 && first_idx < len {
@@ -327,8 +325,7 @@ machine validate_all_se_tags_step(
 ) -> u8
     requires len <= rows.length
     requires tag_idx <= SE_COHORT_COUNT
-    terminates by SE_COHORT_COUNT - tag_idx
-{
+    terminates by SE_COHORT_COUNT - tag_idx {
     transition tag_idx == SE_COHORT_COUNT {
         true -> SE_OK,
         false -> {
@@ -345,8 +342,7 @@ public machine validate_structural_effect_semantic_rows(
     rows: @[StructuralEffectRow],
     len: u64
 ) -> u8
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     let unexpected: u8 = reject_unexpected_se_step(rows, 0u64, len);
     transition unexpected != SE_OK {
         true -> unexpected,
@@ -398,8 +394,7 @@ machine compare_coord_paths_step(
     requires len <= segs.length - left_start
     requires right_start <= segs.length
     requires len <= segs.length - right_start
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset == len {
         true -> true,
         false -> {

@@ -10,8 +10,7 @@ public trait PsiSemanticsDefaultBindingsTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine expect(
 
 public machine zero_defaults_and_type_defaults_dfs_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted by type_id:
     // 1: Primitive (no requires, no restriction)
     // 2: FixedArray symbolic of 1 -> zero_defaults_supported = true
@@ -108,8 +106,7 @@ public machine zero_defaults_and_type_defaults_dfs_test()
 
 public machine displayed_subject_classification_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect(|db|::classify_displayed_subject(0u64, |db|::SEG_OTHER) == |db|::SUBJ_WHOLE);
     expect(|db|::classify_displayed_subject(1u64, |db|::SEG_REFERENT) == |db|::SUBJ_REFERENT);
     expect(|db|::classify_displayed_subject(1u64, |db|::SEG_ALL_ELEMENTS) == |db|::SUBJ_ALL_ELEMENTS);
@@ -119,8 +116,7 @@ public machine displayed_subject_classification_test()
 
 public machine caller_nominal_and_application_matching_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rev: u64 = 7777u64;
     let pkg_a: |cm|::CallerNominalRow = |cm|::CallerNominalRow {
         owner_form: |cm|::OWNER_PACKAGE,
@@ -189,8 +185,7 @@ public machine caller_nominal_and_application_matching_test()
 
 public machine fail_closed_malformed_inputs_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable unsorted_types: [|db|::DbTypeRow; 2];
     unsorted_types[0u64] = |db|::DbTypeRow {
         type_id: 2u32,
@@ -266,8 +261,7 @@ public machine fail_closed_malformed_inputs_test()
 
 public machine test_wired_all_default_bindings_entrypoints()
     satisfies PsiSemanticsDefaultBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nom: |cm|::CallerNominalRow = |cm|::CallerNominalRow {
         owner_form: |cm|::OWNER_PACKAGE,
         has_digest: true,
@@ -290,8 +284,7 @@ machine fill_db_diamond_dag_80(
     idx: u64
 )
     requires types.length == 80u64 && fields.length == 160u64 && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {},
         true -> {
@@ -352,8 +345,7 @@ machine fill_db_diamond_dag_80(
 
 public machine test_unbounded_default_bindings_diamond_dag_past_64_types()
     satisfies PsiSemanticsDefaultBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80-type catalog (> 64) with depth 80 (> 16) and a 30-level shared diamond DAG
     // (2^30 paths without 3-color memoization).
     mutable types80: [|db|::DbTypeRow; 80];

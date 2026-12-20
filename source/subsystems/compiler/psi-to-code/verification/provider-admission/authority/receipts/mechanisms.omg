@@ -396,8 +396,7 @@ public machine digest32_is_zero(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true -> {
                 transition d[i] != 0u8 {
@@ -422,8 +421,7 @@ public machine digest32_cmp(
         i: u64
     ) -> i8
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true -> {
                 transition a[i] < b[i] {
@@ -460,8 +458,7 @@ public machine bytes_cmp(
         i: u64
     ) -> i8
         requires i <= a.length && i <= b.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length && i < b.length {
             true -> {
                 transition a[i] < b[i] {
@@ -497,8 +494,7 @@ machine copy_bytes_at(
 ) -> u64
     requires pos <= dst.length && src.length <= dst.length - pos && i <= src.length
     ensures pos <= dst.length && src.length <= dst.length - pos && result == pos + src.length
-    terminates by src.length - i
-{
+    terminates by src.length - i {
     transition i < src.length {
         true -> {
             dst[pos + i] = src[i];
@@ -513,8 +509,7 @@ machine copy_bytes_at(
 public machine mechanism_compiler_intrinsic(
     encoded_intrinsic: @[u8]
 ) -> TerminalMechanismIdentity
-    requires encoded_intrinsic.length <= MAX_INTRINSIC_IDENTITY_BYTES
-{
+    requires encoded_intrinsic.length <= MAX_INTRINSIC_IDENTITY_BYTES {
     mutable buf: [u8; 76] = zero_intrinsic_buf();
     _ = copy_bytes_at(@mutable buf[..], 0u64, encoded_intrinsic, 0u64);
     TerminalMechanismIdentity {
@@ -646,8 +641,7 @@ machine put_be_u16(
     v: u16
 ) -> u64
     requires dst.length >= 2u64 && pos <= dst.length - 2u64
-    ensures result == pos + 2u64
-{
+    ensures result == pos + 2u64 {
     let p1: u64 = pos + 1u64;
     dst[pos] = ((v >> 8u16) & 255u16) as u8;
     dst[p1] = (v & 255u16) as u8;
@@ -660,8 +654,7 @@ machine put_be_u32(
     v: u32
 ) -> u64
     requires dst.length >= 4u64 && pos <= dst.length - 4u64
-    ensures result == pos + 4u64
-{
+    ensures result == pos + 4u64 {
     let p1: u64 = pos + 1u64;
     let p2: u64 = p1 + 1u64;
     let p3: u64 = p2 + 1u64;
@@ -719,8 +712,7 @@ public machine encode_terminal_mechanism_identity_into(
     intrinsic_bytes: @[u8],
     out: @mutable [u8]
 ) -> EncodedMechanismSlice
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     transition mech.kind {
         0u8 -> {
             transition out.length >= 1u64 && intrinsic_bytes.length <= out.length - 1u64 {

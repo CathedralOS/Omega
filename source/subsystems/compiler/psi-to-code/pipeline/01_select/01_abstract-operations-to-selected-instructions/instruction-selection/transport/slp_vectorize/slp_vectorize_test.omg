@@ -8,16 +8,14 @@ public trait SlpVectorizeTests {
 public data SlpVectorizeTestFn = machine() crashes? Trap;
 
 public machine run_slp_vectorize_test<const Test: SlpVectorizeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -27,8 +25,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -113,8 +110,7 @@ machine make_store(
 
 public machine test_slp_op_classification_and_offset_rules()
     satisfies SlpVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|slp|::slp_op_is_commutative(|slp|::SLP_OP_ADD));
     require_true(|slp|::slp_op_is_commutative(|slp|::SLP_OP_MUL));
     require_true(|slp|::slp_op_is_commutative(|slp|::SLP_OP_XOR));
@@ -140,8 +136,7 @@ public machine test_slp_op_classification_and_offset_rules()
 
 public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
     satisfies SlpVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 2-lane u64x2 add: dst[32..48] = src[0..16] + src[16..32], with lane 1 operands swapped (commutative!).
     // reg 0 = base; reg 1,2 = lane 0 loads; reg 3 = lane 0 sum; reg 4,5 = lane 1 loads; reg 6 = lane 1 sum.
     let rows: [|slp|::SlpInstructionRow; 8] = [
@@ -218,8 +213,7 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
 
 public machine test_slp_implicit_unit_set_and_sorted_settlements()
     satisfies SlpVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable unit_set: |slp|::SlpImplicitUnitSet = |slp|::slp_implicit_unit_set_empty();
     require_true(|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 0u32));
     require_true(|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 63u32));
@@ -273,8 +267,7 @@ public machine test_slp_implicit_unit_set_and_sorted_settlements()
 // `occurrences` with bounds-checked updates so SLP never treats them as single-use.
 public machine test_slp_occurrences_count_entry_defs_and_spill_addresses()
     satisfies SlpVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // v0: ordinary instruction result (2 operand occurrences -> stays 2).
     // v1: EntryParameter / ActivationOwner (is_entry_defined) + 2 operand occurrences -> 3.
     // v2: entry_fixed_view + 2 operand occurrences -> 3.
@@ -341,8 +334,7 @@ public machine test_slp_occurrences_count_entry_defs_and_spill_addresses()
 
 public machine test_slp_match_and_trace_with_scratch()
     satisfies SlpVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Caller-owned worklist (80 > old 64 cap) and checkpoints (40 > old 32 cap)
     // matching commutative binary SLP trees with displacement 8.
     let pool: [|slp|::SlpTreeNode; 6] = [
@@ -483,8 +475,7 @@ machine insert_reverse_overflow_units(
     requires i <= count && count <= 1000u64 && header.overflow_count <= overflow_units.length
     ensures header.overflow_count <= overflow_units.length
     crashes? Trap
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         true -> {
@@ -503,8 +494,7 @@ machine verify_overflow_units(
 )
     requires i <= count && count <= overflow_units.length && count <= 1000u64
     crashes? Trap
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         true -> {
@@ -519,8 +509,7 @@ machine verify_overflow_units(
 
 public machine test_slp_implicit_unit_set_slices_beyond_legacy_cap()
     satisfies SlpVectorizeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable header: |slp|::SlpImplicitUnitSetHeader = |slp|::slp_implicit_unit_set_header_empty();
     mutable overflow_units: [u32; 40];
 

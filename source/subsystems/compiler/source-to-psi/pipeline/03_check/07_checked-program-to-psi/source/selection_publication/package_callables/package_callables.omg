@@ -66,8 +66,7 @@ machine contains_owner_pair_loop(
 ) -> bool
     requires pair_count <= owner_pairs.length
     requires pair_index <= pair_count
-    terminates by pair_count - pair_index
-{
+    terminates by pair_count - pair_index {
     match pair_index < pair_count {
         false -> false,
         true -> {
@@ -92,8 +91,7 @@ machine collect_opening_witnesses_loop(
     requires witness_index <= witness_end
     requires pair_count <= owner_pairs.length
     ensures result <= owner_pairs.length
-    terminates by witness_end - witness_index
-{
+    terminates by witness_end - witness_index {
     match witness_index < witness_end {
         false -> pair_count,
         true -> {
@@ -124,8 +122,7 @@ machine collect_all_opening_owners_loop(
     requires opening_index <= opening_count
     requires pair_count <= owner_pairs.length
     ensures result <= owner_pairs.length
-    terminates by opening_count - opening_index
-{
+    terminates by opening_count - opening_index {
     match opening_index < opening_count {
         false -> pair_count,
         true -> {
@@ -156,8 +153,7 @@ machine type_mentions_symbol_loop(
 ) -> bool
     requires mention_count <= mentions.length
     requires mention_index <= mention_count
-    terminates by mention_count - mention_index
-{
+    terminates by mention_count - mention_index {
     match mention_index < mention_count {
         false -> false,
         true -> {
@@ -180,8 +176,7 @@ machine contains_retained_binding_loop(
 ) -> bool
     requires binding_count <= bindings.length
     requires binding_index <= binding_count
-    terminates by binding_count - binding_index
-{
+    terminates by binding_count - binding_index {
     match binding_index < binding_count {
         false -> false,
         true -> {
@@ -206,8 +201,7 @@ machine record_callable_binding(
 ) -> u64
     requires mention_count <= mentions.length
     requires binding_count <= out_bindings.length
-    ensures result <= out_bindings.length
-{
+    ensures result <= out_bindings.length {
     match type_mentions_symbol_loop(mentions, mention_count, 0u64, field_type_id, witness_symbol) && !contains_retained_binding_loop(
             out_bindings,
             binding_count,
@@ -245,8 +239,7 @@ machine process_projection_witnesses_loop(
     requires mention_count <= mentions.length
     requires binding_count <= out_bindings.length
     ensures result <= out_bindings.length
-    terminates by witness_end - witness_index
-{
+    terminates by witness_end - witness_index {
     match witness_index < witness_end {
         false -> binding_count,
         true -> {
@@ -299,8 +292,7 @@ machine process_projections_loop(
     requires mention_count <= mentions.length
     requires binding_count <= out_bindings.length
     ensures result <= out_bindings.length
-    terminates by projection_count - projection_index
-{
+    terminates by projection_count - projection_index {
     match projection_index < projection_count {
         false -> binding_count,
         true -> {
@@ -354,8 +346,7 @@ machine collect_repack_callable_fields_loop(
     requires field_index <= field_end
     requires written_count <= callable_scratch.length
     ensures result <= callable_scratch.length
-    terminates by field_end - field_index
-{
+    terminates by field_end - field_index {
     match field_index < field_end {
         false -> written_count,
         true -> {
@@ -387,8 +378,7 @@ machine apply_repack_fields_for_owner_loop(
     requires mention_count <= mentions.length
     requires binding_count <= out_bindings.length
     ensures result <= out_bindings.length
-    terminates by callable_count - callable_index
-{
+    terminates by callable_count - callable_index {
     match callable_index < callable_count {
         false -> binding_count,
         true -> {
@@ -436,8 +426,7 @@ machine apply_repack_for_symbol_owners_loop(
     requires mention_count <= mentions.length
     requires binding_count <= out_bindings.length
     ensures result <= out_bindings.length
-    terminates by owner_pair_count - owner_index
-{
+    terminates by owner_pair_count - owner_index {
     match owner_index < owner_pair_count {
         false -> binding_count,
         true -> {
@@ -493,8 +482,7 @@ machine process_repack_symbols_loop(
     requires mention_count <= mentions.length
     requires binding_count <= out_bindings.length
     ensures result <= out_bindings.length
-    terminates by symbol_end - symbol_index
-{
+    terminates by symbol_end - symbol_index {
     match symbol_index < symbol_end {
         false -> binding_count,
         true -> {
@@ -548,8 +536,7 @@ machine process_repacks_loop(
     requires mention_count <= mentions.length
     requires binding_count <= out_bindings.length
     ensures result <= out_bindings.length
-    terminates by repack_count - repack_index
-{
+    terminates by repack_count - repack_index {
     match repack_index < repack_count {
         false -> binding_count,
         true -> {
@@ -623,8 +610,7 @@ public machine retain_bindings(
     requires repack_count <= repacks.length
     requires mention_count <= mentions.length
     ensures result.owner_pair_count <= owner_scratch.length
-    ensures result.binding_count <= out_bindings.length
-{
+    ensures result.binding_count <= out_bindings.length {
     match opening_count == 0u64 {
         true -> RetainBindingsSummary { owner_pair_count: 0u64, binding_count: 0u64 },
         false -> {

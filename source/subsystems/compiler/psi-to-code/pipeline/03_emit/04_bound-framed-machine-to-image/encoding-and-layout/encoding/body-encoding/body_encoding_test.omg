@@ -8,16 +8,14 @@ public trait BodyEncodingTests {
 public data BodyEncodingTestFn = machine() crashes? Trap;
 
 public machine run_body_encoding_test<const Test: BodyEncodingTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_routes_image_fields_and_callback_destinations()
     satisfies BodyEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r_mem: |be|::RowRouteInfo = |be|::route_of_kind(|be|::KIND_FRAME_OR_MEMORY);
     assert_true(r_mem.route == |be|::ROUTE_RESOLVED_ADDRESS && r_mem.channel == |be|::HOSTED_NONE);
     let r_wr: |be|::RowRouteInfo = |be|::route_of_kind(|be|::KIND_HOSTED_WRITE_BYTE);
@@ -58,8 +55,7 @@ public machine test_routes_image_fields_and_callback_destinations()
 
 public machine test_zero_alloc_footprint_intern_and_contract_validation()
     satisfies BodyEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let views: [u32; 3] = [10u32, 20u32, 30u32];
     let ext_reads: [u16; 2] = [1u16, 2u16];
     let ext_writes: [u16; 1] = [0u16];
@@ -217,8 +213,7 @@ public machine test_zero_alloc_footprint_intern_and_contract_validation()
 
 public machine test_dense_soa_hashed_footprint_lookup()
     satisfies BodyEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k0: |be|::EncodedFootprintKey = |be|::EncodedFootprintKey {
         read_count: 1u8,
         read0: 10u32,

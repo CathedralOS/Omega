@@ -23,8 +23,7 @@ public trait IndicesModulesTests {
 public data IndicesModulesTestFn = machine(bufs: @mutable IndicesModulesBufs) crashes? Trap;
 
 public machine with_indices_modules_bufs<const Test: IndicesModulesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: IndicesModulesBufs;
     Test(@mutable bufs);
 }
@@ -32,17 +31,17 @@ public machine with_indices_modules_bufs<const Test: IndicesModulesTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -51,8 +50,7 @@ public machine test_module_child_roster_grouping_and_lookup(
     bufs: @mutable IndicesModulesBufs
 )
     satisfies IndicesModulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let m1: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: 2u32, generation: 1u32 };
     let m2: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: 5u32, generation: 1u32 };
     let m2_gen2: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: 5u32, generation: 2u32 };
@@ -107,8 +105,7 @@ public machine test_file_import_single_pass_selection(
     bufs: @mutable IndicesModulesBufs
 )
     satisfies IndicesModulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // File 0: package 7, scope 1, hash 500 (selected)
     // File 1: package 7, scope 2, hash 500 (selected — different scope)
     // File 2: package 7, scope 2, hash 600 (selected — unique cross-scope)
@@ -181,8 +178,7 @@ machine fill_unbounded_pairs(
     mod_desc: u32
 )
     requires pairs.length >= 80u64 && idx_i <= 40u64 && mod_desc <= 40u32
-    terminates by 40u64 - idx_i
-{
+    terminates by 40u64 - idx_i {
     transition idx_i < 40u64 && mod_desc > 0u32 {
         false -> {},
         true -> {
@@ -210,8 +206,7 @@ machine verify_unbounded_runs(
 )
     requires modules.length >= 40u64 && children.length >= 80u64 && idx_i <= 40u64 && mod_id <= 41u32
     terminates by 40u64 - idx_i
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx_i < 40u64 && mod_id <= 40u32 {
         false -> {},
         true -> {
@@ -232,8 +227,7 @@ machine fill_unbounded_files(
     src_id: u32
 )
     requires files.length >= 80u64 && idx_i <= 80u64 && src_id <= 180u32
-    terminates by 80u64 - idx_i
-{
+    terminates by 80u64 - idx_i {
     transition idx_i < 80u64 && src_id < 180u32 {
         false -> {},
         true -> {
@@ -255,8 +249,7 @@ public machine test_unbounded_mcr_stable_mergesort_and_import_selection(
     bufs: @mutable IndicesModulesBufs
 )
     satisfies IndicesModulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Caller-scratch O(N log N) stable mergesort past both MCR_MAX_MODULES (32) and MCR_MAX_CHILDREN (64).
     fill_unbounded_pairs(@mutable bufs.pairs[..], 0u64, 40u32);
     let res_scratch: |idx|::ModuleChildRosterCounts = |entry|::symt_mcr_from_members_into(

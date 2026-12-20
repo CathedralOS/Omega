@@ -18,8 +18,7 @@ public const SHARED_HEADER_PREFIX_BYTES: u64 = 344u64;
 
 public machine shared_section_names(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "\0.text\0.data\0.bss\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.rela.plt\0.got.plt\0.dynamic\0.rela.dyn\0.shstrtab\0"
 }
 
@@ -28,8 +27,7 @@ machine read_le_u16(
     off: u64
 ) -> u16
     requires buf.length >= 2u64 && off <= buf.length - 2u64
-    reaches none
-{
+    reaches none {
     |cb|::u16_from_le_bytes(buf[off], buf[off + 1u64])
 }
 
@@ -38,8 +36,7 @@ machine read_le_u32(
     off: u64
 ) -> u32
     requires buf.length >= 4u64 && off <= buf.length - 4u64
-    reaches none
-{
+    reaches none {
     |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64])
 }
 
@@ -48,8 +45,7 @@ machine read_le_u64(
     off: u64
 ) -> u64
     requires buf.length >= 8u64 && off <= buf.length - 8u64
-    reaches none
-{
+    reaches none {
     |cb|::u64_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64], buf[off + 4u64], buf[off + 5u64], buf[off + 6u64], buf[off + 7u64])
 }
 
@@ -59,8 +55,7 @@ machine put_le_u16(
     v: u16
 )
     requires dst.length >= 2u64 && off <= dst.length - 2u64
-    reaches none
-{
+    reaches none {
     let b: [u8; 2] = |cb|::u16_to_le_bytes(v);
     dst[off] = b[0];
     dst[off + 1u64] = b[1];
@@ -72,8 +67,7 @@ machine put_le_u32(
     v: u32
 )
     requires dst.length >= 4u64 && off <= dst.length - 4u64
-    reaches none
-{
+    reaches none {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
     dst[off] = b[0];
     dst[off + 1u64] = b[1];
@@ -87,8 +81,7 @@ machine put_le_u64(
     v: u64
 )
     requires dst.length >= 8u64 && off <= dst.length - 8u64
-    reaches none
-{
+    reaches none {
     let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
     dst[off] = b[0];
     dst[off + 1u64] = b[1];
@@ -110,8 +103,7 @@ public machine emit_component_procedure(
     address: u64,
     got: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match out.length < 16u64 {
         true -> SHARED_ERR_INVALID,
         false ->
@@ -183,8 +175,7 @@ public machine emit_component_procedure(
     )
         requires out.length >= 16u64 && i <= 16u64
         reaches none
-        terminates by 16u64 - i
-    {
+        terminates by 16u64 - i {
         transition i < 16u64 {
             false -> {},
             true -> {
@@ -212,8 +203,7 @@ public machine encode_shared_elf_headers(
     dynamic_size: u64,
     section_offset: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match out.length < 344u64 || !is_power_of_two_u64(page_size) || data_file_size > data_mem_size || read_only_end > text_offset {
         true -> SHARED_ERR_INVALID,
         false -> {
@@ -254,8 +244,7 @@ public machine encode_shared_elf_headers(
     )
         requires out.length >= 344u64 && i <= 344u64
         reaches none
-        terminates by 344u64 - i
-    {
+        terminates by 344u64 - i {
         transition i < 344u64 {
             false -> {},
             true -> {
@@ -276,8 +265,7 @@ public machine encode_shared_elf_headers(
         align: u64
     )
         requires out.length >= 56u64 && pos <= out.length - 56u64
-        reaches none
-    {
+        reaches none {
         put_le_u32(out, pos, kind);
         put_le_u32(out, pos + 4u64, flags);
         put_le_u64(out, pos + 8u64, offset);
@@ -300,8 +288,7 @@ public machine validate_shared_elf_header(
     page_size: u64,
     section_offset: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let shdr_table_bytes: u64 = SHARED_SECTION_COUNT * 64u64;
     match bytes.length < 344u64 || !is_power_of_two_u64(page_size) || section_offset > bytes.length || bytes.length - section_offset < shdr_table_bytes {
         true -> SHARED_ERR_INVALID,
@@ -327,8 +314,7 @@ public machine validate_shared_elf_header(
     ) -> u8
         requires bytes.length >= 344u64 && idx <= 5u64 && pos == 64u64 + idx * 56u64
         reaches none
-        terminates by 5u64 - idx
-    {
+        terminates by 5u64 - idx {
         transition idx < 5u64 {
             false -> SHARED_OK,
             true -> {
@@ -472,8 +458,7 @@ machine bytes_contain_nul(
 ) -> bool
     requires byte_index <= slice.length
     reaches none
-    terminates by slice.length - byte_index
-{
+    terminates by slice.length - byte_index {
     transition byte_index < slice.length {
         true ->
             match slice[byte_index] == 0u8 {
@@ -491,8 +476,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left.length == right.length && byte_index <= left.length
     reaches none
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         true ->
             match left[byte_index] == right[byte_index] {
@@ -509,8 +493,7 @@ machine commitment_is_zero(
 ) -> bool
     requires byte_index <= 32u64
     reaches none
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         true ->
             match commitment[byte_index] != 0u8 {
@@ -528,8 +511,7 @@ machine commitments_equal(
 ) -> bool
     requires byte_index <= 32u64
     reaches none
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         true ->
             match left[byte_index] != right[byte_index] {
@@ -543,8 +525,7 @@ machine commitments_equal(
 machine is_power_of_two_u64(
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
@@ -554,8 +535,7 @@ machine align_up_checked(
 ) -> u64
     requires alignment >= 1u64 && alignment <= 1048576u64 && value <= 1000000000000000u64
     ensures result <= value + alignment
-    reaches none
-{
+    reaches none {
     let remainder: u64 = value % alignment;
     match remainder == 0u64 || remainder >= alignment {
         true -> value,
@@ -567,8 +547,7 @@ machine align_up_checked(
 public machine validate_foreign_soname(
     soname: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match soname.length == 0u64 || bytes_contain_nul(soname, 0u64) {
         true -> SHARED_ERR_INVALID,
         false -> SHARED_OK
@@ -583,8 +562,7 @@ public machine validate_component_exports_custody(
     name_bytes: @[u8],
     text_length: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match exports.length == 0u64 {
         true -> SHARED_ERR_INVALID,
         false -> check_each_export(exports, name_bytes, text_length, 0u64)
@@ -598,8 +576,7 @@ public machine validate_component_exports_custody(
     ) -> u8
         requires export_index <= exports.length
         reaches none
-        terminates by exports.length - export_index
-    {
+        terminates by exports.length - export_index {
         transition export_index < exports.length {
             true -> {
                 let row: ComponentExportCheck = exports[export_index];
@@ -636,8 +613,7 @@ public machine validate_component_exports_custody(
     ) -> bool
         requires peer_index <= exports.length
         reaches none
-        terminates by exports.length - peer_index
-    {
+        terminates by exports.length - peer_index {
         transition peer_index < exports.length {
             true -> {
                 let peer: ComponentExportCheck = exports[peer_index];
@@ -666,8 +642,7 @@ public machine validate_data_relative_relocation(
     symbol_handle_valid: bool,
     target_is_import_or_none: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !is_data_section || byte_width != 8u8 || (relocation_offset & 7u64) != 0u64 || data_length < 8u64 || relocation_offset > data_length - 8u64
             || !symbol_handle_valid || target_is_import_or_none {
         true -> SHARED_ERR_INVALID,
@@ -680,8 +655,7 @@ public machine validate_data_relative_relocation(
 public machine validate_data_relative_relocation_slots(
     relocation_offsets: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match relocation_offsets.length == 0u64 {
         true -> SHARED_OK,
         false ->
@@ -700,8 +674,7 @@ public machine validate_data_relative_relocation_slots(
     ) -> u8
         requires slot_index <= offsets.length
         reaches none
-        terminates by offsets.length - slot_index
-    {
+        terminates by offsets.length - slot_index {
         transition slot_index < offsets.length {
             false -> 0u8,
             true -> {
@@ -736,8 +709,7 @@ public machine validate_data_relative_relocation_slots(
         first_offset: u64,
         second_offset: u64
     ) -> bool
-        reaches none
-    {
+        reaches none {
         match first_offset <= second_offset {
             true -> (second_offset - first_offset) < 8u64,
             false -> (first_offset - second_offset) < 8u64
@@ -751,8 +723,7 @@ public machine validate_data_relative_relocation_slots(
     ) -> bool
         requires peer_index <= offsets.length
         reaches none
-        terminates by offsets.length - peer_index
-    {
+        terminates by offsets.length - peer_index {
         transition peer_index < offsets.length {
             false -> false,
             true -> {
@@ -771,8 +742,7 @@ public machine validate_data_relative_relocation_slots(
     ) -> u8
         requires slot_index <= offsets.length
         reaches none
-        terminates by offsets.length - slot_index
-    {
+        terminates by offsets.length - slot_index {
         transition slot_index < offsets.length {
             false -> SHARED_OK,
             true -> {
@@ -789,8 +759,7 @@ public machine validate_data_relative_relocation_slots(
 public machine shared_relative_reloc_kind(
     arch: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     match arch == |tp|::ARCH_X86_64 {
         true -> R_X86_64_RELATIVE,
         false ->
@@ -804,8 +773,7 @@ public machine shared_relative_reloc_kind(
 public machine shared_jump_slot_reloc_kind(
     arch: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     match arch == |tp|::ARCH_X86_64 {
         true -> R_X86_64_JUMP_SLOT,
         false ->
@@ -821,8 +789,7 @@ public machine shared_jump_slot_reloc_kind(
 public machine plan_shared_component_layout(
     inputs: SharedLayoutInputs
 ) -> SharedLayoutPlan
-    reaches none
-{
+    reaches none {
     let page_size: u64 = match inputs.arch == |tp|::ARCH_X86_64 {
         true -> 4096u64,
         false ->
@@ -903,8 +870,7 @@ public machine plan_shared_component_layout(
     machine empty_plan(
         status: u8
     ) -> SharedLayoutPlan
-        reaches none
-    {
+        reaches none {
         SharedLayoutPlan {
             status: status,
             page_size: 0u64,
@@ -933,8 +899,7 @@ public machine encode_shared_dynamic_table(
     inputs: SharedDynamicTableInputs,
     output: @mutable [u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     let soname_slot: u64 = match inputs.has_soname {
         true -> 1u64,
         false -> 0u64
@@ -1010,8 +975,7 @@ public machine encode_shared_dynamic_table(
     ) -> u64
         requires write_offset <= output.length
         ensures result <= output.length
-        reaches none
-    {
+        reaches none {
         match output.length - write_offset >= 16u64 {
             true -> {
                 let slot: @mutable [u8] = @mutable output[write_offset..write_offset + 16u64];
@@ -1033,8 +997,7 @@ public machine encode_shared_dynamic_table(
         requires write_offset <= output.length
         ensures result <= output.length
         reaches none
-        terminates by needed_offsets.length - needed_index
-    {
+        terminates by needed_offsets.length - needed_index {
         transition needed_index < needed_offsets.length {
             true -> {
                 let next_offset: u64 = write_dyn_entry(output, write_offset, DT_NEEDED, needed_offsets[needed_index] as u64);
@@ -1052,8 +1015,7 @@ public machine encode_rela_dyn_entry(
     relative_kind: u64,
     addend: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match output.length < 24u64 || relative_kind == 0u64 || relative_kind > 4294967295u64 {
         true -> SHARED_ERR_INVALID,
         false -> {
@@ -1072,8 +1034,7 @@ public machine encode_rela_plt_entry(
     dynamic_symbol_index: u32,
     jump_slot_kind: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match output.length < 24u64 || dynamic_symbol_index == 0u32 || jump_slot_kind == 0u64 || jump_slot_kind > 4294967295u64 {
         true -> SHARED_ERR_INVALID,
         false -> {
@@ -1090,8 +1051,7 @@ public machine encode_shared_section_header(
     output: @mutable [u8],
     section: SharedSectionHeader
 ) -> u8
-    reaches none
-{
+    reaches none {
     match output.length < 64u64 {
         true -> SHARED_ERR_INVALID,
         false -> {
@@ -1120,8 +1080,7 @@ public machine verify_export_within_load_segment(
     data_offset: u64,
     data_length: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match section_index != 1u16 && section_index != 2u16 {
         true -> false,
         false -> {
@@ -1162,8 +1121,7 @@ public machine relocate_shared_dynsym_exports(
     text_offset: u64,
     data_offset: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     reloc_loop(symbols, text_offset, data_offset, 0u64)
 
     machine reloc_loop(
@@ -1174,8 +1132,7 @@ public machine relocate_shared_dynsym_exports(
     ) -> u8
         requires index <= symbols.length
         reaches none
-        terminates by symbols.length - index
-    {
+        terminates by symbols.length - index {
         transition index < symbols.length {
             false -> SHARED_OK,
             true -> {
@@ -1211,8 +1168,7 @@ machine checked_add_signed_u64(
     base: u64,
     delta: i64
 ) -> |cb|::OptU64
-    reaches none
-{
+    reaches none {
     match delta >= 0i64 {
         true -> {
             let pos: u64 = delta as u64;
@@ -1240,8 +1196,7 @@ public machine encode_shared_data_relative_relocations(
     output: @mutable [u8]
 ) -> SharedBatchResult
     ensures result.bytes_written <= output.length
-    reaches none
-{
+    reaches none {
     let relative_kind: u64 = shared_relative_reloc_kind(arch);
     match relative_kind == 0u64 {
         true -> SharedBatchResult { status: SHARED_ERR_INVALID, bytes_written: 0u64 },
@@ -1262,8 +1217,7 @@ public machine encode_shared_data_relative_relocations(
         requires relocations.length <= 1000000u64 && index <= relocations.length && output.length >= relocations.length * 24u64
         ensures result.bytes_written <= output.length
         reaches none
-        terminates by relocations.length - index
-    {
+        terminates by relocations.length - index {
         transition index < relocations.length {
             false -> SharedBatchResult { status: SHARED_OK, bytes_written: relocations.length * 24u64 },
             true -> {
@@ -1299,8 +1253,7 @@ public machine encode_shared_jump_slot_relocations(
     output: @mutable [u8]
 ) -> SharedBatchResult
     ensures result.bytes_written <= output.length
-    reaches none
-{
+    reaches none {
     let jump_slot_kind: u64 = shared_jump_slot_reloc_kind(arch);
     match jump_slot_kind == 0u64 {
         true -> SharedBatchResult { status: SHARED_ERR_INVALID, bytes_written: 0u64 },
@@ -1321,8 +1274,7 @@ public machine encode_shared_jump_slot_relocations(
         requires bindings.length <= 1000000u64 && index <= bindings.length && output.length >= bindings.length * 24u64
         ensures result.bytes_written <= output.length
         reaches none
-        terminates by bindings.length - index
-    {
+        terminates by bindings.length - index {
         transition index < bindings.length {
             false -> SharedBatchResult { status: SHARED_OK, bytes_written: bindings.length * 24u64 },
             true -> {

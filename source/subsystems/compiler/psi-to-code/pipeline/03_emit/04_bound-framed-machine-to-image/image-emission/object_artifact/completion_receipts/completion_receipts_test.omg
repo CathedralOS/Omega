@@ -8,16 +8,14 @@ public trait CompletionReceiptsTests {
 public data CompletionReceiptsTestFn = machine() crashes? Trap;
 
 public machine run_completion_receipts_test<const Test: CompletionReceiptsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -90,8 +88,7 @@ machine make_receipt(
 
 public machine test_exact_completion_receipt_custody_catalog()
     satisfies CompletionReceiptsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty catalogs agree.
     let no_args: [|cr|::StructuralArgumentRecord; 0] = [];
     let no_sources: [|cr|::CompletionClaimSourceRecord; 0] = [];
@@ -188,8 +185,7 @@ public machine test_exact_completion_receipt_custody_catalog()
 
 public machine test_validate_completion_custody_precedence()
     satisfies CompletionReceiptsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let one_arg: [|cr|::StructuralArgumentRecord; 1] = [make_argument(1u64)];
     let one_source: [|cr|::CompletionClaimSourceRecord; 1] = [make_entry_source(1u64, 1u64, 1u64)];
     let one_receipt: [|cr|::CompletionReceiptRecord; 1] = [make_receipt(1u64, 0u32, 1u64)];
@@ -334,8 +330,7 @@ public machine test_validate_completion_custody_precedence()
 
 public machine test_completion_receipts_csr_unbounded_paths_projections_and_24_claims()
     satisfies CompletionReceiptsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 arguments/sources/receipts (> 8 linear threshold -> O(1) open-addressed table),
     // 8-segment paired entry/content paths (> MAX_PATH_SEGMENTS = 4),
     // 8 content projections (> MAX_CONTENT_PROJECTIONS = 4).
@@ -456,8 +451,7 @@ public machine test_completion_receipts_csr_unbounded_paths_projections_and_24_c
         idx: u64
     )
         requires segments.length == 16u64 && idx <= 8u64
-        terminates by 8u64 - idx
-    {
+        terminates by 8u64 - idx {
         transition idx < 8u64 {
             false -> {},
             true -> {
@@ -479,8 +473,7 @@ public machine test_completion_receipts_csr_unbounded_paths_projections_and_24_c
         idx: u64
     )
         requires projections.length == 8u64 && idx <= 8u64
-        terminates by 8u64 - idx
-    {
+        terminates by 8u64 - idx {
         transition idx < 8u64 {
             false -> {},
             true -> {
@@ -501,8 +494,7 @@ public machine test_completion_receipts_csr_unbounded_paths_projections_and_24_c
         idx: u64
     )
         requires args.length == 24u64 && sources.length == 24u64 && receipts.length == 24u64 && idx <= 24u64
-        terminates by 24u64 - idx
-    {
+        terminates by 24u64 - idx {
         transition idx < 24u64 {
             false -> {},
             true -> {

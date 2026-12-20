@@ -68,11 +68,13 @@ public const MATH_BODIES_ERR_CAPACITY: u8 = 1u8;
 public data MathSignatureFunctionRow [copy] {
     is_function: bool;
     has_body: bool;
+
     machine: |corr|::SymbolOwnerKey;
 }
 
 public data MathSignatureLawRow [copy] {
     proof_kind: u8;
+
     machine: |corr|::SymbolOwnerKey;
 }
 
@@ -107,8 +109,7 @@ machine find_owner_insert_pos(
     requires len <= rows.length
     requires idx <= len
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> len,
         true ->
@@ -126,8 +127,7 @@ machine shift_owners_right(
 )
     requires pos <= cursor
     requires cursor < rows.length
-    terminates by cursor - pos
-{
+    terminates by cursor - pos {
     match cursor > pos {
         false -> {},
         true -> {
@@ -143,8 +143,7 @@ machine insert_unique_owner_sorted(
     key: |corr|::SymbolOwnerKey
 ) -> MathBodiesOutcome
     requires len <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let pos: u64 = find_owner_insert_pos(@out[..], len, key, 0u64);
     match pos < len && owner_key_eq(out[pos], key) {
         true -> MathBodiesOutcome { status: MATH_BODIES_OK, count: len },
@@ -169,8 +168,7 @@ machine collect_math_functions_loop(
     requires idx <= functions.length
     requires len <= out.length
     ensures result.count <= out.length
-    terminates by functions.length - idx
-{
+    terminates by functions.length - idx {
     transition idx < functions.length {
         false -> MathBodiesOutcome { status: MATH_BODIES_OK, count: len },
         true -> {
@@ -198,8 +196,7 @@ machine collect_math_laws_loop(
     requires idx <= laws.length
     requires len <= out.length
     ensures result.count <= out.length
-    terminates by laws.length - idx
-{
+    terminates by laws.length - idx {
     transition idx < laws.length {
         false -> MathBodiesOutcome { status: MATH_BODIES_OK, count: len },
         true -> {
@@ -226,8 +223,7 @@ public machine collect_mathematical_bodies(
     laws: @[MathSignatureLawRow],
     out: @mutable [|corr|::SymbolOwnerKey]
 ) -> MathBodiesOutcome
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let fn_res: MathBodiesOutcome = collect_math_functions_loop(functions, 0u64, out, 0u64);
     match fn_res.status != MATH_BODIES_OK {
         true -> fn_res,

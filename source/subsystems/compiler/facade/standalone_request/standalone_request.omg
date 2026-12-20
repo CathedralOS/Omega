@@ -104,8 +104,7 @@ data CursorState [copy] {
 public machine clamp_public_u64(
     exact_quantity: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match exact_quantity <= OCREQ_INT32_MAX {
         true -> exact_quantity,
         _ -> OCREQ_INT32_MAX
@@ -117,8 +116,7 @@ public machine saturating_public_sum(
     left_quantity: u64,
     right_quantity: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match left_quantity >= OCREQ_INT32_MAX {
         true -> OCREQ_INT32_MAX,
         _ ->
@@ -133,8 +131,7 @@ public machine saturating_public_sum(
 public machine scalar_resource_space(
     resource_code: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     match resource_code {
         1u32 -> SPACE_REQUEST,
         2u32 -> SPACE_REQUEST,
@@ -182,8 +179,7 @@ public machine scalar_resource_space(
 public machine scalar_resource_default_limit(
     resource_code: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     match resource_code {
         1u32 -> 67108864u64,
         2u32 -> 1048576u64,
@@ -232,8 +228,7 @@ public machine scalar_resource_limit_allowed(
     resource_code: u32,
     selected_limit: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match scalar_resource_space(resource_code) == SPACE_UNASSIGNED {
         true -> false,
         _ ->
@@ -249,8 +244,7 @@ public machine scalar_resource_limit_allowed(
 public machine reject_code_space(
     reject_code: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     match reject_code == 1u32 {
         true -> SPACE_REQUEST,
         _ ->
@@ -269,8 +263,7 @@ public machine reject_code_space(
 public machine internal_code_space(
     internal_code: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     match internal_code == 1u32 {
         true -> SPACE_INTERNAL_ROW,
         _ -> SPACE_UNASSIGNED
@@ -282,8 +275,7 @@ machine read_le_u32(
     byte_offset: u64
 ) -> u32
     requires request_bytes.length >= 4u64 && byte_offset <= request_bytes.length - 4u64
-    reaches none
-{
+    reaches none {
     let byte0: u32 = request_bytes[byte_offset] as u32;
     let byte1: u32 = request_bytes[byte_offset + 1u64] as u32;
     let byte2: u32 = request_bytes[byte_offset + 2u64] as u32;
@@ -297,8 +289,7 @@ machine write_le_u32(
     field_value: u32
 )
     requires output.length >= 4u64 && byte_offset <= output.length - 4u64
-    reaches none
-{
+    reaches none {
     output[byte_offset] = (field_value & 255u32) as u8;
     output[byte_offset + 1u64] = ((field_value >> 8u32) & 255u32) as u8;
     output[byte_offset + 2u64] = ((field_value >> 16u32) & 255u32) as u8;
@@ -311,8 +302,7 @@ machine write_le_u64_public(
     field_value: u64
 )
     requires output.length >= 8u64 && byte_offset <= output.length - 8u64 && field_value <= OCREQ_INT32_MAX
-    reaches none
-{
+    reaches none {
     write_le_u32(output, byte_offset, field_value as u32);
     write_le_u32(output, byte_offset + 4u64, 0u32);
 }
@@ -320,8 +310,7 @@ machine write_le_u64_public(
 machine ocreq_identity_byte(
     byte_index: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match byte_index {
         0u64 -> 79u8,
         1u64 -> 67u8,
@@ -340,8 +329,7 @@ machine check_identity_prefix(
 ) -> u64
     requires byte_index <= 8u64
     reaches none
-    terminates by 8u64 - byte_index
-{
+    terminates by 8u64 - byte_index {
     transition byte_index < 8u64 {
         true ->
             match byte_index < request_bytes.length {
@@ -360,8 +348,7 @@ machine envelope_reject(
     error_offset: u64
 ) -> RequestEnvelope
     reaches none
-    ensures !result.complete
-{
+    ensures !result.complete {
     RequestEnvelope {
         complete: false,
         error_offset: error_offset,
@@ -379,8 +366,7 @@ public machine frame_ocreq(
 ) -> RequestEnvelope
     reaches none
     ensures !result.complete
-        || (result.subject_start <= result.subject_end && result.subject_end <= request_bytes.length && result.invocation_start <= result.invocation_end && result.invocation_end <= request_bytes.length)
-{
+        || (result.subject_start <= result.subject_end && result.subject_end <= request_bytes.length && result.invocation_start <= result.invocation_end && result.invocation_end <= request_bytes.length) {
     let identity_result: u64 = check_identity_prefix(request_bytes, 0u64);
     match identity_result < 8u64 {
         true -> envelope_reject(identity_result),
@@ -432,8 +418,7 @@ public machine frame_ocreq(
 public machine check_envelope_capacities(
     envelope: RequestEnvelope
 ) -> u32
-    reaches none
-{
+    reaches none {
     match envelope.complete {
         false -> 0u32,
         _ -> {
@@ -463,8 +448,7 @@ machine cursor_fail(
     offset: u64
 ) -> CursorState
     reaches none
-    ensures !result.ok && result.section_end == state.section_end && result.cursor == state.cursor
-{
+    ensures !result.ok && result.section_end == state.section_end && result.cursor == state.cursor {
     CursorState {
         ok: false,
         cursor: state.cursor,
@@ -481,8 +465,7 @@ machine take_u32(
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
     ensures result.section_end == state.section_end && result.cursor <= result.section_end
-    ensures !result.ok || result.cursor >= 4u64
-{
+    ensures !result.ok || result.cursor >= 4u64 {
     match state.ok {
         false -> state,
         _ ->
@@ -511,8 +494,7 @@ machine take_count(
 ) -> CursorState
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end && minimum_row_bytes > 0u64
     reaches none
-    ensures result.section_end == state.section_end && result.cursor <= result.section_end
-{
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end {
     let after_count: CursorState = take_u32(request_bytes, state);
     match after_count.ok {
         false -> after_count,
@@ -534,8 +516,7 @@ machine take_tag(
 ) -> CursorState
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
-    ensures result.section_end == state.section_end && result.cursor <= result.section_end
-{
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end {
     let after_tag: CursorState = take_u32(request_bytes, state);
     match after_tag.ok {
         false -> after_tag,
@@ -553,8 +534,7 @@ machine take_bytes(
 ) -> CursorState
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
-    ensures result.section_end == state.section_end && result.cursor <= result.section_end
-{
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end {
     let after_length: CursorState = take_u32(request_bytes, state);
     match after_length.ok {
         false -> after_length,
@@ -583,8 +563,7 @@ machine take_fixed(
 ) -> CursorState
     requires state.cursor <= state.section_end
     reaches none
-    ensures result.section_end == state.section_end && result.cursor <= result.section_end
-{
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end {
     match state.ok {
         false -> state,
         _ ->
@@ -609,8 +588,7 @@ machine take_octet(
 ) -> CursorState
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
-    ensures result.section_end == state.section_end && result.cursor <= result.section_end
-{
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end {
     match state.ok {
         false -> state,
         _ ->
@@ -641,8 +619,7 @@ machine check_lineage_tail(
     requires inner_state.section_end <= parent_end && inner_state.cursor <= inner_state.section_end
     reaches none
     ensures result.section_end == parent_end
-    ensures result.cursor <= result.section_end
-{
+    ensures result.cursor <= result.section_end {
     match inner_state.ok {
         false ->
             CursorState {
@@ -678,8 +655,7 @@ machine decode_lineage_git(
 ) -> CursorState
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
-    ensures result.section_end == state.section_end && result.cursor <= result.section_end
-{
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end {
     let after_transport: CursorState = take_octet(request_bytes, state, GIT_TRANSPORT_SCP_LIKE);
     let after_user_tag: CursorState = take_octet(request_bytes, after_transport, 1u8);
     let after_user: CursorState = match after_user_tag.ok && after_user_tag.value == 1u32 {
@@ -702,8 +678,7 @@ machine decode_lineage_body(
 ) -> CursorState
     requires after_family.section_end <= request_bytes.length && after_family.cursor <= after_family.section_end
     reaches none
-    ensures result.section_end == after_family.section_end && result.cursor <= result.section_end
-{
+    ensures result.section_end == after_family.section_end && result.cursor <= result.section_end {
     match family_tag {
         0u32 -> {
             let after_owner: CursorState = take_bytes(request_bytes, after_family);
@@ -724,8 +699,7 @@ machine take_lineage(
 ) -> CursorState
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
-    ensures result.section_end == state.section_end && result.cursor <= result.section_end
-{
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end {
     let after_length: CursorState = take_u32(request_bytes, state);
     match after_length.ok {
         false -> after_length,
@@ -765,8 +739,7 @@ machine decode_snapshot_payload(
 ) -> CursorState
     requires after_path.section_end <= request_bytes.length && after_path.cursor <= after_path.section_end
     reaches none
-    ensures result.section_end == after_path.section_end && result.cursor <= result.section_end
-{
+    ensures result.section_end == after_path.section_end && result.cursor <= result.section_end {
     match after_path.ok {
         false -> after_path,
         _ ->
@@ -789,8 +762,7 @@ machine walk_snapshot_rows(
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
     terminates by remaining_rows
-    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end
-{
+    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end {
     transition remaining_rows > 0u64 && state.ok {
         true -> {
             let after_kind: CursorState = take_tag(request_bytes, state, SNAPSHOT_DIRECTORY, SNAPSHOT_SYMBOLIC_LINK);
@@ -809,8 +781,7 @@ machine decode_named_identity(
 ) -> CursorState
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
-    ensures result.section_end == state.section_end && result.cursor <= result.section_end
-{
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end {
     let after_name: CursorState = take_bytes(request_bytes, state);
     let after_lineage: CursorState = take_lineage(request_bytes, after_name);
     let after_revision: CursorState = take_bytes(request_bytes, after_lineage);
@@ -827,8 +798,7 @@ machine walk_package_rows(
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
     terminates by remaining_packages
-    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end
-{
+    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end {
     transition remaining_packages > 0u64 && state.ok {
         true -> {
             let after_owner: CursorState = take_tag(request_bytes, state, OWNER_NAMED, OWNER_ANONYMOUS);
@@ -864,8 +834,7 @@ machine walk_edge_rows(
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
     terminates by remaining_edges
-    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end
-{
+    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end {
     transition remaining_edges > 0u64 && state.ok {
         true -> {
             let after_requester: CursorState = take_u32(request_bytes, state);
@@ -886,8 +855,7 @@ machine walk_admission_rows(
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
     terminates by remaining_admissions
-    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end
-{
+    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end {
     transition remaining_admissions > 0u64 && state.ok {
         true -> {
             // OCREQ V1 assigns no admission kinds; empty range [1, 0] rejects every row.
@@ -902,8 +870,7 @@ machine walk_admission_rows(
 machine structure_malformed(
     offset: u64
 ) -> RequestStructureResult
-    reaches none
-{
+    reaches none {
     RequestStructureResult {
         complete: false,
         has_malformed_offset: true,
@@ -931,8 +898,7 @@ machine structure_capacity_refusal(
     selected_limit: u64,
     requested_amount: u64
 ) -> RequestStructureResult
-    reaches none
-{
+    reaches none {
     RequestStructureResult {
         complete: false,
         has_malformed_offset: false,
@@ -959,8 +925,7 @@ machine structure_capacity_refusal(
 public machine check_ocreq_structure(
     request_bytes: @[u8]
 ) -> RequestStructureResult
-    reaches none
-{
+    reaches none {
     let envelope: RequestEnvelope = frame_ocreq(request_bytes);
     match envelope.complete {
         false -> structure_malformed(envelope.error_offset),
@@ -1076,8 +1041,7 @@ public machine encode_ocout_frame(
     selected_limit: u64,
     requested_amount: u64
 ) -> OcoutEncodeResult
-    reaches none
-{
+    reaches none {
     let tag_valid: bool = outcome_tag >= HALT_REJECT && outcome_tag <= HALT_INTERNAL_FAILURE;
     let space_valid: bool = coordinate_space <= SPACE_CANONICAL_SOURCE;
     let code_space_matches: bool = match outcome_tag {

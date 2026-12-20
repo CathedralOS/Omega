@@ -66,8 +66,7 @@ machine find_block_pos_loop(
     idx: u64
 ) -> u64
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx >= nodes.length {
         true -> NONE_POS,
         false ->
@@ -93,8 +92,7 @@ machine block_ids_strictly_increasing(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx < nodes.length {
         false -> true,
         true ->
@@ -111,8 +109,7 @@ machine has_duplicate_block_id_inner(
     idx: u64
 ) -> bool
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx >= nodes.length {
         true -> false,
         false ->
@@ -128,8 +125,7 @@ machine has_duplicate_block_ids_slow(
     idx: u64
 ) -> bool
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx >= nodes.length {
         true -> false,
         false ->
@@ -172,8 +168,7 @@ machine init_arrays_loop(
         && count <= chain_head.length
         && count <= chain_tail.length
         && count <= visited.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -195,8 +190,7 @@ machine clear_visited_loop(
     visited: @mutable [u8]
 )
     requires idx <= count && count <= visited.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -260,8 +254,7 @@ machine wire_fallthrough_loop(
     preceding: @mutable [u64]
 ) -> bool
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx >= nodes.length {
         true -> true,
         false -> {
@@ -313,8 +306,7 @@ machine count_edges_loop(
     jump_target: @mutable [u64]
 ) -> CountEdgesResult
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx >= nodes.length {
         true -> CountEdgesResult { ok: true, has_jump: has_jump },
         false -> {
@@ -383,8 +375,7 @@ machine walk_initial_chain(
     chain_tail: @mutable [u64],
     visited: @mutable [u8]
 ) -> bool
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> false,
         false -> {
@@ -418,8 +409,7 @@ machine init_chains_loop(
     visited: @mutable [u8]
 ) -> bool
     requires root <= count
-    terminates by count - root
-{
+    terminates by count - root {
     match root >= count {
         true -> true,
         false ->
@@ -475,8 +465,7 @@ machine link_jumps_pass(
     chain_tail: @mutable [u64]
 )
     requires source <= count
-    terminates by count - source
-{
+    terminates by count - source {
     match source >= count {
         true -> {},
         false -> {
@@ -519,8 +508,7 @@ machine emit_chain_loop(
     visited: @mutable [u8],
     out_order: @mutable [u64]
 ) -> EmitChainResult
-    terminates by steps
-{
+    terminates by steps {
     match cur == NONE_POS {
         true -> EmitChainResult { ok: true, written: written },
         false ->
@@ -551,8 +539,7 @@ machine emit_other_roots_loop(
     out_order: @mutable [u64]
 ) -> EmitChainResult
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx >= nodes.length {
         true -> EmitChainResult { ok: true, written: written },
         false ->

@@ -58,8 +58,7 @@ public machine decl_targets_generic_substitution_insert_slices(
     parameter_id: u64,
     type_reference_id: u32
 ) -> |dh|::GenericSubstitutionSliceInsertResult
-    ensures result.state.row_count <= rows.length || !result.ok
-{
+    ensures result.state.row_count <= rows.length || !result.ok {
     |dh|::generic_substitution_insert_slices(rows, state, slots, parameter_id, type_reference_id)
 }
 

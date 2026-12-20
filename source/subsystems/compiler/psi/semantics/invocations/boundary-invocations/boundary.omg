@@ -127,8 +127,7 @@ machine check_completion_args_step(
     ref_outputs_empty: bool
 ) -> bool
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     transition idx == args.length {
         true -> true,
         false -> {
@@ -193,8 +192,7 @@ machine unique_choice_step(
     first_decl: u32
 ) -> UniqueChoiceResult
     requires idx <= choices.length
-    terminates by choices.length - idx
-{
+    terminates by choices.length - idx {
     transition idx == choices.length {
         true -> UniqueChoiceResult { ok: true, provider_id: first_id, provider_decl: first_decl },
         false -> {

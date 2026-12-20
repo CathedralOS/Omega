@@ -8,8 +8,7 @@ public trait CallableValuesTerminalTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_implementations_and_boundary_reach()
     satisfies CallableValuesTerminalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_impls: [|cvt|::ImplBindingSpec; 2] = [
         |cvt|::ImplBindingSpec { boundary_present: true, machine_present: true },
         |cvt|::ImplBindingSpec { boundary_present: true, machine_present: true }
@@ -98,8 +96,7 @@ public machine test_implementations_and_boundary_reach()
 
 public machine test_definitions_reads_cleanup_and_flow_lookup()
     satisfies CallableValuesTerminalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cvt|::classify_invocation_op(|cvt|::OP_CALL) == |cvt|::TARGET_MACHINE);
     assert_true(|cvt|::classify_invocation_op(|cvt|::OP_CALL_MACHINE) == |cvt|::TARGET_VALUE);
     assert_true(|cvt|::classify_invocation_op(|cvt|::OP_BOUNDARY_CALL) == |cvt|::TARGET_OPAQUE);
@@ -165,8 +162,7 @@ machine fill_reversed_duplicate_invocations(
 )
     requires invocations.length == 300u64
     requires invocation_cursor <= 300u64
-    terminates by 300u64 - invocation_cursor
-{
+    terminates by 300u64 - invocation_cursor {
     transition invocation_cursor < 300u64 {
         false -> {},
         true -> {
@@ -192,8 +188,7 @@ machine verify_ascending_boundaries(
     requires boundaries.length == 150u64
     requires boundary_cursor <= 150u64
     terminates by 150u64 - boundary_cursor
-    crashes? Trap
-{
+    crashes? Trap {
     transition boundary_cursor < 150u64 {
         false -> {},
         true -> {
@@ -205,8 +200,7 @@ machine verify_ascending_boundaries(
 
 public machine test_boundary_reach_heapsort_and_scratch()
     satisfies CallableValuesTerminalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable invocations: [|cvt|::ReachedInvocationSpec; 300];
     fill_reversed_duplicate_invocations(@mutable invocations[..], 0u64);
 

@@ -106,8 +106,7 @@ public machine same_spelling(
         right_limit: u64
     ) -> bool
         requires left_index <= left_limit && left_limit <= bytes.length, right_index <= right_limit && right_limit <= bytes.length
-        terminates by left_limit - left_index
-    {
+        terminates by left_limit - left_index {
         transition left_index < left_limit && right_index < right_limit {
             true -> {
                 transition bytes[left_index] == bytes[right_index] {
@@ -135,8 +134,7 @@ public machine contains_spelling(
         index: u64
     ) -> bool
         requires index <= names.length
-        terminates by names.length - index
-    {
+        terminates by names.length - index {
         transition index < names.length {
             false -> false,
             true -> {
@@ -195,8 +193,7 @@ public machine next_semantic(
 ) -> u64
     requires index <= kinds.length
     ensures result >= index && result <= kinds.length
-    terminates by kinds.length - index
-{
+    terminates by kinds.length - index {
     transition index < kinds.length && compact_is_trivia(kinds[index]) {
         true -> next_semantic(kinds, index + 1u64),
         false -> index
@@ -219,8 +216,7 @@ public machine following(
     kinds: @[u8],
     index: u64
 ) -> u64
-    ensures result <= kinds.length
-{
+    ensures result <= kinds.length {
     match index < kinds.length {
         true -> next_semantic(kinds, index + 1u64),
         false -> kinds.length
@@ -316,8 +312,7 @@ public machine compact_encode_float(
 public machine decode_integer_literal_kind(
     code: u8
 ) -> IntegerLiteralKind
-    requires code >= INT_BASE && code < FLOAT_BASE
-{
+    requires code >= INT_BASE && code < FLOAT_BASE {
     let flags: u8 = code - INT_BASE;
     IntegerLiteralKind {
         base: flags / 4u8,
@@ -329,8 +324,7 @@ public machine decode_integer_literal_kind(
 public machine decode_float_literal_kind(
     code: u8
 ) -> FloatLiteralKind
-    requires code >= FLOAT_BASE && code < COMPACT_KIND_COUNT
-{
+    requires code >= FLOAT_BASE && code < COMPACT_KIND_COUNT {
     let flags: u8 = code - FLOAT_BASE;
     FloatLiteralKind {
         has_exponent: (flags & 4u8) != 0u8,
@@ -496,8 +490,7 @@ public machine stream_literal_bytes(
         count: u64
     ) -> LiteralBytesSlice
         requires low <= COMPACT_MAX_LITERALS && count <= COMPACT_MAX_LITERALS - low
-        terminates by count
-    {
+        terminates by count {
         let half: u64 = count / 2u64;
         let middle: u64 = low + half;
         transition {

@@ -12,8 +12,7 @@ public data OpsBoundaryTestBufs {
 public data OpsBoundaryTestFn = machine(bufs: @mutable OpsBoundaryTestBufs) crashes? Trap;
 
 public machine with_ops_boundary_bufs<const Test: OpsBoundaryTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: OpsBoundaryTestBufs;
     Test(@mutable bufs);
 }
@@ -29,8 +28,7 @@ machine require_ok(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         _ -> {
@@ -43,8 +41,7 @@ public machine test_wasm_boundary_builtins_and_installed_lookup(
     bufs: @mutable OpsBoundaryTestBufs
 )
     satisfies WasmOpsBoundaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Installed call lookup matches exact (caller, site, boundary) triple and rejects mismatches.
     bufs.installed[0u64] = |obr|::InstalledCallEntry {
         caller_machine_id: 10u64,
@@ -140,8 +137,7 @@ public machine test_wasm_record_inits_and_folded_arg_resolvers(
     bufs: @mutable OpsBoundaryTestBufs
 )
     satisfies WasmOpsBoundaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Record field inits: uninitialized (0 ops) + zero-sized structural (0 ops) + i64 scalar (3 ops) + 16B structural (6 ops) = 9 ops.
     bufs.fields[0u64] = |obr|::RecordFieldInitSpec {
         kind: |obr|::FIELD_INIT_UNINITIALIZED,

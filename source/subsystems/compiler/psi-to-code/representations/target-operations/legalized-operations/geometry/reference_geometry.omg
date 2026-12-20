@@ -172,8 +172,7 @@ public machine apply_borrowed_element_index(
 ) -> ApplyBorrowedResult
     requires geom.pointer_slot_count < slots.length
     requires geom.element_count <= elements.length
-    requires !has_selector || geom.element_count < elements.length
-{
+    requires !has_selector || geom.element_count < elements.length {
     let count: u64 = match has_selector {
         true -> 1u64,
         _ -> 0u64
@@ -217,8 +216,7 @@ public machine apply_borrowed_element_index(
         delta: u64
     ) -> bool
         requires i <= len && len < slots.length && delta <= 1u64
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let s: PointerSlot = slots[i];
@@ -239,8 +237,7 @@ public machine apply_borrowed_element_index(
         delta: u64
     )
         requires i <= len && len < slots.length && delta <= 1u64
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let s: PointerSlot = slots[i];
@@ -269,8 +266,7 @@ public machine apply_borrowed_element_index(
         idx: u64
     )
         requires idx < slots.length
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 slots[idx] = slots[idx - 1u64];
@@ -285,8 +281,7 @@ public machine apply_borrowed_element_index(
         idx: u64
     )
         requires idx < elements.length
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 elements[idx] = elements[idx - 1u64];
@@ -306,8 +301,7 @@ public machine apply_borrowed_element_index(
     ) -> ApplyBorrowedResult
         requires geom.pointer_slot_count < slots.length
         requires geom.element_count <= elements.length
-        requires !has_selector || geom.element_count < elements.length
-    {
+        requires !has_selector || geom.element_count < elements.length {
         let next_el_count: u64 = prepend_element(elements, geom.element_count, has_selector, sel_el);
         shift_slots_right(slots, geom.pointer_slot_count);
         slots[0u64] = PointerSlot {
@@ -337,8 +331,7 @@ public machine apply_borrowed_element_index(
         sel_el: |si|::RuntimeElement
     ) -> u64
         requires el_count <= elements.length
-        requires !has_selector || el_count < elements.length
-    {
+        requires !has_selector || el_count < elements.length {
         transition has_selector {
             true -> {
                 shift_elements_right(elements, el_count);
@@ -580,8 +573,7 @@ public machine case_projection_admissible(
     endpoint: u64,
     slots: @[PointerSlot]
 ) -> bool
-    requires geom.pointer_slot_count <= slots.length
-{
+    requires geom.pointer_slot_count <= slots.length {
     transition geom.selected != endpoint || !geom.readable || geom.element_count != 0u64 {
         true -> false,
         _ -> no_scalar_descriptor(slots, 0u64, geom.pointer_slot_count)
@@ -593,8 +585,7 @@ public machine case_projection_admissible(
         len: u64
     ) -> bool
         requires i <= len && len <= slots.length
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 transition slots[i].scalar_descriptor {

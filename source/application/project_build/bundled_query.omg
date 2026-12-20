@@ -71,8 +71,7 @@ public machine answer(
     work_slabs: @mutable |page_slabs|::PageSlabs
 ) -> |receiver|::Invocation
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let next: |receiver|::Invocation = answer_one(
         paused,
         entry,
@@ -120,8 +119,7 @@ machine answer_one(
     work_slabs: @mutable |page_slabs|::PageSlabs
 ) -> |receiver|::Invocation
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication;
     transition paused {
         |receiver|::Invocation::Query { activation as owner, serial, variant, length } -> {
@@ -205,8 +203,7 @@ machine reply_from_additional(
     work: @mutable Workspace,
     work_slabs: @|page_slabs|::PageSlabs
 ) -> |receiver|::Invocation
-    terminates?
-{
+    terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication;
     transition id == 0 || id > input_additional.length {
         true -> stop(execution, invalid),
@@ -253,8 +250,7 @@ public machine check_entry(
     work: @mutable Workspace,
     work_slabs: @mutable |page_slabs|::PageSlabs
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     let limit: u64 = match library.library {
         |toolchain|::Snapshot::Verified { used as length,.. } -> length,
         _ -> 0
@@ -371,8 +367,7 @@ machine discover(
 ) -> bool
     requires cursor <= |authored|::IMPORT_CAPACITY
     terminates by |authored|::IMPORT_CAPACITY - cursor
-    crashes? Trap
-{
+    crashes? Trap {
     let count: u64 = inputs.requests.local_count;
     let index: u64 = cursor + 1;
     transition {
@@ -438,8 +433,7 @@ machine reply(
     work: @mutable Workspace,
     work_slabs: @|page_slabs|::PageSlabs
 ) -> |receiver|::Invocation
-    terminates?
-{
+    terminates? {
     let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@work_slabs.typed_pages);
     reply_with_typed_pages(entry, artifact, publication, author, build, member, used, execution, work, typed_pages)
 }
@@ -456,8 +450,7 @@ machine reply_with_typed_pages(
     work: @mutable Workspace,
     typed_pages: @[|typing|::TypedPage]
 ) -> |receiver|::Invocation
-    terminates?
-{
+    terminates? {
     transition used <= work.inputs.pool.length && typed_pages.length > 0 {
         false -> stop(execution, |receiver|::Invocation::Capacity),
         true -> {

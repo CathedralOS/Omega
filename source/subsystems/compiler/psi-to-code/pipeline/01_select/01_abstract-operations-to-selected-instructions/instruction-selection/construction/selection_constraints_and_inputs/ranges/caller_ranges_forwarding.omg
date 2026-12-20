@@ -133,15 +133,13 @@ public data EdgeTransferBinding [copy] {
 
 public machine forwarding_state_empty(
 ) -> ForwardingState
-    reaches none
-{
+    reaches none {
     ForwardingState { entries_len: 0u64, edges_len: 0u64 }
 }
 
 public machine empty_parameter(
 ) -> ForwardingParameter
-    reaches none
-{
+    reaches none {
     ForwardingParameter {
         machine_id: 0u64,
         def_kind: DEF_SITE_NONE,
@@ -158,8 +156,7 @@ public machine make_function_param(
     value_id: u64,
     scalar_type: u64
 ) -> ForwardingParameter
-    reaches none
-{
+    reaches none {
     ForwardingParameter {
         machine_id: machine_id,
         def_kind: DEF_SITE_FUNCTION_PARAM,
@@ -177,8 +174,7 @@ public machine make_block_param(
     value_id: u64,
     scalar_type: u64
 ) -> ForwardingParameter
-    reaches none
-{
+    reaches none {
     ForwardingParameter {
         machine_id: machine_id,
         def_kind: DEF_SITE_BLOCK_PARAM,
@@ -193,8 +189,7 @@ public machine param_eq(
     a: ForwardingParameter,
     b: ForwardingParameter
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.machine_id == b.machine_id && a.def_kind == b.def_kind && a.def_block == b.def_block && a.def_slot == b.def_slot && a.value_id == b.value_id
         && a.scalar_type == b.scalar_type
 }
@@ -204,8 +199,7 @@ public machine param_lt(
     a: ForwardingParameter,
     b: ForwardingParameter
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.machine_id != b.machine_id {
         true -> a.machine_id < b.machine_id,
         false ->
@@ -233,8 +227,7 @@ public machine parameter_of_register(
     machine_id: u64,
     reg: BlockRegisterInfo
 ) -> OptForwardingParameter
-    reaches none
-{
+    reaches none {
     match reg.def_kind == DEF_SITE_FUNCTION_PARAM {
         true ->
             match (reg.origin_kind == |cr|::VREG_ORIGIN_ENTRY_PARAM && reg.origin_param_index == reg.def_slot) || reg.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT {
@@ -273,8 +266,7 @@ public machine forwarding_record(
     join_scratch: @mutable [|cr|::JoinSiteInput],
     state: @mutable ForwardingState
 ) -> u8
-    reaches none
-{
+    reaches none {
     match inputs.length > join_scratch.length || state.entries_len > entries.length || state.edges_len > edges.length {
         true -> FWD_ERR_BUFFER_TOO_SMALL,
         false -> {
@@ -345,8 +337,7 @@ public machine forwarding_record(
     ) -> u8
         requires ins.length <= jscratch.length && idx <= ins.length
         terminates by ins.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ins.length {
             true -> FWD_OK,
             false -> {
@@ -396,8 +387,7 @@ public machine forwarding_record(
         a: |cr|::CallSite,
         b: |cr|::CallSite
     ) -> bool
-        reaches none
-    {
+        reaches none {
         match a.machine_id != b.machine_id {
             true -> a.machine_id < b.machine_id,
             false -> a.operation_id < b.operation_id
@@ -409,8 +399,7 @@ public machine forwarding_record(
         count: u64
     )
         requires count <= values.length
-        reaches none
-    {
+        reaches none {
         transition count <= 1u64 {
             true -> {},
             false -> {
@@ -427,8 +416,7 @@ public machine forwarding_record(
         )
             requires heap_size <= heap.length && root_index < heap_size
             terminates by heap_size - root_index
-            reaches none
-        {
+            reaches none {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             match root_index < remaining_after_root {
                 false -> {},
@@ -465,8 +453,7 @@ public machine forwarding_record(
         )
             requires heap_size <= heap.length && parent_index < heap_size
             terminates by parent_index
-            reaches none
-        {
+            reaches none {
             sift_down(heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -480,8 +467,7 @@ public machine forwarding_record(
         )
             requires heap_size <= heap.length && heap_size >= 1u64
             terminates by heap_size
-            reaches none
-        {
+            reaches none {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -506,8 +492,7 @@ public machine forwarding_block_callers(
 ) -> u64
     requires edges_len <= edges.length
     ensures result <= out_machines.length
-    reaches none
-{
+    reaches none {
     let raw_count: u64 = collect(edges, edges_len, out_machines, 0u64, 0u64);
     match raw_count > 1u64 {
         true -> {
@@ -527,8 +512,7 @@ public machine forwarding_block_callers(
         requires len <= es.length && idx <= len && written <= out.length
         ensures result <= out.length
         terminates by len - idx
-        reaches none
-    {
+        reaches none {
         match idx >= len {
             true -> written,
             false ->
@@ -547,8 +531,7 @@ public machine forwarding_block_callers(
         count: u64
     )
         requires count <= values.length
-        reaches none
-    {
+        reaches none {
         transition count <= 1u64 {
             true -> {},
             false -> {
@@ -565,8 +548,7 @@ public machine forwarding_block_callers(
         )
             requires heap_size <= heap.length && root_index < heap_size
             terminates by heap_size - root_index
-            reaches none
-        {
+            reaches none {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             match root_index < remaining_after_root {
                 false -> {},
@@ -603,8 +585,7 @@ public machine forwarding_block_callers(
         )
             requires heap_size <= heap.length && parent_index < heap_size
             terminates by parent_index
-            reaches none
-        {
+            reaches none {
             sift_down(heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -618,8 +599,7 @@ public machine forwarding_block_callers(
         )
             requires heap_size <= heap.length && heap_size >= 1u64
             terminates by heap_size
-            reaches none
-        {
+            reaches none {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -640,8 +620,7 @@ public machine forwarding_block_callers(
     ) -> u64
         requires n <= arr.length
         ensures result <= arr.length
-        reaches none
-    {
+        reaches none {
         match n <= 1u64 {
             true -> n,
             false -> step(arr, n, 1u64, 1u64)
@@ -656,8 +635,7 @@ public machine forwarding_block_callers(
             requires len <= a.length && rd <= len && wr >= 1u64 && wr <= rd
             ensures result <= a.length
             terminates by len - rd
-            reaches none
-        {
+            reaches none {
             match rd >= len {
                 true -> wr,
                 false ->
@@ -677,8 +655,7 @@ machine include_entry_range(
     entry: @mutable ForwardingEntry,
     range: |cr|::CallerRange
 )
-    reaches none
-{
+    reaches none {
     match entry.has_incoming {
         true -> {
             entry.incoming = |cr|::caller_range_union(entry.incoming, range);
@@ -698,8 +675,7 @@ machine has_entry_key(
 ) -> bool
     requires entries_len <= entries.length && idx <= entries_len
     terminates by entries_len - idx
-    reaches none
-{
+    reaches none {
     match idx >= entries_len {
         true -> false,
         false ->
@@ -715,8 +691,7 @@ machine has_duplicate_entry_keys(
     entries_len: u64
 ) -> bool
     requires entries_len <= entries.length
-    reaches none
-{
+    reaches none {
     outer(entries, entries_len, 0u64)
 
     machine outer(
@@ -726,8 +701,7 @@ machine has_duplicate_entry_keys(
     ) -> bool
         requires n <= es.length && i <= n
         terminates by n - i
-        reaches none
-    {
+        reaches none {
         match i >= n {
             true -> false,
             false ->
@@ -746,8 +720,7 @@ machine has_duplicate_entry_keys(
     ) -> bool
         requires n <= es.length && j <= n
         terminates by n - j
-        reaches none
-    {
+        reaches none {
         match j >= n {
             true -> false,
             false ->
@@ -772,8 +745,7 @@ machine propagate_ready(
 )
     requires entries_len <= entries.length && edges_len <= edges.length && ready_len <= ready.length
     terminates by fuel
-    reaches none
-{
+    reaches none {
     match fuel == 0u64 || ready_len == 0u64 {
         true -> {},
         false -> {
@@ -805,8 +777,7 @@ machine propagate_ready(
         requires ents_len <= ents.length && es_len <= es.length && rlen <= rdy.length && eidx <= es_len
         ensures result <= rdy.length
         terminates by es_len - eidx
-        reaches none
-    {
+        reaches none {
         match eidx >= es_len {
             true -> rlen,
             false -> {
@@ -888,8 +859,7 @@ machine resolve_pending_cycles(
         && entries_len <= group.length
         && edges_len <= in_parent.length
         && edges_len <= in_child.length
-    reaches none
-{
+    reaches none {
     match !any_pending_block_param(entries, entries_len, 0u64) {
         true -> {},
         false -> {
@@ -915,8 +885,7 @@ machine resolve_pending_cycles(
     ) -> bool
         requires n <= ents.length && idx <= n
         terminates by n - idx
-        reaches none
-    {
+        reaches none {
         match idx >= n {
             true -> false,
             false ->
@@ -934,8 +903,7 @@ machine resolve_pending_cycles(
     )
         requires n <= buf.length && idx <= n
         terminates by n - idx
-        reaches none
-    {
+        reaches none {
         match idx >= n {
             true -> {},
             false -> {
@@ -952,8 +920,7 @@ machine resolve_pending_cycles(
     )
         requires n <= buf.length && idx <= n
         terminates by n - idx
-        reaches none
-    {
+        reaches none {
         match idx >= n {
             true -> {},
             false -> {
@@ -985,8 +952,7 @@ machine resolve_pending_cycles(
             && es_len <= tp_child.length
             && root <= ents_len
         terminates by ents_len - root
-        reaches none
-    {
+        reaches none {
         match root >= ents_len {
             true -> {},
             false ->
@@ -1028,8 +994,7 @@ machine resolve_pending_cycles(
             && es_len <= tp_child.length
             && stk_len <= stk.length
         terminates by fuel
-        reaches none
-    {
+        reaches none {
         match fuel == 0u64 || stk_len == 0u64 {
             true -> {},
             false -> {
@@ -1088,8 +1053,7 @@ machine resolve_pending_cycles(
         requires es_len <= es.length && slen <= stk.length && es_len <= tp_parent.length && es_len <= tp_child.length && eidx <= es_len
         ensures result <= stk.length
         terminates by es_len - eidx
-        reaches none
-    {
+        reaches none {
         match eidx >= es_len {
             true -> slen,
             false ->
@@ -1139,8 +1103,7 @@ machine resolve_pending_cycles(
             && tp_len <= tp_parent.length
             && tp_len <= tp_child.length
         terminates by rem
-        reaches none
-    {
+        reaches none {
         match rem == 0u64 {
             true -> {},
             false -> {
@@ -1191,8 +1154,7 @@ machine resolve_pending_cycles(
             && tp_len <= tp_child.length
         ensures result <= grp.length
         terminates by fuel
-        reaches none
-    {
+        reaches none {
         match fuel == 0u64 || head >= tail {
             true -> tail,
             false -> {
@@ -1223,8 +1185,7 @@ machine resolve_pending_cycles(
             && idx <= tp_len
         ensures result >= tail && result <= grp.length
         terminates by tp_len - idx
-        reaches none
-    {
+        reaches none {
         match idx >= tp_len {
             true -> tail,
             false -> {
@@ -1258,8 +1219,7 @@ machine resolve_pending_cycles(
             && grp_len <= grp.length
             && tp_len <= tp_parent.length
             && tp_len <= tp_child.length
-        reaches none
-    {
+        reaches none {
         let root: u64 = grp[0u64];
         match root >= ents_len {
             true -> |cr|::OptCallerRange { has: false, range: |cr|::caller_range_zero() },
@@ -1310,8 +1270,7 @@ machine resolve_pending_cycles(
             && tp_len <= tp_parent.length
             && tp_len <= tp_child.length
         terminates by grp_len - idx
-        reaches none
-    {
+        reaches none {
         match idx >= grp_len {
             true -> true,
             false -> {
@@ -1347,8 +1306,7 @@ machine resolve_pending_cycles(
     ) -> bool
         requires ents_len <= ents.length && ents_len <= own.length && tp_len <= tp_parent.length && tp_len <= tp_child.length && idx <= tp_len
         terminates by tp_len - idx
-        reaches none
-    {
+        reaches none {
         match idx >= tp_len {
             true -> false,
             false -> {
@@ -1371,8 +1329,7 @@ machine resolve_pending_cycles(
     ) -> |cr|::OptCallerRange
         requires ents_len <= ents.length && grp_len <= grp.length && idx <= grp_len
         terminates by grp_len - idx
-        reaches none
-    {
+        reaches none {
         match idx >= grp_len {
             true -> acc,
             false -> {
@@ -1404,8 +1361,7 @@ machine resolve_pending_cycles(
     ) -> bool
         requires ents_len <= ents.length && grp_len <= grp.length && idx <= grp_len
         terminates by grp_len - idx
-        reaches none
-    {
+        reaches none {
         match idx >= grp_len {
             true -> true,
             false -> {
@@ -1434,8 +1390,7 @@ machine resolve_pending_cycles(
     )
         requires ents_len <= ents.length && grp_len <= grp.length && idx <= grp_len
         terminates by grp_len - idx
-        reaches none
-    {
+        reaches none {
         match idx >= grp_len {
             true -> {},
             false -> {
@@ -1477,8 +1432,7 @@ public machine forwarding_resolve(
     out_changes: @mutable [ForwardingChange]
 ) -> u64
     ensures result <= out_changes.length
-    reaches none
-{
+    reaches none {
     let n_ents: u64 = state.entries_len;
     let n_edges: u64 = state.edges_len;
     match n_ents > entries.length || n_edges > edges.length || n_ents > ready.length || n_ents > seen.length || n_ents > order.length || n_ents > owner.length
@@ -1527,8 +1481,7 @@ public machine forwarding_resolve(
         requires ents_len <= ents.length && es_len <= es.length && rd <= es_len && wr <= rd
         ensures result <= es_len
         terminates by es_len - rd
-        reaches none
-    {
+        reaches none {
         match rd >= es_len {
             true -> wr,
             false -> {
@@ -1570,8 +1523,7 @@ public machine forwarding_resolve(
         requires ents_len <= ents.length && ents_len <= rdy.length && idx <= ents_len && written <= idx
         ensures result <= rdy.length
         terminates by ents_len - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ents_len {
             true -> written,
             false ->
@@ -1595,8 +1547,7 @@ public machine forwarding_resolve(
         requires ents_len <= ents.length && idx <= ents_len && written <= out.length
         ensures result <= out.length
         terminates by ents_len - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ents_len {
             true -> written,
             false -> {
@@ -1617,8 +1568,7 @@ public machine forwarding_resolve(
         count: u64
     )
         requires count <= values.length
-        reaches none
-    {
+        reaches none {
         transition count <= 1u64 {
             true -> {},
             false -> {
@@ -1635,8 +1585,7 @@ public machine forwarding_resolve(
         )
             requires heap_size <= heap.length && root_index < heap_size
             terminates by heap_size - root_index
-            reaches none
-        {
+            reaches none {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             match root_index < remaining_after_root {
                 false -> {},
@@ -1673,8 +1622,7 @@ public machine forwarding_resolve(
         )
             requires heap_size <= heap.length && parent_index < heap_size
             terminates by parent_index
-            reaches none
-        {
+            reaches none {
             sift_down(heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -1688,8 +1636,7 @@ public machine forwarding_resolve(
         )
             requires heap_size <= heap.length && heap_size >= 1u64
             terminates by heap_size
-            reaches none
-        {
+            reaches none {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -1721,8 +1668,7 @@ public machine record_block_inputs(
     join_scratch: @mutable [|cr|::JoinSiteInput],
     state: @mutable ForwardingState
 ) -> u8
-    reaches none
-{
+    reaches none {
     walk_vregs(machine_id, entry_block_id, blocks, vregs, incoming_edges, bindings, entries, edges, input_scratch, join_scratch, state, 0u64)
 
     machine find_block(
@@ -1732,8 +1678,7 @@ public machine record_block_inputs(
     ) -> u64
         requires idx <= bs.length
         terminates by bs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= bs.length {
             true -> NO_OWNER,
             false ->
@@ -1751,8 +1696,7 @@ public machine record_block_inputs(
     ) -> u64
         requires idx <= vs.length
         terminates by vs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= vs.length {
             true -> NO_OWNER,
             false ->
@@ -1778,8 +1722,7 @@ public machine record_block_inputs(
         requires idx <= inc.length && written <= out.length
         ensures result <= out.length
         terminates by inc.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= inc.length {
             true -> written,
             false -> {
@@ -1808,8 +1751,7 @@ public machine record_block_inputs(
         e: BlockIncomingEdge,
         bnds: @[EdgeTransferBinding]
     ) -> ForwardingInput
-        reaches none
-    {
+        reaches none {
         let invalid: ForwardingInput = ForwardingInput {
             valid: false,
             site: |cr|::CallSite { machine_id: 0u64, operation_id: 0u64 },
@@ -1889,8 +1831,7 @@ public machine record_block_inputs(
     ) -> u8
         requires idx <= vs.length
         terminates by vs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= vs.length {
             true -> FWD_OK,
             false -> {

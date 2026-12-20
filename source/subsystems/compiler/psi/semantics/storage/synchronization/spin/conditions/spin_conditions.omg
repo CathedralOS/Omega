@@ -323,8 +323,7 @@ machine push_children(
     requires offset <= len
     requires cap <= stack.length && sp <= cap
     ensures result <= cap
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> sp,
         false ->
@@ -346,8 +345,7 @@ machine clear_visited_clauses_loop(
     len: u64
 )
     requires len <= visited.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> {},
         false -> {
@@ -372,8 +370,7 @@ machine excluded_by_loop(
     requires top_idx <= top_len && top_len <= clauses.length && clauses.length <= MAX_EXCLUDED_CLAUSES
     requires cap <= MAX_EXCLUDED_CLAUSES && cap <= stack.length && sp <= cap
     requires clauses.length <= visited.length && rem_unvisited <= clauses.length
-    terminates by 1000000001u64 * rem_unvisited + sp + (top_len - top_idx)
-{
+    terminates by 1000000001u64 * rem_unvisited + sp + (top_len - top_idx) {
     let has_item: bool = sp > 0u64 || top_idx < top_len;
     match !has_item {
         true -> false,
@@ -568,8 +565,7 @@ machine normalize_type_path_loop(
     out: @mutable [PathSegment]
 ) -> u64
     requires idx <= path.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     match idx == path.length {
         true -> path.length,
         false ->
@@ -601,8 +597,7 @@ machine copy_segments(
     dst: @mutable [PathSegment]
 ) -> u64
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx == src.length {
         true -> src.length,
         false ->
@@ -622,8 +617,7 @@ machine copy_operands(
     dst: @mutable [Operand]
 ) -> u64
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx == src.length {
         true -> src.length,
         false ->
@@ -649,8 +643,7 @@ machine forward_suffix_loop(
     out_ind_len: u64
 ) -> ForwardResult
     requires idx <= child_path.length
-    terminates by child_path.length - idx
-{
+    terminates by child_path.length - idx {
     match idx == child_path.length {
         true -> ForwardResult { ok: true, path_len: out_path_len, indices_len: out_ind_len },
         false -> {

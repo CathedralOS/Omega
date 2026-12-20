@@ -10,8 +10,7 @@ public trait PsiSemanticsPayloadHistoryTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine history_publish_and_materialize_test()
     satisfies PsiSemanticsPayloadHistoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let es: |hist|::ContractSlot = |hist|::empty_slot();
     mutable slots: [|hist|::ContractSlot; 2] = [
         |hist|::ContractSlot {
@@ -54,8 +52,7 @@ public machine history_publish_and_materialize_test()
 
 public machine history_state_meet_test()
     satisfies PsiSemanticsPayloadHistoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Identical revision + identical shared_req_mask takes unchanged fast path!
     mutable dst_same: [|hist|::ContractSlot; 1] = [|hist|::ContractSlot { present: true, place_id: 1u64, carrier_id: 10u64, revision_id: 42u64, req_mask: 8u64, qual_mask: 7u64, obs_mask: 3u64 }];
     let arr_same: [|hist|::ContractSlot; 1] = [|hist|::ContractSlot { present: true, place_id: 1u64, carrier_id: 10u64, revision_id: 42u64, req_mask: 8u64, qual_mask: 7u64, obs_mask: 3u64 }];
@@ -90,8 +87,7 @@ public machine history_state_meet_test()
 
 public machine contract_at_cut_dispatch_and_retire_test()
     satisfies PsiSemanticsPayloadHistoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cut|::classify_call_write_effect(|cut|::CallEffectQuery {
         has_exact_writes: false,
         typed_memory: true,
@@ -136,8 +132,7 @@ public machine contract_at_cut_dispatch_and_retire_test()
 
 public machine test_call_restorations_flat_table()
     satisfies PsiSemanticsPayloadHistoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p10: |cut|::CallRestorationPosition = |cut|::CallRestorationPosition { block_id: 1u64, op_index: 0u32 };
     let p20: |cut|::CallRestorationPosition = |cut|::CallRestorationPosition { block_id: 2u64, op_index: 0u32 };
     let p15: |cut|::CallRestorationPosition = |cut|::CallRestorationPosition { block_id: 1u64, op_index: 5u32 };
@@ -177,8 +172,7 @@ public machine test_call_restorations_flat_table()
 
 public machine test_wired_all_payload_history_entrypoints()
     satisfies PsiSemanticsPayloadHistoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let q: |cut|::CallEffectQuery = |cut|::CallEffectQuery {
         has_exact_writes: true,
         typed_memory: true,

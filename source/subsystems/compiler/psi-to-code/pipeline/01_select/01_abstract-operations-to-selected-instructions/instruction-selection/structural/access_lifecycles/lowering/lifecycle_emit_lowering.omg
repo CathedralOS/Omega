@@ -883,8 +883,7 @@ machine emit_initialize_body(
     layout: |al|::ResultLayoutResult,
     scratch_bytes: u32
 ) -> u8
-    requires spec.image_length <= 4294967295u64
-{
+    requires spec.image_length <= 4294967295u64 {
     let rptr: u32 = lc_alloc(st);
     let s0: u8 = lc_push_inst(
         st,
@@ -1055,8 +1054,7 @@ machine emit_initialize_commit_tail(
     res_r: u32,
     cmp_r: u32
 ) -> u8
-    requires spec.image_length <= 4294967295u64
-{
+    requires spec.image_length <= 4294967295u64 {
     let s_stg: u8 = emit_stage_image(
         st,
         insts,

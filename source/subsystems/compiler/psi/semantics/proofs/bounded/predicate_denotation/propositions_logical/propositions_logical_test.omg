@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_leaf_fast_path_and_single_probe_memo()
     satisfies PropositionsLogicalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let props: [|pl|::PropNode; 2] = [
         |pl|::PropNode {
             kind: |pl|::PROP_ATOM,
@@ -99,8 +97,7 @@ public machine test_leaf_fast_path_and_single_probe_memo()
 
 public machine test_structural_dedup_conj_disj_imp()
     satisfies PropositionsLogicalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: Atom(1), 1: Atom(2), 2: Atom(3)
     // 3: Conj(0, 1, 2) -> right-nested SigmaPair(0, SigmaPair(1, 2))
     // 4: Disj(0, 1) -> TaggedSum(0, 1)
@@ -244,8 +241,7 @@ public machine test_structural_dedup_conj_disj_imp()
 
 public machine test_arity_validation_rejects_unary_connectives()
     satisfies PropositionsLogicalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let props: [|pl|::PropNode; 3] = [
         |pl|::PropNode {
             kind: |pl|::PROP_ATOM,
@@ -322,8 +318,7 @@ public machine test_arity_validation_rejects_unary_connectives()
 
 public machine test_unknown_prop_kind_rejected()
     satisfies PropositionsLogicalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let props: [|pl|::PropNode; 3] = [
         |pl|::PropNode {
             kind: 99u8,
@@ -399,8 +394,7 @@ public machine test_unknown_prop_kind_rejected()
 
 public machine test_propositions_logical_unbounded_slices()
     satisfies PropositionsLogicalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 50-atom nested implication chain (99 proposition nodes, depth 50 > old 32-node / 64-work caps!):
     //    props[0..49] = Atom(100 + i)
     //    props[50]    = Imp(48 -> 49)
@@ -591,8 +585,7 @@ public machine test_propositions_logical_unbounded_slices()
         i: u32
     )
         requires props.length >= 50u64 && i <= 50u32
-        terminates by 50u32 - i
-    {
+        terminates by 50u32 - i {
         transition i < 50u32 {
             false -> {},
             true -> {
@@ -614,8 +607,7 @@ public machine test_propositions_logical_unbounded_slices()
         k: u32
     )
         requires props.length >= 99u64 && k >= 1u32 && k <= 49u32
-        terminates by 49u32 - k
-    {
+        terminates by 49u32 - k {
         transition k < 49u32 {
             false -> {},
             true -> {
@@ -637,8 +629,7 @@ public machine test_propositions_logical_unbounded_slices()
         i: u32
     )
         requires children.length >= 40u64 && i <= 40u32
-        terminates by 40u32 - i
-    {
+        terminates by 40u32 - i {
         transition i < 40u32 {
             false -> {},
             true -> {

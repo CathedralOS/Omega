@@ -59,8 +59,7 @@ machine find_callable_decl_step(
 ) -> ProofDeclarationLookup
     requires row_index <= len
     requires len <= callables.length
-    terminates by len - row_index
-{
+    terminates by len - row_index {
     transition row_index == len {
         true -> ProofDeclarationLookup { found: found_any, declaration_id: matched_declaration_id },
         false -> {
@@ -86,8 +85,7 @@ public machine scope_callable_declaration(
     target_kind: u8,
     target_id: u64
 ) -> ProofDeclarationLookup
-    requires len <= callables.length
-{
+    requires len <= callables.length {
     let valid_target: bool = (target_kind == CALLABLE_TARGET_MACHINE || target_kind == CALLABLE_TARGET_BOUNDARY) && target_id != 0u64;
     transition !valid_target {
         true -> ProofDeclarationLookup { found: false, declaration_id: 0u32 },
@@ -101,8 +99,7 @@ public machine scope_declaration(
     len: u64,
     declaration_id: u32
 ) -> ScopeDeclarationLookup
-    requires len <= declarations.length
-{
+    requires len <= declarations.length {
     let missing: ScopeDeclarationLookup = ScopeDeclarationLookup {
         found: false,
         decl: ProofScopeDeclarationRow { kind: SCOPE_DECL_MISSING, identity_or_machine: 0u64 }

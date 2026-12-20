@@ -40,8 +40,7 @@ public machine parse(
     seq_stack: @mutable |body|::SequenceStack,
     pending: @mutable |qualifiers|::Pending
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let root: Result = parse_prefix(
         source,
         stream,
@@ -127,8 +126,7 @@ machine parse_prefix(
     seq_stack: @mutable |body|::SequenceStack,
     pending: @mutable |qualifiers|::Pending
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
     transition |machines|::parse_machine_prefix(
             source,
@@ -252,8 +250,7 @@ machine parse_children(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         remaining == 0 || current >= limit || limit > stack.frames.length || !stream.finished || cursor.pos > cursor.end || cursor.end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS ->
             Result::Incomplete,
@@ -425,8 +422,7 @@ machine publish(
         index: u64
     )
         requires items.length == children.length, index <= children.length
-        terminates by children.length - index
-    {
+        terminates by children.length - index {
         transition index == children.length {
             true -> {},
             false -> {

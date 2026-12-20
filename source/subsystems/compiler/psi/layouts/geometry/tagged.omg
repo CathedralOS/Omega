@@ -79,8 +79,7 @@ machine place_region(
     live: @mutable [ByteRange],
     live_count: u64
 ) -> PlaceResult
-    requires live_count <= live.length
-{
+    requires live_count <= live.length {
     let alignment: u64 = field.geometry.byte_alignment;
     let end_result: |geom|::CheckedU64 = |geom|::checked_add_u64(field.offset, field.geometry.byte_size);
     transition {
@@ -99,8 +98,7 @@ machine place_region(
         live_index: u64
     ) -> PlaceResult
         requires live_count <= live.length, live_index <= live_count
-        terminates by live_count - live_index
-    {
+        terminates by live_count - live_index {
         transition live_index < live_count {
             true -> {
                 let existing: ByteRange = live[live_index];
@@ -130,8 +128,7 @@ machine place_case_payload_regions(
     payload_index: u64
 ) -> u8
     requires payload_index <= case_slice.payload_len
-    terminates by case_slice.payload_len - payload_index
-{
+    terminates by case_slice.payload_len - payload_index {
     transition payload_index < case_slice.payload_len {
         false -> TAGGED_ERR_NONE,
         true -> {
@@ -184,8 +181,7 @@ public machine tagged_sum_layout_validate(
         common_index: u64
     ) -> u8
         requires tag_bytes >= 1u64, tag_bytes <= 8u64, common_index <= common.length
-        terminates by common.length - common_index
-    {
+        terminates by common.length - common_index {
         transition common_index < common.length {
             true -> {
                 transition live_count <= live_scratch.length {
@@ -236,8 +232,7 @@ public machine tagged_sum_layout_validate(
         prior_index: u64
     ) -> bool
         requires prefix_count <= cases.length, prior_index <= prefix_count
-        terminates by prefix_count - prior_index
-    {
+        terminates by prefix_count - prior_index {
         transition prior_index < prefix_count {
             true ->
                 match cases[prior_index].tag == target_tag {
@@ -254,8 +249,7 @@ public machine tagged_sum_layout_validate(
         case_index: u64
     )
         requires cases.length <= tag_scratch.length, case_index <= cases.length
-        terminates by cases.length - case_index
-    {
+        terminates by cases.length - case_index {
         transition case_index < cases.length {
             true -> {
                 tag_scratch[case_index] = cases[case_index].tag;
@@ -281,8 +275,7 @@ public machine tagged_sum_layout_validate(
         duplicate_tag_seen: bool
     ) -> u8
         requires tag_bytes >= 1u64, tag_bytes <= 8u64, case_index <= cases.length
-        terminates by cases.length - case_index
-    {
+        terminates by cases.length - case_index {
         transition case_index < cases.length {
             false -> finish_duplicate_check(cases, tag_scratch, check_linear, strictly_ascending, duplicate_tag_seen),
             true -> {
@@ -369,8 +362,7 @@ machine copy_one_case_payloads(
     current_min: u64
 ) -> CopyPayloadState
     requires payload_index <= case_slice.payload_len
-    terminates by case_slice.payload_len - payload_index
-{
+    terminates by case_slice.payload_len - payload_index {
     transition payload_index < case_slice.payload_len {
         false -> CopyPayloadState { cursor: cursor, has_min: has_min, current_min: current_min },
         true -> {
@@ -401,8 +393,7 @@ public machine tagged_sum_geometry(
     out_case_offsets: @mutable [u64],
     out_case_tags: @mutable [u64]
 ) -> |geom|::ConventionalSumHeader
-    requires common.length <= out_common_offsets.length, cases.length <= out_case_offset_ranges.length, cases.length <= out_case_tags.length
-{
+    requires common.length <= out_common_offsets.length, cases.length <= out_case_offset_ranges.length, cases.length <= out_case_tags.length {
     copy_common(common, out_common_offsets, 0u64);
     let min_payload: u64 = copy_cases(cases, all_payloads, out_case_offset_ranges, out_case_offsets, out_case_tags, 0u64, 0u64, false, 0u64);
     |geom|::ConventionalSumHeader {
@@ -422,8 +413,7 @@ public machine tagged_sum_geometry(
         common_index: u64
     )
         requires common.length <= out_common_offsets.length, common_index <= common.length
-        terminates by common.length - common_index
-    {
+        terminates by common.length - common_index {
         transition common_index < common.length {
             true -> {
                 out_common_offsets[common_index] = common[common_index].offset;
@@ -445,8 +435,7 @@ public machine tagged_sum_geometry(
         current_min: u64
     ) -> u64
         requires cases.length <= out_case_offset_ranges.length, cases.length <= out_case_tags.length, case_index <= cases.length
-        terminates by cases.length - case_index
-    {
+        terminates by cases.length - case_index {
         transition case_index < cases.length {
             false -> current_min,
             true -> {

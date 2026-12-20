@@ -94,8 +94,7 @@ machine path_kinds_valid(
     idx: u64
 ) -> bool
     requires idx <= path.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     match idx >= path.length {
         true -> true,
         _ ->
@@ -111,8 +110,7 @@ machine births_valid(
     idx: u64
 ) -> bool
     requires idx <= births.length
-    terminates by births.length - idx
-{
+    terminates by births.length - idx {
     match idx >= births.length {
         true -> true,
         _ -> {
@@ -131,8 +129,7 @@ machine surviving_valid(
     idx: u64
 ) -> bool
     requires idx <= surviving.length
-    terminates by surviving.length - idx
-{
+    terminates by surviving.length - idx {
     match idx >= surviving.length {
         true -> true,
         _ ->
@@ -404,8 +401,7 @@ machine materialize_passes(
         && birth_emitted_out.length >= births.length
         && parent_handles.length >= births.length
         && loan_count <= loans_out.length
-    terminates by rem_passes
-{
+    terminates by rem_passes {
     match rem_passes == 0u64 {
         true -> PassOutcome { loan_count: loan_count, failed: false },
         _ -> {
@@ -489,8 +485,7 @@ machine materialize_one_pass(
         && birth_emitted_out.length >= births.length
         && parent_handles.length >= births.length
         && loan_count <= loans_out.length
-    terminates by births.length - idx
-{
+    terminates by births.length - idx {
     match idx >= births.length {
         true -> PassOutcome { loan_count: loan_count, failed: false },
         _ ->
@@ -672,8 +667,7 @@ machine collect_parent_status(
     unemitted: u64
 ) -> ParentScan
     requires s_idx <= surviving.length && count <= out.length && unemitted <= s_idx
-    terminates by surviving.length - s_idx
-{
+    terminates by surviving.length - s_idx {
     match s_idx >= surviving.length {
         true -> ParentScan {
                 emitted_count: count,
@@ -756,8 +750,7 @@ machine all_same_backing(
     idx: u64
 ) -> bool
     requires idx <= handles.length
-    terminates by handles.length - idx
-{
+    terminates by handles.length - idx {
     match idx >= handles.length {
         true -> true,
         _ -> {
@@ -793,8 +786,7 @@ machine backing_dfs(
     rcount: u64
 ) -> u64
     requires births.length <= visited.length && births.length <= stack.length && sp <= stack.length && rcount <= out_roots.length
-    terminates by rem_pops
-{
+    terminates by rem_pops {
     match sp == 0u64 {
         true -> rcount,
         _ ->
@@ -862,8 +854,7 @@ machine push_surviving(
 ) -> PushSurvivingOutcome
     requires num_births <= visited.length && num_births <= stack.length && idx <= surviving.length && sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by surviving.length - idx
-{
+    terminates by surviving.length - idx {
     match idx >= surviving.length {
         true -> PushSurvivingOutcome { sp: sp, rem_unvisited: rem_unvisited, overflow: false },
         _ -> {
@@ -913,8 +904,7 @@ machine find_last_referent(
     cur: u64
 ) -> u64
     requires cur <= path.length
-    terminates by cur
-{
+    terminates by cur {
     match cur == 0u64 {
         true -> path.length,
         _ ->
@@ -930,8 +920,7 @@ machine find_first_view_index(
     idx: u64
 ) -> u64
     requires idx <= path.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     match idx >= path.length {
         true -> path.length,
         _ -> {
@@ -951,8 +940,7 @@ machine contains_u64(
     idx: u64
 ) -> bool
     requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         _ ->
@@ -969,8 +957,7 @@ machine init_bools(
     idx: u64
 ) -> u64
     requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> 0u64,
         _ -> {

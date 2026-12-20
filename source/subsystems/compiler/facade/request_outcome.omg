@@ -47,8 +47,7 @@ public data CompilerRequestOutcome [copy] {
 
 public machine exceeded_provision_none(
 ) -> ExceededProvision
-    reaches none
-{
+    reaches none {
     ExceededProvision { coverage_form: 0u32, provision_limit: 0u64 }
 }
 
@@ -56,8 +55,7 @@ public machine make_exceeded_provision(
     coverage_form: u32,
     provision_limit: u64
 ) -> ExceededProvision
-    reaches none
-{
+    reaches none {
     ExceededProvision {
         coverage_form: coverage_form,
         provision_limit: provision_limit
@@ -68,16 +66,14 @@ public machine exceeded_provision_equals(
     left: ExceededProvision,
     right: ExceededProvision
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.coverage_form == right.coverage_form && left.provision_limit == right.provision_limit
 }
 
 public machine diagnostic_error(
     message_code: u32
 ) -> DiagnosticRecord
-    reaches none
-{
+    reaches none {
     DiagnosticRecord {
         severity: DIAGNOSTIC_SEVERITY_ERROR,
         refusal_kind: REFUSAL_KIND_NONE,
@@ -90,8 +86,7 @@ public machine diagnostic_error(
 public machine diagnostic_warning(
     message_code: u32
 ) -> DiagnosticRecord
-    reaches none
-{
+    reaches none {
     DiagnosticRecord {
         severity: DIAGNOSTIC_SEVERITY_WARNING,
         refusal_kind: REFUSAL_KIND_NONE,
@@ -104,8 +99,7 @@ public machine diagnostic_warning(
 public machine diagnostic_note(
     message_code: u32
 ) -> DiagnosticRecord
-    reaches none
-{
+    reaches none {
     DiagnosticRecord {
         severity: DIAGNOSTIC_SEVERITY_NOTE,
         refusal_kind: REFUSAL_KIND_NONE,
@@ -119,8 +113,7 @@ public machine diagnostic_incomplete(
     message_code: u32,
     provision: ExceededProvision
 ) -> DiagnosticRecord
-    reaches none
-{
+    reaches none {
     DiagnosticRecord {
         severity: DIAGNOSTIC_SEVERITY_ERROR,
         refusal_kind: REFUSAL_KIND_NONE,
@@ -134,8 +127,7 @@ public machine diagnostic_with_refusal_kind(
     diagnostic: DiagnosticRecord,
     refusal_kind: u8
 ) -> DiagnosticRecord
-    reaches none
-{
+    reaches none {
     DiagnosticRecord {
         severity: diagnostic.severity,
         refusal_kind: refusal_kind,
@@ -148,23 +140,20 @@ public machine diagnostic_with_refusal_kind(
 public machine diagnostic_is_error(
     diagnostic: DiagnosticRecord
 ) -> bool
-    reaches none
-{
+    reaches none {
     diagnostic.severity == DIAGNOSTIC_SEVERITY_ERROR
 }
 
 public machine diagnostic_is_internal_defect(
     diagnostic: DiagnosticRecord
 ) -> bool
-    reaches none
-{
+    reaches none {
     diagnostic_is_error(diagnostic) && (diagnostic.refusal_kind == REFUSAL_KIND_CHECKING_CHECKER_DEFECT || diagnostic.refusal_kind == REFUSAL_KIND_CHECKING_OPTIMIZATION_PUBLICATION_FAILED)
 }
 
 public machine outcome_complete(
 ) -> CompilerRequestOutcome
-    reaches none
-{
+    reaches none {
     CompilerRequestOutcome {
         kind: OUTCOME_COMPLETE,
         exceeded_provision: exceeded_provision_none()
@@ -173,8 +162,7 @@ public machine outcome_complete(
 
 public machine outcome_reject(
 ) -> CompilerRequestOutcome
-    reaches none
-{
+    reaches none {
     CompilerRequestOutcome {
         kind: OUTCOME_REJECT,
         exceeded_provision: exceeded_provision_none()
@@ -184,15 +172,13 @@ public machine outcome_reject(
 public machine outcome_incomplete(
     provision: ExceededProvision
 ) -> CompilerRequestOutcome
-    reaches none
-{
+    reaches none {
     CompilerRequestOutcome { kind: OUTCOME_INCOMPLETE, exceeded_provision: provision }
 }
 
 public machine outcome_internal_failure(
 ) -> CompilerRequestOutcome
-    reaches none
-{
+    reaches none {
     CompilerRequestOutcome {
         kind: OUTCOME_INTERNAL_FAILURE,
         exceeded_provision: exceeded_provision_none()
@@ -203,8 +189,7 @@ public machine outcome_equals(
     left: CompilerRequestOutcome,
     right: CompilerRequestOutcome
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.kind == right.kind {
         false -> false,
         true ->
@@ -218,8 +203,7 @@ public machine outcome_equals(
 public machine outcome_of_refusal(
     diagnostics: @[DiagnosticRecord]
 ) -> CompilerRequestOutcome
-    reaches none
-{
+    reaches none {
     match has_internal_defect(diagnostics, 0u64) {
         true -> outcome_internal_failure(),
         false -> classify_bounded_errors(diagnostics, 0u64, false, exceeded_provision_none())
@@ -231,8 +215,7 @@ public machine outcome_of_refusal(
     ) -> bool
         reaches none
         requires diagnostic_index <= entries.length
-        terminates by entries.length - diagnostic_index
-    {
+        terminates by entries.length - diagnostic_index {
         match diagnostic_index < entries.length {
             false -> false,
             true -> {
@@ -253,8 +236,7 @@ public machine outcome_of_refusal(
     ) -> CompilerRequestOutcome
         reaches none
         requires diagnostic_index <= entries.length
-        terminates by entries.length - diagnostic_index
-    {
+        terminates by entries.length - diagnostic_index {
         match diagnostic_index < entries.length {
             false ->
                 match found_first_error {
@@ -286,8 +268,7 @@ public machine outcome_of_stage_validation(
     error_kind: u8,
     diagnostics: @[DiagnosticRecord]
 ) -> CompilerRequestOutcome
-    reaches none
-{
+    reaches none {
     match error_kind == NATIVE_VALIDATION_ERROR_COMPILATION {
         true -> outcome_of_refusal(diagnostics),
         false ->
@@ -301,8 +282,7 @@ public machine outcome_of_stage_validation(
 public machine outcome_halt_value(
     outcome: CompilerRequestOutcome
 ) -> u8
-    reaches none
-{
+    reaches none {
     match outcome.kind == OUTCOME_COMPLETE {
         true -> 0u8,
         false ->

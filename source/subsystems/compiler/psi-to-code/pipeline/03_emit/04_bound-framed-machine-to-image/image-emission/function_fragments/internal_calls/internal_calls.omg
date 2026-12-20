@@ -78,8 +78,7 @@ machine partition_point_loop(
     requires lo <= hi
     requires hi <= entries.length
     ensures result <= entries.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> lo,
         false -> {
@@ -106,8 +105,7 @@ machine entries_sorted_by_instruction_id_loop(
     index: u64
 ) -> bool
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     match index >= entries.length {
         true -> true,
         false ->
@@ -193,8 +191,7 @@ machine gather_extents_loop(
 ) -> GatherStatus
     requires index <= extent_ids.length
     requires extent_ids.length <= out_spans.length
-    terminates by extent_ids.length - index
-{
+    terminates by extent_ids.length - index {
     match index >= extent_ids.length {
         true -> GatherStatus { status: STATUS_OK, sorted: sorted },
         false -> {
@@ -235,8 +232,7 @@ machine sift_down_spans(
     heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -272,8 +268,7 @@ machine build_spans_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -289,8 +284,7 @@ machine drain_spans_heap(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -308,8 +302,7 @@ machine sort_spans_heapsort(
     rows: @mutable [ByteSpan],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -327,8 +320,7 @@ machine check_monotone_spans_loop(
 ) -> BoundCheck
     requires count <= rows.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index >= count {
         true -> BoundCheck { status: STATUS_OK, end_offset: cur_end },
         false -> {
@@ -355,8 +347,7 @@ machine gather_transfers_loop(
 ) -> GatherStatus
     requires index <= transfer_ids.length
     requires transfer_ids.length <= out_transfers.length
-    terminates by transfer_ids.length - index
-{
+    terminates by transfer_ids.length - index {
     match index >= transfer_ids.length {
         true -> GatherStatus { status: STATUS_OK, sorted: sorted },
         false -> {
@@ -383,8 +374,7 @@ machine sift_down_transfers(
     heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -420,8 +410,7 @@ machine build_transfers_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -437,8 +426,7 @@ machine drain_transfers_heap(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -456,8 +444,7 @@ machine sort_transfers_heapsort(
     rows: @mutable [TransferRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -478,8 +465,7 @@ machine check_transfers_loop(
 ) -> TransferCheck
     requires count <= rows.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index >= count {
         true -> TransferCheck {
                 status: STATUS_OK,
@@ -623,8 +609,7 @@ machine next_data_reloc_loop(
 ) -> u64
     requires index <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     match index >= rows.length {
         true -> rows.length,
         false ->
@@ -651,8 +636,7 @@ machine compare_data_relocs_loop(
 ) -> bool
     requires exp_idx <= expected.length
     requires act_idx <= actual.length
-    terminates by expected.length - exp_idx
-{
+    terminates by expected.length - exp_idx {
     let next_exp: u64 = next_data_reloc_loop(expected, exp_idx);
     let next_act: u64 = next_data_reloc_loop(actual, act_idx);
     match next_exp >= expected.length {
@@ -704,8 +688,7 @@ machine site_lower_bound(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -742,8 +725,7 @@ machine site_upper_bound(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -780,8 +762,7 @@ machine row_index_lower_bound(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -819,8 +800,7 @@ machine site_entries_sorted_loop(
     index: u64
 ) -> bool
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     match index >= entries.length {
         true -> true,
         false ->

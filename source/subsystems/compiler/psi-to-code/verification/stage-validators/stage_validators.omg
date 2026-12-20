@@ -151,8 +151,7 @@ machine span_equals_literal_step(
     requires offset <= pool.length
     requires lit.length <= pool.length - offset
     requires idx <= lit.length
-    terminates by lit.length - idx
-{
+    terminates by lit.length - idx {
     transition idx == lit.length {
         true -> true,
         false -> {
@@ -268,8 +267,7 @@ machine parse_names_step(
 ) -> RequestParseOutcome
     requires name_count <= names.length
     requires idx <= name_count
-    terminates by name_count - idx
-{
+    terminates by name_count - idx {
     transition idx == name_count {
         true -> RequestParseOutcome {
                 status: ERR_NONE,
@@ -297,8 +295,7 @@ public machine request_from_exact_names(
     name_count: u64,
     every: bool
 ) -> RequestParseOutcome
-    requires name_count <= names.length
-{
+    requires name_count <= names.length {
     parse_names_step(pool, names, 0u64, name_count, 0u8, every)
 }
 
@@ -311,8 +308,7 @@ machine emit_inapplicable_roster(
 ) -> StagesNotProducedOutcome
     requires written <= out_rows.length
     requires roster_idx <= VALIDATOR_ROSTER_COUNT
-    terminates by VALIDATOR_ROSTER_COUNT - roster_idx
-{
+    terminates by VALIDATOR_ROSTER_COUNT - roster_idx {
     transition roster_idx == VALIDATOR_ROSTER_COUNT {
         true -> StagesNotProducedOutcome {
                 status: ERR_NONE,
@@ -355,8 +351,7 @@ machine emit_inapplicable_targets(
     requires target_count <= target_ids.length
     requires idx <= target_count
     requires written <= out_rows.length
-    terminates by target_count - idx
-{
+    terminates by target_count - idx {
     transition idx == target_count {
         true -> StagesNotProducedOutcome {
                 status: ERR_NONE,
@@ -388,8 +383,7 @@ public machine stages_not_produced(
     target_count: u64,
     out_rows: @mutable [StageValidationRow]
 ) -> StagesNotProducedOutcome
-    requires target_count <= target_ids.length
-{
+    requires target_count <= target_ids.length {
     transition (req.named_mask & 248u8) != 0u8 {
         true -> StagesNotProducedOutcome {
                 status: ERR_UNKNOWN_VALIDATOR,
@@ -432,8 +426,7 @@ machine check_components_step(
 ) -> SingleCheckOutcome
     requires component_count <= components.length
     requires idx <= component_count
-    terminates by component_count - idx
-{
+    terminates by component_count - idx {
     transition idx == component_count {
         true -> SingleCheckOutcome {
                 result: RESULT_PASSED,
@@ -520,8 +513,7 @@ public machine check_single_validator(
     components: @[ComponentProductCheck],
     component_count: u64
 ) -> SingleCheckOutcome
-    requires component_count <= components.length
-{
+    requires component_count <= components.length {
     transition validator > VALIDATOR_FACT_TRANSPORT_ACCOUNTING || artifact_kind > ARTIFACT_ALPHA {
         true ->
             SingleCheckOutcome {
@@ -594,8 +586,7 @@ machine run_roster_step(
     requires roster_idx <= VALIDATOR_ROSTER_COUNT
     requires written <= out_rows.length
     requires failed_count <= written
-    terminates by VALIDATOR_ROSTER_COUNT - roster_idx
-{
+    terminates by VALIDATOR_ROSTER_COUNT - roster_idx {
     transition roster_idx == VALIDATOR_ROSTER_COUNT {
         true -> {
             transition failed_count > 0u64 {
@@ -718,8 +709,7 @@ public machine check_request(
     component_count: u64,
     out_rows: @mutable [StageValidationRow]
 ) -> CheckRequestOutcome
-    requires component_count <= components.length
-{
+    requires component_count <= components.length {
     transition (req.named_mask & 248u8) != 0u8 {
         true -> CheckRequestOutcome {
                 status: ERR_UNKNOWN_VALIDATOR,

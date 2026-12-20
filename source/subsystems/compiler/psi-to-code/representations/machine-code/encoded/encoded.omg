@@ -79,8 +79,7 @@ public machine encoded_function_body_is_valid(
         i: u64
     ) -> bool
         requires i <= items.length
-        terminates by items.length - i
-    {
+        terminates by items.length - i {
         transition i < items.length {
             true -> {
                 transition !|iss|::origin_is_valid(items[i].origin) || items[i].body_fixup_offset > items[i].code_len {

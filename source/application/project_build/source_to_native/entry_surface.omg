@@ -59,8 +59,7 @@ machine collect_parameters(
     index: u64
 ) -> bool
     requires index <= |methods|::MAX_ENTRY_PARAMETERS
-    terminates by |methods|::MAX_ENTRY_PARAMETERS - index
-{
+    terminates by |methods|::MAX_ENTRY_PARAMETERS - index {
     transition {
         index == row.parameter_count -> true,
         index >= |methods|::MAX_ENTRY_PARAMETERS -> false,
@@ -181,8 +180,7 @@ machine write_header(
         index: u64
     ) -> bool
         requires index <= spans.length
-        terminates by spans.length - index
-    {
+        terminates by spans.length - index {
         transition {
             index == spans.length -> true,
             index >= table.starts.length || index >= table.lens.length -> false,

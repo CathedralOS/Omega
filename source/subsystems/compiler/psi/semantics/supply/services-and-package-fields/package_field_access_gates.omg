@@ -165,8 +165,7 @@ machine aggregate_children(
     children: u64
 ) -> u64
     requires index <= fields.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     transition {
         index >= fields.length || index == length || start > fields.length -> children,
         index >= fields.length - start -> children,
@@ -200,8 +199,7 @@ public machine uses_any_witness(
         seen: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             pending == 0u64 || remaining == 0u64 -> false,
             (pending & TYPE_MASK & witnesses) != 0u64 -> true,
@@ -359,8 +357,7 @@ machine find_field_by_identity(
     index: u64
 ) -> u64
     requires index <= fields.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     transition {
         index >= fields.length || index >= length || start > fields.length -> NO_ID,
         index >= fields.length - start -> NO_ID,
@@ -379,8 +376,7 @@ machine find_field_by_id(
     step: u64
 ) -> u64
     requires step <= fields.length
-    terminates by fields.length - step
-{
+    terminates by fields.length - step {
     transition (step < len && start <= fields.length && step < fields.length) {
         false -> {
             NO_ID
@@ -435,8 +431,7 @@ machine unique_field(
     index: u64
 ) -> bool
     requires selected < fields.length && index <= fields.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     transition {
         index == fields.length -> true,
         index != selected && fields[index].identity == fields[selected].identity -> false,
@@ -474,8 +469,7 @@ public machine hidden_reference_field(
         owner: LoanOwner
     ) -> HiddenRefMatch
         requires index <= end && end <= path.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition {
             current >= types.length || !types[current].present -> no_hidden_ref(),
             index == end -> finish(types, types[current], owner),
@@ -569,8 +563,7 @@ machine check_owner(
     index: u64
 ) -> bool
     requires index <= path.length
-    terminates by path.length - index
-{
+    terminates by path.length - index {
     transition {
         start > path.length || length > path.length - start -> true,
         owner >= types.length || !types[owner].present -> false,
@@ -645,8 +638,7 @@ machine check_uses_loop(
     index: u64
 ) -> u64
     requires use_len <= uses.length && index <= uses.length
-    terminates by uses.length - index
-{
+    terminates by uses.length - index {
     transition {
         index >= use_len || index >= uses.length -> CHECK_OK,
         _ -> {

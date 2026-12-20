@@ -64,8 +64,7 @@ machine order_contains_loop(
     needle: u64
 ) -> bool
     requires idx <= order.length
-    terminates by order.length - idx
-{
+    terminates by order.length - idx {
     match idx >= order.length {
         true -> false,
         false ->
@@ -82,8 +81,7 @@ machine all_operands_in_order_loop(
     order: @[u64]
 ) -> bool
     requires idx <= operands.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx >= operands.length {
         true -> true,
         false ->
@@ -102,8 +100,7 @@ machine emit_matching_arg_regs_loop(
     out_len: u64
 ) -> u64
     requires idx <= operands.length && out_len <= out_regs.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx >= operands.length {
         true -> out_len,
         false -> {
@@ -128,8 +125,7 @@ machine emit_order_loop(
     out_len: u64
 ) -> u64
     requires ord_idx <= order.length && out_len <= out_regs.length
-    terminates by order.length - ord_idx
-{
+    terminates by order.length - ord_idx {
     match ord_idx >= order.length {
         true -> out_len,
         false -> {
@@ -298,8 +294,7 @@ machine shift_right_loop(
     cur: u64
 )
     requires insert_pos <= cur && cur < operands.length
-    terminates by cur - insert_pos
-{
+    terminates by cur - insert_pos {
     match cur <= insert_pos {
         true -> {},
         false -> {

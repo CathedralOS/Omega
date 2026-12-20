@@ -218,8 +218,7 @@ machine match_incoming_slot_loop(
     requires slot_index <= slot_count && slot_count <= outgoing_slots.length
     requires match_count <= slot_index
     requires matched_slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index < slot_count {
         true -> {
             let slot: OutgoingArgumentSlotRow = outgoing_slots[slot_index];
@@ -285,8 +284,7 @@ public machine match_incoming_slot(
     abi_stack_byte_offset: u64,
     byte_offset: u64
 ) -> IncomingSlotMatchResult
-    requires slot_count <= outgoing_slots.length
-{
+    requires slot_count <= outgoing_slots.length {
     match_incoming_slot_loop(outgoing_slots, slot_count, abi_stack_byte_offset, byte_offset, 0, 0, slot_count, 0)
 }
 
@@ -384,8 +382,7 @@ machine duplicate_callee_outgoing_key_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= slot_count && slot_count <= slots.length
-    terminates by slot_count - scan_index
-{
+    terminates by slot_count - scan_index {
     transition scan_index < slot_count {
         true ->
             match slots[scan_index].argument_index == target_arg_index && slots[scan_index].role == target_role {
@@ -403,8 +400,7 @@ machine check_callee_outgoing_single_site_loop(
     slot_index: u64
 ) -> bool
     requires slot_index <= slot_count && slot_count <= slots.length
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index < slot_count {
         true -> {
             let slot: OutgoingArgumentSlotRow = slots[slot_index];
@@ -444,8 +440,7 @@ public machine check_caller_site_and_outgoing_aliasing_slices(
 public machine check_caller_site_and_outgoing_aliasing(
     input: @CallerSiteEligibilityInput
 ) -> bool
-    requires input.callee_outgoing_count <= MAX_OUTGOING_SLOTS
-{
+    requires input.callee_outgoing_count <= MAX_OUTGOING_SLOTS {
     let header: CallerSiteEligibilityHeader = CallerSiteEligibilityHeader {
         caller_block_is_edge_or_case: input.caller_block_is_edge_or_case,
         is_body_call: input.is_body_call,
@@ -471,8 +466,7 @@ machine all_params_copyable_loop(
     param_index: u64
 ) -> bool
     requires param_index <= param_count && param_count <= param_can_copy.length
-    terminates by param_count - param_index
-{
+    terminates by param_count - param_index {
     transition param_index < param_count {
         true ->
             match param_can_copy[param_index] {
@@ -490,8 +484,7 @@ machine all_params_in_class_loop(
     param_index: u64
 ) -> bool
     requires param_index <= param_count && param_count <= param_classes.length
-    terminates by param_count - param_index
-{
+    terminates by param_count - param_index {
     transition param_index < param_count {
         true ->
             match param_classes[param_index] == expected_class {
@@ -507,8 +500,7 @@ public machine check_multi_pred_join_strategy_slices(
     param_classes: @[u64],
     param_can_copy: @[bool]
 ) -> MultiPredJoinDecision
-    requires param_classes.length == param_can_copy.length
-{
+    requires param_classes.length == param_can_copy.length {
     let param_count: u64 = param_classes.length;
     let refused: MultiPredJoinDecision = MultiPredJoinDecision {
         strategy: JOIN_STRATEGY_REFUSED,
@@ -564,8 +556,7 @@ public machine check_multi_pred_join_strategy_slices(
 public machine check_multi_pred_join_strategy(
     input: @MultiPredJoinInput
 ) -> MultiPredJoinDecision
-    requires input.param_count <= MAX_JOIN_PARAMS
-{
+    requires input.param_count <= MAX_JOIN_PARAMS {
     let header: MultiPredJoinHeader = MultiPredJoinHeader {
         pred_count: input.pred_count,
         callee_inst_count: input.callee_inst_count,
@@ -594,8 +585,7 @@ machine find_unique_constraint_match_loop(
 ) -> DemotedTailCallResult
     requires scan_index <= candidate_count && candidate_count <= matches.length && candidate_count <= keys.length
     requires match_count <= scan_index
-    terminates by candidate_count - scan_index
-{
+    terminates by candidate_count - scan_index {
     transition scan_index < candidate_count {
         true ->
             match matches[scan_index] {
@@ -618,8 +608,7 @@ public machine check_demoted_tail_call_match_slices(
     candidate_constraint_matches: @[bool],
     candidate_constraint_keys: @[u64]
 ) -> DemotedTailCallResult
-    requires candidate_constraint_matches.length == candidate_constraint_keys.length
-{
+    requires candidate_constraint_matches.length == candidate_constraint_keys.length {
     let rejected: DemotedTailCallResult = DemotedTailCallResult { admitted: false, matched_constraint_key: 0u64 };
     let caller_arity_ok: bool = (header.caller_call_kind == CALL_KIND_UNIT && header.call_def_count == 0u64) || (header.caller_call_kind == CALL_KIND_SCALAR
         && header.call_def_count == 1u64 && header.call_def_is_fixed_def);
@@ -633,8 +622,7 @@ public machine check_demoted_tail_call_match_slices(
 public machine check_demoted_tail_call_match(
     input: @DemotedTailCallInput
 ) -> DemotedTailCallResult
-    requires input.candidate_constraint_count <= MAX_CONSTRAINT_ROWS
-{
+    requires input.candidate_constraint_count <= MAX_CONSTRAINT_ROWS {
     let header: DemotedTailCallHeader = DemotedTailCallHeader {
         tail_target_machine_id: input.tail_target_machine_id,
         callee_machine_id: input.callee_machine_id,
@@ -656,8 +644,7 @@ public machine check_instruction_inline_safety(
     outgoing_slots: @[OutgoingArgumentSlotRow],
     outgoing_slot_count: u64
 ) -> bool
-    requires outgoing_slot_count <= outgoing_slots.length
-{
+    requires outgoing_slot_count <= outgoing_slots.length {
     let image_ok: bool = inst.image_ref_kind == IMAGE_REF_NONE || inst.image_ref_kind == IMAGE_REF_BYTE_LITERAL || inst.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL;
     transition inst.is_dedicated_local || inst.is_normalized_foreign_call || !image_ok {
         true -> false,
@@ -720,8 +707,7 @@ public machine compute_callee_cycles_csr_into(
         && block_count <= pred_counts_out.length
         && block_count <= in_cycle_out.length
         && block_count <= visited_scratch.length
-        && block_count <= queue_scratch.length
-{
+        && block_count <= queue_scratch.length {
     match !csr_is_valid(block_count, succ_offsets, succ_targets, 0u64) {
         true -> {
             fill_bools(block_count, in_cycle_out, true, 0u64);
@@ -748,8 +734,7 @@ public machine compute_callee_cycles_csr_into(
         block_index: u64
     )
         requires block_count <= flags.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -766,8 +751,7 @@ public machine compute_callee_cycles_csr_into(
         edge_end: u64
     ) -> bool
         requires edge_index <= edge_end && edge_end <= succ_targets.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> true,
             true ->
@@ -785,8 +769,7 @@ public machine compute_callee_cycles_csr_into(
         src_block: u64
     ) -> bool
         requires block_count < succ_offsets.length && src_block <= block_count
-        terminates by block_count - src_block
-    {
+        terminates by block_count - src_block {
         transition src_block < block_count {
             false -> true,
             true -> {
@@ -810,8 +793,7 @@ public machine compute_callee_cycles_csr_into(
         block_index: u64
     )
         requires block_count <= counts.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -835,8 +817,7 @@ public machine compute_callee_cycles_csr_into(
             && block_count <= in_cycle_out.length
             && edge_index <= edge_end
             && edge_end <= succ_targets.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> {},
             true -> {
@@ -873,8 +854,7 @@ public machine compute_callee_cycles_csr_into(
         src_block: u64
     )
         requires block_count < succ_offsets.length && block_count <= pred_counts_out.length && block_count <= in_cycle_out.length && src_block <= block_count
-        terminates by block_count - src_block
-    {
+        terminates by block_count - src_block {
         transition src_block < block_count {
             false -> {},
             true -> {
@@ -895,8 +875,7 @@ public machine compute_callee_cycles_csr_into(
         pred_counts_out: @mutable [u64],
         in_cycle_out: @mutable [bool]
     )
-        requires src_block < block_count && block_count <= pred_counts_out.length && block_count <= in_cycle_out.length
-    {
+        requires src_block < block_count && block_count <= pred_counts_out.length && block_count <= in_cycle_out.length {
         transition start_offset <= end_offset && end_offset <= succ_targets.length {
             true -> scan_block_edges_preds(src_block, block_count, succ_targets, start_offset, end_offset, pred_counts_out, in_cycle_out),
             false -> {}
@@ -917,8 +896,7 @@ public machine compute_callee_cycles_csr_into(
             && block_count <= visited.length
             && block_count <= queue.length
             && q_len <= block_count
-        ensures result >= q_len && result <= block_count
-    {
+        ensures result >= q_len && result <= block_count {
         let start_offset: u64 = succ_offsets[src_block];
         let end_offset: u64 = succ_offsets[src_block + 1u64];
         transition start_offset <= end_offset && end_offset <= succ_targets.length {
@@ -942,8 +920,7 @@ public machine compute_callee_cycles_csr_into(
             && edge_end <= succ_targets.length
             && q_len <= block_count
         ensures result >= q_len && result <= block_count
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> q_len,
             true -> {
@@ -973,8 +950,7 @@ public machine compute_callee_cycles_csr_into(
         rem: u64
     ) -> bool
         requires block_count < succ_offsets.length && block_count <= visited.length && block_count <= queue.length && q_head <= q_len && q_len <= block_count
-        terminates by rem
-    {
+        terminates by rem {
         transition q_head < q_len && rem > 0u64 {
             false -> false,
             true -> {
@@ -1008,8 +984,7 @@ public machine compute_callee_cycles_csr_into(
             && block_count <= visited_scratch.length
             && block_count <= queue_scratch.length
             && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -1049,8 +1024,7 @@ public machine compute_callee_cycles_csr(
     succ_targets: @[u64],
     pred_counts_out: @mutable [u64]
 ) -> u64
-    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length
-{
+    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length {
     mutable in_cycle: [bool; 64];
     mutable visited: [bool; 64];
     mutable queue: [u64; 64];
@@ -1072,8 +1046,7 @@ public machine compute_callee_cycles_csr(
         acc: u64
     ) -> u64
         requires block_count <= 64u64 && block_count <= in_cycle.length && idx <= block_count
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         transition idx < block_count {
             false -> acc,
             true -> {
@@ -1119,8 +1092,7 @@ public machine count_sparse_block_params(
             idx: u64
         ) -> bool
             requires idx >= 1u64 && idx <= xs.length
-            terminates by xs.length - idx
-        {
+            terminates by xs.length - idx {
             transition idx < xs.length {
                 false -> true,
                 true ->
@@ -1140,8 +1112,7 @@ public machine count_sparse_block_params(
     ) -> u64
         requires lower <= entries.length && span <= entries.length - lower
         ensures result <= entries.length
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> lower,
             false -> {
@@ -1168,8 +1139,7 @@ public machine count_sparse_block_params(
         acc: u64
     ) -> u64
         requires cursor <= entries.length && acc <= cursor
-        terminates by entries.length - cursor
-    {
+        terminates by entries.length - cursor {
         transition cursor < entries.length {
             false -> acc,
             true ->
@@ -1226,8 +1196,7 @@ public machine init_return_copy_ranges(
         i: u64
     )
         requires count <= ranges.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 ranges[i] = ReturnCopyRange { start: RETURN_COPY_NONE_U32, end: RETURN_COPY_NONE_U32 };
@@ -1247,8 +1216,7 @@ public machine commit_return_copy_block(
     incoming_len: u64
 ) -> ReturnCopyCommitOutcome
     requires pair_len <= pair_pool.length && incoming_len <= incoming.length
-    ensures result.next_pair_len <= pair_pool.length
-{
+    ensures result.next_pair_len <= pair_pool.length {
     transition block_idx < ranges.length && incoming_len <= pair_pool.length - pair_len && pair_len + incoming_len < 4294967295u64 {
         false -> ReturnCopyCommitOutcome { ok: false, next_pair_len: pair_len },
         true -> {
@@ -1268,8 +1236,7 @@ public machine commit_return_copy_block(
     )
         requires base <= pool.length && count <= pool.length - base
         requires count <= src.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 pool[base + i] = src[i];

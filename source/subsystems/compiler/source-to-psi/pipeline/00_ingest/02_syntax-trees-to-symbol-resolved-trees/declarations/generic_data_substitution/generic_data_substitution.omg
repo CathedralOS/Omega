@@ -71,8 +71,7 @@ public machine gds_generic_env_insert_slices(
     key_id: u64,
     value: u64
 ) -> |gds|::GenericEnvSliceInsertResult
-    ensures result.state.len <= rows.length || !result.ok
-{
+    ensures result.state.len <= rows.length || !result.ok {
     |gds|::generic_env_insert_slices(rows, state, slots, key_id, value)
 }
 

@@ -66,8 +66,7 @@ public machine fits_byte_carrier_layout_at(
     layout_size: u64,
     byte_extent: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |carriers|::byte_carrier_fits_at(layout_size, byte_offset, byte_extent)
 }
 
@@ -75,8 +74,7 @@ public machine fits_byte_carrier_layout_at(
 public machine leaf_scalar_carrier_byte_size(
     field_spec: ByteCarrierFieldSpec
 ) -> u64
-    reaches none
-{
+    reaches none {
     match field_spec.is_erased || (field_spec.carrier_kind != FIELD_CARRIER_BOOLEAN && !field_spec.has_known_bit_width) {
         true -> 0u64,
         false -> |carriers|::leaf_scalar_byte_width(field_spec.carrier_kind, field_spec.bit_width)
@@ -92,8 +90,7 @@ machine validate_byte_carrier_fields_loop(
     requires field_count <= fields.length
     requires field_index <= field_count
     reaches none
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     match field_index == field_count {
         true -> true,
         false -> {
@@ -118,8 +115,7 @@ public machine validate_byte_carrier_fields(
     field_count: u64,
     layout_size: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match field_count > fields.length {
         true -> false,
         false -> validate_byte_carrier_fields_loop(fields, 0u64, field_count, layout_size)
@@ -136,8 +132,7 @@ machine binary_search_sorted_type(
     requires low_index <= rows.length
     requires remaining_span <= rows.length - low_index
     reaches none
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> TYPE_INDEX_ABSENT,
         false -> {
@@ -179,8 +174,7 @@ machine checked_mul_loop(
     accumulator: u64
 ) -> CheckedMulResult
     reaches none
-    terminates by right
-{
+    terminates by right {
     match right == 0u64 {
         true -> CheckedMulResult { overflowed: false, value: accumulator },
         false -> {
@@ -223,8 +217,7 @@ machine walk_array_dimensions_loop(
     requires row_count <= rows.length
     requires dimension_count <= dimensions_out.length
     reaches none
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> ArrayLeafPathResult {
                 is_valid: false,
@@ -315,8 +308,7 @@ machine decompose_ordinal_reverse_loop(
     requires remaining_count <= dimensions.length
     requires remaining_count <= coordinates_out.length
     reaches none
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     match remaining_count == 0u64 {
         true -> true,
         false -> {
@@ -343,8 +335,7 @@ public machine resolve_scalar_array_leaf_coordinates(
     dimensions_scratch: @mutable [u64],
     coordinates_out: @mutable [u64]
 ) -> ArrayLeafPathResult
-    reaches none
-{
+    reaches none {
     match row_count > sorted_rows.length {
         true -> ArrayLeafPathResult {
                 is_valid: false,
@@ -391,8 +382,7 @@ machine find_source_domain_index(
     requires domain_count <= domains.length
     requires domain_index <= domain_count
     reaches none
-    terminates by domain_count - domain_index
-{
+    terminates by domain_count - domain_index {
     match domain_index == domain_count {
         true -> TYPE_INDEX_ABSENT,
         false ->
@@ -416,8 +406,7 @@ machine find_unique_destination_domain(
     requires domain_count <= domains.length
     requires domain_index <= domain_count
     reaches none
-    terminates by domain_count - domain_index
-{
+    terminates by domain_count - domain_index {
     match domain_index == domain_count {
         true ->
             match matched_count == 1u64 {
@@ -473,8 +462,7 @@ public machine present_structural_domain_membership(
     destination_carrier_id: u64,
     presentation_unchanged: bool
 ) -> MembershipPresentationResult
-    reaches none
-{
+    reaches none {
     match domain_count > domains.length {
         true -> MembershipPresentationResult { status: PRESENT_MISSING_SOURCE, destination_domain_id: 0u64 },
         false -> {

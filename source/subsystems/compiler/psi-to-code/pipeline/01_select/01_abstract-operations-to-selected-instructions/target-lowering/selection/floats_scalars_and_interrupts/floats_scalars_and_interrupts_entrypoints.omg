@@ -15,8 +15,7 @@ public machine floats_scalars_can_widen_int(
 
 public machine floats_scalars_home_counts_empty(
 ) -> |fsi|::ScalarHomeCounts
-    ensures result.int_count == 0u64 && result.home_count == 0u64
-{
+    ensures result.int_count == 0u64 && result.home_count == 0u64 {
     |fsi|::scalar_home_counts_empty()
 }
 
@@ -29,8 +28,7 @@ public machine floats_scalars_insert_scalar_home_into(
     requires counts.int_count <= integers.length
     requires counts.home_count <= scalar_homes.length
     ensures counts.int_count <= integers.length
-    ensures counts.home_count <= scalar_homes.length
-{
+    ensures counts.home_count <= scalar_homes.length {
     |fsi|::insert_scalar_home_into(integers, scalar_homes, counts, entry)
 }
 
@@ -54,8 +52,7 @@ public machine floats_scalars_resolved_scalar_source_from(
     requires bool_count <= booleans.length
     requires float_count <= floats.length
     requires block_param_count <= block_params.length
-    requires fn_param_count <= fn_params.length
-{
+    requires fn_param_count <= fn_params.length {
     |fsi|::resolved_scalar_source_from(
         integers,
         int_count,
@@ -93,8 +90,7 @@ public machine floats_scalars_validate_runtime_indices_from(
     requires bool_count <= booleans.length
     requires float_count <= floats.length
     requires block_param_count <= block_params.length
-    requires fn_param_count <= fn_params.length
-{
+    requires fn_param_count <= fn_params.length {
     |fsi|::validate_runtime_indices_from(
         integers,
         int_count,
@@ -136,8 +132,7 @@ public machine floats_scalars_validate_ieee_float_call_into(
     requires block_param_count <= block_params.length
     requires fn_param_count <= fn_params.length
     ensures counts.int_count <= integers.length
-    ensures counts.home_count <= scalar_homes.length
-{
+    ensures counts.home_count <= scalar_homes.length {
     |fsi|::validate_ieee_float_call_into(
         spec,
         args,
@@ -172,8 +167,7 @@ public machine floats_scalars_lower_integer_widen_into(
     requires counts.int_count <= integers.length
     requires counts.home_count <= scalar_homes.length
     ensures counts.int_count <= integers.length
-    ensures counts.home_count <= scalar_homes.length
-{
+    ensures counts.home_count <= scalar_homes.length {
     |fsi|::lower_integer_widen_into(
         integers,
         scalar_homes,
@@ -203,8 +197,7 @@ public machine floats_scalars_lower_integer_constant_u64_into(
     requires counts.int_count <= integers.length
     requires counts.home_count <= scalar_homes.length
     ensures counts.int_count <= integers.length
-    ensures counts.home_count <= scalar_homes.length
-{
+    ensures counts.home_count <= scalar_homes.length {
     |fsi|::lower_integer_constant_u64_into(
         integers,
         scalar_homes,

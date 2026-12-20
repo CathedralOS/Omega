@@ -325,8 +325,7 @@ public machine slot_state_eq(
     b: @SlotState,
     reg_count: u64
 ) -> bool
-    requires reg_count <= MAX_REGS
-{
+    requires reg_count <= MAX_REGS {
     transition a.occupied != b.occupied {
         true -> false,
         _ -> check(a, b, reg_count, 0u64)
@@ -339,8 +338,7 @@ public machine slot_state_eq(
         idx: u64
     ) -> bool
         requires n <= MAX_REGS && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true -> {
                 let bit: u32 = REG_BITS[idx];
@@ -364,8 +362,7 @@ public machine slot_state_find_reg_holding(
     key: SlotKey,
     reg_count: u64
 ) -> u8
-    requires reg_count <= MAX_REGS
-{
+    requires reg_count <= MAX_REGS {
     transition st.occupied == 0u32 {
         true -> 255u8,
         _ -> scan(st, key, reg_count, 0u64)
@@ -378,8 +375,7 @@ public machine slot_state_find_reg_holding(
         idx: u64
     ) -> u8
         requires n <= MAX_REGS && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true -> {
                 let bit: u32 = REG_BITS[idx];
@@ -410,8 +406,7 @@ public machine slot_state_invalidate_overlapping(
         idx: u64
     )
         requires idx <= MAX_REGS
-        terminates by MAX_REGS - idx
-    {
+        terminates by MAX_REGS - idx {
         transition idx < MAX_REGS {
             true -> {
                 let bit: u32 = REG_BITS[idx];
@@ -456,8 +451,7 @@ public machine is_slot_non_escaping(
         idx: u64
     ) -> bool
         requires idx <= rs.length
-        terminates by rs.length - idx
-    {
+        terminates by rs.length - idx {
         transition idx < rs.length {
             true -> {
                 let r: EscapeRange = rs[idx];
@@ -484,8 +478,7 @@ machine sift_down_escape_ranges(
     heap_count: u64
 )
     requires heap_count <= ranges.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -521,8 +514,7 @@ machine build_escape_ranges_heap(
     range_count: u64
 )
     requires range_count <= ranges.length && remaining_roots <= range_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -538,8 +530,7 @@ machine drain_escape_ranges_heap(
     heap_count: u64
 )
     requires heap_count <= ranges.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -557,8 +548,7 @@ machine sort_escape_ranges_heapsort(
     ranges: @mutable [EscapeRange],
     range_count: u64
 )
-    requires range_count <= ranges.length
-{
+    requires range_count <= ranges.length {
     match range_count <= 1u64 {
         true -> {},
         false -> {
@@ -577,8 +567,7 @@ machine compact_dominated_escape_ranges_loop(
 ) -> u64
     requires range_count <= ranges.length && read_index <= range_count && write_index <= read_index
     ensures result <= range_count
-    terminates by range_count - read_index
-{
+    terminates by range_count - read_index {
     transition (read_index >= range_count) {
         true -> write_index,
         false -> {
@@ -626,8 +615,7 @@ machine escape_range_overlaps_any_loan(
     loan_index: u64
 ) -> bool
     requires loan_count <= escaping_loans.length && loan_index <= loan_count
-    terminates by loan_count - loan_index
-{
+    terminates by loan_count - loan_index {
     match loan_index >= loan_count {
         true -> false,
         false -> {
@@ -651,8 +639,7 @@ machine filter_non_escaping_against_loans_loop(
     requires range_count <= ranges.length && loan_count <= escaping_loans.length
     requires read_index <= range_count && write_index <= read_index
     ensures result <= range_count
-    terminates by range_count - read_index
-{
+    terminates by range_count - read_index {
     match read_index >= range_count {
         true -> write_index,
         false -> {
@@ -676,8 +663,7 @@ public machine filter_non_escaping_ranges_against_loans(
     loan_count: u64
 ) -> u64
     requires range_count <= ranges.length && loan_count <= escaping_loans.length
-    ensures result <= range_count
-{
+    ensures result <= range_count {
     let kept_count: u64 = filter_non_escaping_against_loans_loop(ranges, range_count, escaping_loans, loan_count, 0u64, 0u64);
     canonicalize_escape_ranges(ranges, kept_count)
 }
@@ -688,8 +674,7 @@ public machine canonicalize_escape_ranges(
     range_count: u64
 ) -> u64
     requires range_count <= ranges.length
-    ensures result <= range_count
-{
+    ensures result <= range_count {
     match range_count <= 1u64 {
         true -> range_count,
         false -> {
@@ -708,8 +693,7 @@ machine upper_bound_escape_lo_span(
 ) -> u64
     requires range_count <= ranges.length && low_index <= range_count && span_length <= range_count - low_index
     ensures result <= range_count
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> low_index,
         false -> {
@@ -743,8 +727,7 @@ public machine is_slot_non_escaping_sorted(
     range_count: u64,
     key: SlotKey
 ) -> bool
-    requires range_count <= ranges.length
-{
+    requires range_count <= ranges.length {
     transition {
         !esc.any_escape -> true,
         esc.unknown_escape -> false,
@@ -780,8 +763,7 @@ public machine slot_state_keep_only_non_escaping(
         idx: u64
     )
         requires idx <= MAX_REGS
-        terminates by MAX_REGS - idx
-    {
+        terminates by MAX_REGS - idx {
         transition idx < MAX_REGS {
             true -> {
                 let bit: u32 = REG_BITS[idx];
@@ -826,8 +808,7 @@ public machine slot_state_intersect(
     b: @SlotState,
     reg_count: u64
 ) -> SlotState
-    requires reg_count <= MAX_REGS
-{
+    requires reg_count <= MAX_REGS {
     mutable out: SlotState = slot_state_empty();
     let common: u32 = a.occupied & b.occupied;
     transition common == 0u32 {
@@ -847,8 +828,7 @@ public machine slot_state_intersect(
         dst: @mutable SlotState
     )
         requires n <= MAX_REGS && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true -> {
                 let bit: u32 = REG_BITS[idx];
@@ -1148,8 +1128,7 @@ public machine run_spill_reload_dataflow(
     requires
     blocks.length <= in_init.length &&
     blocks.length <= in_states.length &&
-    blocks.length <= in_queue.length && rows.length <= out_rewrites.length && work_queue.length >= 1u64
-{
+    blocks.length <= in_queue.length && rows.length <= out_rewrites.length && work_queue.length >= 1u64 {
     let reg_count: u64 = match arch == |tp|::ARCH_X86_64 {
         true -> 16u64,
         _ ->
@@ -1202,8 +1181,7 @@ public machine run_spill_reload_dataflow(
         idx: u64
     )
         requires n <= init_f.length && n <= states.length && n <= inq.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true -> {
                 init_f[idx] = false;
@@ -1225,8 +1203,7 @@ public machine run_spill_reload_dataflow(
         st: @mutable SlotState
     )
         requires start <= end && end <= rows.length
-        terminates by end - start
-    {
+        terminates by end - start {
         transition start < end {
             true -> {
                 step_spill_row_analyze(rows[start], st, arch, esc, ranges);
@@ -1260,8 +1237,7 @@ public machine run_spill_reload_dataflow(
             && q_head < wq.length
             && q_len <= wq.length
         ensures result.q_len <= wq.length
-        terminates by s_end - s_idx
-    {
+        terminates by s_end - s_idx {
         transition s_idx < s_end {
             true -> {
                 let succ: u64 = succs[s_idx];
@@ -1343,8 +1319,7 @@ public machine run_spill_reload_dataflow(
         blocks.length <= in_init.length &&
         blocks.length <= in_states.length &&
         blocks.length <= inq.length && wq.length >= 1u64 && q_head < wq.length && q_len <= wq.length
-        terminates by steps
-    {
+        terminates by steps {
         transition {
             q_len == 0u64 -> true,
             steps == 0u64 -> false,
@@ -1427,8 +1402,7 @@ public machine run_spill_reload_dataflow(
         fwd_cnt: u64
     ) -> SpillDataflowResult
         requires reg_count <= MAX_REGS && idx <= end && end <= rows.length && rows.length <= out_rewrites.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 let r: SpillRowSpec = rows[idx];
@@ -1504,8 +1478,7 @@ public machine run_spill_reload_dataflow(
         blocks.length <= in_states.length && rows.length <= out_rewrites.length && bidx <=
         blocks.length
         terminates by
-        blocks.length - bidx
-    {
+        blocks.length - bidx {
         transition bidx < blocks.length {
             true -> {
                 let blk: SpillBlockSpec = blocks[bidx];
@@ -1617,8 +1590,7 @@ public machine aarch64_row_has_extended_sp_escape(
         offset: u64
     ) -> bool
         requires offset <= buf.length
-        terminates by buf.length - offset
-    {
+        terminates by buf.length - offset {
         transition buf.length >= 4u64 && offset <= buf.length - 4u64 {
             false -> false,
             true -> {

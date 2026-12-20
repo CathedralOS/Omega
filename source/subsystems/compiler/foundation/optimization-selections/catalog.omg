@@ -545,24 +545,21 @@ const OPT_BITS: [u128; 78] = [
 public machine opt_bit(
     tag: u8
 ) -> u128
-    requires tag >= 1u8 && tag <= 77u8
-{
+    requires tag >= 1u8 && tag <= 77u8 {
     OPT_BITS[tag as u64]
 }
 
 public machine opt_execution_phase(
     tag: u8
 ) -> u8
-    requires tag >= 1u8 && tag <= 77u8
-{
+    requires tag >= 1u8 && tag <= 77u8 {
     OPT_PHASE_TABLE[tag as u64]
 }
 
 public machine opt_psi_tag(
     tag: u8
 ) -> u8
-    requires tag >= 1u8 && tag <= 77u8
-{
+    requires tag >= 1u8 && tag <= 77u8 {
     OPT_PSI_TAG_TABLE[tag as u64]
 }
 
@@ -578,8 +575,7 @@ public machine opt_from_psi_tag(
 public machine opt_name_len(
     tag: u8
 ) -> u64
-    requires tag >= 1u8 && tag <= 77u8
-{
+    requires tag >= 1u8 && tag <= 77u8 {
     OPT_NAME_LEN[tag as u64] as u64
 }
 
@@ -587,8 +583,7 @@ public machine opt_name_copy(
     tag: u8,
     out: @mutable [u8]
 ) -> u64
-    requires tag >= 1u8 && tag <= 77u8
-{
+    requires tag >= 1u8 && tag <= 77u8 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
     match start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN && start + len <= OPT_NAME_POOL_LEN && len <= out.length {
@@ -604,8 +599,7 @@ public machine opt_name_copy(
     ) -> u64
         requires start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN
         requires byte_index <= len && start + len <= OPT_NAME_POOL_LEN && len <= out.length
-        terminates by len - byte_index
-    {
+        terminates by len - byte_index {
         transition byte_index < len {
             true -> {
                 out[byte_index] = OPT_NAME_POOL[start + byte_index];
@@ -620,8 +614,7 @@ public machine opt_name_matches(
     tag: u8,
     name: @[u8]
 ) -> bool
-    requires tag >= 1u8 && tag <= 77u8
-{
+    requires tag >= 1u8 && tag <= 77u8 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
     match name.length == len && start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN && start + len <= OPT_NAME_POOL_LEN {
@@ -637,8 +630,7 @@ public machine opt_name_matches(
     ) -> bool
         requires start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN
         requires byte_index <= len && len == name.length && start + len <= OPT_NAME_POOL_LEN
-        terminates by len - byte_index
-    {
+        terminates by len - byte_index {
         transition byte_index < len {
             true ->
                 match OPT_NAME_POOL[start + byte_index] == name[byte_index] {
@@ -660,8 +652,7 @@ public machine opt_from_build_case_name(
         tag: u8
     ) -> u8
         requires tag >= 1u8 && tag <= 78u8
-        terminates by 78u8 - tag
-    {
+        terminates by 78u8 - tag {
         transition tag <= 77u8 {
             true ->
                 match opt_name_matches(tag, name) {
@@ -677,8 +668,7 @@ public machine opt_feed_name_to_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     tag: u8
 )
-    requires tag >= 1u8 && tag <= 77u8
-{
+    requires tag >= 1u8 && tag <= 77u8 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
     match start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN && start + len <= OPT_NAME_POOL_LEN {

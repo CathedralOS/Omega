@@ -111,8 +111,7 @@ machine unit_list_contains(
         unit_index: u64
     ) -> bool
         requires unit_index <= values.length
-        terminates by values.length - unit_index
-    {
+        terminates by values.length - unit_index {
         match unit_index < values.length {
             false -> false,
             _ ->
@@ -138,8 +137,7 @@ machine find_reservation_overlay_name(
         overlay_index: u64
     ) -> |register_vocabulary|::SliceRange
         requires overlay_index <= overlays.length
-        terminates by overlays.length - overlay_index
-    {
+        terminates by overlays.length - overlay_index {
         match overlay_index < overlays.length {
             false -> |register_vocabulary|::SliceRange { start: 0u64, end: 0u64 },
             _ -> {
@@ -178,8 +176,7 @@ public machine assemble_register_environments(
     force_overlay: @[bool],
     rows: @mutable [RegisterEnvironmentRow]
 )
-    requires targets.length == rows.length && targets.length == force_overlay.length
-{
+    requires targets.length == rows.length && targets.length == force_overlay.length {
     mutable x86_model: ValidatedModel;
     mutable arm_model: ValidatedModel;
     assemble(encoder, scratch, targets, force_overlay, rows, @mutable x86_model, @mutable arm_model, 0)
@@ -195,8 +192,7 @@ public machine assemble_register_environments(
         index: u64
     )
         requires targets.length == rows.length && targets.length == force_overlay.length && index <= targets.length
-        terminates by targets.length - index
-    {
+        terminates by targets.length - index {
         transition index < targets.length {
             true -> {
                 let target: |target_profile|::NativeTarget = targets[index];

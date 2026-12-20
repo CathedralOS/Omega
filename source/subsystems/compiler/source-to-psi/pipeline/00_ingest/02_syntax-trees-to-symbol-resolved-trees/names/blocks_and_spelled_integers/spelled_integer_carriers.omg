@@ -37,8 +37,7 @@ machine parse_decimal_width(
     accumulated: u32
 ) -> u32
     requires byte_index <= name_bytes.length
-    terminates by name_bytes.length - byte_index
-{
+    terminates by name_bytes.length - byte_index {
     transition byte_index >= name_bytes.length {
         true -> accumulated,
         false -> {
@@ -139,8 +138,7 @@ machine keys_strictly_ascending(
     index: u64
 ) -> bool
     requires index >= 1u64 && index <= limit && limit <= keys.length
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition index >= limit {
         true -> true,
         false ->
@@ -157,8 +155,7 @@ machine sift_down_keys(
     root_index: u64
 )
     requires heap_len <= keys.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -194,8 +191,7 @@ machine build_keys_heap(
     remaining: u64
 )
     requires limit <= keys.length && remaining <= limit
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -211,8 +207,7 @@ machine extract_keys_heap(
     heap_len: u64
 )
     requires heap_len <= keys.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -230,8 +225,7 @@ machine sort_keys_heapsort(
     keys: @mutable [u32],
     limit: u64
 )
-    requires limit <= keys.length
-{
+    requires limit <= keys.length {
     match limit <= 1u64 {
         true -> {},
         false -> {
@@ -249,8 +243,7 @@ machine compact_sorted_unique_keys(
     last_written: u32
 ) -> u64
     requires read_position <= limit && limit <= keys.length
-    terminates by limit - read_position
-{
+    terminates by limit - read_position {
     transition read_position >= limit {
         true -> write_position,
         false -> {

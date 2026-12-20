@@ -153,8 +153,7 @@ machine append_byte(
     value: u8
 ) -> |selected_form|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match position < output.length {
         true -> {
             output[position] = value;
@@ -171,8 +170,7 @@ machine append_two_bytes(
     second_byte: u8
 ) -> |selected_form|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match output.length >= 2u64 && position <= output.length - 2u64 {
         true -> {
             output[position] = first_byte;
@@ -191,8 +189,7 @@ machine append_three_bytes(
     third_byte: u8
 ) -> |selected_form|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match output.length >= 3u64 && position <= output.length - 3u64 {
         true -> {
             output[position] = first_byte;
@@ -210,8 +207,7 @@ machine append_u32_le(
     value: u32
 ) -> |selected_form|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match output.length >= 4u64 && position <= output.length - 4u64 {
         true -> {
             let encoded: [u8; 4] = |codec|::u32_to_le_bytes(value);
@@ -233,8 +229,7 @@ machine append_mov_reg(
     is_wide: bool
 ) -> |selected_form|::AppendResult
     requires position <= output.length && source_register < 16u8 && destination_register < 16u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     append_three_bytes(
         output,
         position,
@@ -251,8 +246,7 @@ machine append_cpuid(
     subleaf: u32
 ) -> |selected_form|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let step_eax_op: |selected_form|::AppendResult = append_byte(output, position, 0xb8u8);
     transition !step_eax_op.ok {
         true -> step_eax_op,
@@ -287,8 +281,7 @@ machine append_require_mask(
     mask: u32
 ) -> RequireMaskResult
     requires position <= output.length && failure_count < failures.length && register_code < 4u8
-    ensures result.next_len <= output.length && result.failure_count <= failures.length
-{
+    ensures result.next_len <= output.length && result.failure_count <= failures.length {
     // AND and CMP the requested bits, then jump to the common false result.
     let step_and_op: |selected_form|::AppendResult = append_two_bytes(output, position, 0x81u8, 0xe0u8 | register_code);
     transition !step_and_op.ok {
@@ -336,8 +329,7 @@ machine patch_failure_displacements(
     failure_index: u64
 ) -> bool
     requires target_position <= output.length && failure_count <= failures.length && failure_index <= failure_count
-    terminates by failure_count - failure_index
-{
+    terminates by failure_count - failure_index {
     transition failure_index < failure_count {
         true -> {
             let displacement_offset: u64 = failures[failure_index];
@@ -371,8 +363,7 @@ machine emit_leaf7_guard(
     failures: @mutable [u64]
 ) -> RequireMaskResult
     requires position <= output.length && failures.length >= 1u64
-    ensures result.next_len <= output.length && result.failure_count <= 1u64
-{
+    ensures result.next_len <= output.length && result.failure_count <= 1u64 {
     let step_cpuid0: |selected_form|::AppendResult = append_cpuid(output, position, 0u32, 0u32);
     transition !step_cpuid0.ok {
         true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
@@ -404,8 +395,7 @@ machine emit_avx_state_guard(
     needs_avx512_state: bool
 ) -> RequireMaskResult
     requires position <= output.length && failure_count <= 1u64 && failures.length >= 3u64
-    ensures result.next_len <= output.length && result.failure_count <= 3u64
-{
+    ensures result.next_len <= output.length && result.failure_count <= 3u64 {
     let step_cpuid1: |selected_form|::AppendResult = append_cpuid(output, position, 1u32, 0u32);
     transition !step_cpuid1.ok {
         true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
@@ -457,8 +447,7 @@ machine emit_vnni_subleaf_guard(
     failure_count: u64
 ) -> RequireMaskResult
     requires position <= output.length && failure_count < failures.length && failure_count <= 3u64
-    ensures result.next_len <= output.length && result.failure_count <= 4u64
-{
+    ensures result.next_len <= output.length && result.failure_count <= 4u64 {
     // Subleaf one must exist: test eax, eax; jz false; cpuid(7, 1).
     let step_test: |selected_form|::AppendResult = append_two_bytes(output, position, 0x85u8, 0xc0u8);
     transition !step_test.ok {
@@ -491,8 +480,7 @@ machine emit_bt_setc_movzx(
     bit_index: u8
 ) -> |selected_form|::AppendResult
     requires position <= output.length && register_code < 4u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     // BT, SETC, and MOVZX materialize a canonical bool even for bit 31.
     let step_bt_head: |selected_form|::AppendResult = append_two_bytes(output, position, 0x0fu8, 0xbau8);
     transition !step_bt_head.ok {
@@ -521,8 +509,7 @@ machine emit_failure_tail_and_epilogue(
     destination: u8
 ) -> |selected_form|::AppendResult
     requires position <= output.length && failure_count <= failures.length && destination < 16u8
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let after_failures: |selected_form|::AppendResult = match failure_count > 0u64 {
         true -> {
             let step_skip_false: |selected_form|::AppendResult = append_two_bytes(output, position, 0xebu8, 2u8);
@@ -559,8 +546,7 @@ public machine encode_x86_64_cpu_feature_probe(
     destination: u8,
     output: @mutable [u8]
 ) -> |selected_form|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let spec: CpuFeatureProbeSpec = feature_probe_spec(feature);
     transition destination > 15u8 || destination == 4u8 || !spec.valid || spec.register_code >= 4u8 {
         true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },

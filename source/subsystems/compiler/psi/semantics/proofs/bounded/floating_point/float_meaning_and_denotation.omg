@@ -72,8 +72,7 @@ public data DenoteEvalResult [copy] {
 machine u64_leading_zeros(
     x: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match x == 0u64 {
         true -> 64u64,
         _ -> count(x, 0u64)
@@ -85,8 +84,7 @@ machine u64_leading_zeros(
     ) -> u64
         requires n <= 64u64
         ensures result <= 64u64
-        terminates by 64u64 - n
-    {
+        terminates by 64u64 - n {
         transition n < 64u64 {
             true -> {
                 let sh: u32 = (63u64 - n) as u32;
@@ -103,8 +101,7 @@ machine u64_leading_zeros(
 machine u64_trailing_zeros(
     x: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match x == 0u64 {
         true -> 64u64,
         _ -> count(x, 0u64)
@@ -116,8 +113,7 @@ machine u64_trailing_zeros(
     ) -> u64
         requires n <= 64u64
         ensures result <= 64u64
-        terminates by 64u64 - n
-    {
+        terminates by 64u64 - n {
         transition n < 64u64 {
             true -> {
                 let sh: u32 = n as u32;
@@ -214,8 +210,7 @@ machine u64_scale_pow2_checked(
     val: u64,
     steps: u32
 ) -> u64
-    ensures result <= 9223372036854775807u64
-{
+    ensures result <= 9223372036854775807u64 {
     match val > 9223372036854775807u64 {
         true -> 0u64,
         _ -> walk(val, steps)
@@ -227,8 +222,7 @@ machine u64_scale_pow2_checked(
     ) -> u64
         requires cur <= 9223372036854775807u64
         ensures result <= 9223372036854775807u64
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u32 {
             true ->
                 match cur > 4611686018427387903u64 {
@@ -421,8 +415,7 @@ public machine check_float_meaning_congruence_into(
         i: u64
     ) -> bool
         requires i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 let n: FloatMeaningNode = src[i];
@@ -474,8 +467,7 @@ public machine check_float_meaning_congruence_into(
     )
         requires cap >= 1u64 && cap <= 65535u64 && src.length <= cap && dst.length == cap
         requires parent.length >= cap && sz.length >= cap && repr.length >= cap && i <= cap
-        terminates by cap - i
-    {
+        terminates by cap - i {
         transition i < cap {
             true -> {
                 match i < src.length {
@@ -505,8 +497,7 @@ public machine check_float_meaning_congruence_into(
     ) -> u16
         requires cap >= 1u64 && cap <= 65535u64 && parent.length >= cap && steps <= cap
         ensures (result as u64) < cap
-        terminates by cap - steps
-    {
+        terminates by cap - steps {
         let xi: u64 = match (x as u64) < cap {
             true -> x as u64,
             _ -> 0u64
@@ -536,8 +527,7 @@ public machine check_float_meaning_congruence_into(
         b: u16
     ) -> u8
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap
-        requires parent.length >= cap && sz.length >= cap && repr.length >= cap
-    {
+        requires parent.length >= cap && sz.length >= cap && repr.length >= cap {
         let ra: u16 = uf_root(parent, cap, a, 0u64);
         let rb: u16 = uf_root(parent, cap, b, 0u64);
         match ra == rb {
@@ -584,8 +574,7 @@ public machine check_float_meaning_congruence_into(
     ) -> u8
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap && nlen <= cap
         requires parent.length >= cap && sz.length >= cap && repr.length >= cap && i <= premises.length
-        terminates by premises.length - i
-    {
+        terminates by premises.length - i {
         transition i < premises.length {
             true -> {
                 let eq: FloatMeaningEq = premises[i];
@@ -610,8 +599,7 @@ public machine check_float_meaning_congruence_into(
         cap: u64,
         parent: @mutable [u16]
     ) -> bool
-        requires cap >= 1u64 && cap <= 65535u64 && parent.length >= cap
-    {
+        requires cap >= 1u64 && cap <= 65535u64 && parent.length >= cap {
         match a.kind != FM_VAL_APP || b.kind != FM_VAL_APP || a.fmt != b.fmt || a.op != b.op {
             true -> false,
             _ -> {
@@ -650,8 +638,7 @@ public machine check_float_meaning_congruence_into(
     ) -> u64
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap && parent.length >= cap && nlen <= cap && i <= nlen
         ensures result <= cap
-        terminates by nlen - i
-    {
+        terminates by nlen - i {
         transition i < nlen {
             true ->
                 match apps_congruent(nodes[i], cand, cap, parent) {
@@ -683,8 +670,7 @@ public machine check_float_meaning_congruence_into(
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap
         requires parent.length >= cap && sz.length >= cap && repr.length >= cap
         requires nlen <= cap && i < nlen && j <= nlen
-        terminates by nlen - j
-    {
+        terminates by nlen - j {
         transition j < nlen {
             true -> {
                 let ri: u16 = uf_root(parent, cap, i as u16, 0u64);
@@ -718,8 +704,7 @@ public machine check_float_meaning_congruence_into(
         requires parent.length >= cap && sz.length >= cap && repr.length >= cap
         requires nlen <= cap && i <= nlen
         ensures result.nlen <= cap
-        terminates by cap - i
-    {
+        terminates by cap - i {
         transition i < nlen {
             true -> {
                 let cr: PassResult = congruence_inner(nodes, nlen, cap, parent, sz, repr, i, i + 1u64, changed);
@@ -832,8 +817,7 @@ public machine check_float_meaning_congruence_into(
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap
         requires parent.length >= cap && sz.length >= cap && repr.length >= cap
         requires nlen <= cap && round <= 32u32
-        terminates by 32u32 - round
-    {
+        terminates by 32u32 - round {
         transition round < 32u32 {
             true -> {
                 let pr: PassResult = rewrite_and_merge_pass(nodes, nlen, cap, parent, sz, repr, 0u64, false);
@@ -912,8 +896,7 @@ public machine evaluate_value_equality_substitution_into(
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = v;
@@ -930,8 +913,7 @@ public machine evaluate_value_equality_substitution_into(
         i: u64
     )
         requires len <= buf.length && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 buf[i] = v;
@@ -948,8 +930,7 @@ public machine evaluate_value_equality_substitution_into(
         i: u64
     )
         requires len <= buf.length && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 buf[i] = v;
@@ -966,8 +947,7 @@ public machine evaluate_value_equality_substitution_into(
         i: u64
     )
         requires len <= buf.length && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 buf[i] = v;
@@ -984,8 +964,7 @@ public machine evaluate_value_equality_substitution_into(
         i: u64
     )
         requires i <= defs.length
-        terminates by defs.length - i
-    {
+        terminates by defs.length - i {
         transition i < defs.length {
             true -> {
                 let d: ValueDefEq = defs[i];
@@ -1018,8 +997,7 @@ public machine evaluate_value_equality_substitution_into(
         requires nodes.length >= 1u64 && (root as u64) < nodes.length
         requires state.length >= nodes.length && closed.length >= nodes.length && vals.length >= nodes.length
         requires stk_node.length >= 1u64 && stk_leave.length >= stk_node.length && top <= stk_node.length && steps <= budget
-        terminates by budget - steps
-    {
+        terminates by budget - steps {
         transition top > 0u64 {
             true ->
                 match steps >= budget {

@@ -119,8 +119,7 @@ machine zero_bool_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = false;
@@ -136,8 +135,7 @@ machine zero_u32_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = 0u32;
@@ -500,8 +498,7 @@ machine bsearch_referent(
     span: u64
 ) -> ReferentLookupOut
     requires lo <= rows.length && span <= rows.length - lo
-    terminates by span
-{
+    terminates by span {
     let miss: ReferentLookupOut = ReferentLookupOut { found: false, referent_ty: 0u64 };
     match span == 0u64 {
         true -> miss,
@@ -574,8 +571,7 @@ machine lender_bfs(
     found_ty: u64
 ) -> LenderResolveOut
     requires nodes.length <= visited.length && nodes.length <= queue.length && q_idx <= nodes.length && q_len <= nodes.length
-    terminates by nodes.length - q_idx
-{
+    terminates by nodes.length - q_idx {
     match q_idx >= q_len {
         true -> LenderResolveOut { resolved: has_ty, referent_ty: found_ty },
         _ -> {
@@ -622,8 +618,7 @@ machine push_deps(
 ) -> u64
     requires num_nodes <= visited.length && num_nodes <= queue.length && off <= len && q_len <= num_nodes
     ensures result <= num_nodes
-    terminates by len - off
-{
+    terminates by len - off {
     match off >= len {
         true -> q_len,
         _ ->
@@ -681,8 +676,7 @@ machine witness_dfs(
         && sc_cap <= MAX_UNBOUNDED_WORK
         && sc_cap <= seen_calls.length
         && sc_len <= sc_cap
-    terminates by stride * ((st_cap - st_len) + (sc_cap - sc_len)) + sp
-{
+    terminates by stride * ((st_cap - st_len) + (sc_cap - sc_len)) + sp {
     match sp == 0u64 {
         true -> WitnessReachOut { ok: true, uses_witness: false },
         false -> {
@@ -865,8 +859,7 @@ machine push_callable_params(
 ) -> PushWorkResult
     requires stack_cap <= stack.length && sp <= stack_cap && off <= len
     ensures result.sp <= stack_cap
-    terminates by len - off
-{
+    terminates by len - off {
     match off >= len {
         true -> PushWorkResult { ok: true, sp: sp },
         _ ->
@@ -895,8 +888,7 @@ machine push_record_fields(
 ) -> PushWorkResult
     requires stack_cap <= stack.length && sp <= stack_cap && off <= len
     ensures result.sp <= stack_cap
-    terminates by len - off
-{
+    terminates by len - off {
     match off >= len {
         true -> PushWorkResult { ok: true, sp: sp },
         _ ->
@@ -937,8 +929,7 @@ machine scan_hidden_owner_into(
     seen_calls: @mutable [u64]
 ) -> HiddenRefIntoOut
     requires pos <= path_identities.length
-    terminates by path_identities.length - pos
-{
+    terminates by path_identities.length - pos {
     let none: HiddenRefOut = HiddenRefOut {
         found: false,
         record_type: 0u64,
@@ -1051,8 +1042,7 @@ machine walk_type_path(
     pos: u64
 ) -> u64
     requires pos <= path_identities.length
-    terminates by path_identities.length - pos
-{
+    terminates by path_identities.length - pos {
     match pos >= path_identities.length {
         true -> cur_type,
         _ -> {
@@ -1085,8 +1075,7 @@ machine find_field_by_identity(
     off: u64
 ) -> u64
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off >= len {
         true -> fields_pool.length,
         _ ->
@@ -1107,8 +1096,7 @@ machine find_type(
     idx: u64
 ) -> u64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx >= types.length {
         true -> types.length,
         _ ->
@@ -1125,8 +1113,7 @@ machine find_callable(
     idx: u64
 ) -> u64
     requires idx <= callables.length
-    terminates by callables.length - idx
-{
+    terminates by callables.length - idx {
     match idx >= callables.length {
         true -> callables.length,
         _ ->
@@ -1143,8 +1130,7 @@ machine find_schema(
     idx: u64
 ) -> u64
     requires idx <= schemas.length
-    terminates by schemas.length - idx
-{
+    terminates by schemas.length - idx {
     match idx >= schemas.length {
         true -> schemas.length,
         _ ->
@@ -1162,8 +1148,7 @@ machine contains_u64(
     idx: u64
 ) -> bool
     requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         _ ->
@@ -1236,8 +1221,7 @@ machine returned_ref_find_inline_cap(
 ) -> u64
     requires position <= entry_count && entry_count <= hashes.length && entry_count <= entries.length
     ensures result <= entry_count
-    terminates by entry_count - position
-{
+    terminates by entry_count - position {
     transition position == entry_count {
         true -> entry_count,
         false -> {
@@ -1264,8 +1248,7 @@ machine returned_ref_probe_slot_u32(
 ) -> u64
     requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_position < slots.length
     ensures result <= slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
@@ -1325,8 +1308,7 @@ machine returned_ref_place_slot_u32(
     remaining_probes: u64
 ) -> bool
     requires entry_index < MAX_UNBOUNDED_REF_ENTRIES && slots.length >= 2u64 && slot_position < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> false,
         false ->
@@ -1358,8 +1340,7 @@ machine returned_ref_promote_slice_loop(
         && entry_count <= MAX_UNBOUNDED_REF_ENTRIES
         && slots.length >= 2u64
         && mask == slots.length - 1u64
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index == entry_count {
         true -> true,
         false -> {
@@ -1608,8 +1589,7 @@ machine returned_ref_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < RETURNED_REF_SLOT_COUNT && slots.length == RETURNED_REF_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> RETURNED_REF_SLOT_COUNT,
         false -> {
@@ -1663,8 +1643,7 @@ machine returned_ref_place_slot(
     remaining_probes: u64
 )
     requires entry_index < RETURNED_REF_MAX_ENTRIES && slot_position < RETURNED_REF_SLOT_COUNT && slots.length == RETURNED_REF_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -1682,8 +1661,7 @@ machine returned_ref_promote_loop(
     entry_index: u64
 )
     requires entry_index <= table.entry_count && table.entry_count <= RETURNED_REF_MAX_ENTRIES
-    terminates by table.entry_count - entry_index
-{
+    terminates by table.entry_count - entry_index {
     transition entry_index == table.entry_count {
         true -> {},
         false -> {

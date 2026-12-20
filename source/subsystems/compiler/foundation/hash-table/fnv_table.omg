@@ -67,8 +67,7 @@ public machine fnv_table_init(
 machine is_power_of_two_u64(
     value: u64
 ) -> bool
-    ensures !result || value >= 2u64
-{
+    ensures !result || value >= 2u64 {
     value >= 2u64 && (value & (value - 1u64)) == 0u64
 }
 
@@ -94,8 +93,7 @@ machine span_bytes_equal(
         byte_index: u64
     ) -> bool
         requires left.length == right.length && byte_index <= left.length
-        terminates by left.length - byte_index
-    {
+        terminates by left.length - byte_index {
         transition byte_index < left.length {
             false -> true,
             true ->
@@ -114,8 +112,7 @@ public machine fnv_hash_span_key(
     span_len: u64,
     parent_decl: u32
 ) -> u64
-    requires span_len <= source_pool.length && span_start <= source_pool.length - span_len
-{
+    requires span_len <= source_pool.length && span_start <= source_pool.length - span_len {
     mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     |fnv|::fnv1a_u32(@mutable hasher, parent_decl);
     |fnv|::fnv1a_byte(@mutable hasher, 0xffu8);
@@ -154,8 +151,7 @@ public machine fnv_table_lookup(
         remaining: u64
     ) -> FnvLookupResult
         requires table.length >= 2u64 && mask == table.length - 1u64 && slot < table.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> FnvLookupResult { found: false, value_id: FNV_EMPTY_VALUE, bucket_index: 0u64 },
             false -> {
@@ -226,8 +222,7 @@ public machine fnv_table_insert(
         entry_count: u64,
         capacity: u64
     ) -> bool
-        requires capacity <= 4294967295u64
-    {
+        requires capacity <= 4294967295u64 {
         match entry_count >= capacity {
             true -> true,
             false -> (entry_count + 1u64) * 10u64 > capacity * 7u64
@@ -248,8 +243,7 @@ public machine fnv_table_insert(
         remaining: u64
     ) -> FnvInsertResult
         requires table.length >= 2u64 && table.length <= 4294967295u64 && mask == table.length - 1u64 && slot < table.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> FnvInsertResult {
                     status: FNV_STATUS_NEED_GROW,
@@ -345,8 +339,7 @@ public machine fnv_table_rehash_into(
         dirty_index: u64
     ) -> bool
         requires dirty_count <= old_dirty.length && dirty_index <= dirty_count
-        terminates by dirty_count - dirty_index
-    {
+        terminates by dirty_count - dirty_index {
         transition dirty_index < dirty_count {
             false -> true,
             true -> {
@@ -407,8 +400,7 @@ public machine fnv_table_reset(
         cleared_so_far: u64
     ) -> u64
         requires count <= dirty.length && dirty_index <= count && cleared_so_far <= dirty_index
-        terminates by count - dirty_index
-    {
+        terminates by count - dirty_index {
         transition dirty_index < count {
             false -> cleared_so_far,
             true -> {

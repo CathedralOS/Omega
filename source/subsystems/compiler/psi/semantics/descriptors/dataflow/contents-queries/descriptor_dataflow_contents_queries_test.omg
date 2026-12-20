@@ -11,8 +11,7 @@ public trait DescriptorDataflowContentsQueriesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -100,8 +99,7 @@ machine projection_matches(
 
 public machine test_projection_composition()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let open: |ra|::ProjectionBound = |ra|::ProjectionBound {
         descriptor: |ra|::DescriptorPrefix::Open,
         exact: true,
@@ -223,8 +221,7 @@ public machine test_projection_composition()
 
 public machine test_view_backing_prefix()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let path: [|ra|::PathSegment; 4] = [
         fixed_range(2u64, 8u64),
         fixed_index(3u64),
@@ -240,8 +237,7 @@ public machine test_view_backing_prefix()
 
 public machine test_window_reference_backing()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: |ra|::WindowAccess = |ra|::WindowAccess::Absent;
     let shared: |ra|::WindowAccess = |ra|::WindowAccess::Shared;
     let writable: |ra|::WindowAccess = |ra|::WindowAccess::Writable;
@@ -276,8 +272,7 @@ public machine test_window_reference_backing()
 
 public machine test_complete_address_after_a_window()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let path: [|ra|::PathSegment; 1] = [|ra|::PathSegment::RuntimeIndex { selector: 3u64, obligation: 1u64 }];
     let positions: [bool; 3] = [true, true, true];
     mutable steps: [|ra|::ViewAddressStep; 3] = [
@@ -300,8 +295,7 @@ public machine test_complete_address_after_a_window()
 
 public machine test_captured_view_backing()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let path: [|ra|::PathSegment; 3] = [
         fixed_index(2u64),
         |ra|::PathSegment::RuntimeIndex { selector: 3u64, obligation: 1u64 },
@@ -329,8 +323,7 @@ public machine test_captured_view_backing()
 
 public machine test_fixed_range_subslice_collapsing()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let field: |ra|::PathSegment = |ra|::PathSegment::Field { identity: 4u64 };
     let runtime: |ra|::PathSegment = |ra|::PathSegment::RuntimeIndex { selector: 9u64, obligation: 7u64 };
     let maximum: u64 = 18446744073709551615u64;
@@ -368,8 +361,7 @@ public machine test_fixed_range_subslice_collapsing()
 
 public machine test_invalid_fixed_ranges()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let outer: |ra|::PathSegment = fixed_range(2u64, 8u64);
     mutable dangling: [|ra|::PathSegment; 1] = [outer];
     mutable interrupted: [|ra|::PathSegment; 2] = [outer, |ra|::PathSegment::Field { identity: 4u64 }];
@@ -391,8 +383,7 @@ public machine test_invalid_fixed_ranges()
 
 public machine test_address_hidden_and_access_view_tail()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inside: |ra|::StorageStep = |ra|::StorageStep::Inline;
     let reference: |ra|::StorageStep = |ra|::StorageStep::Referent;
     let steps: [|ra|::StorageStep; 11] = [
@@ -446,8 +437,7 @@ public machine test_address_hidden_and_access_view_tail()
 
 public machine test_replacement_strength()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let targets: [|fptr|::PayloadTargetKey; 10] = [
         |fptr|::live_storage_key(1u64),
         |fptr|::live_storage_key(2u64),
@@ -481,8 +471,7 @@ public machine test_replacement_strength()
 
 public machine test_read_dispatch()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ctx_ref: |trp|::ContentsReadContext = |trp|::ContentsReadContext {
         ends_with_unknown_contents: false,
         is_access_origins: false,
@@ -514,8 +503,7 @@ public machine test_read_dispatch()
 
 public machine test_selected_origin_spans()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |trp|::OriginSpan = span(10u64, 0u64);
     let first: |trp|::OriginSpan = span(7u64, 3u64);
     mutable leaves: [|trp|::OriginSpan; 6] = [empty, first, empty, first, span(2u64, 2u64), empty];
@@ -569,8 +557,7 @@ public machine test_selected_origin_spans()
 
 public machine test_roster_origins()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |trp|::RosterOriginKind = |trp|::RosterOriginKind::Empty;
     let carried: |trp|::RosterOriginKind = |trp|::RosterOriginKind::Carried;
     let origins: [|trp|::RosterOriginKind; 11] = [
@@ -598,8 +585,7 @@ public machine test_roster_origins()
 
 public machine test_roster_element_selection()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pair: |trp|::RosterExtent = |trp|::RosterExtent { element_type: 1u64, element_count: 2u64 };
     let single: |trp|::RosterExtent = |trp|::RosterExtent { element_type: 1u64, element_count: 1u64 };
     let shorter: [|trp|::RosterExtent; 10] = [pair, pair, pair, pair, pair, pair, pair, pair, pair, single];
@@ -642,8 +628,7 @@ machine short_buffer(
 
 public machine test_sorted_target_union()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(10u64);
     let incoming: |fptr|::PayloadTargetKey = |fptr|::incoming_key(5u64);
     let additions: [|fptr|::PayloadTargetKey; 5] = [
@@ -675,8 +660,7 @@ public machine test_sorted_target_union()
 
 public machine test_interleaved_target_sets_beyond_sixteen()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable targets: [|fptr|::PayloadTargetKey; 17];
     let odd: [|fptr|::PayloadTargetKey; 9] = [
         |fptr|::live_storage_key(1u64),
@@ -711,8 +695,7 @@ public machine test_interleaved_target_sets_beyond_sixteen()
     )
         requires index <= targets.length
         crashes? Trap
-        terminates by targets.length - index
-    {
+        terminates by targets.length - index {
         transition index < targets.length {
             true -> {
                 assert_true(targets[index].location_id == index + 1u64);
@@ -770,8 +753,7 @@ machine has_origins(
 
 public machine test_flat_payload_replacement_map()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(10u64);
     let incoming: |fptr|::PayloadTargetKey = |fptr|::incoming_key(5u64);
     let frozen: |fptr|::PayloadTargetKey = |fptr|::frozen_storage_key(10u64, 1u64);
@@ -823,8 +805,7 @@ machine transfer_pair(
 
 public machine test_omit_only_matching_nonempty_replacements()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|fptr|::PayloadReplacementEntry; 1];
     let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(1u64);
     let transfer: |fptr|::TransferPair = transfer_pair(3u64, 1u64);
@@ -851,8 +832,7 @@ public machine test_omit_only_matching_nonempty_replacements()
 
 public machine test_replacements_beyond_sixteen()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|fptr|::PayloadReplacementEntry; 18];
     fill(@mutable rows[..], 0u64);
     assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..17u64]), 17u64, 17u64, false));
@@ -879,8 +859,7 @@ public machine test_replacements_beyond_sixteen()
     )
         requires count <= 17u64 && entries.length == 18u64
         crashes? Trap
-        terminates by 17u64 - count
-    {
+        terminates by 17u64 - count {
         transition count < 17u64 {
             true -> {
                 let location: u64 = 17u64 - count;
@@ -924,8 +903,7 @@ machine invalid_target(
 
 public machine test_installation_ranges_and_invalid_handles()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|fptr|::PayloadReplacementEntry; 1];
     assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..0u64]), 0u64, 0u64, false));
     assert_true(invalid_target(|fptr|::prepare_contents_installation(@mutable rows[..])));
@@ -945,8 +923,7 @@ public machine test_installation_ranges_and_invalid_handles()
 
 public machine test_installation_keeps_last_live_and_incoming_writes()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(1u64);
     let other: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(2u64);
     let incoming: |fptr|::PayloadTargetKey = |fptr|::incoming_key(1u64);
@@ -977,8 +954,7 @@ public machine test_installation_keeps_last_live_and_incoming_writes()
 
 public machine test_wired_contents_queries_entrypoints()
     satisfies DescriptorDataflowContentsQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lk: |fptr|::PayloadTargetKey = |cqe|::cq_live_storage_key(5u64);
     let fk: |fptr|::PayloadTargetKey = |cqe|::cq_frozen_storage_key(5u64, 1u64);
     assert_true(lk.location_id == 5u64 && fk.location_id == 5u64 && lk.completed_cut == 0u64 && fk.completed_cut == 1u64);

@@ -77,6 +77,7 @@ public data TypedInvocationDeclaration [copy] {
 
 public data TypedInvocationBody [copy] {
     machine: GeneratedMachineEntry;
+
     state: GeneratedStateEntry;
 }
 
@@ -109,8 +110,7 @@ public data SymbolLookupOutcome [copy] {
 machine symbol_kind_is_unknown(
     kind: SymbolKind
 ) -> bool
-    reaches none
-{
+    reaches none {
     match kind {
         SymbolKind::Unknown -> true,
         _ -> false
@@ -120,8 +120,7 @@ machine symbol_kind_is_unknown(
 public machine typed_invocation_refusal_is_none(
     refusal: TypedInvocationRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         TypedInvocationRefusal::None -> true,
         _ -> false
@@ -134,8 +133,7 @@ public machine find_symbol_entry(
     target_symbol: |demand_types|::SymbolKey
 ) -> SymbolLookupOutcome
     reaches none
-    requires symbol_count <= symbols.length
-{
+    requires symbol_count <= symbols.length {
     scan(symbols, symbol_count, 0u64, target_symbol)
 
     machine scan(
@@ -147,8 +145,7 @@ public machine find_symbol_entry(
         reaches none
         requires symbol_count <= symbols.length
         requires entry_index <= symbol_count
-        terminates by symbol_count - entry_index
-    {
+        terminates by symbol_count - entry_index {
         transition entry_index < symbol_count {
             false -> SymbolLookupOutcome { found: false, entry_index: 0u64 },
             true ->
@@ -170,8 +167,7 @@ public machine begin_typed_invocation(
 ) -> TypedInvocationDeclarationOutcome
     reaches none
     requires symbol_count <= symbols.length
-    ensures result.next_symbol_count <= symbols.length
-{
+    ensures result.next_symbol_count <= symbols.length {
     let empty_declaration: TypedInvocationDeclaration = TypedInvocationDeclaration {
         symbol: |demand_types|::NO_SYMBOL_KEY,
         state_symbol: |demand_types|::NO_SYMBOL_KEY,
@@ -247,8 +243,7 @@ public machine define_typed_invocation(
 ) -> TypedInvocationBodyOutcome
     reaches none
     requires machine_count <= machines.length
-    ensures result.next_machine_count <= machines.length
-{
+    ensures result.next_machine_count <= machines.length {
     let machine_entry: GeneratedMachineEntry = GeneratedMachineEntry {
         symbol: declaration.symbol,
         name_id: declaration.name_id,
@@ -293,8 +288,7 @@ machine scan_machine_positions_for_symbol(
     owner_symbol: |demand_types|::SymbolKey
 ) -> MachinePositionScan
     reaches none
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     walk(machines, machine_count, 0u64, owner_symbol, 0u64, 0u64)
 
     machine walk(
@@ -309,8 +303,7 @@ machine scan_machine_positions_for_symbol(
         requires machine_count <= machines.length
         requires entry_index <= machine_count
         requires match_count <= entry_index
-        terminates by machine_count - entry_index
-    {
+        terminates by machine_count - entry_index {
         transition entry_index < machine_count {
             false -> MachinePositionScan { match_count: match_count, first_position: first_position },
             true ->
@@ -355,10 +348,11 @@ public machine finalize_return_expression(
     requires statement_count <= statements.length
     ensures result.next_state_count <= states.length
     ensures result.next_target_count <= targets.length
-    ensures result.next_statement_count <= statements.length
-{
+    ensures result.next_statement_count <= statements.length {
     let owner_symbol: |demand_types|::SymbolKey = body.
+
     machine.symbol;
+
     let scan_result: MachinePositionScan = scan_machine_positions_for_symbol(machines, machine_count, owner_symbol);
     match scan_result.match_count == 0u64 {
         true ->
@@ -444,16 +438,22 @@ public machine finalize_return_expression(
                                                     };
                                                     states[state_count] = finalized_state;
                                                     let updated_state_start: u64 = match body.
+
                                                     machine.state_count == 0u64 {
                                                         true -> state_count, false -> body.
+
                                                         machine.state_start
                                                     }
+
                                                     ;
                                                     let next_machine_state_count: u64 = match body.
+
                                                     machine.state_count < 18446744073709551615u64 {
                                                         true -> body.
+
                                                         machine.state_count + 1u64, false -> body.machine.state_count
                                                     }
+
                                                     ;
                                                     machines[scan_result.first_position] = GeneratedMachineEntry {
                                                         symbol: body.machine.symbol,

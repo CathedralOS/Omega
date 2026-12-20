@@ -58,8 +58,7 @@ machine collect(
     index: u64
 ) -> bool
     requires index <= policy.requests.count
-    terminates by policy.requests.count - index
-{
+    terminates by policy.requests.count - index {
     transition {
         index == policy.requests.count -> true,
         index >= policy.requests.rows.length -> false,
@@ -82,8 +81,7 @@ machine bind_choices(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> true,
         !|members|::bind(resolved, typed, program, rows[index].subject, rows[index].provider) -> false,

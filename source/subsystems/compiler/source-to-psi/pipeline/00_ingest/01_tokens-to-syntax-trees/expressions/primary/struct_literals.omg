@@ -70,8 +70,7 @@ public machine fields(
     table: @mutable |values|::ExpressionTable,
     generation: u32
 ) -> StructLiteralStep
-    requires frame.field_base <= table.pending_fields, table.pending_fields <= table.fields.length
-{
+    requires frame.field_base <= table.pending_fields, table.pending_fields <= table.fields.length {
     let first: u64 = |tokens|::next_semantic(kinds, 0u64);
     let omitted: bool = |tokens|::code_at(kinds, first) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT;
     let closing: u64 = match omitted {
@@ -117,8 +116,7 @@ machine publish_rows(
     offset: u64
 ) -> bool
     requires offset <= rows.length
-    terminates by rows.length - offset
-{
+    terminates by rows.length - offset {
     transition |row_publication|::placement(rows.length, published, pending, base, offset) {
         |row_publication|::Placement::Invalid -> false,
         |row_publication|::Placement::Done -> true,

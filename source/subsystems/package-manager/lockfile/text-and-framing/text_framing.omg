@@ -54,8 +54,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b
-{
+    ensures result <= a && result <= b {
     transition (a <= b) {
         true -> {
             a
@@ -361,8 +360,7 @@ machine copy_chunk_loop(
     count: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count && idx < 32u64 && dst_start <= 256u64) {
         true -> {
             let slot: u64 = dst_start + idx;
@@ -385,8 +383,7 @@ machine copy_chunk_loop(
 machine hex_nibble(
     n: u8
 ) -> u8
-    requires n < 16u8
-{
+    requires n < 16u8 {
     transition (n < 10u8) {
         true -> {
             n + 48u8
@@ -405,8 +402,7 @@ machine write_hex_loop(
     count: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count && idx < 32u64 && dst <= 254u64) {
         true -> {
             let b: u8 = raw[idx];
@@ -426,8 +422,7 @@ machine count_u64_digits_acc(
     val: u64,
     acc: u64
 ) -> u64
-    terminates by val
-{
+    terminates by val {
     transition (val < 10u64) {
         true -> {
             transition (acc < 20u64) {
@@ -477,8 +472,7 @@ machine write_u64_digits_rev(
     val: u64
 ) -> u64
     requires pos < 32u64
-    terminates by pos
-{
+    terminates by pos {
     let digit: u8 = ((val % 10u64) as u8) + 48u8;
     out[pos] = digit;
     transition (pos > 0u64) {
@@ -747,8 +741,7 @@ public machine writer_row_hex(
 machine bool_to_u64(
     flag: bool
 ) -> u64
-    ensures result <= 1u64
-{
+    ensures result <= 1u64 {
     transition (flag) {
         true -> {
             1u64
@@ -846,8 +839,7 @@ machine copy_bytes_into_slice_loop(
     idx: u64
 )
     requires dst_start <= dst.length && src.length <= dst.length - dst_start && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx < src.length) {
         false -> {},
         true -> {
@@ -864,8 +856,7 @@ machine write_hex_into_slice_loop(
     idx: u64
 ) -> u64
     requires idx <= raw.length && dst_pos <= dst.length
-    terminates by raw.length - idx
-{
+    terminates by raw.length - idx {
     transition (idx < raw.length && dst_pos < dst.length) {
         false -> dst_pos,
         true -> {
@@ -1146,8 +1137,7 @@ machine find_byte_slice_loop(
     needle: u8
 ) -> u64
     requires idx <= end && end <= buf.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx < end) {
         false -> BYTE_NOT_FOUND,
         true -> {
@@ -1197,8 +1187,7 @@ machine bytes_equal_slice_loop(
     idx: u64
 ) -> bool
     requires start <= buf.length && expected.length <= buf.length - start && idx <= expected.length
-    terminates by expected.length - idx
-{
+    terminates by expected.length - idx {
     transition (idx < expected.length) {
         false -> true,
         true -> {
@@ -1288,8 +1277,7 @@ machine parse_count_single_pass_slice(
     overflowed: bool
 ) -> CountOutcome
     requires idx <= len && start <= buf.length && len <= buf.length - start
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         true -> {
             let slot: u64 = start + idx;

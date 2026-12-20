@@ -30,8 +30,7 @@ public machine pr_build_native_entry_parameters_with_scratch(
     seen_scratch: @mutable [bool],
     out_params: @mutable [|be|::NativeEntryParameter]
 ) -> u8
-    requires out_params.length >= inbound_ordinals.length
-{
+    requires out_params.length >= inbound_ordinals.length {
     |be|::build_native_entry_parameters_with_scratch(
         internal_param_count,
         inbound_param_count,

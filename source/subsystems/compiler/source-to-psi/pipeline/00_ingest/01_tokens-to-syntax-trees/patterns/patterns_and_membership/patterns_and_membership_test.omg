@@ -14,8 +14,7 @@ public trait Stage01PatternsAndMembershipTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 
 public machine test_bare_binding_uses_the_bounded_arm()
     satisfies Stage01PatternsAndMembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name: u8 = |tokens|::KIND_IDENTIFIER;
     let guarded: [u8; 4] = [
         |tokens|::KIND_WHITESPACE,
@@ -64,8 +62,7 @@ public machine test_bare_binding_uses_the_bounded_arm()
 
 public machine test_membership_connectors_and_static_argument_terminators()
     satisfies Stage01PatternsAndMembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ampersand: u8 = |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_AMPERSAND);
     let pipe: u8 = |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_PIPE);
     let logical_and: u8 = |tokens|::compact_encode_punctuation(|punctuation|::PUNCT_AND_AND);
@@ -85,8 +82,7 @@ public machine test_membership_connectors_and_static_argument_terminators()
 
 public machine test_binding_shadow_retention_count()
     satisfies Stage01PatternsAndMembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "aa ab ac ad ab ad ax";
     let outer: [|tokens|::TokenSpan; 4] = [
         |tokens|::TokenSpan { start: 0u32, end: 2u32 },
@@ -105,8 +101,7 @@ public machine test_binding_shadow_retention_count()
 
 public machine test_rewrite_expression_fast_path_classification()
     satisfies Stage01PatternsAndMembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 0u64, |binding_rewrite|::REWRITE_NODE_COMPOUND, 30u32, false, true, true) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
     assert_true(|binding_rewrite|::classify_rewrite_expression_action(2u64, 0u64, |binding_rewrite|::REWRITE_NODE_LEAF_LITERAL, 0u32, false, false, false) == |binding_rewrite|::REWRITE_ACTION_IDENTITY);
     assert_true(|binding_rewrite|::classify_rewrite_expression_action(0u64, 1u64, |binding_rewrite|::REWRITE_NODE_SAVED_SUBJECT, 30u32, false, false, false) == |binding_rewrite|::REWRITE_ACTION_REMAP_CAPTURE);
@@ -119,8 +114,7 @@ public machine test_rewrite_expression_fast_path_classification()
 
 public machine test_call_copy_on_change_allocation_gate()
     satisfies Stage01PatternsAndMembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|binding_rewrite|::call_needs_rewrite_allocation(1u32, 1u32, false, 2u32, 2u32, false));
     assert_true(!|binding_rewrite|::call_needs_rewrite_allocation(1u32, 1u32, true, 2u32, 9u32, false));
     assert_true(|binding_rewrite|::call_needs_rewrite_allocation(1u32, 1u32, false, 2u32, 9u32, false));
@@ -130,8 +124,7 @@ public machine test_call_copy_on_change_allocation_gate()
 
 public machine test_block_local_shadow_and_early_stop()
     satisfies Stage01PatternsAndMembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "item items item";
     let visible: [|tokens|::TokenSpan; 2] = [
         |tokens|::TokenSpan { start: 0u32, end: 4u32 },
@@ -150,8 +143,7 @@ public machine test_block_local_shadow_and_early_stop()
 
 public machine test_wired_all_patterns_and_membership_entrypoints()
     satisfies Stage01PatternsAndMembershipTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|entrypoints|::patterns_membership_call_needs_rewrite_allocation(1u32, 1u32, false, 2u32, 2u32, false));
     assert_true(|entrypoints|::patterns_membership_call_needs_rewrite_allocation(1u32, 2u32, false, 2u32, 2u32, false));
 

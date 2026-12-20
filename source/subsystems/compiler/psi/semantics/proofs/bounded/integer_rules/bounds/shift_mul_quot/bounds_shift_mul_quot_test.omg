@@ -8,8 +8,7 @@ public trait BoundedBoundsShiftMulQuotTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_direct_shift_and_four_corner_mul()
     satisfies BoundedBoundsShiftMulQuotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Constant shift count hits single_count_fast; out-of-width rejected.
     let s_const: |smq|::ShiftPlan = |smq|::plan_direct_shift(true, true, false, 3u64, 3u64, 32u64);
     assert_true(s_const.valid && s_const.chosen_count == 3u64 && s_const.single_count_fast);
@@ -56,8 +54,7 @@ public machine test_direct_shift_and_four_corner_mul()
 
 public machine test_direct_quotient_eight_way_dispatch()
     satisfies BoundedBoundsShiftMulQuotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive divisor [2, 4]
     assert_true(|smq|::classify_direct_quotient_bound(false, -2i64, -20i64, -8i64, 2i64, 4i64) == |smq|::QUOT_POS_UPPER);
     assert_true(|smq|::classify_direct_quotient_bound(false, 4i64, 0i64, 9i64, 2i64, 4i64) == |smq|::QUOT_POS_UPPER_STRICT);
@@ -80,8 +77,7 @@ public machine test_direct_quotient_eight_way_dispatch()
 
 public machine test_signed_eval_add_and_wrap_headroom()
     satisfies BoundedBoundsShiftMulQuotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|smq|::rem_eval_add_route(0i64, 5i64) == |smq|::EVAL_ADD_ZERO_LEFT);
     assert_true(|smq|::rem_eval_add_route(5i64, 0i64) == |smq|::EVAL_ADD_ZERO_RIGHT);
     assert_true(|smq|::rem_eval_add_route(5i64, 7i64) == |smq|::EVAL_ADD_POS_POS);
