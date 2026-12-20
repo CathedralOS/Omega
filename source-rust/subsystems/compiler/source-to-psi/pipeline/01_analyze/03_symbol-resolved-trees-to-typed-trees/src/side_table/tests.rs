@@ -5398,6 +5398,36 @@ fn contextual_comparison_destinations_do_not_select_operands() {
 }
 
 #[test]
+fn binary_operators_require_one_exact_declaration() {
+    for (op, result, body) in [("+", "u32", "a as -Small"), ("==", "bool1", "false")] {
+        let source = format!(
+            "domain u32::Small; domain u32::Other;
+             machine {op} Small::first(a: u32 in Small, b: u32 in Small) -> {result} {{ {body} }}
+             machine read(n: u32 in Small) -> {result} {{ n {op} n }}"
+        );
+        for domain in ["Small", "Other"] {
+            let source = format!(
+                "{source} machine {op} Small::second(a: u32 in Small, b: u32 in {domain}) -> {result} {{ {body} }}"
+            );
+            let program = parse_resolve_and_type(&source);
+            assert!(program.resolved.is_ok(), "{source}");
+            if domain == "Other" {
+                assert!(program.is_ok(), "{source}: {:?}", program.refusals());
+            } else {
+                assert!(
+                    program
+                        .refusals()
+                        .iter()
+                        .any(|refusal| refusal.kind == TypeRefusalKind::DomainAmbiguous),
+                    "{source}: {:?}",
+                    program.typing_diagnostics()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn contextual_comparison_keeps_the_selected_operator_result() {
     for (declared, destination, accepted) in [
         ("bool1", "bool1", true),
