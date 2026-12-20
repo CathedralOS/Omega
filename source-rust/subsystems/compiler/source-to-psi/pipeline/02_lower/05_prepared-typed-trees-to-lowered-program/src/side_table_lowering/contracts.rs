@@ -1,6 +1,6 @@
 // Stage 05 contract and invariant lowering (`requires`, `ensures`, `data ... requires`,
 // and domain membership predicate expansion) directly from frozen `SyntaxTrees` and
-// Stage 02–04 additive side-tables into canonical `semantic_vocabulary::Proposition`.
+// Stage 02â€“04 additive side-tables into canonical `semantic_vocabulary::Proposition`.
 //
 // We lower every contract clause inside a `ClauseScope` that maps source names
 // (formals, `result`, `self`, const/type parameters, and inlined call arguments) to
@@ -29,7 +29,7 @@ mod machine_contracts;
 mod math_and_types;
 mod propositions;
 
-pub(super) use domains::{domain_predicate, indexed_clauses};
+pub(super) use domains::{domain_predicate, domain_predicate_with_arguments, indexed_clauses};
 pub(crate) use domains::{
     lower_data_requires, lower_domain_entry_clauses, lower_generic_width_requires,
     lower_open_generic_layout_requires, lower_record_requires_facts,

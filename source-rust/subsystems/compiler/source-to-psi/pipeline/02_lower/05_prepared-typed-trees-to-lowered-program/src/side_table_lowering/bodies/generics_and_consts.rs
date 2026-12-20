@@ -1555,9 +1555,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 }));
             }
-            if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg)
-                && let Some(cv) = self.context.prepared.const_value(const_id)
-            {
+            if let Some(cv) = self.context.resolve_spec_const_value(raw_arg) {
                 if let Some(expr) = self.lower_prepared_const(cv, result_type, source)? {
                     return Ok(Some(expr));
                 }

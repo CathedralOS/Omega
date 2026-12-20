@@ -374,8 +374,8 @@ pub(super) fn collect_static_call_args(
             }
             continue;
         }
-        // Explicit requirement bindings — either inline `(clear satisfies ElementStep<u64>::apply)`
-        // or via a `const` alias `const clear_a = (clear satisfies A::clear)` — carry both their
+        // Explicit requirement bindings Ã¢â‚¬â€ either inline `(clear satisfies ElementStep<u64>::apply)`
+        // or via a `const` alias `const clear_a = (clear satisfies A::clear)` Ã¢â‚¬â€ carry both their
         // target machine symbol and their bound `(trait, requirement)` identity across forwarding.
         let req_binding_expr = if static_arg.type_reference.is_valid()
             && let TypeReferenceNode::ConstExpression(expr) = syntax
@@ -805,13 +805,34 @@ fn unwrap_const_symbol_alias(
         if !value.is_valid() {
             break;
         }
-        let target = if let ExpressionNode::RequirementBinding(binding) =
-            syntax.expressions.expression(value)
-            && binding.machine.is_valid()
-        {
-            resolved.expression_symbol(dense_index, binding.machine)
-        } else {
-            resolved.expression_symbol(dense_index, value)
+        let target = match syntax.expressions.expression(value) {
+            ExpressionNode::RequirementBinding(binding) if binding.machine.is_valid() => {
+                resolved.expression_symbol(dense_index, binding.machine)
+            }
+            ExpressionNode::Name { .. } => resolved.expression_symbol(dense_index, value),
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         };
         let Some(target) = target else {
             break;

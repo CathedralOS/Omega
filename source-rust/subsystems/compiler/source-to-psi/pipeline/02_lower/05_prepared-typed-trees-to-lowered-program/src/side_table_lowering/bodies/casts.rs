@@ -849,14 +849,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         effective_result = ValueType::Record(descriptor, qualification, regions);
                     }
+                    let enclosing_type_params = self
+                        .context
+                        .machine_decl(self.source)
+                        .map(|decl| decl.type_parameters);
                     let clauses = match (entry.kind, carrier) {
                         (CastEntryKind::Add, _) if let Some(child) = refinement => {
-                            let predicate = super::super::contracts::domain_predicate(
-                                self.context,
-                                self.machine_id,
-                                child,
-                                result,
-                            )?;
+                            let predicate =
+                                super::super::contracts::domain_predicate_with_arguments(
+                                    self.context,
+                                    self.machine_id,
+                                    child,
+                                    result,
+                                    cast.semantic_domain_arguments,
+                                    self.spec_type_args,
+                                    enclosing_type_params,
+                                )?;
                             (predicate != semantic_vocabulary::Proposition::Truth)
                                 .then_some(vec![predicate])
                         }
@@ -872,12 +880,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     && let syntax_trees::item::Item::Domain(definition) =
                                         self.context.syntax.items.item(item_handle)
                                 {
-                                    let predicate = super::super::contracts::domain_predicate(
-                                        self.context,
-                                        self.machine_id,
-                                        definition,
-                                        carrier.erased(),
-                                    )?;
+                                    let predicate =
+                                        super::super::contracts::domain_predicate_with_arguments(
+                                            self.context,
+                                            self.machine_id,
+                                            definition,
+                                            carrier.erased(),
+                                            cast.semantic_domain_arguments,
+                                            self.spec_type_args,
+                                            enclosing_type_params,
+                                        )?;
                                     if predicate != semantic_vocabulary::Proposition::Truth {
                                         structural_clauses.push(predicate);
                                     }
@@ -1036,11 +1048,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     && !definition.facts.is_empty()
                 {
                     let carrier = operand.result.expect("record operand");
-                    let predicate = super::super::contracts::domain_predicate(
+                    let enclosing_type_params = self
+                        .context
+                        .machine_decl(self.source)
+                        .map(|decl| decl.type_parameters);
+                    let predicate = super::super::contracts::domain_predicate_with_arguments(
                         self.context,
                         self.machine_id,
                         definition,
                         carrier.erased(),
+                        cast.semantic_domain_arguments,
+                        self.spec_type_args,
+                        enclosing_type_params,
                     )?;
                     if predicate != semantic_vocabulary::Proposition::Truth {
                         let stated_domain =

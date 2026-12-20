@@ -212,20 +212,79 @@ pub(in super::super) fn domain_predicate(
     definition: &DomainDefinition,
     carrier: ValueType,
 ) -> Checked<Proposition> {
+    domain_predicate_with_arguments(
+        context,
+        machine,
+        definition,
+        carrier,
+        arena::HandleSpan::empty(),
+        &[],
+        None,
+    )
+}
+
+pub(in super::super) fn domain_predicate_with_arguments(
+    context: &SideTableContext<'_>,
+    machine: MachineId,
+    definition: &DomainDefinition,
+    carrier: ValueType,
+    arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    spec_type_args: &[u32],
+    enclosing_type_params: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+) -> Checked<Proposition> {
+    let mut base_scope = match carrier {
+        ValueType::Scalar(scalar, _) => {
+            let mut bindings = Vec::new();
+            if let Some(binding) = domain_width_const_binding(context, definition, scalar) {
+                bindings.push(binding);
+            }
+            ClauseScope::for_domain_entry(machine, spec_type_args, scalar, bindings)
+        }
+        ValueType::Record(record, ..) => {
+            ClauseScope::for_data_record(machine, spec_type_args, record)
+        }
+        _ => return Err(super::super::access::unsupported(machine)),
+    };
+    if let Some(type_params) = enclosing_type_params {
+        base_scope
+            .const_bindings
+            .extend(const_bindings_from_type_params(
+                context,
+                type_params,
+                spec_type_args,
+            ));
+        base_scope
+            .type_param_bindings
+            .extend(type_param_bindings_from_type_params(
+                context,
+                type_params,
+                spec_type_args,
+            ));
+    }
     let clauses = match carrier {
         ValueType::Scalar(scalar, _) => {
             let mut bindings = Vec::new();
             if let Some(binding) = domain_width_const_binding(context, definition, scalar) {
                 bindings.push(binding);
             }
-            let mut scope = ClauseScope::for_domain_entry(machine, &[], scalar, bindings);
+            let mut scope =
+                ClauseScope::for_domain_entry(machine, spec_type_args, scalar, bindings);
             bind_domain_carrier_type_param(context, definition, scalar, &mut scope);
+            if !arguments.is_empty() {
+                bind_domain_constraint_arguments(
+                    context,
+                    &base_scope,
+                    definition,
+                    arguments,
+                    &mut scope,
+                );
+            }
             let mut clauses = Vec::new();
             lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
             clauses
         }
         ValueType::Record(record, ..) => {
-            let mut scope = ClauseScope::for_data_record(machine, &[], record);
+            let mut scope = ClauseScope::for_data_record(machine, spec_type_args, record);
             if let Some(StorageShape::Reference { referent, .. }) =
                 context.records.get(record).map(|row| &row.shape)
                 && let Some((_, path, subject)) = &mut scope.self_structural
@@ -233,13 +292,22 @@ pub(in super::super) fn domain_predicate(
                 path.push(CanonicalStructuralPathSegment::Referent);
                 *subject = *referent;
             }
+            if !arguments.is_empty() {
+                bind_domain_constraint_arguments(
+                    context,
+                    &base_scope,
+                    definition,
+                    arguments,
+                    &mut scope,
+                );
+            }
             let mut clauses = Vec::new();
             if !expand_alias_predicates(
                 context,
                 &scope,
                 definition,
-                arena::HandleSpan::empty(),
-                &scope,
+                arguments,
+                &base_scope,
                 Some(carrier),
                 &mut clauses,
             )? {
