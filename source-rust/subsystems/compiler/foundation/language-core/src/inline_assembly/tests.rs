@@ -1258,3 +1258,37 @@ fn cpu_hint_event_tags_are_portable_and_authority_free() {
         assert!(operation.result_carrier().is_none());
     }
 }
+
+#[test]
+fn ordinary_scalar_result_matches_native_calling_conventions() {
+    use super::{ASM_SCRATCH_SLOT_COUNT, AsmRegisterView};
+    use crate::native_call::{NativeCallingConvention, target_platform};
+
+    let targets = [
+        "linux_x86_64",
+        "macos_x86_64",
+        "windows_x86_64",
+        "uefi_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "windows_arm64",
+    ];
+    for slot in 0..ASM_SCRATCH_SLOT_COUNT {
+        let Some(view) = AsmRegisterView::from_scratch_slot(slot) else {
+            continue;
+        };
+        for target in targets {
+            let (architecture, format) = target_platform(target).expect("known native target");
+            let convention = NativeCallingConvention::for_target(architecture, format);
+            let expected = convention.integer_result_registers().first() == Some(&view.parent());
+            let actual =
+                view.target().accepts_target_name(target) && view.is_ordinary_scalar_result();
+            assert_eq!(
+                actual,
+                expected,
+                "mismatch for view `{}` on target `{target}`",
+                view.name()
+            );
+        }
+    }
+}

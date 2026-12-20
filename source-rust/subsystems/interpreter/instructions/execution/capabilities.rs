@@ -435,15 +435,15 @@ enum CheckAnalyses<'a, 'm> {
     Program,
 }
 
-/// Reached internal assembly returns use the installed target's ordinary calling
-/// convention. A boundary candidate must instead satisfy its own selected policy.
+/// Reached internal assembly returns must satisfy the checked assembly return
+/// contract for the installed target environment. A boundary candidate must
+/// instead satisfy its own selected policy.
 fn check_assembly_return(
     program: &AdmittedTerminalProgram,
     machine: &terminal_psi::TerminalMachine,
     view: terminal_psi::AsmRegisterView,
     target: Option<&str>,
 ) -> Result<(), TerminalInterpretError> {
-    use language_core::native_call::{NativeCallingConvention, target_platform};
     let reject = TerminalInterpretError::UnsupportedSemanticVariant;
     if !machine.structural_parameters.is_empty()
         || !machine.entry_claims.is_empty()
@@ -458,14 +458,14 @@ fn check_assembly_return(
             "assembly return requires its selected boundary or structural calling plan",
         ));
     }
-    let Some((architecture, format)) = target.and_then(target_platform) else {
+    let Some(target) = target else {
         return Err(reject("assembly return requires a concrete native target"));
     };
-    let convention = NativeCallingConvention::for_target(architecture, format);
     if !matches!(&machine.result, terminal_psi::TerminalMachineResult::Scalar(result)
         if matches!(result.scalar_type, semantic_vocabulary::ScalarType::Integer(integer)
             if !integer.is_address() && integer.bits() == Some(32)))
-        || convention.integer_result_registers().first() != Some(&view.parent())
+        || !view.target().accepts_target_name(target)
+        || !view.is_ordinary_scalar_result()
     {
         return Err(reject(
             "authored assembly register does not hold this calling convention's scalar result",

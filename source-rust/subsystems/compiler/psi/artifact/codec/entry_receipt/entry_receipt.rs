@@ -1,8 +1,8 @@
 // Joins a prepared nominal root and its source signature identity to one
 // `CanonicalTerminalArtifact`, producing a `CheckedProgramEntryTerminalReceipt`.
 // We resolve the declared entry inside the artifact's semantic module, verify
-// its result shape (unit, except for the UEFI physical image structural entry),
-// and bind the receipt to the artifact's semantic manifest identity.
+// its result shape (unit, or structural when declared by its bound entry
+// schema), and bind the receipt to the artifact's semantic manifest identity.
 //
 // Scope boundary: receipts belong to the artifact boundary independently of
 // which checker produced the artifact. Multi-root attachment, callback
@@ -50,9 +50,9 @@ pub fn prepare_program_entry_receipt(
     let entry = declaration
         .resolve(module)
         .map_err(ProgramEntryTerminalReceiptError::from)?;
-    // Program entries must return Unit except for `UefiPhysicalImage`, whose
-    // entry contract intentionally returns a structural image descriptor.
-    let is_uefi_physical_entry = matches!(entry.result, TerminalMachineResult::Structural(_))
+    // Program entries must return Unit unless their bound entry schema's
+    // semantic arrival declares a non-Unit structural result.
+    let admits_structural_entry = matches!(entry.result, TerminalMachineResult::Structural(_))
         && module
             .interfaces
             .program_entry_contracts
@@ -61,12 +61,9 @@ pub fn prepare_program_entry_receipt(
                 contract.entry == entry.id
                     && module
                         .service_schema(contract.schema_declaration, contract.schema_application)
-                        .is_ok_and(|schema| {
-                            schema.surface.identity_text(schema.surface.trait_name)
-                                == "targets::uefi_x86_64::UefiPhysicalImage"
-                        })
+                        .is_ok_and(terminal_psi::TerminalServiceSchema::declares_entry_result)
             });
-    if entry.result != TerminalMachineResult::Unit && !is_uefi_physical_entry {
+    if entry.result != TerminalMachineResult::Unit && !admits_structural_entry {
         return Err(ProgramEntryTerminalReceiptError::NonUnitEntry);
     }
     let source_declaration = entry
