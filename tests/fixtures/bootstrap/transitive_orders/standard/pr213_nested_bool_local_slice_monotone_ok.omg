@@ -1,0 +1,31 @@
+data SpanRec [copy] {
+    start: u64;
+    len: u64;
+}
+machine scan_span(pool: @[u64], start: u64, input: @[u64], len: u64, pos: u64) -> u64
+    requires pos <= len
+    requires start <= pool.length
+    requires len <= pool.length - start
+    requires len <= input.length {
+    match pos < len {
+        true -> match pool[start + pos] == input[pos] { true -> 42u64, false -> 1u64 },
+        false -> 0u64
+    }
+}
+machine verify_span(pool: @[u64], rec: SpanRec, input: @[u64]) -> u64 {
+    let valid_decl: bool = rec.start <= pool.length && rec.len <= pool.length - rec.start;
+    let same_len: bool = valid_decl && rec.len == input.length;
+    match same_len {
+        false -> 0u64,
+        true -> {
+            let sum: u64 = scan_span(pool, rec.start, input, input.length, 0u64);
+            sum
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable pool: [u64; 4] = [1u64, 22u64, 3u64, 4u64];
+    mutable inp: [u64; 2] = [22u64, 9u64];
+    let r: SpanRec = SpanRec { start: 1u64, len: 2u64 };
+    match verify_span(@pool[..], r, @inp[..]) == 42u64 { true -> 42u8, false -> 1u8 }
+}

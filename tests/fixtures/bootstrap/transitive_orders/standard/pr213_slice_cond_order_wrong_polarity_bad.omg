@@ -1,0 +1,15 @@
+machine collect_le(block_count: u64, head: @[u32]) -> u32
+    requires head.length == 0u64 || block_count <= head.length {
+    0u32
+}
+machine bad_polarity(count: u64, head: @[u32]) -> u32 {
+    match (head.length != 0u64 || count <= head.length) {
+        false -> 0u32,
+        true -> collect_le(count, head)
+    }
+}
+public machine main() -> u8 {
+    mutable h: [u32; 1] = [1u32];
+    let _r: u32 = bad_polarity(2u64, @h[..]);
+    42u8
+}

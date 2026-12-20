@@ -1,0 +1,16 @@
+machine collect_le(block_count: u64, head: @[u32]) -> u32
+    requires head.length == 0u64 || block_count <= head.length {
+    0u32
+}
+machine bad_dispatch(count: u64, head: @[u32], other: @[u32]) -> u32 {
+    match (head.length == 0u64 || count <= other.length) {
+        false -> 0u32,
+        true -> collect_le(count, head)
+    }
+}
+public machine main() -> u8 {
+    mutable h: [u32; 1] = [1u32];
+    mutable o: [u32; 2] = [1u32, 2u32];
+    let _r: u32 = bad_dispatch(2u64, @h[..], @o[..]);
+    42u8
+}

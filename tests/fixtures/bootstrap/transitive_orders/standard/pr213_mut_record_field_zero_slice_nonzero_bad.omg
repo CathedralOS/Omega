@@ -1,0 +1,17 @@
+data ScratchCounts [copy] {
+    origin_count: u64;
+}
+machine collect(counts: @mutable ScratchCounts, out: @mutable [u64]) -> u64
+    requires counts.origin_count <= out.length {
+    counts.origin_count
+}
+machine bad_run(counts: @mutable ScratchCounts, out: @mutable [u64]) -> u64 {
+    counts.origin_count = 1u64;
+    collect(counts, out)
+}
+public machine main() -> u8 {
+    mutable c: ScratchCounts = ScratchCounts { origin_count: 0u64 };
+    mutable o: [u64; 1] = [0u64];
+    let _r: u64 = bad_run(@mutable c, @mutable o[..]);
+    42u8
+}
