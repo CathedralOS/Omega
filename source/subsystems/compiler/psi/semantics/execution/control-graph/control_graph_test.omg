@@ -1,4 +1,5 @@
 use dominance.omg as dom;
+use cyclic_components.omg as cycles;
 use control_graph.omg as cg;
 use required_invocation.omg as req;
 
@@ -87,10 +88,6 @@ public machine test_validation_cycles_and_required_invocation()
     require_true(|cg|::validate_control_graph(@ids_ok[..], 99u64, @succs_ok[..], 3u64) == |cg|::ERR_MISSING_ENTRY);
     require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_bad_tgt[..], 3u64) == |cg|::ERR_UNKNOWN_TARGET);
     require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_unreach[..], 3u64) == |cg|::ERR_UNREACHABLE_BLOCK);
-
-    // Cyclic SCC detection: 0 -> 1 <-> 2 => {1, 2} cyclic, 0 not cyclic.
-    let cyc: u64 = |cg|::cyclic_component_members_mask(@succs_ok[..], 3u64);
-    require_true(cyc == (|cg|::bit_u64(1u64) | |cg|::bit_u64(2u64)));
 
     // Required invocation body evaluation:
     // Machine 0: required target (enters=true, returns=false).
@@ -181,11 +178,11 @@ public machine test_csr_transpose_reachability_and_postorder()
     require_true(!reached[0] && !reached[1] && !reached[2] && !reached[3] && !reached[4]);
 
     // 3. Iterative postorder DFS from block 0 finishes [3, 1, 2, 0] (entry 0 finishes last).
-    mutable entered: [bool; 5] = [false, false, false, false, false];
+    mutable entered: [u8; 5];
     mutable stack_blocks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable stack_edge_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable finished_out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let finished_count: u64 = |cg|::csr_postorder_from(
+    let order: |cg|::PostorderCycleResult = |cg|::csr_postorder_and_cycle_check(
         @target_offsets[..],
         @target_slots[..],
         5u64,
@@ -196,7 +193,7 @@ public machine test_csr_transpose_reachability_and_postorder()
         @mutable stack_edge_cursors[..],
         @mutable finished_out[..]
     );
-    require_true(finished_count == 4u64);
+    require_true(order.finished_count == 4u64 && order.has_back_edge);
     require_true(finished_out[0u64] == 3u64 && finished_out[1u64] == 1u64 && finished_out[2u64] == 2u64 && finished_out[3u64] == 0u64);
 }
 
@@ -771,6 +768,32 @@ public machine test_csr_validate_control_graph_beyond_64_blocks()
     // Re-verifying valid graph with reused scratch still returns ERR_OK.
     require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
 
+    mutable marks: [u8; 80];
+    mutable cursors: [u64; 80];
+    mutable finished: [u64; 80];
+    mutable incoming_offsets: [u64; 81];
+    mutable incoming: [u64; 80];
+    mutable leaders: [u64; 80];
+    let result: |cycles|::CycleOutcome = |cycles|::control_cycle_members(
+        @offsets[..],
+        @targets[..],
+        0,
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable cursors[..],
+        @mutable finished[..],
+        @mutable incoming_offsets[..],
+        @mutable incoming[..],
+        @mutable leaders[..]
+    );
+    require_true(
+        match result {
+            |cycles|::CycleOutcome::Classified { count } -> count == 1,
+            _ -> false
+        }
+    );
+    require_true(leaders[39] == |cycles|::ACYCLIC && leaders[40] == 40 && leaders[79] == 40);
+
     machine fill_80_chain(
         ids_out: @mutable [u64],
         off_out: @mutable [u64],
@@ -932,4 +955,110 @@ public machine test_block_index_pool_heapsort_and_isolation()
             }
         }
     }
+}
+
+public machine test_reverse_pass_groups_only_cycle_members()
+    satisfies ControlGraphTests::run
+    crashes? Trap {
+    // 0 -> 1 <-> 2 -> 3 -> 4 <-> 5. Block 3 also has a self-loop.
+    let offsets: [u64; 7] = [0, 1, 2, 4, 6, 7, 8];
+    let targets: [u64; 8] = [1, 2, 1, 3, 3, 4, 5, 4];
+    mutable marks: [u8; 6];
+    mutable queue: [u64; 6];
+    mutable cursors: [u64; 6];
+    mutable finished: [u64; 6];
+    mutable incoming_offsets: [u64; 7];
+    mutable incoming: [u64; 8];
+    mutable leaders: [u64; 6];
+    let result: |cycles|::CycleOutcome = |cycles|::control_cycle_members(
+        @offsets[..],
+        @targets[..],
+        0,
+        @mutable marks[..],
+        @mutable queue[..],
+        @mutable cursors[..],
+        @mutable finished[..],
+        @mutable incoming_offsets[..],
+        @mutable incoming[..],
+        @mutable leaders[..]
+    );
+    require_true(
+        match result {
+            |cycles|::CycleOutcome::Classified { count } -> count == 3,
+            _ -> false
+        }
+    );
+    require_true(leaders[0] == |cycles|::ACYCLIC && leaders[1] == 1 && leaders[2] == 1);
+    require_true(leaders[3] == 3 && leaders[4] == 4 && leaders[5] == 4);
+
+    // Acyclic input can reuse the first-pass workspace without a transpose.
+    let dag: [u64; 4] = [0, 1, 2, 2];
+    let clean: |cycles|::CycleOutcome = |cycles|::control_cycle_members(
+        @dag[..],
+        @targets[..2],
+        0,
+        @mutable marks[..],
+        @mutable queue[..],
+        @mutable cursors[..],
+        @mutable finished[..],
+        @mutable incoming_offsets[..0],
+        @mutable incoming[..0],
+        @mutable leaders[..]
+    );
+    require_true(
+        match clean {
+            |cycles|::CycleOutcome::Classified { count } -> count == 0,
+            _ -> false
+        }
+    );
+    require_true(leaders[0] == |cycles|::ACYCLIC && leaders[1] == |cycles|::ACYCLIC && leaders[2] == |cycles|::ACYCLIC);
+    require_true(|cycles|::control_cycle_members(
+        @offsets[..],
+        @targets[..],
+        0,
+        @mutable marks[..],
+        @mutable queue[..],
+        @mutable cursors[..],
+        @mutable finished[..],
+        @mutable incoming_offsets[..],
+        @mutable incoming[..7],
+        @mutable leaders[..]
+    ) in |cycles|::CycleOutcome::InsufficientSpace);
+    require_true(|cycles|::control_cycle_members(
+        @offsets[..],
+        @targets[..],
+        1,
+        @mutable marks[..],
+        @mutable queue[..],
+        @mutable cursors[..],
+        @mutable finished[..],
+        @mutable incoming_offsets[..],
+        @mutable incoming[..],
+        @mutable leaders[..]
+    ) in |cycles|::CycleOutcome::Unreachable);
+    require_true(|cycles|::control_cycle_members(
+        @offsets[..],
+        @targets[..7],
+        0,
+        @mutable marks[..],
+        @mutable queue[..],
+        @mutable cursors[..],
+        @mutable finished[..],
+        @mutable incoming_offsets[..],
+        @mutable incoming[..],
+        @mutable leaders[..]
+    ) in |cycles|::CycleOutcome::InvalidGraph);
+    let foreign: [u64; 2] = [1, 3];
+    require_true(|cycles|::control_cycle_members(
+        @dag[..],
+        @foreign [..],
+        0,
+        @mutable marks[..],
+        @mutable queue[..],
+        @mutable cursors[..],
+        @mutable finished[..],
+        @mutable incoming_offsets[..],
+        @mutable incoming[..],
+        @mutable leaders[..]
+    ) in |cycles|::CycleOutcome::InvalidGraph);
 }

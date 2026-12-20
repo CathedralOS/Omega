@@ -1,0 +1,255 @@
+// Component leaders are the smallest block slots in each cyclic strongly
+// connected component. Acyclic blocks have no leader. Block slots follow
+// sorted identifiers, so labels are independent of edge visitation order.
+use control_graph.omg as graph;
+
+public const ACYCLIC: u64 = 18446744073709551615u64;
+
+public data CycleOutcome [copy] {
+    case Classified(count: u64);
+    case InvalidGraph;
+    case Unreachable;
+    case InsufficientSpace;
+}
+
+// The forward traversal supplies both postorder and the back-edge flag.
+// Only a cyclic graph needs a transpose. Reuse the DFS stack as a queue
+// and the edge cursors as transpose write positions.
+public machine control_cycle_members(
+    offsets: @[u64],
+    targets: @[u64],
+    entry: u64,
+    marks: @mutable [u8],
+    queue: @mutable [u64],
+    cursors: @mutable [u64],
+    finished: @mutable [u64],
+    incoming_offsets: @mutable [u64],
+    incoming: @mutable [u64],
+    leaders: @mutable [u64]
+) -> CycleOutcome {
+    transition offsets.length > 1 {
+        false -> CycleOutcome::InvalidGraph,
+        true -> {
+            let count: u64 = offsets.length - 1;
+            transition {
+                entry >= count -> CycleOutcome::InvalidGraph,
+                count > marks.length || count > queue.length || count > cursors.length || count > finished.length || count > leaders.length ->
+                    CycleOutcome::InsufficientSpace,
+                _ -> {
+                    let order: |graph|::PostorderCycleResult = |graph|::csr_postorder_and_cycle_check(
+                        offsets,
+                        targets,
+                        count,
+                        targets.length,
+                        entry,
+                        marks,
+                        queue,
+                        cursors,
+                        finished
+                    );
+                    transition {
+                        order.finished_count == 0 -> CycleOutcome::InvalidGraph,
+                        order.finished_count != count -> CycleOutcome::Unreachable,
+                        !order.has_back_edge -> {
+                            label_clear(leaders, count, 0);
+                            CycleOutcome::Classified { count: 0 }
+                        },
+                        count >= incoming_offsets.length || targets.length > incoming.length -> CycleOutcome::InsufficientSpace,
+                        _ -> {
+                            |graph|::csr_build_incoming(offsets, targets, count, targets.length, incoming_offsets, cursors, incoming);
+                            classify(incoming_offsets, incoming, count, finished, marks, queue, leaders, count, 0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine label_clear(
+    leaders: @mutable [u64],
+    count: u64,
+    i: u64
+)
+    requires i <= count && count <= leaders.length
+    terminates by count - i {
+    transition i < count {
+        false -> {},
+        true -> {
+            leaders[i] = ACYCLIC;
+            label_clear(leaders, count, i + 1)
+        }
+    }
+}
+
+data Component [copy] {
+    size: u64;
+    minimum: u64;
+    self_loop: bool;
+}
+
+machine enqueue(
+    incoming: @[u64],
+    count: u64,
+    block: u64,
+    marks: @mutable [u8],
+    queue: @mutable [u64],
+    i: u64,
+    end_pos: u64,
+    component: Component
+) -> Component
+    requires count <= marks.length && count <= queue.length && i <= end_pos && end_pos <= incoming.length
+    terminates by end_pos - i {
+    transition i < end_pos {
+        false -> component,
+        true -> {
+            let pred: u64 = incoming[i];
+            transition {
+                pred >= count -> Component { size: 0, .. },
+                pred == block ->
+                    enqueue(
+                        incoming,
+                        count,
+                        block,
+                        marks,
+                        queue,
+                        i + 1,
+                        end_pos,
+                        Component {
+                            size: component.size,
+                            minimum: component.minimum,
+                            self_loop: true
+                        }
+                    ),
+                marks[pred] != 2 -> enqueue(incoming, count, block, marks, queue, i + 1, end_pos, component),
+                component.size >= count -> Component { size: 0, .. },
+                _ -> {
+                    marks[pred] = 3;
+                    queue[component.size] = pred;
+                    let minimum: u64 = match pred < component.minimum {
+                        true -> pred,
+                        false -> component.minimum
+                    };
+                    enqueue(
+                        incoming,
+                        count,
+                        block,
+                        marks,
+                        queue,
+                        i + 1,
+                        end_pos,
+                        Component {
+                            size: component.size + 1,
+                            minimum: minimum,
+                            self_loop: component.self_loop
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine collect(
+    offsets: @[u64],
+    incoming: @[u64],
+    count: u64,
+    marks: @mutable [u8],
+    queue: @mutable [u64],
+    cursor: u64,
+    component: Component
+) -> Component
+    requires count < offsets.length && count <= marks.length && count <= queue.length && cursor <= count
+    terminates by count - cursor {
+    transition cursor < count && cursor < component.size {
+        false -> component,
+        true -> {
+            let block: u64 = queue[cursor];
+            transition block < count {
+                false -> Component { size: 0, .. },
+                true -> {
+                    let start: u64 = offsets[block];
+                    let end_pos: u64 = offsets[block + 1];
+                    transition start <= end_pos && end_pos <= incoming.length {
+                        false -> Component { size: 0, .. },
+                        true -> {
+                            let next: Component = enqueue(incoming, count, block, marks, queue, start, end_pos, component);
+                            collect(offsets, incoming, count, marks, queue, cursor + 1, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine label_members(
+    queue: @[u64],
+    leaders: @mutable [u64],
+    size: u64,
+    minimum: u64,
+    i: u64
+) -> bool
+    requires size <= queue.length && i <= size
+    terminates by size - i {
+    transition i < size {
+        false -> true,
+        true -> {
+            let member: u64 = queue[i];
+            transition member < leaders.length {
+                false -> false,
+                true -> {
+                    leaders[member] = minimum;
+                    label_members(queue, leaders, size, minimum, i + 1)
+                }
+            }
+        }
+    }
+}
+
+machine classify(
+    offsets: @[u64],
+    incoming: @[u64],
+    count: u64,
+    finished: @[u64],
+    marks: @mutable [u8],
+    queue: @mutable [u64],
+    leaders: @mutable [u64],
+    remaining: u64,
+    cycles: u64
+) -> CycleOutcome
+    requires count < offsets.length && count <= marks.length && count <= queue.length
+    requires remaining <= count && count <= finished.length && count <= leaders.length && cycles <= count
+    terminates by remaining {
+    transition remaining > 0 {
+        false -> CycleOutcome::Classified { count: cycles },
+        true -> {
+            let root: u64 = finished[remaining - 1];
+            transition {
+                root >= count -> CycleOutcome::InvalidGraph,
+                marks[root] == 3 -> classify(offsets, incoming, count, finished, marks, queue, leaders, remaining - 1, cycles),
+                _ -> {
+                    marks[root] = 3;
+                    queue[0] = root;
+                    let group: Component = collect(offsets, incoming, count, marks, queue, 0, Component { size: 1, minimum: root, self_loop: false });
+                    let cyclic: bool = group.size > 1 || group.self_loop;
+                    let leader: u64 = match cyclic {
+                        true -> group.minimum,
+                        false -> ACYCLIC
+                    };
+                    transition {
+                        group.size == 0 || group.size > count || cycles >= count -> CycleOutcome::InvalidGraph,
+                        !label_members(queue, leaders, group.size, leader, 0) -> CycleOutcome::InvalidGraph,
+                        _ -> {
+                            let updated: u64 = match cyclic {
+                                true -> cycles + 1,
+                                false -> cycles
+                            };
+                            classify(offsets, incoming, count, finished, marks, queue, leaders, remaining - 1, updated)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
