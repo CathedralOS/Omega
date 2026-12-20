@@ -55,6 +55,29 @@ public data RenderOutcome [copy] {
     written_length: u64;
 }
 
+// The selection column uses the exact path and machine ID written for the
+// entry. Keep its bounds with the report so the next analysis can reuse the
+// name table without copying the entry or parsing the rendered text.
+public data RenderedReport [copy] {
+    ok: bool;
+    written_length: u64;
+    selection_start: u64;
+    selection_end: u64;
+}
+
+public machine selection_text(
+    rendered: RenderedReport,
+    text: @[u8]
+) -> @[u8] {
+    transition {
+        !rendered.ok || rendered.written_length > text.length -> "",
+        rendered.selection_start == 0u64 && rendered.selection_end == 0u64 -> "none",
+        rendered.selection_start < rendered.selection_end && rendered.selection_end <= rendered.written_length && rendered.selection_end <= text.length ->
+            @text[rendered.selection_start..rendered.selection_end],
+        _ -> ""
+    }
+}
+
 machine find_local_block_slot(
     blocks: @[|paths|::PathBlock],
     blocks_start: u64,
@@ -1386,7 +1409,7 @@ public machine render_complexity_report(
     name_lengths: @[u64],
     partial_helpers: @[PartialHelperEntry],
     out: @mutable [u8]
-) -> RenderOutcome
+) -> RenderedReport
     ensures result.written_length <= out.length {
     let bounded_helper_count: u64 = match report.partial_helper_count <= partial_helpers.length {
         true -> report.partial_helper_count,
@@ -1399,12 +1422,25 @@ public machine render_complexity_report(
     transition !report.has_entry {
         true -> {
             let final_cursor: WriteCursor = append_bytes(out, c3, "Unknown: no executable entry. Select --machine.\n");
-            RenderOutcome { ok: final_cursor.ok, written_length: final_cursor.written }
+            RenderedReport {
+                ok: final_cursor.ok,
+                written_length: final_cursor.written,
+                selection_start: 0,
+                selection_end: 0
+            }
         },
         false -> {
-            let c4: WriteCursor = append_bytes(out, c3, "Entry ");
-            let c5: WriteCursor = append_entry_identity(out, c4, report.entry_machine_index, report.entry_machine_id, name_bytes, name_starts, name_lengths);
-            let c6: WriteCursor = append_bytes(out, c5, "\n");
+            let entry_label: WriteCursor = append_bytes(out, c3, "Entry ");
+            let identity: WriteCursor = append_entry_identity(
+                out,
+                entry_label,
+                report.entry_machine_index,
+                report.entry_machine_id,
+                name_bytes,
+                name_starts,
+                name_lengths
+            );
+            let c6: WriteCursor = append_bytes(out, identity, "\n");
             let c_body: WriteCursor = match report.conclusion.kind == |work_algebra|::CONCLUSION_NUMERIC {
                 true -> {
                     let cb1: WriteCursor = append_bytes(out, c6, "Work ceiling \xE2\x89\xA4 ");
@@ -1477,7 +1513,12 @@ public machine render_complexity_report(
             let cs3: WriteCursor = append_bytes(out, cs2, " of ");
             let cs4: WriteCursor = append_u64(out, cs3, report.step_limit);
             let cs5: WriteCursor = append_bytes(out, cs4, "\n");
-            RenderOutcome { ok: cs5.ok, written_length: cs5.written }
+            RenderedReport {
+                ok: cs5.ok,
+                written_length: cs5.written,
+                selection_start: entry_label.written,
+                selection_end: identity.written
+            }
         }
     }
 }

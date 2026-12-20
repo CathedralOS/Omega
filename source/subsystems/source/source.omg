@@ -709,7 +709,7 @@ public machine render_complexity_report_text(
     name_lengths: @[u64],
     partial_helpers: @[|complexity_report|::PartialHelperEntry],
     out: @mutable [u8]
-) -> |complexity_report|::RenderOutcome
+) -> |complexity_report|::RenderedReport
     ensures result.written_length <= out.length {
     |complexity_report|::render_complexity_report(report, name_bytes, name_starts, name_lengths, partial_helpers, out)
 }

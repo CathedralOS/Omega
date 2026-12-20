@@ -1257,6 +1257,17 @@ mod tests {
     }
 
     #[test]
+    fn comparison_selection_matches_the_whole_rendered_entry() {
+        let mut evidence = sample_evidence();
+        let path = "module::".repeat(65) + "retained";
+        let expected = format!("{path}[m1]");
+        evidence.entry.as_mut().unwrap().callable_path = path;
+        let report = Report::from_evidence(evidence, &sample_details(5, 250_000));
+        assert_eq!(report.entry().unwrap().to_string(), expected);
+        assert!(report.text().contains(&format!("Entry {expected}\n")));
+    }
+
+    #[test]
     fn entry_accessor_returns_structured_entry_identity() {
         let complete = Report::from_evidence(sample_evidence(), &sample_details(5, 250_000));
         assert_eq!(complete.entry(), Some(&sample_entry()));

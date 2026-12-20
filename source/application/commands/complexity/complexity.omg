@@ -93,17 +93,13 @@ data ComplexityWorkspace {
     // Rendered outputs & comparison buffers
     baseline_text: [u8; 65536];
     current_text: [u8; 65536];
-    baseline_selection: [u8; 512];
-    current_selection: [u8; 512];
     measurements_out: [u8; 65536];
     seen_cases: [|inspection_summary|::TextSpan; 256];
 }
 
 data SingleAnalysisOutcome [copy] {
-    ok: bool;
+    rendered: |complexity_rep|::RenderedReport;
     report: |complexity_rep|::ComplexityReport;
-    text_length: u64;
-    selection_length: u64;
     fingerprint: [u8; 32];
 }
 
@@ -135,23 +131,6 @@ machine write_stdout_chunks(
                 true -> write_stdout_chunks(text, next_offset),
                 false -> {}
             }
-        }
-    }
-}
-
-machine copy_slice(
-    source: @[u8],
-    destination: @mutable [u8],
-    offset: u64
-)
-    requires source.length <= destination.length
-    requires offset <= source.length
-    terminates by source.length - offset {
-    transition offset == source.length {
-        true -> {},
-        false -> {
-            destination[offset] = source[offset];
-            copy_slice(source, destination, offset + 1u64)
         }
     }
 }
@@ -525,32 +504,9 @@ machine report_check_refusal(
 
 machine fail_analysis(
 ) -> SingleAnalysisOutcome {
-    mutable empty_fp: [u8; 32];
-    SingleAnalysisOutcome {
-        ok: false,
-        report: |complexity_rep|::ComplexityReport {
-            schedule_marker: |complexity_rep|::CURRENT_SCHEDULE_MARKER,
-            has_entry: false,
-            entry_machine_index: 0u64,
-            entry_machine_id: 0u64,
-            has_budget: false,
-            budget: 0u64,
-            status: |complexity_work|::STATUS_UNSUPPORTED,
-            bound: |complexity_work|::bound_units(0u64),
-            conclusion: |complexity_work|::ReportConclusion {
-                kind: |complexity_work|::CONCLUSION_INCOMPLETE,
-                maximum: 0u64
-            },
-            steps_used: 0u64,
-            step_limit: 0u64,
-            cleanup_call_notes: 0u64,
-            partial_helper_count: 0u64,
-            partial_helpers_truncated: false
-        },
-        text_length: 0u64,
-        selection_length: 0u64,
-        fingerprint: empty_fp
-    }
+    // The default result has no successful render and cannot emit a header.
+    mutable refused: SingleAnalysisOutcome;
+    refused
 }
 
 // Only a completed publication supplies the selection and identity for a
@@ -796,7 +752,7 @@ machine analyze_extraction(
                 @mutable ws.summary_table[..],
                 @mutable ws.partial_helpers[..]
             );
-            let rendered: |complexity_rep|::RenderOutcome = match write_baseline {
+            let rendered: |complexity_rep|::RenderedReport = match write_baseline {
                 true ->
                     |src|::render_complexity_report_text(
                         @report,
@@ -821,33 +777,7 @@ machine analyze_extraction(
                     |err|::ErrorConsole::write_line("complexity report exceeded output buffer");
                     fail_analysis()
                 },
-                false -> {
-                    mutable sel_len: u64 = 0u64;
-                    match has_entry && entry_index < machine_count && entry_index < ws.extraction.name_starts.length && entry_index < ws.extraction.name_lengths.length {
-                        true -> {
-                            let nstart: u64 = ws.extraction.name_starts[entry_index];
-                            let nlen: u64 = ws.extraction.name_lengths[entry_index];
-                            match nstart <= ws.extraction.name_bytes.length && nlen <= ws.extraction.name_bytes.length - nstart && nlen <= 512u64 {
-                                true -> {
-                                    match write_baseline {
-                                        true -> copy_slice(@ws.extraction.name_bytes[nstart..nstart + nlen], @mutable ws.baseline_selection[..], 0u64),
-                                        false -> copy_slice(@ws.extraction.name_bytes[nstart..nstart + nlen], @mutable ws.current_selection[..], 0u64)
-                                    };
-                                    sel_len = nlen;
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                    SingleAnalysisOutcome {
-                        ok: true,
-                        report: report,
-                        text_length: rendered.written_length,
-                        selection_length: sel_len,
-                        fingerprint: fingerprint
-                    }
-                }
+                false -> SingleAnalysisOutcome { rendered: rendered, report: report, fingerprint: fingerprint }
             }
         }
     }
@@ -1212,6 +1142,42 @@ machine append_span(
     }
 }
 
+// Build the expected measurement fields from the same bytes printed in
+// the comparison header. The two report buffers remain live and immutable.
+machine pack_measurement_identity(
+    pool: @mutable [u8],
+    target_name: @[u8],
+    zero_digest: @[u8],
+    selection_kind: @[u8],
+    baseline_selection: @[u8],
+    candidate_selection: @[u8],
+    baseline_fingerprint: @[u8],
+    candidate_fingerprint: @[u8]
+) -> |measure|::MeasurementIdentity {
+    let target: AppendedSpan = append_span(pool, 0u64, target_name);
+    let digest: AppendedSpan = append_span(pool, target.end, zero_digest);
+    let version: AppendedSpan = append_span(pool, digest.end, "0.1.0-dev");
+    let commit: AppendedSpan = append_span(pool, version.end, "unrecorded");
+    let kind: AppendedSpan = append_span(pool, commit.end, selection_kind);
+    let baseline: AppendedSpan = append_span(pool, kind.end, baseline_selection);
+    let candidate: AppendedSpan = append_span(pool, baseline.end, candidate_selection);
+    let baseline_psi: AppendedSpan = append_span(pool, candidate.end, baseline_fingerprint);
+    let candidate_psi: AppendedSpan = append_span(pool, baseline_psi.end, candidate_fingerprint);
+    |measure|::MeasurementIdentity {
+        target_name: target.span,
+        compiler_digest_hex: digest.span,
+        compiler_version: version.span,
+        compiler_commit: commit.span,
+        selection_kind: kind.span,
+        baseline_selection: baseline.span,
+        candidate_selection: candidate.span,
+        baseline_psi_fingerprint: baseline_psi.span,
+        candidate_psi_fingerprint: candidate_psi.span,
+        baseline_optimizations_hex: digest.span,
+        candidate_optimizations_hex: digest.span
+    }
+}
+
 machine execute_complexity_in_workspace(
     inventory: @|capture|::Inventory,
     request: |args|::ComplexityRequest,
@@ -1258,10 +1224,10 @@ machine execute_complexity_in_workspace(
                                                 false,
                                                 ws
                                             );
-                                            transition current.ok && current.text_length <= REPORT_TEXT_CAPACITY {
+                                            transition current.rendered.ok && current.rendered.written_length <= REPORT_TEXT_CAPACITY {
                                                 false -> 1i32,
                                                 true -> {
-                                                    write_stdout_chunks(@ws.current_text[..current.text_length], 0u64);
+                                                    write_stdout_chunks(@ws.current_text[..current.rendered.written_length], 0u64);
                                                     0i32
                                                 }
                                             }
@@ -1293,7 +1259,7 @@ machine execute_complexity_in_workspace(
                                                 true,
                                                 ws
                                             );
-                                            transition !baseline.ok || baseline.text_length > REPORT_TEXT_CAPACITY {
+                                            transition !baseline.rendered.ok || baseline.rendered.written_length > REPORT_TEXT_CAPACITY {
                                                 true -> 1i32,
                                                 false -> {
                                                     match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable path_buf[..]) {
@@ -1313,28 +1279,27 @@ machine execute_complexity_in_workspace(
                                                                         false,
                                                                         ws
                                                                     );
-                                                                    transition !current.ok || current.text_length > REPORT_TEXT_CAPACITY {
+                                                                    transition !current.rendered.ok || current.rendered.written_length > REPORT_TEXT_CAPACITY {
                                                                         true -> 1i32,
                                                                         false -> {
                                                                             let target_name: @[u8] = |targets|::profile_target_name(target);
                                                                             let zero_digest: @[u8] = "0000000000000000000000000000000000000000000000000000000000000000";
-                                                                            let base_fp_hash: |blake3|::Hash = |blake3|::Hash { bytes: baseline.fingerprint };
-                                                                            let cur_fp_hash: |blake3|::Hash = |blake3|::Hash { bytes: current.fingerprint };
-                                                                            let base_fp_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@base_fp_hash);
-                                                                            let cur_fp_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@cur_fp_hash);
-                                                                            let sel_kind: @[u8] = match request.has_helper {
+                                                                            let baseline_hash: |blake3|::Hash = |blake3|::Hash { bytes: baseline.fingerprint };
+                                                                            let candidate_hash: |blake3|::Hash = |blake3|::Hash { bytes: current.fingerprint };
+                                                                            let baseline_fingerprint: |blake3|::HexDigest = |blake3|::hash_to_hex(@baseline_hash);
+                                                                            let candidate_fingerprint: |blake3|::HexDigest = |blake3|::hash_to_hex(@candidate_hash);
+                                                                            let selection_kind: @[u8] = match request.has_helper {
                                                                                 true -> "helper",
                                                                                 false -> "entry"
                                                                             };
-                                                                            let base_sel_slice: @[u8] = match baseline.selection_length > 0u64
-                                                                                    && baseline.selection_length <= ws.baseline_selection.length {
-                                                                                true -> @ws.baseline_selection[..baseline.selection_length],
-                                                                                false -> "none"
-                                                                            };
-                                                                            let cur_sel_slice: @[u8] = match current.selection_length > 0u64 && current.selection_length <= ws.current_selection.length {
-                                                                                true -> @ws.current_selection[..current.selection_length],
-                                                                                false -> "none"
-                                                                            };
+                                                                            let baseline_selection: @[u8] = |complexity_rep|::selection_text(
+                                                                                baseline.rendered,
+                                                                                @ws.baseline_text[..]
+                                                                            );
+                                                                            let candidate_selection: @[u8] = |complexity_rep|::selection_text(
+                                                                                current.rendered,
+                                                                                @ws.current_text[..]
+                                                                            );
 
                                                                             // Print omega-complexity-measurements-v2 identity header.
                                                                             |console|::Console::write_line("format\tomega-complexity-measurements-v2");
@@ -1344,105 +1309,42 @@ machine execute_complexity_in_workspace(
                                                                             |console|::Console::write(zero_digest);
                                                                             |console|::Console::write_line("\t0.1.0-dev\tunrecorded");
                                                                             |console|::Console::write("selection\t");
-                                                                            |console|::Console::write(sel_kind);
+                                                                            |console|::Console::write(selection_kind);
                                                                             |console|::Console::write("\t");
-                                                                            |console|::Console::write(base_sel_slice);
+                                                                            |console|::Console::write(baseline_selection);
                                                                             |console|::Console::write("\t");
-                                                                            |console|::Console::write_line(cur_sel_slice);
+                                                                            |console|::Console::write_line(candidate_selection);
                                                                             |console|::Console::write("psi\t");
-                                                                            |console|::Console::write(@base_fp_hex.bytes[..]);
+                                                                            |console|::Console::write(@baseline_fingerprint.bytes[..]);
                                                                             |console|::Console::write("\t");
-                                                                            |console|::Console::write_line(@cur_fp_hex.bytes[..]);
+                                                                            |console|::Console::write_line(@candidate_fingerprint.bytes[..]);
                                                                             |console|::Console::write("optimizations\t");
                                                                             |console|::Console::write(zero_digest);
                                                                             |console|::Console::write("\t");
                                                                             |console|::Console::write_line(zero_digest);
 
                                                                             |console|::Console::write_line("Baseline");
-                                                                            write_stdout_chunks(@ws.baseline_text[..baseline.text_length], 0u64);
+                                                                            write_stdout_chunks(@ws.baseline_text[..baseline.rendered.written_length], 0u64);
                                                                             |console|::Console::write_line("Current");
-                                                                            write_stdout_chunks(@ws.current_text[..current.text_length], 0u64);
+                                                                            write_stdout_chunks(@ws.current_text[..current.rendered.written_length], 0u64);
 
                                                                             mutable measurement_error: bool = false;
                                                                             mutable measured_regression: bool = false;
                                                                             match request.has_measurements {
                                                                                 false -> {},
                                                                                 true -> {
-                                                                                    mutable id_pool: [u8; 2048];
-                                                                                    let sp_target: AppendedSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        0u64,
-                                                                                        target_name
+                                                                                    // Both publications have finished. Reuse the artifact storage for the
+                                                                                    // measurement fields, including the two full selection identities.
+                                                                                    let identity: |measure|::MeasurementIdentity = pack_measurement_identity(
+                                                                                        @mutable ws.artifact_bytes[..],
+                                                                                        target_name,
+                                                                                        zero_digest,
+                                                                                        selection_kind,
+                                                                                        baseline_selection,
+                                                                                        candidate_selection,
+                                                                                        @baseline_fingerprint.bytes[..],
+                                                                                        @candidate_fingerprint.bytes[..]
                                                                                     );
-                                                                                    let c1: u64 = sp_target.end;
-                                                                                    let sp_cdig: AppendedSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        c1,
-                                                                                        zero_digest
-                                                                                    );
-                                                                                    let c2: u64 = sp_cdig.end;
-                                                                                    let sp_cver: AppendedSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        c2,
-                                                                                        "0.1.0-dev"
-                                                                                    );
-                                                                                    let c3: u64 = sp_cver.end;
-                                                                                    let sp_ccom: AppendedSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        c3,
-                                                                                        "unrecorded"
-                                                                                    );
-                                                                                    let c4: u64 = sp_ccom.end;
-                                                                                    let sp_skind: AppendedSpan = append_span(@mutable id_pool[..], c4, sel_kind);
-                                                                                    let c5: u64 = sp_skind.end;
-                                                                                    let sp_bsel: AppendedSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        c5,
-                                                                                        base_sel_slice
-                                                                                    );
-                                                                                    let c6: u64 = sp_bsel.end;
-                                                                                    let sp_csel: AppendedSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        c6,
-                                                                                        cur_sel_slice
-                                                                                    );
-                                                                                    let c7: u64 = sp_csel.end;
-                                                                                    let sp_bfp: AppendedSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        c7,
-                                                                                        @base_fp_hex.bytes[..]
-                                                                                    );
-                                                                                    let c8: u64 = sp_bfp.end;
-                                                                                    let sp_cfp: AppendedSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        c8,
-                                                                                        @cur_fp_hex.bytes[..]
-                                                                                    );
-                                                                                    let c9: u64 = sp_cfp.end;
-                                                                                    let sp_bopt: AppendedSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        c9,
-                                                                                        zero_digest
-                                                                                    );
-                                                                                    let c10: u64 = sp_bopt.end;
-                                                                                    let sp_copt: AppendedSpan = append_span(
-                                                                                        @mutable id_pool[..],
-                                                                                        c10,
-                                                                                        zero_digest
-                                                                                    );
-                                                                                    let identity: |measure|::MeasurementIdentity = |measure|::MeasurementIdentity {
-                                                                                        target_name: sp_target.span,
-                                                                                        compiler_digest_hex: sp_cdig.span,
-                                                                                        compiler_version: sp_cver.span,
-                                                                                        compiler_commit: sp_ccom.span,
-                                                                                        selection_kind: sp_skind.span,
-                                                                                        baseline_selection: sp_bsel.span,
-                                                                                        candidate_selection: sp_csel.span,
-                                                                                        baseline_psi_fingerprint: sp_bfp.span,
-                                                                                        candidate_psi_fingerprint: sp_cfp.span,
-                                                                                        baseline_optimizations_hex: sp_bopt.span,
-                                                                                        candidate_optimizations_hex: sp_copt.span
-                                                                                    };
 
                                                                                     mutable base_bin_hex: [u8; 64];
                                                                                     mutable cand_bin_hex: [u8; 64];
@@ -1531,7 +1433,7 @@ machine execute_complexity_in_workspace(
                                                                                                                         true -> {
                                                                                                                             let cmp: |measure|::MeasurementCompareResult = |measure|::compare_measurements(
                                                                                                                                 @storage[..tlen],
-                                                                                                                                @id_pool[..],
+                                                                                                                                @ws.artifact_bytes[..],
                                                                                                                                 identity,
                                                                                                                                 verify_bins,
                                                                                                                                 @base_bin_hex[..],

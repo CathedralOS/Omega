@@ -284,8 +284,10 @@ unchanged reference workload on each side. The last two fields are
 means from a separate comparison using the same baseline binary on both
 sides. Keep the raw timings and binary identities. Omega strictly enforces
 the `format`, `target`, `compiler`, `selection` (`entry` or `helper` plus
-resolved machine ID), `psi`, and `optimizations` lines against the active
-comparison. Passing `--baseline-binary <file> --candidate-binary <file>`
+the baseline and candidate entry identities), `psi`, and `optimizations`
+lines against the active comparison. Each identity includes the path and
+machine ID shown on its report's `Entry` line, such as `main.omg::lookup[m33]`.
+An absent entry is `none`. Passing `--baseline-binary <file> --candidate-binary <file>`
 computes BLAKE3 over both files and refuses any digest mismatch. Without
 those flags, the declared binary digests are marked producer-declared and
 unverified. Hardware and environment metadata cannot be verified by Omega and
