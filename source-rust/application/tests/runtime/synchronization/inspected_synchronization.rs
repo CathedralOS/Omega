@@ -394,8 +394,8 @@ fn checked_assembly_builds_for_native_target_and_refuses_wasm_at_stage_01() {
     );
     let psi_stderr = String::from_utf8_lossy(&psi_run.stderr);
     assert!(
-        !psi_run.status.success() && psi_stderr.contains("tag 141"),
-        "Psi execution must still refuse checked assembly at tag 141, got:\n{psi_stderr}"
+        psi_run.status.success() && psi_run.stdout.is_empty(),
+        "Psi must execute a target-matched serial fence silently:\n{psi_stderr}"
     );
 
     let wasm_build = r#"

@@ -1,6 +1,6 @@
 // Controlled-schedule Psi and native tests exercising ordered two-lock
 // acquisition, compare-exchange wait/wakeup, helper-mapped outcomes, and
-// missing-release deadlock rejections.
+// linear guard consumption and raw retry termination.
 
 use super::{assert_unranked_retry, program};
 
@@ -76,7 +76,7 @@ fn atomic_wait_registration_wakeup_and_reacquisition_agree_in_psi_and_native() {
 }
 
 #[test]
-fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_with_release() {
+fn helper_mapped_exchange_outcomes_do_not_rank_retries() {
     // Helper maps AtomicCompareExchangeOutcome<u32> -> u32 (0 on Exchanged, observed on Mismatched).
     let scalar_helper = r#"
         use {omega}/language/core/memory/layout.omg;
@@ -113,8 +113,8 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
         }
     "#;
     program::assert_silent_return(scalar_helper);
-    let scalar_deadlock = scalar_helper.replace("            cell.state.store(0, Publish);\n", "");
-    assert_unranked_retry(&scalar_deadlock);
+    let scalar_unranked = scalar_helper.replace("            cell.state.store(0, Publish);\n", "");
+    assert_unranked_retry(&scalar_unranked);
 
     // Helper maps AtomicCompareExchangeOutcome<u32> -> bool (true on Exchanged, false on Mismatched).
     let bool_helper = r#"
@@ -150,6 +150,6 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
         }
     "#;
     program::assert_silent_return(bool_helper);
-    let bool_deadlock = bool_helper.replace("            cell.state.store(0, Publish);\n", "");
-    assert_unranked_retry(&bool_deadlock);
+    let bool_unranked = bool_helper.replace("            cell.state.store(0, Publish);\n", "");
+    assert_unranked_retry(&bool_unranked);
 }

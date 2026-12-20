@@ -198,3 +198,47 @@ fn a_single_permit_must_be_returned_before_reacquisition() {
         Some("deadlock"),
     );
 }
+
+#[test]
+fn a_forwarded_acquisition_keeps_the_callers_lock_identity() {
+    let helper = r#"
+machine enter<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
+    -> |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>
+    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+    blocks? |synchronization|::acquire::<u64>(lock)
+}
+"#;
+    let forwarded = SOURCE.replace("|synchronization|::acquire::<u64>", "enter") + helper;
+    check(&forwarded, None);
+    check(
+        &forwarded.replace("@first, @second", "@first, @first"),
+        Some("deadlock"),
+    );
+}
+
+#[test]
+fn callback_reentry_requires_release_before_the_call() {
+    let helper = r#"
+data LockOperation = machine(lock: @|synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
+    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort;
+
+machine take_and_release<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
+    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+    let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(lock);
+    |synchronization|::release::<u64>(move guard);
+}
+"#;
+    let acquire = SOURCE
+        .lines()
+        .find(|line| line.contains("let outer:"))
+        .unwrap();
+    let call = "blocks? callback(first);";
+    let body = format!(
+        "    let callback: LockOperation = take_and_release;\n{acquire}\n    {RELEASE}\n    {call}"
+    );
+    check(&(exercise(&body) + helper), None);
+    let nested = body
+        .replace(RELEASE, "")
+        .replace(call, &format!("{call}\n    {RELEASE}"));
+    check(&(exercise(&nested) + helper), Some("deadlock"));
+}
