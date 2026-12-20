@@ -1,0 +1,59 @@
+// Best-effort process ID for diagnostic records and per-process stage names.
+// Zero means unavailable. Exclusive file creation still decides ownership.
+use project_build/host_target.omg as hosted;
+use {backend_target}/target_profile.omg as profile;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+
+public machine current(
+) -> u64
+    reaches |auth|::FilesystemMetadataQuery
+    blocks? {
+    let host: u8 = |hosted|::HostTarget::profile();
+    match host == |profile|::PROFILE_LINUX_X64 || host == |profile|::PROFILE_LINUX_ARM64 {
+        true -> blocks? read_proc_self(),
+        false -> 0u64
+    }
+}
+
+machine read_proc_self(
+) -> u64
+    reaches |auth|::FilesystemMetadataQuery
+    blocks? {
+    mutable digits: [u8; 16];
+    blocks? read_pid("/proc/self", @mutable digits[..])
+
+    machine read_pid(
+        link: @[u8],
+        digits: @mutable [u8]
+    ) -> u64
+        reaches |auth|::FilesystemMetadataQuery
+        blocks?
+        requires |bytes|::no_nul(link) {
+        let capacity: u64 = digits.length;
+        transition blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, digits, capacity) {
+            |fs|::IoResult::Ok { count } ->
+                match count < digits.length {
+                    true -> decimal(@digits[..count], 0, 0),
+                    false -> 0u64
+                },
+            _ -> 0u64
+        }
+    }
+
+    machine decimal(
+        input: @[u8],
+        index: u64,
+        value: u64
+    ) -> u64
+        requires index <= input.length
+        terminates by input.length - index {
+        transition {
+            index == input.length -> value,
+            input[index] < 48u8 || input[index] > 57u8 || value > 429496729u64 -> 0u64,
+            _ -> decimal(input, index + 1, value * 10 + ((input[index] - 48u8) as u64))
+        }
+    }
+}

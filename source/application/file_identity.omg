@@ -1,0 +1,54 @@
+// Identify regular files and directories without following the final symlink.
+// Use the same identity representation for an open handle and a path lookup.
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {product_publication}/output_directory.omg as output;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+
+public machine metadata(
+    path: @[u8]
+) -> |fs|::MetadataResult
+    reaches |auth|::FilesystemMetadataQuery
+    blocks? {
+    transition |bytes|::no_nul(path) {
+        true -> blocks? inspect(path),
+        false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+    }
+
+    machine inspect(
+        input: @[u8]
+    ) -> |fs|::MetadataResult
+        reaches |auth|::FilesystemMetadataQuery
+        blocks?
+        requires |bytes|::no_nul(input) {
+        blocks? |fs|::Filesystem::symlink_metadata(input as + |paths|::Path)
+    }
+}
+
+public machine from_metadata(
+    result: |fs|::MetadataResult,
+    directory: bool
+) -> |output|::ObjectIdentity {
+    match result {
+        |fs|::MetadataResult::Ok { meta } ->
+            match (directory && |fs|::metadata_is_dir(@meta)) || (!directory && |fs|::metadata_is_file(@meta)) {
+                true ->
+                    match meta.posix {
+                        |fs|::PosixMetadataResult::Ok { details } -> |output|::ObjectIdentity::Known { dev: details.dev, ino: details.ino },
+                        _ ->
+                            match meta.windows_identity {
+                                |fs|::WindowsIdentityResult::Ok { details } ->
+                                    |output|::ObjectIdentity::Windows {
+                                        volume_serial: details.volume_serial_number,
+                                        file_id_low: details.file_id_low,
+                                        file_id_high: details.file_id_high
+                                    },
+                                _ -> |output|::ObjectIdentity::Unavailable
+                            }
+                    },
+                false -> |output|::ObjectIdentity::Unavailable
+            },
+        _ -> |output|::ObjectIdentity::Unavailable
+    }
+}
