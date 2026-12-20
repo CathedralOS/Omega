@@ -57,6 +57,7 @@ pub struct SideTableBuildInterval {
     pub build_sources: Vec<SourceId>,
     pub(crate) entry: source_text::SourceSpan,
     pub(crate) build_file_aliases: Vec<(SourceId, String, SourceId)>,
+    pub(crate) imports: Vec<crate::source_symbols::SourceScopedTopLevelBinding>,
 }
 
 impl SideTableBuildInterval {
@@ -321,7 +322,7 @@ impl SideTableBuildInterval {
         use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
         use prepared_source::side_table::SpecId;
         use prepared_typed_trees_to_lowered_program::{
-            SideTableLoweringInput, lower_from_side_tables_with_providers_and_publication,
+            SideTableLoweringInput, lower_from_side_tables_with_providers_publication_and_calls,
         };
         use syntax_trees::item::Item;
 
@@ -362,6 +363,7 @@ impl SideTableBuildInterval {
             build_sources: _,
             entry: _,
             build_file_aliases,
+            imports,
         } = self;
 
         let mut stats = crate::driver::frontend_stats::FrontendStageStats::default();
@@ -588,7 +590,7 @@ impl SideTableBuildInterval {
 
         let prepared_bodies = stats.prepared.machine_count;
         // Stage 05: lower to canonical Terminal Psi and drop all frontend tables at the cliff.
-        let elaboration = timings
+        let (elaboration, collected_calls) = timings
             .record_result_counted(
                 artifacts::compile_timings::source::LOWER,
                 || {
@@ -600,7 +602,7 @@ impl SideTableBuildInterval {
                         prepared: &prepared,
                         entry_specialization: Some(entry_specialization),
                     };
-                    lower_from_side_tables_with_providers_and_publication(
+                    lower_from_side_tables_with_providers_publication_and_calls(
                         input,
                         files.as_ref(),
                         &provider_conformance_symbols,
@@ -611,7 +613,7 @@ impl SideTableBuildInterval {
                     .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
                 },
                 |result| match result {
-                    Ok(elaboration) => artifacts::compile_timings::BoundaryCounts::new(
+                    Ok((elaboration, _)) => artifacts::compile_timings::BoundaryCounts::new(
                         prepared_bodies,
                         "prepared_bodies",
                         elaboration.lowered_instruction_count(),
@@ -674,9 +676,15 @@ impl SideTableBuildInterval {
         .with_build_sources(&files, entry_span)?
         .publish(timings)?;
         let closure = Arc::clone(checked.program());
+        let dependency_calls = crate::compile_product::build_side_table_dependency_calls(
+            checked.program().elaboration(),
+            &collected_calls,
+            &imports,
+        );
         let accepted = Arc::new(
             production::AcceptedTerminalSummary::from_checked_program(closure, publication)
-                .with_source_map(files),
+                .with_source_map(files)
+                .with_dependency_calls(dependency_calls),
         );
 
         Ok(SideTableBuildJudgment {
@@ -714,6 +722,7 @@ impl SideTableBuildInterval {
             build_sources: _,
             entry,
             build_file_aliases: _,
+            imports: _,
         } = self;
 
         let typed_nodes =
@@ -1869,6 +1878,7 @@ impl BuildStageSource {
         let deferred = imports::DeferredBuildImports::new(self.pending_imports)?;
         let entry = self.entry;
         let build_sources = self.build_sources;
+        let imports = self.parsed.imports.clone();
         let build_file_aliases = self
             .parsed
             .imports
@@ -1893,6 +1903,7 @@ impl BuildStageSource {
             build_sources,
             entry,
             build_file_aliases,
+            imports,
         })
     }
 

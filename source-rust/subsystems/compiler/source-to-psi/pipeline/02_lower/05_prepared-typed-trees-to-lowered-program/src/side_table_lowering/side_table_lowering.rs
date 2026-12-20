@@ -722,6 +722,12 @@ pub fn populate_side_table_proof_scope(
             cleanup,
         });
     }
+    for &(boundary_id, id) in &boundary_declarations {
+        scope.callables.insert(ProofCallableAssociation::Callable {
+            declaration: id,
+            callable: TargetMachineCallable::Boundary(boundary_id),
+        });
+    }
     scope.calls.index_machines();
     scope.plan.declarations = scope
         .plan
@@ -3986,6 +3992,31 @@ pub fn lower_from_side_tables_with_providers_and_publication(
     Ok(elaboration)
 }
 
+pub fn lower_from_side_tables_with_providers_publication_and_calls(
+    input: SideTableLoweringInput<'_>,
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    provider_conformance_symbols: &[(u32, bool)],
+    calling_policy_specs: &[SideTableCallingPolicySpec],
+    prepared_provider_selections: &[PreparedProviderSelection],
+    publication: terminal_codec::TerminalPublication,
+) -> Checked<(Elaboration, Vec<SideTableCallSite>)> {
+    let scope = input.entry_scope();
+    let (elaboration, calls, ..) = lower_from_side_tables_internal(
+        input,
+        Some(sources),
+        SideTableTarget::default(),
+        &[],
+        provider_conformance_symbols,
+        calling_policy_specs,
+        prepared_provider_selections,
+        &[],
+        publication,
+        None,
+        scope,
+    )?;
+    Ok((elaboration, calls))
+}
+
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) alongside extracted source call-site metadata
 /// `(machine, path, span)` for downstream Stage 07 dependency reach publication.
@@ -7195,6 +7226,15 @@ fn lower_from_side_tables_internal(
         .filter(|machine| *machine != entry || input.entry_specialization.is_none())
         .collect();
     roots.specializations = context.spec_to_machine;
+    if publication == terminal_codec::TerminalPublication::Invocation
+        && let Some(files) = sources
+    {
+        populate_side_table_proof_scope(
+            &mut elaboration,
+            semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+            Some((&roots, files)),
+        );
+    }
     Ok((
         elaboration,
         collected_calls,

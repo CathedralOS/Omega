@@ -776,6 +776,64 @@ impl<'input> SideTableTyper<'input> {
         lowered_args: &[u32],
         span: SourceSpan,
     ) -> Option<TypeId> {
+        if let Some(params) = self.ast.roots.items.iter().find_map(|&item_handle| {
+            if self
+                .resolved
+                .item_symbol(self.dense_index, item_handle)
+                .map(SymbolId::raw)
+                != Some(owner_symbol_id)
+            {
+                return None;
+            }
+            let Item::TypeAlias(alias) = self.ast.items.item(item_handle) else {
+                return None;
+            };
+            Some(self.ast.items.type_parameters(alias.type_parameters))
+        }) {
+            for (ordinal, &arg_raw) in lowered_args.iter().enumerate() {
+                if let Some(param) = params.get(ordinal)
+                    && param.bounds.multiplicity != language_core::Multiplicity::Affine
+                    && let Some(argument_type) = TypeId::new(arg_raw)
+                    && let Some(row) = self.typed.type_pool.row(argument_type)
+                    && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                    && let Some(arg_sym) = SymbolId::new(row.data_first)
+                    && let Some(arg_data) = self.ast.roots.items.iter().find_map(|&item_handle| {
+                        if self.resolved.item_symbol(self.dense_index, item_handle) != Some(arg_sym)
+                        {
+                            return None;
+                        }
+                        let Item::Data(data) = self.ast.items.item(item_handle) else {
+                            return None;
+                        };
+                        Some(data)
+                    })
+                    && arg_data.properties.multiplicity != param.bounds.multiplicity
+                {
+                    use language_core::Multiplicity;
+                    let actual = match arg_data.properties.multiplicity {
+                        Multiplicity::Linear => "`[linear]`",
+                        Multiplicity::Affine => "neither `[copy]` nor `[linear]`",
+                        Multiplicity::Unrestricted => "`[copy]`",
+                    };
+                    let required = match param.bounds.multiplicity {
+                        Multiplicity::Linear => "linear",
+                        Multiplicity::Unrestricted => "copy",
+                        Multiplicity::Affine => unreachable!("unconstrained binder"),
+                    };
+                    let arg_name = arg_data.name.as_str(self.ast);
+                    let param_name = param.name.as_str(self.ast);
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        span,
+                        None,
+                        Some(argument_type),
+                        format!(
+                            "type argument `{arg_name}` for `{param_name}` has {actual} but the binder requires `[{required}]`"
+                        ),
+                    );
+                }
+            }
+        }
         let const_bindings: Vec<(SymbolId, u64)> = self
             .generic_params
             .iter()

@@ -2345,6 +2345,26 @@ fn compile_product_for_extent_target(
         &mut prepared_provider_selections,
     )?;
 
+    // Record native bindings targeting requirements with default bodies before
+    // target filtering so reached dependency bindings are still judged against
+    // the lowered requirement set.
+    let default_body_native_bindings: Vec<(
+        prepared_typed_trees_to_lowered_program::side_table_lowering::BoundaryRequirement,
+        String,
+        source_text::SourceSpan,
+    )> = prepared_product
+        .native_supplies
+        .iter()
+        .filter(|supply| supply.selection.resolved.has_default_body)
+        .map(|supply| {
+            (
+                supply.selection.resolved.requirement,
+                supply.selection.resolved.identity().to_owned(),
+                supply.selection.source_span,
+            )
+        })
+        .collect();
+
     // The full Build roster has been admitted. Keep the same target set for
     // ABI publication and for checking supplies against the published declarations.
     if !fallback_targets.is_empty() {
@@ -3323,6 +3343,7 @@ fn compile_product_for_extent_target(
     let native_supplies = timings.record_result(stages::CHECK_SELECTIONS, || {
         complete_native_supplies(
             &prepared_product.native_supplies,
+            &default_body_native_bindings,
             &lowered_requirements,
             &registrar_callback_spans,
             &summary,
@@ -3356,6 +3377,11 @@ fn compile_product_for_extent_target(
 
 fn complete_native_supplies(
     supplies: &[SideTableNativeBuildSupply],
+    default_body_native_bindings: &[(
+        prepared_typed_trees_to_lowered_program::side_table_lowering::BoundaryRequirement,
+        String,
+        source_text::SourceSpan,
+    )],
     lowered_requirements: &[LoweredRequirement],
     registrar_callback_spans: &[(
         semantic_vocabulary::BoundaryMachineId,
@@ -3366,6 +3392,20 @@ fn complete_native_supplies(
     formations: &[crate::declaration_selection::NativeBindingFormation],
 ) -> Result<Vec<CompletedNativeSupply>, Vec<Diagnostic>> {
     use native_binding_declarations::AppliedRequirementOperand;
+    for (requirement, identity, source_span) in default_body_native_bindings {
+        if lowered_requirements
+            .iter()
+            .any(|row| row.requirement == *requirement)
+        {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "native binding for `{identity}` cannot target a machine default or native-callback requirement",
+                ))
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                .with_source_span(*source_span),
+            ]);
+        }
+    }
     supplies
         .iter()
         .map(|supply| {
@@ -5001,7 +5041,7 @@ fn build_side_table_calling_locations(
     locations
 }
 
-fn build_side_table_dependency_calls(
+pub(crate) fn build_side_table_dependency_calls(
     elaboration: &terminal_check_tables::program::Elaboration,
     collected_calls: &[prepared_typed_trees_to_lowered_program::SideTableCallSite],
     imports: &[crate::source_symbols::SourceScopedTopLevelBinding],
@@ -5250,15 +5290,6 @@ fn resolve_provider_operand_type(
             let Some(decl_span) = name_entry.declaration else {
                 return (0, invalid);
             };
-            let Some(base_sym) = typed.ast.root_item_handles().iter().find_map(|&item| {
-                let sym = typed.resolved.item_symbol(&typed.dense_index, item)?;
-                match typed.ast.root_item(item) {
-                    Item::Data(data) if data.name.source_span() == decl_span => Some(sym),
-                    _ => None,
-                }
-            }) else {
-                return (0, invalid);
-            };
             let Some(arg_handles) = graph.type_arguments.span(*arguments) else {
                 return (0, invalid);
             };
@@ -5269,6 +5300,36 @@ fn resolve_provider_operand_type(
                     return (0, invalid);
                 }
                 resolved_args.push(child_raw);
+            }
+            let target = typed.ast.root_item_handles().iter().find_map(|&item| {
+                let sym = typed.resolved.item_symbol(&typed.dense_index, item)?;
+                match typed.ast.root_item(item) {
+                    Item::Data(data) if data.name.source_span() == decl_span => Some((sym, None)),
+                    Item::TypeAlias(alias) if alias.name.source_span() == decl_span => {
+                        Some((sym, Some(alias)))
+                    }
+                    _ => None,
+                }
+            });
+            let Some((base_sym, alias_opt)) = target else {
+                return (0, invalid);
+            };
+            if let Some(alias) = alias_opt {
+                let params: Vec<String> = typed
+                    .ast
+                    .items
+                    .type_parameters(alias.type_parameters)
+                    .iter()
+                    .map(|param| param.name.as_str(&typed.ast).to_owned())
+                    .collect();
+                let expanded = resolve_alias_expansion_type(
+                    typed,
+                    &params,
+                    &resolved_args,
+                    alias.expansion,
+                    depth + 1,
+                );
+                return (expanded, invalid);
             }
             let ty = typed
                 .typed
@@ -5299,6 +5360,114 @@ fn resolve_provider_operand_type(
         | ProductOperandType::Constrained { .. }
         | ProductOperandType::Dynamic { .. }
         | ProductOperandType::ConstExpression(_) => (0, invalid),
+    }
+}
+
+fn resolve_alias_expansion_type(
+    typed: &mut symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    param_names: &[String],
+    param_args: &[u32],
+    reference: syntax_trees::types::TypeReferenceHandle,
+    depth: usize,
+) -> u32 {
+    use syntax_trees::item::Item;
+    use syntax_trees::types::TypeReferenceNode;
+    use typed_trees::side_table::TypeId;
+    if depth > 32 || !reference.is_valid() {
+        return 0;
+    }
+    let node = typed.ast.type_references.type_reference(reference).clone();
+    match node {
+        TypeReferenceNode::Unit => TypeId::UNIT.raw(),
+        TypeReferenceNode::Named(ident) => {
+            let text = ident.as_str(&typed.ast);
+            if let Some(index) = param_names.iter().position(|name| name == text)
+                && let Some(&arg_raw) = param_args.get(index)
+            {
+                return arg_raw;
+            }
+            if let Some(sym) = typed.resolved.type_symbol(&typed.dense_index, reference)
+                && let Some(expansion) = typed.ast.root_item_handles().iter().find_map(|&item| {
+                    if typed.resolved.item_symbol(&typed.dense_index, item) != Some(sym) {
+                        return None;
+                    }
+                    let Item::TypeAlias(alias) = typed.ast.root_item(item) else {
+                        return None;
+                    };
+                    (alias.type_parameters.is_empty() && alias.expansion.is_valid())
+                        .then_some(alias.expansion)
+                })
+            {
+                return resolve_alias_expansion_type(typed, &[], &[], expansion, depth + 1);
+            }
+            typed
+                .dense_index
+                .type_reference_slot(reference)
+                .and_then(|slot| typed.typed.type_reference_type(slot))
+                .map_or(0, |ty| ty.raw())
+        }
+        TypeReferenceNode::Generic { arguments, .. } => {
+            let arg_handles: Vec<_> = typed
+                .ast
+                .type_references
+                .type_reference_handles(arguments)
+                .to_vec();
+            let mut resolved_args = Vec::with_capacity(arg_handles.len());
+            for child in arg_handles {
+                let child_raw =
+                    resolve_alias_expansion_type(typed, param_names, param_args, child, depth + 1);
+                if child_raw == 0 {
+                    return 0;
+                }
+                resolved_args.push(child_raw);
+            }
+            let Some(base_sym) = typed.resolved.type_symbol(&typed.dense_index, reference) else {
+                return 0;
+            };
+            let nested_alias = typed.ast.root_item_handles().iter().find_map(|&item| {
+                if typed.resolved.item_symbol(&typed.dense_index, item) != Some(base_sym) {
+                    return None;
+                }
+                let Item::TypeAlias(alias) = typed.ast.root_item(item) else {
+                    return None;
+                };
+                let params: Vec<String> = typed
+                    .ast
+                    .items
+                    .type_parameters(alias.type_parameters)
+                    .iter()
+                    .map(|param| param.name.as_str(&typed.ast).to_owned())
+                    .collect();
+                Some((params, alias.expansion))
+            });
+            if let Some((nested_params, nested_expansion)) = nested_alias {
+                return resolve_alias_expansion_type(
+                    typed,
+                    &nested_params,
+                    &resolved_args,
+                    nested_expansion,
+                    depth + 1,
+                );
+            }
+            typed
+                .typed
+                .type_pool
+                .intern_generic_instance(base_sym.raw(), &resolved_args)
+                .raw()
+        }
+        TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstExpression(_) => typed
+            .dense_index
+            .type_reference_slot(reference)
+            .and_then(|slot| typed.typed.type_reference_type(slot))
+            .map_or(0, |ty| ty.raw()),
     }
 }
 
