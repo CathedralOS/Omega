@@ -12081,6 +12081,7 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::RepresentationCast -> self.prove_bound(source, state_index, before, self.value_payloads[expression], minimum, maximum, guard, truth)
             OmegaCheckedValueKind::IndexedRead -> indexed()
             OmegaCheckedValueKind::SliceRead -> indexed()
+            OmegaCheckedValueKind::ProjectedRead -> projected()
             OmegaCheckedValueKind::Place -> place()
             OmegaCheckedValueKind::Call -> call_bound(self.value_payloads[expression])
             OmegaCheckedValueKind::WidthBoundArithmetic -> bit_ceiling(self.value_payloads[expression])
@@ -12096,6 +12097,13 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::WrappingPrimitive -> wrapping_bound(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::WordOperation -> word_op_bound(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::LowBits -> unsigned_upper()
+            _ -> unsigned_upper()
+        }
+    }
+    machine projected() {
+        transition (minimum <= 0) && (maximum >= 0) &&
+            (self.prove_projected_word_ceiling(state_index, before, expression, maximum, 0, guard, truth) == 1) {
+            true -> 1
             _ -> unsigned_upper()
         }
     }
@@ -13127,7 +13135,19 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine preserved_entry() {
         transition self.preserve_entry_place(state_index, before, root, offset) {
             1 -> contract(0)
-            _ -> self.prove_assigned_place_bound(source, state_index, before, root, offset, field, kind, minimum, maximum)
+            _ -> assigned_or_sat_sub()
+        }
+    }
+    machine assigned_or_sat_sub() {
+        transition self.prove_assigned_place_bound(source, state_index, before, root, offset, field, kind, minimum, maximum) {
+            1 -> 1
+            _ -> sat_sub_ceiling()
+        }
+    }
+    machine sat_sub_ceiling() {
+        transition (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) {
+            true -> self.prove_sat_sub_match_word_ceiling(source, state_index, before, root, offset, maximum, 0, guard, truth)
+            _ -> 0
         }
     }
     machine check_local_slice_len(known: i32) {
@@ -13358,13 +13378,13 @@ machine OmegaScalarCompiler::prove_place_bound(
         transition (minimum >= 1) && (maximum < 0) && (field < 0) &&
             (root < 65536) && (omega_unsigned_width(kind) > 0) {
             true -> diff_floor_local(0, self.parser.machine_states[self.local_state_row(state_index)].first_statement)
-            _ -> 0
+            _ -> sat_sub_ceiling()
         }
     }
     machine diff_floor_local(stmt_off: i32, base: i32) {
         transition stmt_off < before {
             true -> diff_floor_stmt(stmt_off, base, self.parser.statements[base + stmt_off])
-            _ -> 0
+            _ -> sat_sub_ceiling()
         }
     }
     machine diff_floor_stmt(stmt_off: i32, base: i32, row: OmegaStatementSyntax) {
@@ -13441,7 +13461,7 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine entry_guard_next(slot: i32, end: i32) {
         transition slot < end {
             true -> entry_guard_kind(slot, end, self.parameter_types[slot])
-            _ -> 0
+            _ -> sat_sub_ceiling()
         }
     }
     machine entry_guard_kind(slot: i32, end: i32, slot_type: i32) {
