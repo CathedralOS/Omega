@@ -5,10 +5,22 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 
 use {window}/input.omg;
+use {system}/window/platforms/windows/gui_host.omg as gui;
 boundary trait Test {
+    machine position(
+        handle: u64,
+        after: u64,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        flags: u32
+    ) -> i32
+        reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
+
     machine post(
         handle: u64,
         kind: u32,
@@ -32,14 +44,14 @@ machine send_test(
 }
 
 public machine main()
-    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+    reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
     crashes? Trap
     terminates? {
     mutable window: |api|::Window;
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
             send_test(@window);
-            let correct: bool = drain(@mutable window, 0, 256);
+            let correct: bool = drain(@mutable window, 0, 256) && resize(@mutable window);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 {
                 true -> {},
@@ -80,5 +92,43 @@ machine checked(
         event.kind == |input|::BUTTON && event.input.button == 1 && event.input.pressed -> 8,
         event.kind == |input|::SCROLL && event.input.vertical == 1.0 -> 16,
         _ -> 0
+    }
+}
+
+// SetWindowPos delivers WM_SIZE synchronously, outside the queued messages.
+machine resize(
+    window: @mutable |api|::Window
+) -> bool
+    terminates? {
+    mutable client: |gui|::WindowsRectangle;
+    // Resize twice without polling. Hide the window and avoid moving,
+    // activating or reordering it. Only the final client size should arrive.
+    let changed: bool = Test::position(window.handle, 0, 0, 0, 384, 256, 0x96) != 0 && Test::position(window.handle, 0, 0, 0, 512, 384, 0x96) != 0;
+    transition changed && |gui|::WindowsGuiHost::client_rectangle(window.handle, @mutable client) != 0 && client.right > 0 && client.bottom > 0 {
+        false -> false,
+        true -> {
+            mutable pixels: [u32; 12288];
+            resized(window, client.right, client.bottom, false, 32) && window.width == 128 && window.height == 96 && |api|::WindowHost::present(
+                window,
+                @pixels[..]
+            )
+        }
+    }
+}
+
+machine resized(
+    window: @mutable |api|::Window,
+    width: i32,
+    height: i32,
+    seen: bool,
+    remaining: u32
+) -> bool
+    terminates? {
+    mutable event: |api|::Event;
+    let change: bool = |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::RESIZED;
+    transition {
+        change && (seen || event.width as i64 != width as i64 || event.height as i64 != height as i64) -> false,
+        remaining == 0 -> change || seen,
+        _ -> resized(window, width, height, change || seen, remaining - 1)
     }
 }

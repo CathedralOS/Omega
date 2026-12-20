@@ -22,6 +22,8 @@ public Win32WindowHost satisfies |api|::WindowHost {
                     true -> {
                         window.width = width;
                         window.height = height;
+                        window.client_width = width;
+                        window.client_height = height;
                         mutable fresh: |input|::State;
                         window.input = fresh;
                         window.backend = 3;
@@ -43,6 +45,7 @@ public Win32WindowHost satisfies |api|::WindowHost {
         transition {
             window.backend != 3 -> false,
             focused != window.input.focused -> |api|::focus(@mutable window.input, event, focused),
+            resized(window, event) -> true,
             !|native|::pump(@mutable message) -> false,
             _ -> {
                 let kind: u64 = |win|::windows_message_kind(@message);
@@ -84,6 +87,33 @@ public Win32WindowHost satisfies |api|::WindowHost {
                 window.backend = 0;
             },
             false -> {}
+        }
+    }
+}
+
+// Windows sends WM_SIZE synchronously, including during a modal resize.
+// Check the live client before removing a message so no queued input is lost.
+machine resized(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool {
+    mutable client: |win|::WindowsRectangle;
+    transition |win|::WindowsGuiHost::client_rectangle(window.handle, @mutable client) != 0 {
+        false -> false,
+        true -> {
+            let width: i32 = client.right;
+            let height: i32 = client.bottom;
+            transition width > 0 && height > 0 && (width as u32 != window.client_width || height as u32 != window.client_height) {
+                false -> false,
+                true -> {
+                    window.client_width = width as u32;
+                    window.client_height = height as u32;
+                    event.kind = |api|::RESIZED;
+                    event.width = window.client_width;
+                    event.height = window.client_height;
+                    true
+                }
+            }
         }
     }
 }
