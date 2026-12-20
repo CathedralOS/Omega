@@ -579,3 +579,91 @@ public machine test_storage_dependencies_entrypoints_wiring()
     expect(|ep|::storage_deps_scalar_declaration_accepts_zero(|sd|::SHAPE_PRIMITIVE_SCALAR, false, false));
     expect(!|ep|::storage_deps_scalar_declaration_accepts_zero(|sd|::SHAPE_PRIMITIVE_SCALAR, true, false));
 }
+
+public machine test_target_sum_storage_dependencies_and_vacant_local()
+    satisfies PsiSemanticsStorageDependenciesTests::run
+    crashes? Trap {
+    let types: [|sd|::StructuralTypeNode; 3] = [
+        |sd|::StructuralTypeNode {
+            id: 1u64,
+            shape_kind: |sd|::SHAPE_TARGET_SUM,
+            child_or_referent: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 1u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 2u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 1u64,
+            has_extent_app: true,
+            extent_app_id: 77u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 3u64,
+            shape_kind: |sd|::SHAPE_TARGET_SUM + 1u8,
+            child_or_referent: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let fields: [|sd|::FieldChildEdge; 1] = [|sd|::FieldChildEdge { is_erased: false, is_structural: true, child_type_id: 2u64 }];
+    let roots_ok: [u64; 1] = [1u64];
+    let roots_bad: [u64; 1] = [3u64];
+    mutable links3: [u64; 3];
+    mutable apps2: [u64; 2];
+
+    let ok_res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(
+        @roots_ok[..],
+        @types[..],
+        @fields[..],
+        @mutable links3[..],
+        @mutable apps2[..]
+    );
+    expect(ok_res.status == |sd|::EXTENT_OK && ok_res.count == 1u64 && apps2[0u64] == 77u64);
+
+    let bad_res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(
+        @roots_bad[..],
+        @types[..],
+        @fields[..],
+        @mutable links3[..],
+        @mutable apps2[..]
+    );
+    expect(bad_res.status == |sd|::EXTENT_ERR_FIELDS && bad_res.count == 0u64);
+
+    let proj: [|sl|::ProjectedQualSummary; 1] = [|sl|::ProjectedQualSummary { starts_with_referent: false, is_element_membership: false }];
+    let local_ok: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 1u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 1u64,
+        projected_start: 0u64,
+        projected_len: 1u64
+    };
+    expect(|sl|::validate_vacant_structural_local(@types[..], 3u64, local_ok, @proj[..]) == |sl|::LOCAL_OK);
+
+    let local_custody: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 1u64,
+        claims_len: 1u64,
+        establishments_len: 0u64,
+        qualifications_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 0u64
+    };
+    expect(|sl|::validate_vacant_structural_local(@types[..], 3u64, local_custody, @proj[..]) == |sl|::LOCAL_ERR_INTRODUCES_CUSTODY);
+
+    let local_unknown: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 3u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 0u64
+    };
+    expect(|sl|::validate_vacant_structural_local(@types[..], 3u64, local_unknown, @proj[..]) == |sl|::LOCAL_ERR_INVALID_QUALS);
+}
