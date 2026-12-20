@@ -3,7 +3,6 @@
 use {native_borrows}/native_borrows.omg;
 use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
 use {partial_affine}/partial_affine.omg as partial_core;
-use {plain_affine_fences_permissions}/plain_affine_fences_permissions.omg as fence_permissions;
 use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as transferred_moves;
 use {plain_affine}/permissions.omg as affine_permissions;
 use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
@@ -21,11 +20,9 @@ use refusals.omg;
 public machine verifier_verify_affine_fences_and_permissions_slices(
     config: @|affine_verifier|::AffineFencesAndPermissionsScalarConfig,
     perm_types: @[|affine_permissions|::TypePermDesc],
-    perm_children: @[u64],
-    perm_nodes: @[|fence_permissions|::TypePermNodeRow],
-    perm_fields: @[|fence_permissions|::TypePermFieldRow]
+    perm_children: @[u64]
 ) -> |refusals|::PillarVerifyOutcome {
-    |affine_verifier|::verify_affine_fences_and_permissions_slices(config, perm_types, perm_children, perm_nodes, perm_fields)
+    |affine_verifier|::verify_affine_fences_and_permissions_slices(config, perm_types, perm_children)
 }
 
 public machine verifier_verify_affine_moves_and_access_slices(

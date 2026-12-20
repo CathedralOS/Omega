@@ -1,0 +1,63 @@
+use permissions.omg as pm;
+
+// Active homes are in declaration order. A moved home or an explicit
+// whole-place retirement (including InvokeOwned) has already consumed it.
+public data CleanupHome [copy] {
+    place: u64;
+    structural_type: u64;
+    named: bool;
+    consumed: bool;
+    explicitly_retired: bool;
+    needed: bool;
+    pinned: bool;
+}
+
+public data EdgeCleanup [copy] {
+    valid: bool;
+    count: u64;
+}
+
+// The successor keeps the common lexical prefix. A return keeps none.
+// Disposition rows are produced by prepare_disposition.
+public machine plan_edge_cleanup(
+    homes: @[CleanupHome],
+    retained_prefix: u64,
+    dispositions: @[u32],
+    places: @mutable [u64]
+) -> EdgeCleanup {
+    transition retained_prefix <= homes.length {
+        false -> EdgeCleanup { .. },
+        true -> visit(homes, retained_prefix, dispositions, places, homes.length, 0)
+    }
+
+    machine visit(
+        homes: @[CleanupHome],
+        retained_prefix: u64,
+        dispositions: @[u32],
+        places: @mutable [u64],
+        remaining: u64,
+        count: u64
+    ) -> EdgeCleanup
+        requires remaining <= homes.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> EdgeCleanup { valid: true, count: count },
+            false -> {
+                let home: CleanupHome = homes[remaining - 1];
+                let id: u64 = home.structural_type;
+                transition {
+                    home.place == 0 || id == 0 || id > dispositions.length -> EdgeCleanup { .. },
+                    home.consumed || home.explicitly_retired || home.needed || home.pinned ->
+                        visit(homes, retained_prefix, dispositions, places, remaining - 1, count),
+                    dispositions[id - 1] == |pm|::DISP_NOMINAL && home.named && remaining <= retained_prefix ->
+                        visit(homes, retained_prefix, dispositions, places, remaining - 1, count),
+                    count >= places.length || (dispositions[id - 1] != |pm|::DISP_TRUE && dispositions[id - 1] != |pm|::DISP_NOMINAL) -> EdgeCleanup { .. },
+                    _ -> {
+                        places[count] = home.place;
+                        visit(homes, retained_prefix, dispositions, places, remaining - 1, count + 1)
+                    }
+                }
+            }
+        }
+    }
+}

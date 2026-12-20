@@ -90,8 +90,29 @@ public machine test_negative_affine_ownership_and_cleanup_twins(
     crashes? Trap {
     // 1. Fence violation (callback/suspension fence not admitted).
     init_valid_bundle(bundle);
-    bundle.affine.permissions.boundary_contract.may_suspend = true;
+    bundle.affine.permissions.fence_published_may_suspend = true;
     require_true(|affine_cases|::permissions(@bundle.affine) == |refusals|::REFUSAL_AFFINE_FENCE_VIOLATION);
+
+    // A callback in the checked envelope must retain its actual refusal code.
+    init_valid_bundle(bundle);
+    bundle.affine.permissions.fence_has_invocations = true;
+    let outcome: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_fences_and_permissions_slices(
+        @bundle.affine.permissions,
+        @bundle.affine.perm_types[..],
+        @bundle.affine.perm_children[..]
+    );
+    match outcome {
+        |refusals|::PillarVerifyOutcome::Refused { reason } ->
+            match reason {
+                |refusals|::SemanticVerifyRefusal::AffineFenceViolation { fence_code } -> require_true(fence_code == 1u64),
+                _ -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    };
 
     // 2. Type permission obligation erasure (copyable parent wrapping non-copyable affine child).
     init_valid_bundle(bundle);
@@ -878,28 +899,15 @@ machine test_affine_stage1_2_fences_perms_slices(
         fence_has_published_ceiling: bundle.affine.permissions.fence_has_published_ceiling,
         fence_envelope_suspends: bundle.affine.permissions.fence_envelope_suspends,
         fence_published_may_suspend: bundle.affine.permissions.fence_published_may_suspend,
-        allow_nonzero_fence: bundle.affine.permissions.allow_nonzero_fence,
-        boundary_contract: bundle.affine.permissions.boundary_contract
+        allow_nonzero_fence: bundle.affine.permissions.allow_nonzero_fence
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_fences_and_permissions_slices(
-        @cfg,
-        @perm_types[..],
-        @perm_children[..],
-        @bundle.affine.perm_nodes[0u64..2u64],
-        @bundle.affine.perm_fields[0u64..1u64]
-    );
+    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_fences_and_permissions_slices(@cfg, @perm_types[..], @perm_children[..]);
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
 
     // Negative twin: non-copyable child 68 under copyable parent 69 (beyond 64-type cap) fails closed.
     perm_types[68u64].is_copyable = false;
-    let bad_perm: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_fences_and_permissions_slices(
-        @cfg,
-        @perm_types[..],
-        @perm_children[..],
-        @bundle.affine.perm_nodes[0u64..2u64],
-        @bundle.affine.perm_fields[0u64..1u64]
-    );
+    let bad_perm: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_affine_fences_and_permissions_slices(@cfg, @perm_types[..], @perm_children[..]);
     require_true(|refusals|::pillar_refusal_code(bad_perm) == |refusals|::REFUSAL_AFFINE_TYPE_PERMISSION);
 }
 
