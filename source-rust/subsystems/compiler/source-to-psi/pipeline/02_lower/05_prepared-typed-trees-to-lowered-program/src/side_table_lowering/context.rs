@@ -767,6 +767,13 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) machine_contract_texts:
         Vec<Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>>,
     pub(super) callback_bound_violations: Vec<(MachineId, Option<source_text::SourceSpan>, String)>,
+    /// Open-generic callback binders (`const F: Step`) lowered into abstract
+    /// requirement `MachineId`s during generic template form checking.
+    pub(super) open_callback_binders: Vec<(
+        symbol_resolved_trees::side_table::SymbolId,
+        MachineId,
+        Signature,
+    )>,
     pub(super) boundary_requires: Vec<Option<(Vec<String>, Vec<crate::ClauseText>)>>,
     pub(super) boundary_display_names: Vec<(BoundaryMachineId, String)>,
     pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
@@ -972,6 +979,7 @@ impl<'a> SideTableContext<'a> {
             structural_laws: Vec::new(),
             machine_contract_texts: Vec::new(),
             callback_bound_violations: Vec::new(),
+            open_callback_binders: Vec::new(),
             boundary_requires: Vec::new(),
             boundary_display_names: Vec::new(),
             target: super::SideTableTarget::default(),

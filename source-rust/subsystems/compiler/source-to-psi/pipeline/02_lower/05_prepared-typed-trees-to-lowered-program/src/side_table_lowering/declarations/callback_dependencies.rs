@@ -4,24 +4,36 @@
 use super::{SideTableContext, SpecId, resolve_callback_bound_signature};
 use prepared_source::side_table::{ClosedCallEntry, PreparedCallTarget, PreparedSideTable};
 use syntax_trees::expression::{ExpressionNode, TableCallExpression};
-use syntax_trees::item::{MachineParameterContract, TypeParameter, TypeParameterKind};
+use syntax_trees::item::{
+    CapabilityContractKind, CrashCause, Machine, MachineParameterContract, StateSignature,
+    TypeParameter, TypeParameterKind,
+};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct WaitingAxes {
-    pub(super) suspends: bool,
-    pub(super) blocks: bool,
+pub(in super::super) struct WaitingAxes {
+    pub(in super::super) suspends: bool,
+    pub(in super::super) blocks: bool,
+    pub(in super::super) crashes_trap: bool,
+    pub(in super::super) crashes_abort: bool,
+    pub(in super::super) terminates_premise: bool,
 }
 
 impl WaitingAxes {
     fn include(&mut self, other: Self) {
         self.suspends |= other.suspends;
         self.blocks |= other.blocks;
+        self.crashes_trap |= other.crashes_trap;
+        self.crashes_abort |= other.crashes_abort;
+        self.terminates_premise |= other.terminates_premise;
     }
 
     fn permitted(self, bound: Self) -> Self {
         Self {
             suspends: self.suspends && bound.suspends,
             blocks: self.blocks && bound.blocks,
+            crashes_trap: self.crashes_trap && bound.crashes_trap,
+            crashes_abort: self.crashes_abort && bound.crashes_abort,
+            terminates_premise: self.terminates_premise && bound.terminates_premise,
         }
     }
 }
@@ -38,7 +50,7 @@ pub(in super::super) struct CallbackDependencies {
 }
 
 impl CallbackDependencies {
-    pub(super) fn for_specialization(
+    pub(in super::super) fn for_specialization(
         &self,
         prepared: &PreparedSideTable,
         spec: Option<SpecId>,
@@ -52,6 +64,31 @@ impl CallbackDependencies {
             }
         }
         axes
+    }
+
+    pub(super) fn has_unmet_termination_premise(
+        &self,
+        context: &SideTableContext<'_>,
+        spec: Option<SpecId>,
+    ) -> bool {
+        let Some(row) = spec.and_then(|id| context.prepared.specialization(id)) else {
+            return false;
+        };
+        let range = row.type_args.as_usize_range();
+        let Some(arguments) = self.arguments.get(range.clone()) else {
+            return false;
+        };
+        let Some(raw_args) = context.prepared.spec_type_args.get(range) else {
+            return false;
+        };
+        arguments
+            .iter()
+            .zip(raw_args.iter())
+            .any(|(axes, &raw_arg)| {
+                axes.terminates_premise
+                    && super::super::contracts::static_callback(context, raw_arg)
+                        .is_some_and(|callback| !callback.terminates_guarantee)
+            })
     }
 
     pub(super) fn collect(context: &SideTableContext<'_>) -> Self {
@@ -140,6 +177,46 @@ impl CallbackDependencies {
     }
 }
 
+fn machine_has_crash_contracts(context: &SideTableContext<'_>, machine: &Machine) -> bool {
+    let syntax = context.syntax;
+    if syntax
+        .items
+        .capability_contracts(machine.contracts)
+        .iter()
+        .any(|contract| matches!(contract.kind, CapabilityContractKind::Crashes { .. }))
+    {
+        return true;
+    }
+    syntax
+        .items
+        .state_handles(machine.states)
+        .first()
+        .is_some_and(|&state_handle| {
+            let state = syntax.items.state(state_handle);
+            syntax
+                .items
+                .capability_contracts(state.contracts)
+                .iter()
+                .any(|contract| matches!(contract.kind, CapabilityContractKind::Crashes { .. }))
+        })
+}
+
+pub(in super::super) fn state_signature_crash_causes(
+    syntax: &syntax_trees::SyntaxTrees,
+    signature: &StateSignature,
+) -> [bool; 2] {
+    let mut causes = [false, false];
+    for contract in syntax.items.capability_contracts(signature.contracts) {
+        if let CapabilityContractKind::Crashes { cause, .. } = contract.kind {
+            match cause {
+                CrashCause::Trap => causes[0] = true,
+                CrashCause::Abort => causes[1] = true,
+            }
+        }
+    }
+    causes
+}
+
 // Stage 04 stores local expression offsets and puts the machine's own
 // parameters after any enclosing conformance arguments.
 fn generic_call<'syntax>(
@@ -156,7 +233,11 @@ fn generic_call<'syntax>(
     }
     let source = context.machine_source_for_symbol(caller.declaration_symbol_id)?;
     let machine = context.machine_decl(source)?;
-    if !machine.suspends && !machine.blocks {
+    if !machine.suspends
+        && !machine.blocks
+        && !machine.terminates_guarantee
+        && !machine_has_crash_contracts(context, machine)
+    {
         return None;
     }
     let parameters = context
@@ -192,13 +273,22 @@ fn permissions(
         _ => None,
     };
     match signature {
-        Some(bound) => WaitingAxes {
-            suspends: bound.suspends,
-            blocks: bound.blocks,
-        },
+        Some(bound) => {
+            let crashes = state_signature_crash_causes(context.syntax, bound);
+            WaitingAxes {
+                suspends: bound.suspends,
+                blocks: bound.blocks,
+                crashes_trap: crashes[0],
+                crashes_abort: crashes[1],
+                terminates_premise: !bound.terminates_guarantee,
+            }
+        }
         None => WaitingAxes {
             suspends: acknowledgement.suspend_modality.is_possible(),
             blocks: acknowledgement.block_modality.is_possible(),
+            crashes_trap: false,
+            crashes_abort: false,
+            terminates_premise: false,
         },
     }
 }

@@ -1040,6 +1040,309 @@ pub(super) fn conformance_method<'syntax>(
     context.machine_decl(context.machine_source_for_symbol(target.raw())?)
 }
 
+pub(in super::super) fn callback_result_relation_declaration(
+    binder: symbol_resolved_trees::side_table::SymbolId,
+) -> semantic_vocabulary::ClauseDeclaration {
+    semantic_vocabulary::ClauseDeclaration::Source {
+        supplier: Some((binder.raw(), 0)),
+        member: (binder.raw(), u32::MAX),
+    }
+}
+
+pub(in super::super) fn callback_subject_record_type(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    sig: &Signature,
+    position: usize,
+    value_type: ValueType,
+) -> Checked<StructuralTypeId> {
+    let unavailable = |what| refuse(machine_id, Construct::Machine, Unserved::Contract(what));
+    match value_type {
+        ValueType::Record(record, _, _) => Ok(record),
+        ValueType::Scalar(scalar_type, qualification) if sig.borrowed(position).is_some() => {
+            for (existing_id, rec) in context.records.iter() {
+                if rec.shape
+                    == (StorageShape::PrimitiveScalar {
+                        scalar_type,
+                        qualification,
+                    })
+                {
+                    return Ok(existing_id);
+                }
+            }
+            for (existing_id, rec) in context.records.iter() {
+                if matches!(
+                    rec.shape,
+                    StorageShape::PrimitiveScalar {
+                        scalar_type: existing_scalar,
+                        ..
+                    } if existing_scalar == scalar_type
+                ) {
+                    return Ok(existing_id);
+                }
+            }
+            Err(unavailable("borrowed callback subject has no storage type"))
+        }
+        _ => Err(unavailable("borrowed callback subject has no storage type")),
+    }
+}
+
+fn resolve_open_borrowed_clause_projection(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Checked<(PlaceId, Vec<ScalarReadProjection>, ValueType)> {
+    let unavailable = |what| {
+        refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Contract(what),
+        )
+    };
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Borrow(borrow) => {
+            if borrow.access != language_core::ReferenceAccess::Shared {
+                return Err(unavailable(
+                    "callback result relation over mutable or write-only borrow is not supported",
+                ));
+            }
+            resolve_open_borrowed_clause_projection(context, scope, borrow.target)
+        }
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() != 1 {
+                return Err(unavailable(
+                    "borrowed argument in callback relation must name a formal",
+                ));
+            }
+            let name = idents[0].as_str(context.syntax);
+            if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
+                return resolve_open_borrowed_clause_projection(
+                    context,
+                    &caller_scope,
+                    substituted,
+                );
+            }
+            let pos = scope.lookup_formal(name).ok_or_else(|| {
+                unavailable("borrowed argument in callback relation must name a formal")
+            })?;
+            let place = scope
+                .formal_places
+                .get(pos)
+                .copied()
+                .flatten()
+                .ok_or_else(|| unavailable("borrowed formal has no storage place"))?;
+            Ok((place, Vec::new(), scope.formal_types[pos]))
+        }
+        ExpressionNode::Member(member) => {
+            let (root, mut path, owner_ty) =
+                resolve_open_borrowed_clause_projection(context, scope, member.receiver)?;
+            let ValueType::Record(owner_record, _, _) = owner_ty else {
+                return Err(unavailable(
+                    "borrowed field projection requires a record subject",
+                ));
+            };
+            let owner_record = match context.records.get(owner_record).map(|r| &r.shape) {
+                Some(StorageShape::Reference {
+                    referent,
+                    access:
+                        terminal_psi::StructuralAccess::SharedBorrow
+                        | terminal_psi::StructuralAccess::MutableBorrow,
+                }) => {
+                    path.push(ScalarReadProjection::Referent);
+                    *referent
+                }
+                _ => owner_record,
+            };
+            let field_name = member.member.as_str(context.syntax);
+            let (extra, field_ty) =
+                lookup_record_or_sum_field(context, owner_record, field_name, scope.active_case)
+                    .ok_or_else(|| unavailable("borrowed callback field projection not found"))?;
+            path.extend(extra.into_iter().map(ScalarReadProjection::Static));
+            Ok((root, path, field_ty))
+        }
+        ExpressionNode::Indexed(indexed) => {
+            if let ExpressionNode::Range(range) =
+                context.syntax.expressions.expression(indexed.index)
+                && !range.start.is_valid()
+                && !range.end.is_valid()
+            {
+                return resolve_open_borrowed_clause_projection(context, scope, indexed.collection);
+            }
+            let (root, mut path, owner_ty) =
+                resolve_open_borrowed_clause_projection(context, scope, indexed.collection)?;
+            let ValueType::Record(owner_record, _, _) = owner_ty else {
+                return Err(unavailable(
+                    "borrowed indexed projection requires a collection subject",
+                ));
+            };
+            let owner_record = match context.records.get(owner_record).map(|r| &r.shape) {
+                Some(StorageShape::Reference {
+                    referent,
+                    access:
+                        terminal_psi::StructuralAccess::SharedBorrow
+                        | terminal_psi::StructuralAccess::MutableBorrow,
+                }) => {
+                    path.push(ScalarReadProjection::Referent);
+                    *referent
+                }
+                _ => owner_record,
+            };
+            let (element, qualification) = match context.records.get(owner_record).map(|r| &r.shape)
+            {
+                Some(StorageShape::FixedArray {
+                    element,
+                    qualification,
+                    ..
+                }) => (*element, *qualification),
+                Some(StorageShape::ElementView {
+                    element,
+                    qualification,
+                    ..
+                }) => (*element, *qualification),
+                _ => {
+                    return Err(unavailable(
+                        "borrowed indexed projection requires an array or slice subject",
+                    ));
+                }
+            };
+            let projection = match context.syntax.expressions.expression(indexed.index) {
+                ExpressionNode::Integer(literal) => literal
+                    .value_u64()
+                    .map(|idx| {
+                        ScalarReadProjection::Static(CanonicalStructuralPathSegment::FixedIndex(
+                            idx,
+                        ))
+                    })
+                    .ok_or_else(|| unavailable("indexed borrow literal out of range"))?,
+                _ => {
+                    let (index_term, _) = lower_scalar_term(context, scope, indexed.index, None)?;
+                    ScalarReadProjection::Index(Box::new(index_term))
+                }
+            };
+            path.push(projection);
+            let elem_ty = match context.records.get(element).map(|row| &row.shape) {
+                Some(StorageShape::PrimitiveScalar {
+                    scalar_type,
+                    qualification: elem_qual,
+                }) => ValueType::Scalar(
+                    *scalar_type,
+                    if qualification.is_none() {
+                        *elem_qual
+                    } else {
+                        qualification
+                    },
+                ),
+                _ => ValueType::Record(element, qualification, Regions::NONE),
+            };
+            Ok((root, path, elem_ty))
+        }
+        _ => Err(unavailable(
+            "borrowed argument in callback relation must be a borrow of a formal or projection",
+        )),
+    }
+}
+
+fn lower_open_callback_result_relation(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    binder: symbol_resolved_trees::side_table::SymbolId,
+    req_sig: &Signature,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Checked<Proposition> {
+    use semantic_vocabulary::{
+        ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, ProjectedClauseInput,
+    };
+    let unavailable = |what| {
+        refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Contract(what),
+        )
+    };
+    if !req_sig.erased.is_empty() || req_sig.borrowed.iter().any(|b| b.access.is_exclusive()) {
+        return Err(unavailable(
+            "callback result relation over mutable or erased arguments is not supported yet",
+        ));
+    }
+    let mut expected: Vec<ValueType> = req_sig.parameters.clone();
+    if let Some(result) = req_sig.result {
+        expected.push(result);
+    }
+    let actuals = context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments);
+    if actuals.len() != expected.len() {
+        return Err(unavailable(
+            "callback result relation arity differs from its signature",
+        ));
+    }
+    let mut values = Vec::with_capacity(actuals.len() + 2);
+    let mut arg_indices = Vec::with_capacity(actuals.len());
+    for (position, (ty, &actual)) in expected.into_iter().zip(actuals.iter()).enumerate() {
+        let index =
+            u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
+        if req_sig.borrowed(position).is_some() {
+            let (root, path, _) = resolve_open_borrowed_clause_projection(context, scope, actual)?;
+            let record =
+                callback_subject_record_type(context, scope.machine_id, req_sig, position, ty)?;
+            values.push(ClauseValue {
+                carrier: ClauseCarrier::Structural(record),
+                operand: ProjectedClauseInput { root, path }.operand(),
+            });
+        } else {
+            match ty {
+                ValueType::Scalar(scalar_type, _) => {
+                    let (term, _) = lower_scalar_term(context, scope, actual, Some(scalar_type))?;
+                    values.push(ClauseValue {
+                        carrier: ClauseCarrier::Scalar(scalar_type),
+                        operand: ClauseOperand::Scalar(term),
+                    });
+                }
+                ValueType::Record(record, _, _) => {
+                    let (root, path, _) = resolve_contract_place(context, scope, actual)
+                        .ok_or_else(|| {
+                            unavailable("callback result relation argument has no place")
+                        })?;
+                    values.push(ClauseValue {
+                        carrier: ClauseCarrier::Structural(record),
+                        operand: ClauseOperand::Input(
+                            semantic_vocabulary::StructuralCaseSubject::new(root, path),
+                        ),
+                    });
+                }
+                ValueType::Rigid(_) => {
+                    return Err(unavailable(
+                        "callback result relation over rigid type parameter",
+                    ));
+                }
+            }
+        }
+        arg_indices.push(index);
+    }
+    let left =
+        u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
+    values.push(ClauseValue {
+        carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+        operand: ClauseOperand::Application {
+            declaration: callback_result_relation_declaration(binder),
+            arguments: arg_indices,
+        },
+    });
+    let right =
+        u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
+    values.push(ClauseValue {
+        carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+        operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+    });
+    Ok(Proposition::DeclarationIdentity(ClauseIdentity {
+        values,
+        left,
+        right,
+    }))
+}
+
 pub(super) fn try_lower_callback_contract_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -1064,6 +1367,15 @@ pub(super) fn try_lower_callback_contract_call(
         CallRouteKind::ParameterMember(parameter) => parameter,
         _ => return Ok(None),
     };
+    if route.kind == CallRouteKind::Ensures
+        && let Some((_, _, req_sig)) = context
+            .open_callback_binders
+            .iter()
+            .find(|(sym, _, _)| *sym == parameter)
+    {
+        return lower_open_callback_result_relation(context, scope, parameter, req_sig, call)
+            .map(Some);
+    }
     let Some(&(_, callback_ty)) = scope
         .type_param_bindings
         .iter()

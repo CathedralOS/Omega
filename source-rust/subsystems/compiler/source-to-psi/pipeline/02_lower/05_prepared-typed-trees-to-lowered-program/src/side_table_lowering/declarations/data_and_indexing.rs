@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn lower_monomorphic_data_topological(
+pub(in super::super) fn lower_monomorphic_data_topological(
     context: &mut SideTableContext<'_>,
     bootstrap_machine: MachineId,
     symbol_id: u32,
@@ -144,7 +144,7 @@ pub(super) fn collect_data_dep_symbols_in_type_id(
     }
 }
 
-pub(super) fn index_item_tree(
+pub(in super::super) fn index_item_tree(
     context: &mut SideTableContext<'_>,
     item_handle: ItemHandle,
     enclosing: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,

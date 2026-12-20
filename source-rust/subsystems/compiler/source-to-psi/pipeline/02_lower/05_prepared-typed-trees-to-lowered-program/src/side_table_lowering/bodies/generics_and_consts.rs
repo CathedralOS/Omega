@@ -298,6 +298,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     })
                     .flatten()
             })?;
+        if let Some(&(_, machine_id, _)) = self
+            .context
+            .open_callback_binders
+            .iter()
+            .find(|(sym, _, _)| *sym == selected)
+        {
+            return Some(machine_id);
+        }
         let ordinal = self.effective_type_parameters().iter().position(|param| {
             self.context
                 .resolved

@@ -21,4 +21,6 @@
 mod program;
 pub(crate) mod storage;
 
-pub(crate) use program::{finish_side_table_storage, lower_side_table_program};
+pub(crate) use program::{
+    finish_side_table_storage, lower_side_table_program, lower_side_table_program_with_options,
+};

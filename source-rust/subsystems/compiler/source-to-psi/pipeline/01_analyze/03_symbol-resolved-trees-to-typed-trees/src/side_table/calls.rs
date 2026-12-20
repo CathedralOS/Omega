@@ -1767,16 +1767,67 @@ impl<'input> SideTableTyper<'input> {
     ) -> Option<TypeId> {
         let argument_handles = self.ast.expressions.expression_handles(call.arguments);
 
-        if self
+        if let Some(route) = self
             .resolved
             .call_route_for_expression(self.dense_index, handle)
-            .is_some_and(|route| {
-                matches!(
-                    route.kind,
-                    CallRouteKind::Requires | CallRouteKind::Ensures | CallRouteKind::Holds
-                )
-            })
+            && matches!(
+                route.kind,
+                CallRouteKind::Requires | CallRouteKind::Ensures | CallRouteKind::Holds
+            )
         {
+            if matches!(route.kind, CallRouteKind::Requires | CallRouteKind::Ensures)
+                && !self.in_contract
+            {
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    None,
+                    None,
+                    "callback contract projection is proof-only and cannot be used in runtime code"
+                        .to_owned(),
+                );
+            } else if route.kind == CallRouteKind::Requires {
+                let target_symbol = self
+                    .resolved
+                    .expression_symbol(self.dense_index, handle)
+                    .or_else(|| {
+                        call.callee
+                            .is_valid()
+                            .then(|| {
+                                self.resolved
+                                    .expression_symbol(self.dense_index, call.callee)
+                            })
+                            .flatten()
+                    })
+                    .or_else(|| {
+                        call.receiver
+                            .is_valid()
+                            .then(|| {
+                                self.resolved
+                                    .expression_symbol(self.dense_index, call.receiver)
+                            })
+                            .flatten()
+                    });
+                let is_generic_const_binder = target_symbol.is_some_and(|sym| {
+                    self.active_generic_params.iter().any(|active| {
+                        self.generic_params.iter().any(|entry| {
+                            entry.owner_symbol == active.owner_symbol
+                                && entry.param_index == active.param_index
+                                && entry.param_symbol == Some(sym)
+                                && entry.is_const
+                        })
+                    })
+                });
+                if is_generic_const_binder {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        span,
+                        None,
+                        None,
+                        "static callback binder supports `::ensures`, not `::requires`".to_owned(),
+                    );
+                }
+            }
             for &argument in argument_handles {
                 self.type_expression(argument, None);
             }

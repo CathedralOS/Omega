@@ -1187,10 +1187,10 @@ pub(super) fn register_specialized_generic_boundary_machines(
     Ok(())
 }
 
-pub(super) fn resolve_callback_bound_signature<'a>(
-    context: &'a SideTableContext<'a>,
+pub(in super::super) fn resolve_callback_bound_signature_handle(
+    context: &SideTableContext<'_>,
     type_reference: syntax_trees::types::TypeReferenceHandle,
-) -> Option<&'a syntax_trees::item::StateSignature> {
+) -> Option<syntax_trees::item::StateSignatureHandle> {
     if !type_reference.is_valid() {
         return None;
     }
@@ -1199,19 +1199,30 @@ pub(super) fn resolve_callback_bound_signature<'a>(
         .type_references
         .type_reference(type_reference)
     {
-        syntax_trees::types::TypeReferenceNode::Callable { signature } => {
-            Some(context.syntax.items.state_signature(*signature))
-        }
+        syntax_trees::types::TypeReferenceNode::Callable { signature } => Some(*signature),
         syntax_trees::types::TypeReferenceNode::Named(ident) => {
             let sym = context
                 .resolved
                 .type_symbol(context.dense_index, type_reference);
             if let Some(symbol) = sym
                 && let Some(item_handle) = context.item_for_symbol(symbol.raw())
-                && let syntax_trees::item::Item::Data(data) = context.syntax.items.item(item_handle)
-                && let Some(alias_ref) = data.generic_instance
             {
-                return resolve_callback_bound_signature(context, alias_ref);
+                match context.syntax.items.item(item_handle) {
+                    syntax_trees::item::Item::Data(data) => {
+                        if let Some(alias_ref) = data.generic_instance {
+                            return resolve_callback_bound_signature_handle(context, alias_ref);
+                        }
+                    }
+                    syntax_trees::item::Item::TypeAlias(alias) => {
+                        let target_ref = if alias.expansion.is_valid() {
+                            alias.expansion
+                        } else {
+                            alias.authored_expansion
+                        };
+                        return resolve_callback_bound_signature_handle(context, target_ref);
+                    }
+                    _ => {}
+                }
             }
             let target_name = ident.as_str(context.syntax);
             if let Some((trait_part, method_name)) = target_name.rsplit_once("::") {
@@ -1227,18 +1238,32 @@ pub(super) fn resolve_callback_bound_signature<'a>(
                         {
                             let sig = context.syntax.items.state_signature(sig_handle);
                             if sig.name.as_str(context.syntax) == method_name {
-                                return Some(sig);
+                                return Some(sig_handle);
                             }
                         }
                     }
                 }
             }
             for &item_handle in &context.syntax.roots.items {
-                if let syntax_trees::item::Item::Data(data) = context.syntax.items.item(item_handle)
-                    && data.name.as_str(context.syntax) == target_name
-                    && let Some(alias_ref) = data.generic_instance
-                {
-                    return resolve_callback_bound_signature(context, alias_ref);
+                match context.syntax.items.item(item_handle) {
+                    syntax_trees::item::Item::Data(data)
+                        if data.name.as_str(context.syntax) == target_name =>
+                    {
+                        if let Some(alias_ref) = data.generic_instance {
+                            return resolve_callback_bound_signature_handle(context, alias_ref);
+                        }
+                    }
+                    syntax_trees::item::Item::TypeAlias(alias)
+                        if alias.name.as_str(context.syntax) == target_name =>
+                    {
+                        let target_ref = if alias.expansion.is_valid() {
+                            alias.expansion
+                        } else {
+                            alias.authored_expansion
+                        };
+                        return resolve_callback_bound_signature_handle(context, target_ref);
+                    }
+                    _ => {}
                 }
             }
             None
@@ -1257,7 +1282,7 @@ pub(super) fn resolve_callback_bound_signature<'a>(
                         {
                             let sig = context.syntax.items.state_signature(sig_handle);
                             if sig.name.as_str(context.syntax) == method_name {
-                                return Some(sig);
+                                return Some(sig_handle);
                             }
                         }
                     }
@@ -1272,12 +1297,20 @@ pub(super) fn resolve_callback_bound_signature<'a>(
                     .iter()
                     .find(|&&(_, s)| s == symbol)
             {
-                return Some(context.syntax.items.state_signature(sig_handle));
+                return Some(sig_handle);
             }
             None
         }
         _ => None,
     }
+}
+
+pub(in super::super) fn resolve_callback_bound_signature<'a>(
+    context: &'a SideTableContext<'a>,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+) -> Option<&'a syntax_trees::item::StateSignature> {
+    resolve_callback_bound_signature_handle(context, type_reference)
+        .map(|handle| context.syntax.items.state_signature(handle))
 }
 
 pub(super) fn service_display_name_in_context(
@@ -1336,29 +1369,94 @@ pub(super) fn check_static_callback_reach_bounds(
         let Some(bound_sig) = resolve_callback_bound_signature(context, type_reference) else {
             continue;
         };
+        let bound_crashes =
+            super::callback_dependencies::state_signature_crash_causes(context.syntax, bound_sig);
+        let bound_terminates = bound_sig.terminates_guarantee;
+        let bound_suspends = bound_sig.suspends;
+        let bound_blocks = bound_sig.blocks;
         let has_authored_bound = !bound_sig.service_reaches.is_empty()
             || !bound_sig.service_reach_keyword_source_spans.is_empty();
-        if !has_authored_bound || callback.service_reaches.is_empty() {
-            continue;
-        }
         let bound_reaches = bound_sig.service_reaches;
         let callback_reaches = callback.service_reaches;
-        let upper = context.lower_service_reaches(bound_reaches);
-        let actual = context.lower_service_reaches(callback_reaches);
-        if let Some(&exceeding) = actual.iter().find(|service| !upper.contains(service)) {
-            let service_name = service_display_name_in_context(context, exceeding);
-            let limit = if upper.is_empty() {
-                "none".to_owned()
-            } else {
-                upper
-                    .iter()
-                    .map(|&svc| service_display_name_in_context(context, svc))
-                    .collect::<Vec<_>>()
-                    .join(" + ")
-            };
-            let statement = format!(
-                "a selected static callback exceeds its authored reach bound: it reaches `{service_name}` but the requirement permits `{limit}`"
+        let callback_terminates = callback.terminates_guarantee;
+        let callback_suspends = callback.suspends;
+        let callback_blocks = callback.blocks;
+        let mut callback_crashes = [false, false];
+        for contract in context
+            .syntax
+            .items
+            .capability_contracts(callback.contracts)
+        {
+            if let syntax_trees::item::CapabilityContractKind::Crashes { cause, .. } = contract.kind
+            {
+                match cause {
+                    syntax_trees::item::CrashCause::Trap => callback_crashes[0] = true,
+                    syntax_trees::item::CrashCause::Abort => callback_crashes[1] = true,
+                }
+            }
+        }
+        if let Some(&first_state) = context.syntax.items.state_handles(callback.states).first() {
+            let state = context.syntax.items.state(first_state);
+            for contract in context.syntax.items.capability_contracts(state.contracts) {
+                if let syntax_trees::item::CapabilityContractKind::Crashes { cause, .. } =
+                    contract.kind
+                {
+                    match cause {
+                        syntax_trees::item::CrashCause::Trap => callback_crashes[0] = true,
+                        syntax_trees::item::CrashCause::Abort => callback_crashes[1] = true,
+                    }
+                }
+            }
+        }
+        let mut violations: Vec<String> = Vec::new();
+        if bound_terminates && !callback_terminates {
+            violations.push(
+                "selected callback omits `terminates`, and its requirement promises termination"
+                    .to_owned(),
             );
+        }
+        if callback_suspends && !bound_suspends {
+            violations.push(
+                "selected callback operational contract exceeds its requirement bound: `suspends?`"
+                    .to_owned(),
+            );
+        }
+        if callback_blocks && !bound_blocks {
+            violations.push(
+                "selected callback operational contract exceeds its requirement bound: `blocks?`"
+                    .to_owned(),
+            );
+        }
+        let callback_name = callback.name.as_str(context.syntax);
+        if bound_sig.type_parameters.is_empty() || !bound_sig.contracts.is_empty() {
+            for (cause_index, cause_name) in [(0, "Trap"), (1, "Abort")] {
+                if callback_crashes[cause_index] && !bound_crashes[cause_index] {
+                    violations.push(format!(
+                        "cannot prove the crash guarantee of `{callback_name}`: selected callback crash routes exceed its requirement bound: `crashes? {cause_name}`"
+                    ));
+                }
+            }
+        }
+        if has_authored_bound && !callback_reaches.is_empty() {
+            let upper = context.lower_service_reaches(bound_reaches);
+            let actual = context.lower_service_reaches(callback_reaches);
+            if let Some(&exceeding) = actual.iter().find(|service| !upper.contains(service)) {
+                let service_name = service_display_name_in_context(context, exceeding);
+                let limit = if upper.is_empty() {
+                    "none".to_owned()
+                } else {
+                    upper
+                        .iter()
+                        .map(|&svc| service_display_name_in_context(context, svc))
+                        .collect::<Vec<_>>()
+                        .join(" + ")
+                };
+                violations.push(format!(
+                    "a selected static callback exceeds its authored reach bound: it reaches `{service_name}` but the requirement permits `{limit}`"
+                ));
+            }
+        }
+        for statement in violations {
             if !context
                 .callback_bound_violations
                 .iter()

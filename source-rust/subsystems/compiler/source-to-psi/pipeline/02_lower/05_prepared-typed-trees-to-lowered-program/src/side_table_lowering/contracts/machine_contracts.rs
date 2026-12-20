@@ -14,7 +14,7 @@ pub(crate) fn lower_machine_contracts(
     let enclosing_conf_type_params = enclosing_conformance_type_parameters(context, machine_decl);
     let has_type_params = super::super::declarations::needs_static_arguments(context, machine_decl)
         || enclosing_conf_type_params.is_some_and(|params| !params.is_empty());
-    if has_type_params && spec_type_args.is_empty() {
+    if has_type_params && spec_type_args.is_empty() && context.open_callback_binders.is_empty() {
         return Ok(());
     }
     let mut contracts: Vec<CapabilityContract> = context
@@ -1005,7 +1005,11 @@ pub(super) fn write_clause_text_from_syntax(
             }
         }
         ExpressionNode::Call(call) => {
-            if call.receiver.is_valid() {
+            let is_callback_ensures = call.receiver.is_valid()
+                && call.target_is_static
+                && call.target.as_str(syntax) == "ensures";
+            let mut wrote_callee = false;
+            if call.receiver.is_valid() && !is_callback_ensures {
                 let bound_receiver = match syntax.expressions.expression(call.receiver) {
                     ExpressionNode::Name {
                         members,
@@ -1039,8 +1043,36 @@ pub(super) fn write_clause_text_from_syntax(
                     );
                     out.push_text(if call.target_is_static { "::" } else { "." });
                 }
+            } else if !is_callback_ensures
+                && call.callee.is_valid()
+                && call.target.as_str(syntax).is_empty()
+            {
+                let is_callee_callback_ensures = matches!(
+                    syntax.expressions.expression(call.callee),
+                    ExpressionNode::Name { members, application: None }
+                        if matches!(
+                            syntax.expressions.identifier_path_members(*members),
+                            [_, method] if method.as_str(syntax) == "ensures"
+                        )
+                );
+                if is_callee_callback_ensures {
+                    out.push_text("ensures");
+                } else {
+                    write_clause_text_from_syntax(
+                        syntax,
+                        formal_names,
+                        const_bindings,
+                        evidence_bindings,
+                        is_ensures,
+                        call.callee,
+                        out,
+                    );
+                }
+                wrote_callee = true;
             }
-            out.push_text(call.target.as_str(syntax));
+            if !wrote_callee {
+                out.push_text(call.target.as_str(syntax));
+            }
             out.push_text("(");
             let args = syntax.expressions.expression_handles(call.arguments);
             for (index, &arg) in args.iter().enumerate() {

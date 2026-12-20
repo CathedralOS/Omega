@@ -47,6 +47,49 @@ pub(crate) fn lower_side_table_program(
     toolchain_records: &[crate::side_table_lowering::ToolchainRecordIdentity],
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<Elaboration> {
+    lower_side_table_program_with_options(
+        entry,
+        declarations,
+        domains,
+        bodies,
+        signatures,
+        theorems,
+        records,
+        &[],
+        None,
+        callables,
+        boundaries,
+        field_openings,
+        schemas,
+        nominal,
+        issued_domains,
+        build_selections,
+        toolchain_records,
+        publication,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_side_table_program_with_options(
+    entry: Option<MachineId>,
+    declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
+    domains: &[qualifications::ScalarApplication],
+    bodies: &IdTable<MachineId, Body>,
+    signatures: &IdTable<MachineId, Signature>,
+    theorems: &[terminal_psi::TheoremParameter],
+    records: &IdTable<StructuralTypeId, RecordType>,
+    requirements: &[MachineId],
+    binder_crash_relaxations: Option<&IdTable<MachineId, [bool; 2]>>,
+    callables: &callables::CallableNamespace,
+    boundaries: &declare::boundaries::BoundaryNamespace,
+    field_openings: &read::field_openings::FieldOpenings,
+    schemas: &[terminal_psi::TerminalPackageSchema],
+    nominal: &[qualifications::NominalApplication],
+    issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
+    build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
+    toolchain_records: &[crate::side_table_lowering::ToolchainRecordIdentity],
+    publication: terminal_codec::TerminalPublication,
+) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
     let components = prepare_call_components(
         bodies,
@@ -66,7 +109,7 @@ pub(crate) fn lower_side_table_program(
         theorems,
         declarations: &IdTable::default(),
         declaration_aliases: None,
-        binder_crash_relaxations: None,
+        binder_crash_relaxations,
         machines: &machine_signatures,
         boundaries,
     };
@@ -76,7 +119,7 @@ pub(crate) fn lower_side_table_program(
         &components,
         sigs,
         records,
-        &[],
+        requirements,
         callables,
         boundaries,
         publication,
