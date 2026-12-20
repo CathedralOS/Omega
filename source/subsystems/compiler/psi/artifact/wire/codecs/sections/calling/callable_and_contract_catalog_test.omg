@@ -947,6 +947,7 @@ machine verify_full_single_machine_contract(
             require_true(single_status == |codec|::CODEC_OK && reader.offset == single_end);
             require_true(summary.start == 0u64 && summary.end == single_end && summary.contract_id == 4294967300u64);
             require_true(summary.has_declaration && summary.declaration_machine == 10u32 && summary.declaration_parameter_count == 2u64);
+            require_true(summary.declaration_target == 20);
             require_true(summary.declaration_has_specialization && summary.declaration_crypto_round == 5u8);
             require_true(summary.has_selected_application && summary.selected_realization_id == 8589934593u64);
             require_true(summary.scalar_parameter_count == 1u64 && summary.parameter_order_count == 2u64 && summary.structural_parameter_count == 1u64);

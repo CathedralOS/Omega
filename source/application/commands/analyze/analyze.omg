@@ -1850,83 +1850,6 @@ machine scan_machine_blocks_loop(
 // Allocation rule extraction (mirrors allocation.rs)
 // ============================================================================
 
-machine skip_u32_count_loop(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8],
-    rem: u64
-) -> u8
-    terminates by rem {
-    transition rem == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let st: u8 = |wire|::read_u32(reader, semantic).status;
-            match st != |codec|::CODEC_OK {
-                true -> st,
-                false -> skip_u32_count_loop(reader, semantic, rem - 1u64)
-            }
-        }
-    }
-}
-
-machine skip_n_bytes(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8],
-    count: u64
-) -> u8 {
-    transition reader.offset > semantic.length || count > semantic.length - reader.offset {
-        true -> |codec|::CODEC_ERR_UNEXPECTED_END,
-        false -> {
-            reader.offset = reader.offset + count;
-            |codec|::CODEC_OK
-        }
-    }
-}
-
-// Reads `CheckedMachineDeclaration` starting at `offset` in `semantic`.
-// Returns `specialization.template` if specialized, else `declaration.machine` (or 0 on error).
-machine read_decl_target_identity(
-    semantic: @[u8],
-    offset: u64
-) -> u32 {
-    mutable r: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let mach: |wire|::ReadU32Result = |wire|::read_u32(@mutable r, semantic);
-    let s1: u8 = match mach.status == |codec|::CODEC_OK {
-        true -> skip_n_bytes(@mutable r, semantic, 8u64), // state + semantic_declaration
-        false -> mach.status
-    };
-    let pcnt: |wire|::ReadU64Result = match s1 == |codec|::CODEC_OK {
-        true -> |wire|::read_bounded_count(@mutable r, semantic, 4u64),
-        false -> |wire|::ReadU64Result { status: s1, value: 0u64 }
-    };
-    let s2: u8 = match pcnt.status == |codec|::CODEC_OK {
-        true -> skip_u32_count_loop(@mutable r, semantic, pcnt.value),
-        false -> pcnt.status
-    };
-    // Skip callable (4) + result_type (4) + digest (32) + may_suspend (1) + may_block (1) = 42 bytes
-    let s3: u8 = match s2 == |codec|::CODEC_OK {
-        true -> skip_n_bytes(@mutable r, semantic, 42u64),
-        false -> s2
-    };
-    let ext: |wire|::ReadU8Result = match s3 == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(@mutable r, semantic),
-        false -> |wire|::ReadU8Result { status: s3, value: 0u8 }
-    };
-    transition ext.status != |codec|::CODEC_OK {
-        true -> 0u32,
-        false ->
-            match ext.value == 1u8 || ext.value == 3u8 {
-                true -> {
-                    let tmpl: |wire|::ReadU32Result = |wire|::read_u32(@mutable r, semantic);
-                    match tmpl.status == |codec|::CODEC_OK {
-                        true -> tmpl.value,
-                        false -> mach.value
-                    }
-                },
-                false -> mach.value
-            }
-    }
-}
-
 data UnsignedLitRead [copy] {
     ok: bool;
     value: u64;
@@ -2244,96 +2167,35 @@ machine structural_argument_count(
     }
 }
 
-machine find_machine_index_by_id(
-    machines: @[|catalog|::MachineEntryRow],
-    idx: u64,
-    mcount: u64,
-    target_id: u64
-) -> u64
-    requires mcount <= machines.length, idx <= mcount
-    terminates by mcount - idx {
-    transition idx >= mcount {
-        true -> mcount,
-        false ->
-            match machines[idx].body.machine_id == target_id {
-                true -> idx,
-                false -> find_machine_index_by_id(machines, idx + 1u64, mcount, target_id)
-            }
-    }
-}
-
-machine find_boundary_index_by_id(
-    boundaries: @[|acatalog|::BoundaryMachineRow],
-    idx: u64,
-    bcount: u64,
-    target_id: u64
-) -> u64
-    requires bcount <= boundaries.length, idx <= bcount
-    terminates by bcount - idx {
-    transition idx >= bcount {
-        true -> bcount,
-        false ->
-            match boundaries[idx].boundary_id == target_id {
-                true -> idx,
-                false -> find_boundary_index_by_id(boundaries, idx + 1u64, bcount, target_id)
-            }
-    }
-}
-
 machine resolve_call_declared_path(
     semantic: @[u8],
     is_boundary: bool,
     callee_id: u64,
-    mcount: u64,
+    machine_count: u64,
     boundary_count: u64,
-    id_count: u64,
+    identity_count: u64,
     text_used: u32,
     scratch: @mutable AnalyzeScratch
 ) -> |model|::AppendTextOutcome
-    requires mcount <= 512u64, boundary_count <= 512u64, id_count <= 16384u64 {
-    let decl_id: u32 = match is_boundary {
-        true -> {
-            let bidx: u64 = find_boundary_index_by_id(@scratch.tables.boundary_machines[..], 0u64, boundary_count, callee_id);
-            match bidx < boundary_count && scratch.tables.boundary_machines[bidx].has_declaration {
-                true -> {
-                    let bstart: u64 = scratch.tables.boundary_machines[bidx].start;
-                    match bstart <= 4294967295u64 && semantic.length >= 41u64 && bstart <= semantic.length - 41u64 {
-                        true -> read_decl_target_identity(semantic, bstart + 41u64),
-                        false -> 0u32
-                    }
-                },
-                false -> 0u32
-            }
-        },
+    requires machine_count <= 512u64, boundary_count <= 512u64, identity_count <= 16384u64 {
+    let target: u32 = match is_boundary {
+        true -> |acatalog|::boundary_declaration_target(@scratch.tables.boundary_machines[..boundary_count], callee_id),
         false -> {
-            let midx: u64 = find_machine_index_by_id(@scratch.tables.machines[..], 0u64, mcount, callee_id);
-            match midx < mcount && scratch.tables.machines[midx].contract.has_declaration {
-                true -> {
-                    let cstart: u64 = scratch.tables.machines[midx].contract.start;
-                    match cstart <= 4294967295u64 && semantic.length >= 9u64 && cstart <= semantic.length - 9u64 {
-                        true -> read_decl_target_identity(semantic, cstart + 9u64),
-                        false -> 0u32
-                    }
-                },
-                false -> 0u32
+            let index: u64 = |catalog|::retained_machine_index(@scratch.tables.machines[..machine_count], callee_id);
+            match index < machine_count {
+                true -> scratch.tables.machines[index].contract.declaration_target,
+                false -> 0
             }
         }
     };
-    transition decl_id == 0u32 || (decl_id as u64) >= id_count {
-        true -> |model|::AppendTextOutcome {
-                ok: false,
-                slice: |model|::TextSlice { offset: 0u32, length: 0u32 },
-                next_used: text_used
-            },
+    let missing: |model|::AppendTextOutcome = |model|::AppendTextOutcome { next_used: text_used, .. };
+    transition target == 0 || (target as u64) >= identity_count {
+        true -> missing,
         false -> {
-            let sl: |prefix|::IdentitySlot = scratch.identities[decl_id as u64];
-            transition sl.start >= sl.end || sl.end > semantic.length {
-                true -> |model|::AppendTextOutcome {
-                        ok: false,
-                        slice: |model|::TextSlice { offset: 0u32, length: 0u32 },
-                        next_used: text_used
-                    },
-                false -> |render|::append_display_type(@mutable scratch.text_pool[..], text_used, @semantic[sl.start..sl.end])
+            let name: |prefix|::IdentitySlot = scratch.identities[target as u64];
+            transition name.start < name.end && name.end <= semantic.length {
+                true -> |render|::append_display_type(@mutable scratch.text_pool[..], text_used, @semantic[name.start..name.end]),
+                false -> missing
             }
         }
     }
@@ -2361,34 +2223,34 @@ machine empty_lifetime_op(
 machine extract_block_alloc_sites_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    rem: u64,
-    blk_id: u64,
-    blk_slot: u64,
-    mcount: u64,
+    remaining: u64,
+    block_id: u64,
+    block_index: u64,
+    machine_count: u64,
     boundary_count: u64,
-    id_count: u64,
-    st: SiteExtractState,
+    identity_count: u64,
+    state: SiteExtractState,
     scratch: @mutable AnalyzeScratch
 ) -> SiteExtractState
-    requires mcount <= 512u64, boundary_count <= 512u64, id_count <= 16384u64
-    requires st.site_count <= 512u64
+    requires machine_count <= 512u64, boundary_count <= 512u64, identity_count <= 16384u64
+    requires state.site_count <= 512u64
     ensures result.site_count <= 512u64
-    terminates by rem {
-    transition rem == 0u64 {
-        true -> st,
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> state,
         false -> {
             let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
             transition operation.identity == 0 {
-                true -> st,
+                true -> state,
                 false -> {
-                    let next_st: SiteExtractState = match {
-                        operation.tag == OP_ESTABLISH_ACTIVATION_CLAIM && st.site_count < 512u64 -> {
+                    let next_state: SiteExtractState = match {
+                        operation.tag == OP_ESTABLISH_ACTIVATION_CLAIM && state.site_count < 512u64 -> {
                             let claim: ClaimPayloadRead = peek_establish_claim(semantic, operation.payload_start);
                             match claim.ok {
                                 true -> {
-                                    scratch.sites[st.site_count] = |alloc_rule|::AllocationSiteOp {
-                                        block_id: blk_id,
-                                        block_index: blk_slot,
+                                    scratch.sites[state.site_count] = |alloc_rule|::AllocationSiteOp {
+                                        block_id: block_id,
+                                        block_index: block_index,
                                         operation_id: operation.identity,
                                         site_kind: |alloc_rule|::ALLOC_SITE_ESTABLISH_CLAIM,
                                         claim_bound: claim.bound,
@@ -2403,15 +2265,18 @@ machine extract_block_alloc_sites_loop(
                                         has_location: false,
                                         location: |model|::empty_location()
                                     };
-                                    SiteExtractState { site_count: st.site_count + 1u64, text_used: st.text_used }
+                                    SiteExtractState {
+                                        site_count: state.site_count + 1u64,
+                                        text_used: state.text_used
+                                    }
                                 },
-                                false -> st
+                                false -> state
                             }
                         },
-                        is_direct_call(operation.tag) && st.site_count < 512u64 -> {
+                        is_direct_call(operation.tag) && state.site_count < 512u64 -> {
                             let direct_call: DirectCall = read_direct_call(semantic, operation);
                             match direct_call.callee_id != 0 {
-                                false -> st,
+                                false -> state,
                                 true -> {
                                     let declared_path: |model|::AppendTextOutcome = match operation.place != 0 {
                                         true ->
@@ -2419,22 +2284,22 @@ machine extract_block_alloc_sites_loop(
                                                 semantic,
                                                 direct_call.is_boundary,
                                                 direct_call.callee_id,
-                                                mcount,
+                                                machine_count,
                                                 boundary_count,
-                                                id_count,
-                                                st.text_used,
+                                                identity_count,
+                                                state.text_used,
                                                 scratch
                                             ),
                                         false ->
                                             |model|::AppendTextOutcome {
                                                 ok: false,
                                                 slice: |model|::TextSlice { offset: 0u32, length: 0u32 },
-                                                next_used: st.text_used
+                                                next_used: state.text_used
                                             }
                                     };
                                     let next_text_used: u32 = match declared_path.ok {
                                         true -> declared_path.next_used,
-                                        false -> st.text_used
+                                        false -> state.text_used
                                     };
                                     let site_kind: u8 = match {
                                         declared_path.ok -> |alloc_rule|::ALLOC_SITE_DECLARED_CALL,
@@ -2447,9 +2312,9 @@ machine extract_block_alloc_sites_loop(
                                                 true -> 0u64,
                                                 false -> direct_call.callee_id
                                             };
-                                            scratch.sites[st.site_count] = |alloc_rule|::AllocationSiteOp {
-                                                block_id: blk_id,
-                                                block_index: blk_slot,
+                                            scratch.sites[state.site_count] = |alloc_rule|::AllocationSiteOp {
+                                                block_id: block_id,
+                                                block_index: block_index,
                                                 operation_id: operation.identity,
                                                 site_kind: site_kind,
                                                 claim_bound: 0u64,
@@ -2464,20 +2329,30 @@ machine extract_block_alloc_sites_loop(
                                                 has_location: false,
                                                 location: |model|::empty_location()
                                             };
-                                            SiteExtractState { site_count: st.site_count + 1u64, text_used: next_text_used }
+                                            SiteExtractState {
+                                                site_count: state.site_count + 1u64,
+                                                text_used: next_text_used
+                                            }
                                         },
-                                        false -> st
+                                        false -> state
                                     }
                                 }
                             }
                         },
-                        _ -> st
+                        _ -> state
                     };
-                    transition next_st.site_count <= 512u64 {
-                        true ->
-                            extract_block_alloc_sites_loop(reader, semantic, rem - 1u64, blk_id, blk_slot, mcount, boundary_count, id_count, next_st, scratch),
-                        false -> st
-                    }
+                    extract_block_alloc_sites_loop(
+                        reader,
+                        semantic,
+                        remaining - 1u64,
+                        block_id,
+                        block_index,
+                        machine_count,
+                        boundary_count,
+                        identity_count,
+                        next_state,
+                        scratch
+                    )
                 }
             }
         }

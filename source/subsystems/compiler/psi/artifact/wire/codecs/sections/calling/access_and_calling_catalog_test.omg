@@ -1139,6 +1139,11 @@ machine check_boundary_machines(
     let ok_result: |catalog|::SectionCatalogResult = |catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]);
     require_true(ok_result.status == |codec|::CODEC_OK && ok_result.row_count == 2u64 && ok_result.next == total_bytes);
     require_true(rows[0].boundary_id == 10u64 && rows[0].has_declaration && rows[0].has_numeric_intrinsic);
+    require_true(rows[0].declaration_target == 7 && rows[1].declaration_target == 0);
+    require_true(|catalog|::boundary_declaration_target(@rows[..], 10) == 7);
+    require_true(|catalog|::boundary_declaration_target(@rows[..], 11) == 0);
+    require_true(|catalog|::boundary_declaration_target(@rows[..], 20) == 0);
+    require_true(|catalog|::boundary_declaration_target(@rows[..0], 10) == 0);
     require_true(rows[0].execution.tag == execution_tag && rows[0].execution.id == requirement);
     require_true(
         rows[0].external_completion_requirement == match requirement != 0u64 {
