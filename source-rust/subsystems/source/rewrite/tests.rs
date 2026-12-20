@@ -282,6 +282,28 @@ machine helper(
 }
 
 #[test]
+fn removing_a_clause_keeps_the_next_stack_demand_intact() {
+    for size in ["4_096", "0x1000", "0b1_0000", "0o10000", "4096"] {
+        let source = format!(
+            "public boundary trait Operations {{ machine read_count() reaches none crashes? Trap stack {size} bytes; }}"
+        );
+        let start = source.find("crashes").unwrap();
+        let candidate = RewriteCandidate {
+            rule: RewriteRule::RedundantEffectClauses,
+            target: RewriteTarget::MachineCrashesOptOut {
+                keyword_span: Span::new(start, start + "crashes".len()),
+            },
+            description: "remove redundant crash clause".to_owned(),
+        };
+        let edits = plan_file_edits(&source, &[candidate]).unwrap();
+        assert_eq!(
+            apply_edits(&source, &edits).unwrap(),
+            source.replace("crashes? Trap ", "")
+        );
+    }
+}
+
+#[test]
 fn crashes_and_invokes_clause_scanning_handles_comparisons_operands_and_stack_boundaries() {
     // 1. `<` in a `crashes?` proof fact must not swallow the machine body or following clauses,
     //    and a contextual word (`blocks`) in operand position (`blocks < 4u64`) stays inside the

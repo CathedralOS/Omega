@@ -154,13 +154,6 @@ machine token_single_byte(
     }
 }
 
-machine is_ascii_digit(
-    byte_value: u8
-) -> bool
-    reaches none {
-    byte_value >= 48u8 && byte_value <= 57u8
-}
-
 machine is_stack_demand_clause_start(
     source: @[u8],
     tokens: @[|lex|::CodeToken],
@@ -168,32 +161,8 @@ machine is_stack_demand_clause_start(
 ) -> bool
     requires token_index < tokens.length
     reaches none {
-    transition token_text_matches(source, tokens[token_index], @CLAUSE_STACK[..]) {
-        false -> false,
-        true -> scan_digits(source, tokens, token_index + 1u64, false)
-    }
-
-    machine scan_digits(
-        source: @[u8],
-        tokens: @[|lex|::CodeToken],
-        cursor: u64,
-        saw_digit: bool
-    ) -> bool
-        requires cursor <= tokens.length
-        reaches none
-        terminates by tokens.length - cursor {
-        transition cursor < tokens.length {
-            false -> false,
-            true -> {
-                let current_token: |lex|::CodeToken = tokens[cursor];
-                let byte_value: u8 = token_single_byte(source, current_token);
-                transition is_ascii_digit(byte_value) || (saw_digit && byte_value == 95u8) {
-                    true -> scan_digits(source, tokens, cursor + 1u64, true),
-                    false -> saw_digit && token_text_matches(source, current_token, @CLAUSE_BYTES[..])
-                }
-            }
-        }
-    }
+    token_index + 1 < tokens.length && token_index + 2 < tokens.length && token_text_matches(source, tokens[token_index], @CLAUSE_STACK[..]) && tokens[token_index + 1].kind == |lex|::TOK_NUMBER
+        && token_text_matches(source, tokens[token_index + 2], @CLAUSE_BYTES[..])
 }
 
 machine clause_word_is_an_operand(
@@ -753,31 +722,23 @@ machine expand_clause_deletion_groups(
     edits: @mutable [PlannedEditRow]
 )
     reaches none {
-    expand_from(source, edits, 0u64, edits.length, edits.length);
+    expand_from(source, edits, 0);
 
     machine expand_from(
         source: @[u8],
         edits: @mutable [PlannedEditRow],
-        group_start: u64,
-        edit_count: u64,
-        remaining: u64
+        group_start: u64
     )
-        requires group_start <= edit_count && edit_count <= edits.length && remaining == edit_count - group_start
+        requires group_start <= edits.length
         reaches none
-        terminates by remaining {
-        transition group_start < edit_count {
-            true -> {
-                let group_end: u64 = find_group_end(source, @edits[0u64..edit_count], group_start + 1u64);
-                let next_remaining: u64 = edit_count - group_end;
-                transition next_remaining < remaining {
-                    true -> {
-                        expand_same_line_group(source, edits, group_start, group_end);
-                        expand_from(source, edits, group_end, edit_count, next_remaining)
-                    },
-                    _ -> {}
-                }
-            },
-            _ -> {}
+        terminates by edits.length - group_start {
+        transition group_start == edits.length {
+            true -> {},
+            false -> {
+                let group_end: u64 = find_group_end(source, @edits[..], group_start + 1);
+                expand_same_line_group(source, edits, group_start, group_end);
+                expand_from(source, edits, group_end)
+            }
         }
     }
 

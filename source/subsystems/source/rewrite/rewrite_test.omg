@@ -752,6 +752,78 @@ public machine test_transaction_manifest_unbounded_slice_over_legacy_cap(
     }
 }
 
+public machine test_rewrite_scanner_at_exact_capacity(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap {
+    let source: @[u8] = "stack /* 1 /* blocks? */ 2 */ 0x1_000 bytes // terminates?\n";
+    let exact: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(source, @mutable workspace.stream.tokens[..3]);
+    require_true(!exact.overflowed && exact.token_count == 3);
+    let number: |tok|::CodeToken = workspace.stream.tokens[1];
+    require_true(number.kind == |tok|::TOK_NUMBER && number.start == find_substring(source, "0x1_000") && number.len == 7);
+    let short: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(source, @mutable workspace.stream.tokens[..2]);
+    require_true(short.overflowed && short.token_count == 2);
+
+    let quoted: @[u8] = "\"blocks? \\\" 42\" /* stack */";
+    let literal: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(quoted, @mutable workspace.stream.tokens[..1]);
+    require_true(!literal.overflowed && literal.token_count == 1);
+    require_true(workspace.stream.tokens[0].kind == |tok|::TOK_OTHER && workspace.stream.tokens[0].len == 15);
+}
+
+public machine test_removing_a_clause_keeps_the_next_stack_demand_intact(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap {
+    check(
+        workspace,
+        "public boundary trait Operations { machine read_count() reaches none crashes? Trap stack 4_096 bytes; }",
+        "public boundary trait Operations { machine read_count() reaches none stack 4_096 bytes; }"
+    );
+    check(
+        workspace,
+        "public boundary trait Operations { machine read_count() reaches none crashes? Trap stack 0x1000 bytes; }",
+        "public boundary trait Operations { machine read_count() reaches none stack 0x1000 bytes; }"
+    );
+    check(
+        workspace,
+        "public boundary trait Operations { machine read_count() reaches none crashes? Trap stack 0b1_0000 bytes; }",
+        "public boundary trait Operations { machine read_count() reaches none stack 0b1_0000 bytes; }"
+    );
+    check(
+        workspace,
+        "public boundary trait Operations { machine read_count() reaches none crashes? Trap stack 0o10000 bytes; }",
+        "public boundary trait Operations { machine read_count() reaches none stack 0o10000 bytes; }"
+    );
+    check(
+        workspace,
+        "public boundary trait Operations { machine read_count() reaches none crashes? Trap stack 4096 bytes; }",
+        "public boundary trait Operations { machine read_count() reaches none stack 4096 bytes; }"
+    );
+
+    machine check(
+        workspace: @mutable RewriteTestWorkspace,
+        source: @[u8],
+        expected: @[u8]
+    )
+        crashes? Trap {
+        require_true(|tok|::scan_code_tokens(source, @mutable workspace.stream));
+        let count: u64 = clamp_token_count(workspace.stream.token_count);
+        let keyword: u64 = find_substring(source, "crashes");
+        let candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_CRASHES, anchor: make_test_span(keyword, 7),.. }];
+        require_true(|plan|::plan_file_edits(source, @workspace.stream.tokens[..count], @candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+        let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(source, @workspace.edits, @mutable workspace.output[..]);
+        require_true(applied.status == |plan|::PLAN_OK && applied.written_length == expected.length);
+        match expected.length <= workspace.output.length {
+            true -> require_true(slice_bytes_equal(@workspace.output[..expected.length], expected)),
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+}
+
 public machine test_crashes_and_invokes_clause_boundaries_with_comparisons_and_stack(
     workspace: @mutable RewriteTestWorkspace
 )
