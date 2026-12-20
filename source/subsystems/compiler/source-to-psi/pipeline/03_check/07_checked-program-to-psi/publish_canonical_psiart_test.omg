@@ -6081,12 +6081,13 @@ public machine test_indexed_record_reads_lend_the_original_path_or_copy_the_valu
     require_ok(publication.result.ok && written > 0 && written <= bufs.out_bytes.length);
     require_ok(local_admission(@bufs.out_bytes[..written], @publication.closed_module.identity, 1, 1));
     let read: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[0];
-    require_ok(bufs.workspace.input.struct_op_count == 1 && read.op_tag == |structural|::OP_SCALAR_STRUCTURAL_FIELD);
-    require_ok(read.id_a == 1 && read.id_b == 1 && read.count_a == 2);
+    require_ok(bufs.workspace.input.struct_op_count == 1 && read.op_tag == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED);
+    require_ok(read.id_a == 1 && read.id_b == 0 && read.count_a == 3);
     let first: u64 = read.first_a as u64;
-    require_ok(first < bufs.workspace.input.path_segs.length && first + 1 < bufs.workspace.input.path_segs.length);
+    require_ok(first < bufs.workspace.input.path_segs.length && first + 2 < bufs.workspace.input.path_segs.length);
     require_ok(bufs.workspace.input.path_segs[first].tag == |declaration|::SEG_FIELD && bufs.workspace.input.path_segs[first].u64_a == 2);
     require_ok(bufs.workspace.input.path_segs[first + 1].tag == |declaration|::SEG_FIXED_INDEX && bufs.workspace.input.path_segs[first + 1].u64_a == 1);
+    require_ok(bufs.workspace.input.path_segs[first + 2].tag == |declaration|::SEG_FIELD && bufs.workspace.input.path_segs[first + 2].u64_a == 1);
 
     // Passing the element by value to a store needs a real copy, which
     // the affine declaration forbids even though its field was readable.

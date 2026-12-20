@@ -69,7 +69,9 @@ public machine call_only_non_exclusive_params(
             let target: |ir|::LoweredMachine = program.machines[callee - 1u64];
             let start: u64 = target.param_start as u64;
             let count: u64 = target.param_count as u64;
-            transition start <= program.locals.length && count <= program.locals.length - start {
+            let live: u64 = program.local_count as u64;
+            transition start <= program.locals.length && count <= program.locals.length - start && call.imm_u64 == count && live <= program.locals.length
+                    && start <= live && count <= live - start && (count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count)) {
                 false -> false,
                 true -> check_params(program, typed, start, 0u64, count)
             }
@@ -88,9 +90,19 @@ public machine call_only_non_exclusive_params(
         transition offset < count {
             false -> true,
             true -> {
-                let ty: u32 = program.locals[start + offset].type_id;
-                let exclusive: bool = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, ty) != |types|::REF_ACCESS_SHARED;
-                transition exclusive {
+                let parameter: |ir|::LoweredLocal = program.locals[start + offset];
+                let kind: u8 = |types|::type_kind(@typed.pool, parameter.type_id);
+                // An unresolved type is not evidence that a call preserves the observed field.
+                let shared_or_value: bool = match {
+                    kind == |types|::TY_KIND_REFERENCE -> |types|::type_data_b(@typed.pool, parameter.type_id) == |types|::REF_ACCESS_SHARED,
+                    kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_NEVER || kind == |types|::TY_KIND_STR -> true,
+                    kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER ->
+                        true,
+                    kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_TUPLE || kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_MACHINE ->
+                        true,
+                    _ -> false
+                };
+                transition !parameter.is_param || !shared_or_value {
                     true -> false,
                     false -> check_params(program, typed, start, offset + 1u64, count)
                 }

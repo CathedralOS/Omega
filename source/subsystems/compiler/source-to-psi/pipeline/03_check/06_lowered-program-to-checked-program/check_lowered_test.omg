@@ -8980,3 +8980,34 @@ public machine test_length_difference_order_and_call_site_sum_sub_contracts()
         };
     }
 }
+
+public machine test_projection_reuse_requires_complete_call_parameters()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let shared: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_SHARED, 0);
+    let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    _ = |lpir|::append_local(@mutable program, 1, |tside|::TYPE_U64, true, false);
+    _ = |lpir|::append_local(@mutable program, 2, shared, true, false);
+    program.machines[0] = |lpir|::LoweredMachine { spec_id: 1, param_count: 2, local_count: 2, .. };
+    program.machine_count = 1;
+    let call: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: 1, imm_u64: 2, .. };
+    require_ok(|projections|::call_only_non_exclusive_params(@program, @typed, call));
+    program.locals[1].type_id = exclusive;
+    require_ok(!|projections|::call_only_non_exclusive_params(@program, @typed, call));
+    program.locals[1].type_id = |tside|::TYPE_NONE;
+    require_ok(!|projections|::call_only_non_exclusive_params(@program, @typed, call));
+    program.locals[1].type_id = shared;
+    program.locals[1].is_param = false;
+    require_ok(!|projections|::call_only_non_exclusive_params(@program, @typed, call));
+    program.locals[1].is_param = true;
+    // A stale shared row outside the live table must not preserve a guard.
+    program.local_count = 1;
+    require_ok(!|projections|::call_only_non_exclusive_params(@program, @typed, call));
+    program.local_count = 2;
+    program.machines[0].param_count = 1;
+    require_ok(!|projections|::call_only_non_exclusive_params(@program, @typed, call));
+}
