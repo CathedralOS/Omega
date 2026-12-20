@@ -1042,3 +1042,57 @@ public machine resolve_authored_data_requires_clause(
         }
     }
 }
+
+// --- #24515 Applied domains, inherited ordinary dispatch, and borrow domain removal ---
+
+public const APPLIED_DOMAIN_DEFAULT_PREDICATE: u8 = 0u8;
+public const APPLIED_DOMAIN_RECORD_PREDICATE: u8 = 1u8;
+public const APPLIED_DOMAIN_UNSUPPORTED: u8 = 2u8;
+
+// Mirrors `#24515` `context/domains_and_queries.rs`:
+// an ordinary parent contributes a contract to its boundary child; only
+// signatures declared directly on a boundary require slot dispatch.
+public machine requires_boundary_slot_dispatch(
+    signature_declared_on_boundary: bool
+) -> bool
+    reaches none {
+    signature_declared_on_boundary
+}
+
+// Mirrors `#24515` `access.rs` + `contracts/domains.rs::applied_record_predicate`:
+// selects closed-argument record predicate lowering when publishing an applied
+// domain instance with facts on a record carrier; fails closed on owner, arity,
+// or non-raw argument mismatches.
+public machine classify_applied_domain_predicate_lowering(
+    has_application_index: bool,
+    definition_has_facts: bool,
+    carrier_is_record: bool,
+    owner_matches: bool,
+    arg_count_matches: bool,
+    all_args_raw: bool
+) -> u8
+    reaches none {
+    match !has_application_index || !definition_has_facts || !carrier_is_record {
+        true -> APPLIED_DOMAIN_DEFAULT_PREDICATE,
+        false ->
+            match owner_matches && arg_count_matches && all_args_raw {
+                true -> APPLIED_DOMAIN_RECORD_PREDICATE,
+                false -> APPLIED_DOMAIN_UNSUPPORTED
+            }
+    }
+}
+
+// Mirrors `#24515` `bodies/coercion.rs::adapt_call_argument`:
+// when a cast removes domains from a borrowed record without a window while
+// preserving the carrier, requalify the reference descriptor before capturing
+// the call argument.
+public machine should_requalify_borrowed_domain_removal_call_arg(
+    is_borrow_without_window: bool,
+    backing_is_record: bool,
+    same_carrier: bool,
+    domains_differ: bool,
+    argument_is_cast: bool
+) -> bool
+    reaches none {
+    is_borrow_without_window && backing_is_record && same_carrier && domains_differ && argument_is_cast
+}

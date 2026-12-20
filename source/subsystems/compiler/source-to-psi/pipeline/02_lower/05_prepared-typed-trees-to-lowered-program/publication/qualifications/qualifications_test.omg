@@ -1421,3 +1421,29 @@ public machine test_data_requires_authored_clause_origin_lookup()
     assert_true(|r|::resolve_authored_data_requires_clause(@origins[..], 8u64, 42u64, 0u32) == 0u32);
     assert_true(|r|::resolve_authored_data_requires_clause(@origins[..], 7u64, 99u64, 0u32) == 0u32);
 }
+
+public machine test_applied_domains_boundary_dispatch_and_borrow_domain_removal()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap {
+    // Mirrors `#24515` `domains_and_queries.rs`: ordinary parent signatures do not
+    // require boundary slot dispatch; signatures declared on the boundary do.
+    assert_true(|r|::requires_boundary_slot_dispatch(true));
+    assert_true(!|r|::requires_boundary_slot_dispatch(false));
+
+    // Mirrors `#24515` `access.rs` + `contracts/domains.rs::applied_record_predicate`.
+    assert_true(|r|::classify_applied_domain_predicate_lowering(true, true, true, true, true, true) == |r|::APPLIED_DOMAIN_RECORD_PREDICATE);
+    assert_true(|r|::classify_applied_domain_predicate_lowering(false, true, true, true, true, true) == |r|::APPLIED_DOMAIN_DEFAULT_PREDICATE);
+    assert_true(|r|::classify_applied_domain_predicate_lowering(true, false, true, true, true, true) == |r|::APPLIED_DOMAIN_DEFAULT_PREDICATE);
+    assert_true(|r|::classify_applied_domain_predicate_lowering(true, true, false, true, true, true) == |r|::APPLIED_DOMAIN_DEFAULT_PREDICATE);
+    assert_true(|r|::classify_applied_domain_predicate_lowering(true, true, true, false, true, true) == |r|::APPLIED_DOMAIN_UNSUPPORTED);
+    assert_true(|r|::classify_applied_domain_predicate_lowering(true, true, true, true, false, true) == |r|::APPLIED_DOMAIN_UNSUPPORTED);
+    assert_true(|r|::classify_applied_domain_predicate_lowering(true, true, true, true, true, false) == |r|::APPLIED_DOMAIN_UNSUPPORTED);
+
+    // Mirrors `#24515` `bodies/coercion.rs::adapt_call_argument`.
+    assert_true(|r|::should_requalify_borrowed_domain_removal_call_arg(true, true, true, true, true));
+    assert_true(!|r|::should_requalify_borrowed_domain_removal_call_arg(false, true, true, true, true));
+    assert_true(!|r|::should_requalify_borrowed_domain_removal_call_arg(true, false, true, true, true));
+    assert_true(!|r|::should_requalify_borrowed_domain_removal_call_arg(true, true, false, true, true));
+    assert_true(!|r|::should_requalify_borrowed_domain_removal_call_arg(true, true, true, false, true));
+    assert_true(!|r|::should_requalify_borrowed_domain_removal_call_arg(true, true, true, true, false));
+}
