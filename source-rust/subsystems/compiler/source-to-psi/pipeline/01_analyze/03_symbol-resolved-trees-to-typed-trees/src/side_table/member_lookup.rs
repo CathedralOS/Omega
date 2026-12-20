@@ -891,6 +891,8 @@ impl<'input> SideTableTyper<'input> {
             | Method::PrivateFilesystem
             | Method::WriteLine
             | Method::Enable
+            | Method::Disable
+            | Method::DisableAll
             | Method::EmitReport => TypeId::UNIT,
         };
         for &argument in argument_handles {

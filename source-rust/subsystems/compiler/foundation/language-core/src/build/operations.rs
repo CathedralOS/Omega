@@ -271,6 +271,8 @@ pub enum BuildFacetMethod {
     PrivateFilesystem,
     WriteLine,
     Enable,
+    Disable,
+    DisableAll,
     EmitReport,
 }
 
@@ -309,6 +311,8 @@ impl BuildFacet {
             (Self::TestGroupSettings, "private_filesystem") => BuildFacetMethod::PrivateFilesystem,
             (Self::BuildLog, "write_line") => BuildFacetMethod::WriteLine,
             (Self::Optimizations, "enable") => BuildFacetMethod::Enable,
+            (Self::Optimizations, "disable") => BuildFacetMethod::Disable,
+            (Self::Optimizations, "disable_all") => BuildFacetMethod::DisableAll,
             (Self::Optimizations, "emit_report") => BuildFacetMethod::EmitReport,
             _ => return None,
         })
