@@ -162,8 +162,16 @@ machine expand_expression(
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.index, 0u32, 0u32, typed);
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.collection, 0u32, 0u32, typed);
                 },
-                |exprs|::ExpressionNode::ArrayLiteral { elements } ->
-                    |work|::push_expr_work(stack, |work|::WORK_ARRAY_ELEMENTS, elements.start, 0, elements.count, typed),
+                |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
+                    let elem_expected: u32 = match |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_ARRAY || |tside|::type_kind(
+                            @typed.pool,
+                            expected
+                        ) == |tside|::TY_KIND_SLICE {
+                        true -> |tside|::type_data_a(@typed.pool, expected),
+                        false -> 0u32
+                    };
+                    |work|::push_expr_work(stack, |work|::WORK_ARRAY_ELEMENTS, elements.start, elem_expected, elements.count, typed);
+                },
                 |exprs|::ExpressionNode::Range { expression } -> {
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.end, 0u32, 0u32, typed);
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.start, 0u32, 0u32, typed);
@@ -279,10 +287,18 @@ machine drain_expr_worklist(
                                 remaining == 0 -> {},
                                 base > 0 && end >= 2 && end - 2 < tables.expressions.expression_handles.length && end - 2 < tables.expressions.handle_count -> {
                                     match work.index > 1 {
-                                        true -> |work|::push_expr_work(stack, |work|::WORK_ARRAY_ELEMENTS, work.handle, 0, work.index - 1, typed),
+                                        true ->
+                                            |work|::push_expr_work(stack, |work|::WORK_ARRAY_ELEMENTS, work.handle, work.expected_type, work.index - 1, typed),
                                         false -> {}
                                     };
-                                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, tables.expressions.expression_handles[end - 2], 0, 0, typed);
+                                    |work|::push_expr_work(
+                                        stack,
+                                        |work|::WORK_EXPR_EXPAND,
+                                        tables.expressions.expression_handles[end - 2],
+                                        work.expected_type,
+                                        0,
+                                        typed
+                                    );
                                 },
                                 _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                             }
